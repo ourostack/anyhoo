@@ -57,6 +57,7 @@ import UIKit
         // Slide turns: a turn here is the same pause and resume of the count as a curl's, without the curl's pictures.
         // New preferences stop the count (`apply`); a change that doesn't reflow doesn't ask for it again, so the test does.
         rig.model.setPreferences { $0.pageTurn = .slide }
+        rig.model.forgetCountsForTest()
         await rig.model.refreshScreenNumbers(recount: true)
         let counting = ContinuousClock.now + .seconds(30)
         while !host.countingForTest, ContinuousClock.now < counting { try await Task.sleep(for: .milliseconds(100)) }

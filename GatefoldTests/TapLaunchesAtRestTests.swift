@@ -16,6 +16,8 @@ import UIKit
         let host = rig.host
         // Slide turns: the same pause of the count as a curl's, without the curl's pictures.
         rig.model.setPreferences { $0.pageTurn = .slide }
+        // The open's count may be done: his tap's count counts the whole book.
+        rig.model.forgetCountsForTest()
         let here = try #require(host.navigator.currentLocation)
         let madeBefore = host.countersMadeForTest
 
@@ -68,6 +70,7 @@ import UIKit
         defer { rig.model.close(); rig.window.isHidden = true }
         let host = rig.host
         rig.model.setPreferences { $0.pageTurn = .slide }
+        rig.model.forgetCountsForTest()
 
         // His tap, and the count asked for in the zoom: it waits for rest to make its counters.
         host.becameTheOpenBook()

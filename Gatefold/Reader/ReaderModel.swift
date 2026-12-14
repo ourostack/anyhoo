@@ -677,9 +677,11 @@ final class ReaderModel {
     }()
     /// Where this reader keeps the book's screen-page counts; tests give each reader its own.
     @ObservationIgnored var pageStore: ScreenPageStore = ReaderModel.sharedPageStore
-    /// Tests: every chapter's count forgotten, kept and in hand, so the next count (`refreshScreenNumbers`) counts the
-    /// whole book again.
+    /// Tests: the count under way stopped and every chapter's count forgotten, kept and in hand, so the next count
+    /// (`refreshScreenNumbers`) counts the whole book again. Run beside other tests, the open's count can have counted
+    /// every chapter but one, or all of them, before a test asks for its own (#1191's runs 48093922057 and 48102076847).
     func forgetCountsForTest() {
+        hostController?.stopCounting()
         pageStore = ScreenPageStore(directory: URL.temporaryDirectory.appending(path: "screen-pages-\(UUID().uuidString)"))
         screenPages = nil
         screenNumbers = nil
