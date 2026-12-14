@@ -9,7 +9,7 @@ import UIKit
 /// process launches 1.5 s after every turn, while chapters were left to count. On CI those launches kept the app
 /// from running for 1086 ms just as the next edge tap came, and the tap was lost (main runs 47424842351 and
 /// 47585383103). On a layout that hasn't changed the counters it had still fit: a turn keeps them.
-@MainActor @Suite(.serialized) struct CountAcrossTurnsTests {
+@MainActor @Suite(.serialized, .isolatedHosts) struct CountAcrossTurnsTests {
     /// Turns the page and waits for the turn to end and the count to take up again.
     private static func turnAndResume(_ host: ReaderHostController) async throws -> Bool {
         _ = host.turn(forward: true)
