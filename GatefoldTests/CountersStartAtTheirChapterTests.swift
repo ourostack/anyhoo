@@ -8,7 +8,7 @@ import UIKit
 /// opened at the book's start and loaded the book's first file before going on to its first chapter, which Readium
 /// loads in a web view of its own: two processes per counter, six launches for a count of three, about 75 MB more
 /// each time a count starts on a phone. A counter opens at the chapter it counts first.
-@MainActor @Suite(.serialized, .isolatedHosts) struct CountersStartAtTheirChapterTests {
+@MainActor @Suite(.serialized) struct CountersStartAtTheirChapterTests {
     /// A process's physical footprint in MB (`proc_pid_rusage`), or nil where the simulator won't say.
     private static func footprintMB(_ pid: Int32) -> Double? {
         typealias Rusage = @convention(c) (Int32, Int32, UnsafeMutableRawPointer) -> Int32
@@ -26,9 +26,9 @@ import UIKit
         let rig = try await LastResortHostTests.rig("counters-at-chapter")
         defer { rig.model.close(); rig.window.isHidden = true }
         let host = rig.host
-        // The open's count may be under way or done: a count of the whole book asked for now makes its counters
-        // afresh, watched from their start.
-        rig.model.forgetCountsForTest()
+        // The open's count may already be under way: a count asked for now makes its counters afresh, watched from
+        // their start.
+        host.stopCounting()
         let madeBefore = host.countersMadeForTest
         let madeIDsBefore = host.countersMadeIDsForTest.count
         let countedBefore = host.chaptersCountedForTest
