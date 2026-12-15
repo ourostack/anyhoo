@@ -9,7 +9,7 @@ import UIKit
 /// process launches 1.5 s after every turn, while chapters were left to count. On CI those launches kept the app
 /// from running for 1086 ms just as the next edge tap came, and the tap was lost (main runs 47424842351 and
 /// 47585383103). On a layout that hasn't changed the counters it had still fit: a turn keeps them.
-@MainActor @Suite(.serialized, .isolatedHosts) struct CountAcrossTurnsTests {
+@MainActor @Suite(.serialized) struct CountAcrossTurnsTests {
     /// Turns the page and waits for the turn to end and the count to take up again.
     private static func turnAndResume(_ host: ReaderHostController) async throws -> Bool {
         _ = host.turn(forward: true)
@@ -57,7 +57,6 @@ import UIKit
         // Slide turns: a turn here is the same pause and resume of the count as a curl's, without the curl's pictures.
         // New preferences stop the count (`apply`); a change that doesn't reflow doesn't ask for it again, so the test does.
         rig.model.setPreferences { $0.pageTurn = .slide }
-        rig.model.forgetCountsForTest()
         await rig.model.refreshScreenNumbers(recount: true)
         let counting = ContinuousClock.now + .seconds(30)
         while !host.countingForTest, ContinuousClock.now < counting { try await Task.sleep(for: .milliseconds(100)) }
