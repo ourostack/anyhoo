@@ -41,6 +41,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: AGENTS.md stays within its byte budget (.github/agents-md-budget.json; raise it only by a pull request that says why)
+        run: node scripts/agents-md-budget.mjs
       - name: The vendored generator matches ouro-ui-core's hashes, and the generated actions have not drifted (scripts/ouro-actions.sh check)
         run: scripts/ouro-actions.sh check
       - name: The actions' claims report (xray-actions/report.json)
