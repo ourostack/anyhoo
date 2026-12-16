@@ -105,7 +105,8 @@ struct SessionTests {
         await t.on("GET", "/auth/login", .data(try Fixture.data("auth-providers.json")))
         let stores = try await makeSession(t).stores(forEmail: "  reader@example.com ")
         #expect(stores.map(\.alias) == ["pocketbook_de"])
-        let q = try #require(await t.requests("GET", "username=reader").first).query
+        let asked = await t.requests("GET", "username=reader")
+        let q = try #require(asked.first).query
         #expect(q["username"] == "reader@example.com")
         #expect(q["client_id"] == "test-id")
         #expect(q["client_secret"] == "test-secret")
@@ -134,8 +135,9 @@ struct SessionTests {
         let waits = WaitLog()
         let session = CloudSession(transport: t, credentials: fakeCredentials, tokenStore: InMemoryTokenStore(), sleep: { await waits.add($0) })
         await #expect(throws: CloudError.noAccount) { _ = try await session.stores(forEmail: "nobody@example.com") }
-        #expect(await t.requests("GET", "username=nobody").count == 6)
-        #expect(await t.requests("GET", "username=no-such-reader").count == 1, "the made-up address is asked once")
+        let his = await t.requests("GET", "username=nobody").count, madeUp = await t.requests("GET", "username=no-such-reader").count
+        #expect(his == 6)
+        #expect(madeUp == 1, "the made-up address is asked once")
         #expect(await waits.all == [.seconds(1), .seconds(2), .seconds(3), .seconds(4), .seconds(5)])
     }
 
@@ -146,10 +148,12 @@ struct SessionTests {
         let swiss = #"{"alias":"schweiz","name":"Bachletten","shop_id":"bshop_shop.bachletten.ch","logged_by":"password"}"#
         await t.on("GET", "username=reader", .json(#"{"providers":[\#(swiss),{"alias":"pocketbook_de","shop_id":"1"}]}"#))
         await t.on("GET", "username=no-such-reader", .json(#"{"providers":[\#(swiss)]}"#))
-        #expect(try await makeSession(t).stores(forEmail: "reader@example.com").map(\.alias) == ["pocketbook_de"])
+        let his = try await makeSession(t).stores(forEmail: "reader@example.com").map(\.alias)
+        #expect(his == ["pocketbook_de"])
         // A reader whose store is one of those shops still finds it.
         await t.on("GET", "username=reader", .json(#"{"providers":[\#(swiss)]}"#))
-        #expect(try await makeSession(t).stores(forEmail: "reader@example.com").map(\.alias) == ["schweiz"])
+        let swissReaders = try await makeSession(t).stores(forEmail: "reader@example.com").map(\.alias)
+        #expect(swissReaders == ["schweiz"])
     }
 
     /// The Cloud refuses about one correct password in three with 403 error 1204 "Authorization partner
