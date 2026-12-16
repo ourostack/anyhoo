@@ -84,13 +84,25 @@ public actor CloudSession {
     /// A device-clock date on the server's clock.
     public func serverTime(_ deviceDate: Date) -> Date { deviceDate.addingTimeInterval(serverClockOffset) }
 
+    /// Since December 2026 the lookup lists 17 Swiss partner shops for any address, a made-up one too,
+    /// ahead of the reader's own store (seen live 2026-12-15, gatefold#457). A shop that answers for
+    /// nobody says nothing about him, so a made-up address is looked up beside his, once, and its shops
+    /// are left out of his, unless that leaves none: his account may be at one of them.
     public func stores(forEmail email: String) async throws -> [CloudStore] {
+        async let nobody = try? lookup("no-such-reader-\(UUID().uuidString.prefix(8))@example.com", attempts: 1)
+        let found = try await lookup(email, attempts: Self.lookupAttempts)
+        let everyones = Set((await nobody ?? []).map(\.id))
+        let his = found.filter { !everyones.contains($0.id) }
+        return his.isEmpty ? found : his
+    }
+
+    private func lookup(_ email: String, attempts: Int) async throws -> [CloudStore] {
         let creds = try await credentials.credentials(refresh: false)
         let endpoint = Endpoint.get("/auth/login", query: [
             "username": email.trimmingCharacters(in: .whitespacesAndNewlines),
             "client_id": creds.id, "client_secret": creds.secret, "language": language,
         ])
-        let (data, response) = try await performSignInCall(endpoint, attempts: Self.lookupAttempts, backoff: true) { $0.statusCode == 404 }
+        let (data, response) = try await performSignInCall(endpoint, attempts: attempts, backoff: true) { $0.statusCode == 404 }
         if response.statusCode == 404 { throw CloudError.noAccount }
         try Self.check(response, data)
         return try WireDecoder.stores(data)
