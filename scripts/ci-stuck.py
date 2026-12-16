@@ -30,6 +30,7 @@ tick reads two pages of runs, the in-progress ones and the queued ones.
 """
 import contextlib
 import datetime
+import http.client
 import importlib.util
 import io
 import json
@@ -216,11 +217,13 @@ class Api:
                 raw = resp.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            if e.code in (403, 429):
-                raise Stop(f"HTTP {e.code} on {method} {path}")
             if e.code == 409 and method == "POST" and "cancel" in path:
                 return {}  # the run is already ending (another tick, or GitHub): nothing to do
+            if e.code in (403, 429) or e.code >= 500:
+                raise Stop(f"HTTP {e.code} on {method} {path}")
             raise
+        except (OSError, http.client.HTTPException) as e:  # a dropped or timed-out connection
+            raise Stop(f"{type(e).__name__} on {method} {path}")
 
     def runs(self):
         return self.call("actions/runs?status=in_progress&per_page=100").get("workflow_runs", [])
@@ -552,6 +555,18 @@ def selftest():
     with contextlib.redirect_stdout(out):
         check(live, False, later, waited.append)
     assert live.posts == [] and "would cancel (dry run)" in out.getvalue(), f"a dry run cancels nothing: {live.posts}"
+    # GitHub dropped the connection on a cancel on 2026-12-12 and the traceback turned the tick red: an outage
+    # stops this tick, and the next one (5 min on) looks again.
+    real = urllib.request.urlopen
+    for fault in (http.client.RemoteDisconnected("closed"), urllib.error.URLError("timed out"),
+                  urllib.error.HTTPError("u", 503, "Service Unavailable", None, None)):
+        urllib.request.urlopen = lambda *a, fault=fault, **k: (_ for _ in ()).throw(fault)
+        try:
+            Api("o/r", "t").call("actions/runs/1/cancel", "POST")
+            raise AssertionError(f"{fault!r} did not stop the tick")
+        except Stop:
+            pass
+    urllib.request.urlopen = real
     if step_summary is not None:
         os.environ["GITHUB_STEP_SUMMARY"] = step_summary
     print(f"ci-stuck selftest: {len(cases) + len(ghost_cases) + 31} cases pass")
