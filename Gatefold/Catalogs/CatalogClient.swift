@@ -37,11 +37,11 @@ struct CatalogClient: Sendable {
         var words: String {
             switch self {
             case .needsSignIn: "This catalog asks for a user name and password."
-            case .needsHTTPS: "Gatefold reaches catalogs over https. For a server at home, use its address on your network, such as 192.168.1.20:8083 or calibre.local."
+            case .needsHTTPS: "\(appName) reaches catalogs over https. For a server at home, use its address on your network, such as 192.168.1.20:8083 or calibre.local."
             case .notACatalog: "That address doesn't lead to an OPDS catalog."
             case .notABook: "The catalog sent a web page instead of the book. It may want you to sign in on its website."
-            case .offline: "You're offline. Gatefold will reach the catalog once you're connected."
-            case .unreachable: "Gatefold couldn't reach this catalog. Check the address, then try again."
+            case .offline: "You're offline. \(appName) will reach the catalog once you're connected."
+            case .unreachable: "\(appName) couldn't reach this catalog. Check the address, then try again."
             case let .refused(status): "The catalog couldn't send that (error \(status))."
             }
         }

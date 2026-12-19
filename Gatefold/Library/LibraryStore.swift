@@ -697,7 +697,7 @@ final class LibraryStore {
     /// What the alert says when files didn't come aboard.
     nonisolated static func refusal(names: [String], sawPDF: Bool) -> String {
         let what = names.count == 1 ? "“\(names[0])” didn't come aboard." : "\(names.count) files didn't come aboard."
-        return sawPDF ? "\(what) Gatefold reads EPUB books, and doesn't open PDFs yet." : "\(what) Gatefold reads EPUB books; is this one?"
+        return sawPDF ? "\(what) \(appName) reads EPUB books, and doesn't open PDFs yet." : "\(what) \(appName) reads EPUB books; is this one?"
     }
 
     func remove(_ book: LibraryBook) {

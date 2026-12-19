@@ -23,7 +23,7 @@ struct WelcomeView: View {
                     .padding(.bottom, 36)
                     .accessibilityHidden(true)
                 VStack(spacing: 12) {
-                    Text("Gatefold")
+                    Text(verbatim: appName)
                         .font(.wordmark(size: 44))
                         .foregroundStyle(Color.ink)
                     Text("Your PocketBook shelf, now in your pocket. Open a book and land on the very page your e-reader left off.")

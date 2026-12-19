@@ -221,7 +221,7 @@ final class BookOpener {
             switch self {
             // The detail is for the log; the reader gets words (`FriendlyError`).
             case .unreadable: FriendlyError.unreadable.message
-            case .notAnEPUB: "Gatefold only reads EPUB books for now, and this one's something else."
+            case .notAnEPUB: "\(appName) only reads EPUB books for now, and this one's something else."
             }
         }
     }

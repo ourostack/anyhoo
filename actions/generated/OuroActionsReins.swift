@@ -18,12 +18,12 @@ extension SyncReadingPlaceInput: ReinsInput {
 }
 
 extension ReinsAction {
-    /// List Books: See the books in your Gatefold library.
+    /// List Books: See the books in your Anyhoo library.
     public static func listBooks() -> ReinsAction {
         ReinsAction("listBooks", "List Books", input: ListBooksInput.self) { input in _ = try await ListBooksAction.run(input) }
     }
 
-    /// Open Book: Open a book in Gatefold at the place you left it.
+    /// Open Book: Open a book in Anyhoo at the place you left it.
     public static func openBook() -> ReinsAction {
         ReinsAction("openBook", "Open Book", input: OpenBookInput.self) { input in _ = try await OpenBookAction.run(input) }
     }

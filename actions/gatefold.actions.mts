@@ -7,7 +7,7 @@ export const listBooks = defineAction({
   id: "list_books",
   consent: "read",
   label: "List Books",
-  description: "See the books in your Gatefold library.",
+  description: "See the books in your Anyhoo library.",
   agent: "Lists the books in the library with their title, author and whether each is on this device. Changes nothing.",
   input: {
     query: field.string({ label: "Search", description: "Words to match against titles and authors; leave it out to list everything.", optional: true }),
@@ -23,8 +23,8 @@ export const openBook = defineAction({
   id: "open_book",
   consent: "write",
   label: "Open Book",
-  description: "Open a book in Gatefold at the place you left it.",
-  agent: "Opens a book from the library in Gatefold, at the reading place kept for it, so the person sees it. Changes no text. Fails when the book is not on this device.",
+  description: "Open a book in Anyhoo at the place you left it.",
+  agent: "Opens a book from the library in Anyhoo, at the reading place kept for it, so the person sees it. Changes no text. Fails when the book is not on this device.",
   input: {
     book: field.string({ label: "Book", description: "The book: its title as list_books shows it, or its id.", ask: "Which book?" }),
   },

@@ -144,7 +144,7 @@ final class AppModel {
         }
         if result == LibraryStore.ImportResult(), library.lastError == nil {
             // A folder with no books in it: say so, rather than nothing happening.
-            library.lastError = "No books came aboard. Gatefold found no EPUB books there."
+            library.lastError = "No books came aboard. \(appName) found no EPUB books there."
         }
         // What a person handed over finishes as asked: one book opens (the shelf takes it up through `openRequest`, as it
         // does a Cloud book that lands, and in place of a book already open); several land on the shelf with the note.
@@ -178,7 +178,7 @@ final class AppModel {
             let result = try await folder.watch(url)
             lastArrival = Arrival(result: result, watching: folder.name ?? url.lastPathComponent)
         } catch {
-            library.lastError = "Gatefold couldn't keep hold of “\(WatchedFolder.displayName(of: url))”. Try choosing it again."
+            library.lastError = "\(appName) couldn't keep hold of “\(WatchedFolder.displayName(of: url))”. Try choosing it again."
         }
     }
 

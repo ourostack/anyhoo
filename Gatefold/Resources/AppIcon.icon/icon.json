@@ -1,39 +1,38 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.96471,0.94510,0.90588,1.00000"
-  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "extended-srgb:1.00000,0.82353,0.24706,1.00000",
+          "extended-srgb:1.00000,0.72157,0.10980,1.00000"
+        ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "extended-srgb:0.16471,0.12941,0.25098,1.00000",
+          "extended-srgb:0.09020,0.07059,0.16471,1.00000"
+        ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    }
+  ],
   "groups" : [
     {
       "layers" : [
         {
-          "image-name" : "ribbon.png",
-          "name" : "ribbon"
+          "image-name-specializations" : [
+            { "value" : "snake.svg" },
+            { "appearance" : "dark", "value" : "snake-dark.svg" }
+          ],
+          "name" : "snake"
         }
       ],
-      "shadow" : {
-        "kind" : "layer-color",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.3
-      }
-    },
-    {
-      "layers" : [
-        {
-          "image-name" : "panels.png",
-          "name" : "panels"
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.4
-      }
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.2 }
     }
   ],
   "supported-platforms" : {

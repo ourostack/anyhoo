@@ -6,8 +6,8 @@ export const generated = {"generator":"ouro-actions 1.15.4","set":"gatefold"} as
 
 export const componentAx = {
   actions: [
-    { id: "list-books", summary: "See the books in your Gatefold library.", effect: "private", agent: true },
-    { id: "open-book", summary: "Open a book in Gatefold at the place you left it.", effect: "private", agent: true },
+    { id: "list-books", summary: "See the books in your Anyhoo library.", effect: "private", agent: true },
+    { id: "open-book", summary: "Open a book in Anyhoo at the place you left it.", effect: "private", agent: true },
     { id: "sync-reading-place", summary: "Send your reading place to your other devices now.", effect: "private", agent: true },
   ],
 } as const;
@@ -23,8 +23,8 @@ export const twins = {
 } as const;
 
 export const controls = {
-  "list-books": { label: "List Books", description: "See the books in your Gatefold library.", consent: "read", props: { "data-ax-action": "list-books" } },
-  "open-book": { label: "Open Book", description: "Open a book in Gatefold at the place you left it.", consent: "write", props: { "data-ax-action": "open-book" } },
+  "list-books": { label: "List Books", description: "See the books in your Anyhoo library.", consent: "read", props: { "data-ax-action": "list-books" } },
+  "open-book": { label: "Open Book", description: "Open a book in Anyhoo at the place you left it.", consent: "write", props: { "data-ax-action": "open-book" } },
   "sync-reading-place": { label: "Sync Reading Place", description: "Send your reading place to your other devices now.", consent: "write", props: { "data-ax-action": "sync-reading-place" } },
 } as const;
 

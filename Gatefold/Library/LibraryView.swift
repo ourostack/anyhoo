@@ -331,7 +331,7 @@ struct LibraryView: View, Equatable {
                             Task { await app.lookInFolder() }
                         } label: {
                             Text("Look in “\(name)”")
-                            Text(app.folder.isUnreachable ? "Gatefold can't reach it right now" : "Books you put in it join your shelf")
+                            Text(app.folder.isUnreachable ? "\(appName) can't reach it right now" : "Books you put in it join your shelf")
                             Image(systemName: "arrow.clockwise")
                         }
                         .accessibilityIdentifier("library.folder.look")
@@ -1027,7 +1027,7 @@ private struct EmptyShelf: View {
             systemImage: "books.vertical",
             description: signedIn
                 ? "Books you add to PocketBook Cloud will land here. EPUBs from Files are welcome too."
-                : "Start with a few classics, slip in an EPUB from Files or iCloud Drive, open one in Gatefold from any app, or connect PocketBook Cloud to bring your e-reader's books along."
+                : "Start with a few classics, slip in an EPUB from Files or iCloud Drive, open one in \(appName) from any app, or connect PocketBook Cloud to bring your e-reader's books along."
         ) {
             VStack(spacing: 8) {
                 if !signedIn {

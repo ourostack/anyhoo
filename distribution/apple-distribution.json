@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "app": {
-    "name": "Gatefold",
+    "name": "Anyhoo",
     "bundleId": "bot.ouro.gatefold",
     "sku": "gatefold-ios",
     "primaryLocale": "en-US"
@@ -41,12 +41,12 @@
           }
         ],
         "build": {
-          "whatsNew": "Now with real PocketBook Cloud sync: sign in, find your shelf, and pick up exactly where your InkPad left off. If the InkPad got further ahead, Gatefold offers to jump you there. Plus a tidier library, clearer text-size buttons and proper chapter titles.",
+          "whatsNew": "Now with real PocketBook Cloud sync: sign in, find your shelf, and pick up exactly where your InkPad left off. If the InkPad got further ahead, Anyhoo offers to jump you there. Plus a tidier library, clearer text-size buttons and proper chapter titles.",
           "autoNotifyEnabled": true,
           "notifyTesters": true
         },
         "betaApp": {
-          "description": "Gatefold reads your PocketBook Cloud library and keeps your place with your InkPad.",
+          "description": "Anyhoo reads your PocketBook Cloud library and keeps your place with your InkPad.",
           "feedbackEmail": "16390116+arimendelow@users.noreply.github.com",
           "marketingUrl": "https://ouroboros.bot"
         }
