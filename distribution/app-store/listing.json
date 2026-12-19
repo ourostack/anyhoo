@@ -6,7 +6,7 @@
   "version": {
     "versionString": "1.0",
     "copyright": "2026 Ari Mendelow",
-    "releaseType": "MANUAL",
+    "releaseType": "AFTER_APPROVAL",
     "phasedRelease": false
   },
   "categories": {
