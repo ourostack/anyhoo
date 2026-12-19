@@ -84,7 +84,7 @@ class GatefoldListingTest < Minitest::Test
   # demo PocketBook Cloud account for sync. The notes say how to reach both.
   def test_review_notes_give_app_review_both_ways_in
     notes = filled.dig("review", "notes")
-    ["Read Without an Account", "Try a Few Classics", "Sign In with PocketBook Cloud", "not affiliated"].each do |phrase|
+    ["Start Reading", "Try a Few Classics", "Connect PocketBook Cloud", "not affiliated"].each do |phrase|
       assert_includes notes, phrase
     end
     assert_equal true, raw_listing.dig("review", "demoAccountRequired")

@@ -26,7 +26,7 @@ struct WelcomeView: View {
                     Text(verbatim: appName)
                         .font(.wordmark(size: 44))
                         .foregroundStyle(Color.ink)
-                    Text("Your PocketBook shelf, now in your pocket. Open a book and land on the very page your e-reader left off.")
+                    Text("Your books, with your place kept in each, on whichever screen you pick up next.")
                         .font(.title3)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Color.secondaryInk)
@@ -39,23 +39,24 @@ struct WelcomeView: View {
                 Spacer(minLength: 20)
                 VStack(spacing: 12) {
                     Button {
-                        signingIn = true
+                        app.hasOnboarded = true
                     } label: {
-                        Text("Sign In with PocketBook Cloud")
+                        Text("Start Reading")
                             .font(.headline)
                             .foregroundStyle(Color.onRibbon)
                             .frame(maxWidth: .infinity, minHeight: 50)
                     }
                     .buttonStyle(.glassProminent)
                     .tint(.ribbon)
-                    .accessibilityIdentifier("welcome.signIn")
-                    Button("Read Without an Account") {
-                        app.hasOnboarded = true
+                    .accessibilityIdentifier("welcome.skip")
+                    // PocketBook Cloud is one connection among the ways in, not the app's identity (Ari, 2026-12-19).
+                    Button("Connect PocketBook Cloud") {
+                        signingIn = true
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.ink)
                     .frame(minHeight: 44)
-                    .accessibilityIdentifier("welcome.skip")
+                    .accessibilityIdentifier("welcome.signIn")
                 }
                 .frame(maxWidth: 420)
                 .opacity(risen ? 1 : 0)
