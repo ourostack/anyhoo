@@ -188,7 +188,7 @@ import Testing
         let result = await store.importBooks(from: [pdf], source: .shared)
         #expect(result.refused == 1)
         #expect(store.books.isEmpty)
-        #expect(store.lastError == "“Scan” didn't come aboard. Gatefold reads EPUB books, and doesn't open PDFs yet.")
+        #expect(store.lastError == "“Scan” didn't come aboard. Anyhoo reads EPUB books, and doesn't open PDFs yet.")
     }
 
     @Test func theTelemetrySaysOnlyCountsAndTheSource() async throws {

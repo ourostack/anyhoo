@@ -245,7 +245,7 @@ struct ReaderChrome: View {
     private var shareLine: String {
         var line = "Reading \(model.fullTitle)"
         if let chapter = model.chapterTitle, chapter != model.title { line += ", \(chapter)" }
-        return line + " (\(ReadingPercent.whole(model.totalProgression))% in), with Gatefold."
+        return line + " (\(ReadingPercent.whole(model.totalProgression))% in), with \(appName)."
     }
 }
 

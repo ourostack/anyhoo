@@ -88,7 +88,7 @@ struct AppleBooksGuide: View {
                 OuroItem("Pick it here", description: "Tap Choose from Files below and find it in iCloud Drive.", systemImage: "folder")
             }
             OuroItemGroup("Still have the file?", variant: .outline) {
-                OuroItem("Open it in Gatefold", description: "From Mail, Safari, Files or wherever you got it, tap Share, then Gatefold.", systemImage: "square.and.arrow.up")
+                OuroItem("Open it in \(appName)", description: "From Mail, Safari, Files or wherever you got it, tap Share, then \(appName).", systemImage: "square.and.arrow.up")
             }
         }
         .accessibilityIdentifier("appleBooks.guide")

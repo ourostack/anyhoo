@@ -179,8 +179,8 @@ EVENT_NAME = r'"(gatefold_[a-z_]+)"'
 COMMON_PROPERTY = r'props\["([a-z_]+)"\] ='
 COMMON_PROPERTIES = {
     "app": None,
-    "app_version": r"version of Gatefold",
-    "app_build": r"version of Gatefold",
+    "app_version": r"\bversion of \w+ and of iOS\b",
+    "app_build": r"\bversion of \w+ and of iOS\b",
     "os_version": r"\bof iOS\b",
     "device_class": r"\bphone, an iPad or a foldable\b",
 }

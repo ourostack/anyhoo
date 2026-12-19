@@ -177,7 +177,7 @@ final class WatchedFolder {
         }
         // Several new failures are spoken of together.
         if newFailures > 1 {
-            library.lastError = "\(newFailures) books in “\(current.name)” didn't come aboard. Gatefold reads EPUB books; is each one?"
+            library.lastError = "\(newFailures) books in “\(current.name)” didn't come aboard. \(appName) reads EPUB books; is each one?"
         }
         // Stopped, or another folder chosen, while this look went on: what it found is no longer wanted.
         guard generation == started else { return result }
