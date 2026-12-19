@@ -30,7 +30,7 @@ main, header, footer {
 }
 header { padding-top: 3.5rem; }
 .mark { display: inline-flex; align-items: center; gap: .6rem; color: var(--ink); text-decoration: none; font-weight: 600; letter-spacing: .01em; }
-.mark svg { width: 28px; height: 28px; }
+.mark img { width: 28px; height: 28px; }
 h1 {
   font-size: clamp(2rem, 6vw, 2.8rem);
   line-height: 1.15;

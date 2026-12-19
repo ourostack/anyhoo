@@ -71,7 +71,6 @@ struct GatefoldApp: App {
                     await WebWarmup.startUnlessABookOpens(bookAsked: app.openBookID != nil)
                 }
                 #if DEBUG
-                .task { LaunchMarkRenderer.renderIfAsked() }
                 .task { await SystemInsetInjector.runIfAsked() }
                 #endif
         }
@@ -899,32 +898,6 @@ final class BackgroundTaskEnd {
         task = .invalid
     }
 }
-
-#if DEBUG
-/// Draws the launch screen's mark from the welcome's own closed gatefold, so the hand-off is seamless:
-/// `-GatefoldRenderLaunchMark YES` writes LaunchMark.png and LaunchMark-dark.png to the app's tmp.
-@MainActor
-enum LaunchMarkRenderer {
-    static func renderIfAsked() {
-        guard UserDefaults.standard.bool(forKey: "GatefoldRenderLaunchMark") else { return }
-        for dark in [false, true] {
-            let view = GatefoldMark(opened: false)
-                .frame(width: GatefoldMark.size.width, height: GatefoldMark.size.height)
-                .padding(30)
-                .environment(\.colorScheme, dark ? .dark : .light)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 3
-            var traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-            traits = traits.modifyingTraits { $0.displayScale = 3 }
-            traits.performAsCurrent {
-                if let data = renderer.uiImage?.pngData() {
-                    try? data.write(to: URL.temporaryDirectory.appending(path: dark ? "LaunchMark-dark.png" : "LaunchMark.png"))
-                }
-            }
-        }
-    }
-}
-#endif
 
 /// The reader's zoom from its cover on the shelf, or else the full-screen cover's own rise from the bottom.
 private struct ZoomFromCover: ViewModifier {
