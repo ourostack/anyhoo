@@ -1,7 +1,7 @@
 import GatefoldCore
 import SwiftUI
 
-/// First run: a gatefold opens to show the app, then sign-in.
+/// First run: the mark says hello and rises to show the app, then sign-in.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,8 +16,8 @@ struct WelcomeView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Spacer(minLength: 20)
-                GatefoldMark(opened: opened)
-                    .frame(width: GatefoldMark.size.width, height: GatefoldMark.size.height)
+                AnyhooMark(opened: opened)
+                    .frame(width: AnyhooMark.size.width, height: AnyhooMark.size.height)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { markCenter = $0 }
                     .offset(y: risen ? 0 : max(0, (screenCenter ?? 0) - (markCenter ?? 0)))
                     .padding(.bottom, 36)
@@ -85,7 +85,7 @@ struct WelcomeView: View {
                 }
                 return
             }
-            // The launch screen's closed gatefold opens in place, then rises to make room for the words.
+            // The launch screen's mark hops hello in place, then rises to make room for the words.
             try? await Task.sleep(for: .milliseconds(250))
             withAnimation(.spring(duration: 1.1, bounce: 0.12)) { opened = true }
             try? await Task.sleep(for: .milliseconds(750))
@@ -95,55 +95,22 @@ struct WelcomeView: View {
     }
 }
 
-/// The app's mark: a folded sheet whose two panels swing open around a ribbon.
-struct GatefoldMark: View {
-    static let size = CGSize(width: 180, height: 150)
+/// The app's mark: the Anyhoo icon, the picture the launch screen shows (LaunchMark, rendered from AppIcon.icon), so
+/// the hand-off from launch is seamless. When it opens, the icon gives a small hop hello.
+struct AnyhooMark: View {
+    static let size = CGSize(width: 120, height: 120)
     var opened: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width / 3
-            let h = geo.size.height
-            ZStack {
-                // Centre panel with a ribbon.
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.surface)
-                    .frame(width: w, height: h)
-                    .overlay(alignment: .top) {
-                        RibbonShape().fill(Color.ribbon).frame(width: w * 0.2, height: h * 0.42)
-                            .offset(x: w * 0.22)
-                    }
-                    .overlay {
-                        VStack(alignment: .leading, spacing: h * 0.06) {
-                            ForEach(0..<5, id: \.self) { i in
-                                Capsule(style: .continuous).fill(Color.ink.opacity(0.18)).frame(width: w * (i == 4 ? 0.4 : 0.66), height: 2.5)
-                            }
-                        }
-                        .offset(y: h * 0.12)
-                    }
-                panel(w: w, h: h, leading: true)
-                panel(w: w, h: h, leading: false)
+        Image("LaunchMark")
+            .resizable()
+            .keyframeAnimator(initialValue: 1.0, trigger: opened && !reduceMotion) { content, scale in
+                content.scaleEffect(scale)
+            } keyframes: { _ in
+                SpringKeyframe(1.08, duration: 0.25)
+                SpringKeyframe(1.0, duration: 0.45)
             }
-            .frame(width: geo.size.width, height: h)
-            .shadow(color: .black.opacity(0.15), radius: 12, y: 8)
-        }
-    }
-
-    private func panel(w: CGFloat, h: CGFloat, leading: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(LinearGradient(
-                colors: [Color(light: 0xF2F2F7, dark: 0x1C1C1E), Color(light: 0xE5E5EA, dark: 0x2C2C2E)],
-                startPoint: leading ? .trailing : .leading,
-                endPoint: leading ? .leading : .trailing
-            ))
-            .frame(width: w, height: h)
-            .rotation3DEffect(
-                .degrees(opened ? 0 : (leading ? 178 : -178)),
-                axis: (x: 0, y: 1, z: 0),
-                anchor: leading ? .trailing : .leading,
-                perspective: 0.5
-            )
-            .offset(x: leading ? -w : w)
     }
 }
 
