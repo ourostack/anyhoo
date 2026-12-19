@@ -116,7 +116,7 @@ public struct ListBooksOutput: Codable, Sendable, Hashable {
     }
 }
 
-/// List Books: See the books in your Gatefold library.
+/// List Books: See the books in your Anyhoo library.
 @MainActor
 public enum ListBooksAction {
     public static let id = "list_books"
@@ -156,7 +156,7 @@ public enum ListBooksAction {
 
 public struct ListBooksIntent: AppIntent {
     public static let title: LocalizedStringResource = "List Books"
-    public static let description = IntentDescription("See the books in your Gatefold library.")
+    public static let description = IntentDescription("See the books in your Anyhoo library.")
 
     @Parameter(title: "Search", description: "Words to match against titles and authors; leave it out to list everything.")
     public var query: String?
@@ -202,7 +202,7 @@ public struct ListBooksButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "See the books in your Gatefold library."))
+        .accessibilityHint(Text(verbatim: "See the books in your Anyhoo library."))
     }
 
     /// One press, from any origin, with this button's input. A failure goes to ListBooksAction.failed.
@@ -234,7 +234,7 @@ public struct OpenBookOutput: Codable, Sendable, Hashable {
     }
 }
 
-/// Open Book: Open a book in Gatefold at the place you left it.
+/// Open Book: Open a book in Anyhoo at the place you left it.
 @MainActor
 public enum OpenBookAction {
     public static let id = "open_book"
@@ -274,7 +274,7 @@ public enum OpenBookAction {
 
 public struct OpenBookIntent: AppIntent {
     public static let title: LocalizedStringResource = "Open Book"
-    public static let description = IntentDescription("Open a book in Gatefold at the place you left it.")
+    public static let description = IntentDescription("Open a book in Anyhoo at the place you left it.")
 
     public static let openAppWhenRun = true
 
@@ -323,7 +323,7 @@ public struct OpenBookButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "Open a book in Gatefold at the place you left it."))
+        .accessibilityHint(Text(verbatim: "Open a book in Anyhoo at the place you left it."))
     }
 
     /// One press, from any origin, with this button's input. A failure goes to OpenBookAction.failed.

@@ -18,7 +18,7 @@
     },
     {
       "name": "open",
-      "summary": "Opens a book from the library in Gatefold, at the reading place kept for it, so the person sees it. Changes no text. Fails when the book is not on this device.",
+      "summary": "Opens a book from the library in Anyhoo, at the reading place kept for it, so the person sees it. Changes no text. Fails when the book is not on this device.",
       "effect": "private",
       "flags": {
         "book": {
