@@ -96,7 +96,7 @@ struct WelcomeView: View {
 }
 
 /// The app's mark: the Anyhoo icon, the picture the launch screen shows (LaunchMark, rendered from AppIcon.icon), so
-/// the hand-off from launch is seamless. When it opens, the snake gives a small hop hello.
+/// the hand-off from launch is seamless. When it opens, the icon gives a small hop hello.
 struct AnyhooMark: View {
     static let size = CGSize(width: 120, height: 120)
     var opened: Bool
