@@ -1,10 +1,10 @@
 name: Select and verify Xcode 27
-description: Selects an Xcode 27 on an xcode-27 runner (27.1 unless the caller asks for another; 27.1 is the first SDK with the iPhone Duo hinge APIs) and fails unless the selected Xcode is at least the minimum version.
+description: Selects an Xcode 27 on an xcode-27 runner (27.2 unless the caller asks for another; every workflow uses the default, so the build, the tests, the screenshots and TestFlight see one SDK) and fails unless the selected Xcode is at least the minimum version.
 inputs:
   xcode:
     description: The Xcode 27 minor version to select, such as 27.1 or 27.3. The build and the UI shards must pass the same one, since the build's artifact is named by it.
     required: false
-    default: "27.1"
+    default: "27.2"
 runs:
   using: composite
   steps:
