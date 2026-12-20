@@ -150,8 +150,6 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha }}
       - uses: ./.github/actions/select-xcode
-        with:
-          xcode: "27.2"
       - name: Turn off Spotlight indexing on the runner
         timeout-minutes: 2
         # Nothing in a shard searches the Mac, and its indexer (mds, mds_stores) held runnable threads and CPU on this

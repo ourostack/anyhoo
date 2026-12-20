@@ -600,8 +600,6 @@ jobs:
       - name: The simulator boot and wait logic passes its selftest (#78)
         run: python3 -I scripts/ci-simulator.py --selftest
       - uses: ./.github/actions/select-xcode
-        with:
-          xcode: "27.2"
       # Real unfold's DeviceHub helper (real-unfold-place.yml), compiled here on a miss and kept in the cache, so no
       # place compiles it on its loaded Mac. Only where Real unfold runs (a main push or a manual run). Never fails the
       # build: a place that misses compiles it itself, and says so.
@@ -2373,8 +2371,6 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha }}
       - uses: ./.github/actions/select-xcode
-        with:
-          xcode: "27.2"
       - name: Install the Metal toolchain (the page curl is a Metal shader)
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Generate the Xcode project from project.yml
@@ -2455,8 +2451,6 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha }}
       - uses: ./.github/actions/select-xcode
-        with:
-          xcode: "27.2"
       - name: Keep the runner's agent ahead of the simulator for the whole job (gatefold#404)
         run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
       - name: Start an iPhone Duo booting
