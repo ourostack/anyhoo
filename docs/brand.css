@@ -1,0 +1,29 @@
+/* Anyhoo's look: Ouro's tokens and the ribbon. The column, margins, type and spacing come from ouro/. */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#F6F1E7, #1B1A18);
+  --foreground: light-dark(#23201C, #EDE6DA);
+  --muted: var(--background);
+  --muted-foreground: light-dark(#5C564E, #B9B1A4);
+  --primary: light-dark(#9A3B26, #E08A6A);
+  --primary-foreground: var(--background);
+  --ring: var(--primary);
+  --border: light-dark(#E2D9C8, #34302A);
+  --font-sans: ui-serif, "New York", Georgia, "Times New Roman", serif;
+  --ouro-page-column: 38rem;
+}
+.mark { display: inline-flex; align-items: center; gap: .6rem; color: var(--foreground); text-decoration: none; font-weight: 600; }
+.mark img { width: 28px; }
+main a:not(.ouro-button) { color: var(--primary); }
+.ouro-lede, .quiet { color: var(--muted-foreground); }
+h2::before {
+  content: "";
+  display: inline-block;
+  width: .5rem;
+  height: 1rem;
+  margin-right: .6rem;
+  background: var(--primary);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+}
+.ouro-site-foot { border-top: 1px solid var(--border); }
+.pages { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin-top: 2rem; }
