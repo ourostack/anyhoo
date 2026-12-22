@@ -132,7 +132,8 @@ final class BackPillClearOfTextUITests: XCTestCase {
                     XCTAssertTrue(readsUntil(reads: 150) { words.value as? String != was }.ok, "the page turned (\(at), turn \(turn))")
                 }
                 let lines = settledLines("\(turn) turns on")
-                XCTAssertGreaterThan(lines.count, 5, "the probe found the page's lines (\(at), \(turn) turns on)")
+                // Never a count: at the largest text the folded Duo's page across a chapter's end holds 3 lines.
+                XCTAssertFalse(lines.isEmpty, "the probe found the page's lines (\(at), \(turn) turns on)")
                 XCTAssertTrue(back.exists, "the pill is still up \(turn) turns on")
                 let pill = back.frame
                 attach(app.windows.firstMatch.screenshot(), "\(name)-\(turn)")
