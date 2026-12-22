@@ -74,14 +74,6 @@ final class ReaderModel {
     /// After any jump that is not a turn, the way back stays on screen with the controls hidden, until
     /// he has read on `JumpBack.turnsToKeep` turns or taken it.
     private(set) var showJumpBack = false
-    /// Room a scrolling page keeps at its foot for the Back pill floating over it, so its last line can scroll clear
-    /// of the pill (`ReaderScreen.pillRoom`); 0 with no pill alone on the page.
-    @ObservationIgnored private(set) var footRoom: CGFloat = 0
-    func setFootRoom(_ room: CGFloat) {
-        guard room != footRoom else { return }
-        footRoom = room
-        host?.refreshScrollInset()
-    }
     /// Turns since the way back came up.
     @ObservationIgnored private var turnsSinceJump = 0
     @ObservationIgnored private var slipTask: Task<Void, Never>?
@@ -4841,10 +4833,8 @@ final class ReaderModel {
         hasMoved = true
         moves += 1
         let back = rememberBack ? rememberPlace() : nil
-        // Where the match is marked, for the way back to stand clear of it (gatefold#652).
-        var marked: CGRect?
         var backUp = false
-        defer { if !backUp { publishBack(back, match: marked) } }
+        defer { if !backUp { publishBack(back) } }
         // He picked the words he wants to read: the controls go with the sheet, so neither the bar nor the way
         // back standing on it covers them (gatefold#652).
         if markingTheMatch {
@@ -4903,23 +4893,21 @@ final class ReaderModel {
             guard moves == move, !isClosed else { return }
             host?.underline(locator, color: theme.palette.accent, fades: false)
             watchUnderline()
-            marked = await markedMatch()
-            showMatchProbe(marked)
+            await matchIsMarked()
         }
         if owed {
             // The way back comes up as the jump lands, as for every jump whose veil let go (#704); the look for the
             // match waits for the page to stand still, so a slip at any point before then is gone back from. Gone back,
             // the page is let stand still and looked at again: the layout can still be moving under the move back
             // (probe 46224913087: the page moved on again after one, the mark off screen 10 s later).
-            publishBack(back, match: marked)
+            publishBack(back)
             backUp = true
             for _ in 0..<Self.slippedMatchLooks {
                 if let wait = landedPageStandsStill { await wait() } else { _ = await host?.waitForStillPage() }
                 guard moves == move, !isClosed else { return }
                 guard await goBackToSlippedMatch(match, move: move, his: hisAtStart) else { break }
                 wentBack = true
-                if let frame = await markedMatch() { marked = frame }
-                showMatchProbe(marked)
+                await matchIsMarked()
             }
             if LaunchOptions.isUITest { lifted = await page?.visibleRange()?.text }
         }
@@ -4955,18 +4943,17 @@ final class ReaderModel {
 
     /// For UI tests: where the search match's mark stands, "x,y,w,h" in window points.
     private(set) var matchProbe = ""
-    private func showMatchProbe(_ frame: CGRect?) {
-        guard LaunchOptions.isUITest, let frame else { return }
-        matchProbe = [frame.minX, frame.minY, frame.width, frame.height].map { String(Int($0.rounded())) }.joined(separator: ",")
-    }
-
-    /// Where the match just marked stands on screen, once Readium has drawn its mark (a frame or two after `underline`).
-    private func markedMatch() async -> CGRect? {
+    /// Waits for Readium to draw the match's mark (a frame or two after `underline`), which can lay its chapter out again:
+    /// the place is kept after it.
+    private func matchIsMarked() async {
         for _ in 0..<16 {
-            if let frame = await host?.matchFrame() { return frame }
+            if let frame = await host?.matchFrame() {
+                guard LaunchOptions.isUITest else { return }
+                matchProbe = [frame.minX, frame.minY, frame.width, frame.height].map { String(Int($0.rounded())) }.joined(separator: ",")
+                return
+            }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return nil
     }
 
     /// A search match with the words either side of it: the match alone is often one word, too short for `settle`
@@ -5062,7 +5049,7 @@ final class ReaderModel {
         // Not when the trip gave up: the pill keeps pointing at his page (gatefold#170).
         var keepsUndo = true
         // The trip's own way back is the same pill, and it stays where it stood (gatefold#652).
-        defer { if keepsUndo { publishBack(undo, keepsPlace: true) } }
+        defer { if keepsUndo { publishBack(undo) } }
         // Sent again until his page is on screen: a web view still loading takes the jump at its file's
         // first page and drops the place inside it (CI's iPad at 8c5f294: Back came back to the chapter's
         // start). Never once he has moved on or the trip was given up.
@@ -5283,28 +5270,15 @@ final class ReaderModel {
 
     /// Offers the way back once its jump has landed (a veiled jump returns once the new page has
     /// painted), and only for the newest jump: one overtaken by another offers nothing.
-    private func publishBack(_ jump: Int?, match: CGRect? = nil, keepsPlace: Bool = false) {
+    private func publishBack(_ jump: Int?) {
         guard let jump, let pending = pendingBack, pending.jump == jump else {
             if let jump { readerLog.notice("back: jump \(jump, privacy: .public) superseded by \(self.pendingBack?.jump ?? -1, privacy: .public)") }
             return
         }
         pendingBack = nil
         backLocator = pending.locator
-        if !keepsPlace {
-            backMatch = match
-            backEdge = match.flatMap { m in backPlaces.map { JumpBack.edge(match: m, foot: $0.foot, top: $0.top) } } ?? .foot
-        }
         holdJumpBack()
     }
-
-    /// The search match the way back came up with, in window points: the pill keeps clear of it (gatefold#652).
-    /// Nil for every other jump.
-    private(set) var backMatch: CGRect?
-    /// Where the pill stands with the controls down: decided as it comes up, against the places the chrome reports
-    /// (`backPlaces`), so it never moves while up.
-    private(set) var backEdge: JumpBack.Edge = .foot
-    /// The pill's two places with the controls down, in window points, as the chrome lays them out.
-    @ObservationIgnored var backPlaces: JumpBack.Places?
 
     // MARK: His jumps Readium refuses
 
@@ -5333,7 +5307,6 @@ final class ReaderModel {
                 return
             }
             self.jumpAgain = again
-            self.backEdge = .foot
             withAnimation(Motion.chrome) { self.jumpGaveUp = true }
         }
         guard let page else { return say() }
@@ -5356,8 +5329,9 @@ final class ReaderModel {
     private(set) var jumpGaveUp = false
     @ObservationIgnored private var jumpAgain: (() async -> Void)?
 
-    /// The pill is up with the controls down: the way back after a jump, or a jump that didn't go.
-    var pillUp: Bool { jumpGaveUp || (showJumpBack && backLocator != nil) }
+    /// The pill is up with the controls down: the way back after a jump, or a jump that didn't go. It waits for an open
+    /// slip to go or fold: "landed" stands in the pill's place, and "ahead" slides the page's foot down over it.
+    var pillUp: Bool { (slip == nil || slipFolded) && (jumpGaveUp || (showJumpBack && backLocator != nil)) }
     /// The pill has something to say: a way back, or a jump that didn't go.
     var hasPill: Bool { jumpGaveUp || backLocator != nil }
 

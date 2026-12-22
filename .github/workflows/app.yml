@@ -1452,10 +1452,10 @@ jobs:
             lane: 5
           - shard: duo-scroll
             # Scroll mode keeps the place: a sideways swipe, a status-bar tap, a chapter's end and back, and a turn after
-            # a scroll (gatefold#650); and the Back pill floats over every line, paged and scrolling (2026-11-27)
+            # a scroll (gatefold#650); and the Back pill stands clear of every line, paged and scrolling (#1225)
             # (estimates until CI has run them)
             tests: >-
-              ScrollModeUITests BackPillFloatsUITests
+              ScrollModeUITests BackPillClearOfTextUITests
             skip: ""
             # On a pull request: the turn after a scroll, on place changes.
             pr_tests: >-

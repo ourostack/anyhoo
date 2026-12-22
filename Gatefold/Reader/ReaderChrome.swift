@@ -10,7 +10,6 @@ import SwiftUI
 struct ReaderChrome: View {
     let model: ReaderModel
     let layout: ReaderLayout
-    let insets: EdgeInsets
     /// The screen's own safe area: the reader ignores it, so nothing inside it can read it.
     var screenSafeArea = EdgeInsets()
     /// What the system covers (the folded Duo's camera and status column), in the reader's points.
@@ -22,22 +21,20 @@ struct ReaderChrome: View {
     /// The foot's width, and the way back's own (its label on one line), to judge whether it fits beside the scrubber.
     @State private var barWidth: CGFloat = 0
     @State private var backSize: CGSize = .zero
-    /// The reader's frame in the window, where a search match's frame is measured.
-    @State private var area: CGRect = .zero
 
     var body: some View {
         let up = model.chromeVisible
         ZStack(alignment: .bottom) {
             // No dim and no paper under the controls: the page shows as it is, every line where it was (build 53).
-            // After a Jump the way back stays up for a while without the controls, low on the page, or at its top
-            // when the search match he jumped to lies under it there (gatefold#652).
-            if !model.chromeVisible, model.pillUp {
-                let atTop = model.backEdge == .top
-                backButton
-                    .padding(atTop ? .top : .bottom, atTop ? backTopPad : backFootPad)
-                    .frame(maxHeight: .infinity, alignment: atTop ? .top : .bottom)
-                    .transition(.scale.combined(with: .opacity))
-            }
+            // After a Jump the way back stays up for a while without the controls, where their bar would rest: in the
+            // band every page keeps clear of words at its foot (`pillBand`), so it never covers a line (gatefold#1225).
+            Color.clear
+                .allowsHitTesting(false)
+                .ouroImmersiveControls(isPresented: !model.chromeVisible && model.pillUp, safeArea: screenSafeArea, occlusions: occlusions) {
+                    EmptyView()
+                } bottom: {
+                    backButton
+                }
             Color.clear
                 .allowsHitTesting(false)
                 .ouroImmersiveControls(isPresented: model.chromeVisible, safeArea: screenSafeArea, occlusions: occlusions) {
@@ -57,38 +54,19 @@ struct ReaderChrome: View {
                     }
                 }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
-        // The model places each pill once, as it comes up, against these, and it stands there for its life.
-        .onChange(of: backPlaces, initial: true) { _, places in model.backPlaces = places }
         .animation(Motion.chrome, value: up)
         .animation(Motion.chrome, value: showAppearance)
-        .animation(Motion.chrome, value: model.pillUp)
         .tint(model.theme.text)
         .environment(\.glassTint, model.theme.background.opacity(0.7))
     }
 
     static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
 
-    /// The way back alone, low on the page: above the home indicator.
-    private var backFootPad: CGFloat { max(insets.bottom, 12) + 8 }
-    /// The way back alone at the page's top: below the camera and the status bar's room, where a slip hangs.
-    private var backTopPad: CGFloat {
-        let span = backSpan
-        return PageSafeArea.slipTop(safeTop: StatusRoom.slipSafeTop(Self.safeTop(insets), size: area.size),
-                                    occlusions: occlusions, span: span.minX...span.maxX)
-    }
-    /// The pill's size, centred across the reader (measured with the controls; a typical pill until then).
-    private var backSpan: CGRect {
-        let size = backSize == .zero ? CGSize(width: 220, height: 44) : backSize
-        return CGRect(x: (area.width - size.width) / 2, y: 0, width: size.width, height: size.height)
-    }
-    /// The pill's places: at the foot, its band across the page (the pill floats over the foot's lines, from
-    /// its top down to the home indicator), and at the top, itself.
-    private var backPlaces: JumpBack.Places {
-        let pill = backSpan.offsetBy(dx: area.minX, dy: area.minY)
-        let band = backFootPad + pill.height
-        return JumpBack.Places(foot: CGRect(x: area.minX, y: area.maxY - band, width: area.width, height: band),
-                               top: pill.offsetBy(dx: 0, dy: backTopPad))
+    /// What every reflowable page keeps clear of words at its foot for the way back: the pill where Ouro HX rests it, on the home
+    /// indicator, and a gap above. Kept whether or not the pill is up, so no line moves as it comes and goes.
+    static func pillBand(safeBottom: CGFloat) -> CGFloat {
+        typealias M = OuroImmersiveControlsMetrics
+        return max(min(safeBottom, M.homeIndicatorBand), M.edgeGap) + BackPill.height + M.edgeGap
     }
 
     /// The status bar's room in portrait, remembered from any screen that shows it. With the status bar
@@ -117,20 +95,9 @@ struct ReaderChrome: View {
     static let bottomBarHeight: CGFloat = 4 + 8 + 48 + 8
 
     private var backButton: some View {
-        Button {
+        BackPill(label: model.backLabel, gaveUp: model.jumpGaveUp, tint: model.theme.background.opacity(0.7)) {
             Task { await model.pillTapped() }
-        } label: {
-            Label(model.backLabel, systemImage: model.jumpGaveUp ? "arrow.clockwise" : "arrow.uturn.backward")
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
         }
-        .frame(minHeight: 44)
-        // Never narrower than its label: squeezed, it wrapped a fragment a line (review panel 2026-11-22).
-        .fixedSize()
-        .buttonStyle(.glass(.regular.tint(model.theme.background.opacity(0.7))))
-        .accessibilityIdentifier("reader.back")
     }
 
     private var bookmarkButton: some View {
@@ -246,6 +213,34 @@ struct ReaderChrome: View {
         var line = "Reading \(model.fullTitle)"
         if let chapter = model.chapterTitle, chapter != model.title { line += ", \(chapter)" }
         return line + " (\(ReadingPercent.whole(model.totalProgression))% in), with \(appName)."
+    }
+}
+
+/// The way back after a jump. One height at every text size, so the band the page keeps for it always holds it: its
+/// label grows with his text as far as it fits a phone, and a long press shows it larger, as the system's bars do.
+struct BackPill: View {
+    static let height: CGFloat = 44
+    let label: String
+    var gaveUp = false
+    var tint: Color?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(label, systemImage: gaveUp ? "arrow.clockwise" : "arrow.uturn.backward")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 18)
+                .frame(height: Self.height)
+                .contentShape(Capsule(style: .continuous))
+        }
+        // Never narrower than its label: squeezed, it wrapped a fragment a line (review panel 2026-11-22).
+        .fixedSize()
+        .buttonStyle(.plain)
+        .readerGlass(tint, interactive: true, in: Capsule(style: .continuous))
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityShowsLargeContentViewer()
+        .accessibilityIdentifier("reader.back")
     }
 }
 
