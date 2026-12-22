@@ -1,6 +1,5 @@
 ---
-title: The Chapter That Missed Its Cue
-kind: polish
-try: Read to the last page of a chapter and turn, then turn back. After that, switch to Scroll and back to pages.
+title: The Chapter That Waited in the Wings
+try: Turn the page at the end of a chapter, then turn back.
 ---
-The chapter ended. She turned the page, and now and then the leaf hung in the air, because the next chapter had been called to the stage but never told to get dressed. Meanwhile the switch to Scroll could stand waiting while the old chapter, already dismissed, went on rearranging its furniture. Both have been spoken to. The next chapter now stands ready beneath your page, fully drawn, so the turn into it is as quick as any other. And the old one stops the moment it is let go, so Scroll arrives sooner.
+At the last page of every chapter, the reader turned and found the old page lying flat under the curl, nearly a full second, while the next chapter was fetched from nowhere. Readers held their breath at every chapter's end. Now the next chapter waits in the wings once your page is showing, so a turn past a chapter's end lands as quickly as any other, and a turn straight back finds the one you left still there.
