@@ -286,7 +286,7 @@ if __name__ == "__main__":
     elif mode == ["tags"]:
         tags()
     elif mode == ["list"]:
-        for build, sha in builds(fetch_deployments(os.environ.get("GITHUB_REPOSITORY", "ourostack/gatefold"))):
+        for build, sha in builds(fetch_deployments(os.environ.get("GITHUB_REPOSITORY", "ourostack/anyhoo"))):
             print(f"{TAG.format(build)} {sha}")
     else:
         sys.exit(__doc__)

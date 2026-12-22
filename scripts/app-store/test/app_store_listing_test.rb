@@ -14,9 +14,9 @@ class AppStoreListingTest < Minitest::Test
   ROOT = File.expand_path("../../..", __dir__)
   LISTING_PATH = File.join(ROOT, "distribution/app-store/listing.json")
 
-  # The listing as staging sees it, with the name filled in (a stand-in until identity.json names the app).
+  # The listing as staging sees it, with the name filled in.
   def listing
-    @listing ||= AppStoreListing.with_identity(raw_listing, { "name" => "Gatefold" }).first
+    @listing ||= AppStoreListing.with_identity(raw_listing, { "name" => "Anyhoo" }).first
   end
 
   def raw_listing
@@ -64,7 +64,7 @@ class AppStoreListingTest < Minitest::Test
     bad = JSON.parse(JSON.generate(listing))
     bad["localizations"]["en-US"]["subtitle"] = "x" * 31
     bad["localizations"]["en-US"]["keywords"] = ("word," * 30).chomp(",")
-    bad["localizations"]["en-US"]["supportUrl"] = "http://ourostack.github.io/gatefold/support/"
+    bad["localizations"]["en-US"]["supportUrl"] = "http://ouroboros.bot/anyhoo/support/"
     bad["review"]["notes"] = "n" * 4001
     errors = with_screenshots { |dir| AppStoreListing.validate(bad, dir) }
     assert(errors.any? { |e| e.include?("subtitle is 31 characters") })
@@ -100,7 +100,7 @@ class AppStoreListingTest < Minitest::Test
     {
       "app" => { "id" => "app1", "contentRightsDeclaration" => nil },
       "appInfo" => { "id" => "info1", "primaryCategory" => nil, "secondaryCategory" => nil, "ageRatingId" => "age1",
-                     "ageRating" => {}, "localization" => { "id" => "infoloc1", "attributes" => { "name" => "Gatefold" } } },
+                     "ageRating" => {}, "localization" => { "id" => "infoloc1", "attributes" => { "name" => "Anyhoo" } } },
       "version" => nil,
       "build" => { "id" => "build88", "version" => "88" },
       "price" => { "scheduled" => false, "freePricePointId" => "pp-free" },

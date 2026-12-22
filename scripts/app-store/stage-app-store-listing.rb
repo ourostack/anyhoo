@@ -10,9 +10,8 @@
 # --screenshot-set takes the Screenshots workflow's artifact (listing-screenshots-<fingerprint>) as it downloads and
 # orders it for App Store Connect (GatefoldListing.arrange). --screenshots takes folders already named NN-name.png.
 #
-# {{name}} in listing.json is filled from distribution/app-store/identity.json. While no name is chosen, a validation
-# or dry run fills it with "Gatefold" and says so; --apply refuses until identity.json names the app and says its
-# icon is in, and until every screenshot folder holds the release's screenshots (screenshots.yml's artifacts).
+# {{name}} in listing.json is filled from distribution/app-store/identity.json. --apply refuses until identity.json
+# says its icon is in, and until every screenshot folder holds the release's screenshots (screenshots.yml's artifacts).
 #
 # Credentials come from the environment: ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_BASE64 (the base64 of the .p8 key).
 # Review details read GATEFOLD_REVIEW_DEMO_EMAIL and GATEFOLD_REVIEW_DEMO_PASSWORD (the demo PocketBook Cloud account)
@@ -43,12 +42,7 @@ abort "Choose --validate-only, --dry-run or --apply" unless options[:mode]
 raw = JSON.parse(File.read(options[:listing]))
 identity = JSON.parse(File.read(options[:identity]))
 listing, missing = AppStoreListing.with_identity(raw, identity)
-unless missing.empty?
-  abort "identity.json has no #{missing.join(', ')} yet: a real staging waits for the new name." if options[:mode] == :apply
-
-  warn "::warning::identity.json has no #{missing.join(', ')} yet; checking with the name \"Gatefold\" in its place."
-  listing, = AppStoreListing.with_identity(raw, identity.merge("name" => "Gatefold"))
-end
+abort "identity.json has no #{missing.join(', ')}" unless missing.empty?
 abort "identity.json says the new icon is not in the app yet: a real staging waits for it." if options[:mode] == :apply && identity["icon"] != true
 
 # Without screenshots (a validation, or a dry run before the release's shots exist) every folder is empty.

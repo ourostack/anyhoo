@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 
-REPO = os.environ.get("GATEFOLD_REPO", "ourostack/gatefold")
+REPO = os.environ.get("GATEFOLD_REPO", "ourostack/anyhoo")
 DRIFT, FIXING, FIX, PASSED, HUMAN = "cloud-drift", "agent-fixing", "cloud-drift-fix", "live-canary-passed", "needs-human"
 GATE = "Live cloud canary"
 COPILOT = {"Copilot", "copilot-swe-agent", "app/copilot-swe-agent", "copilot-swe-agent[bot]"}

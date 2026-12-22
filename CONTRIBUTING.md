@@ -1,4 +1,4 @@
-# How Gatefold's CI works
+# How Anyhoo's CI works
 
 The rules an agent follows are in [AGENTS.md](AGENTS.md) ("CI"). This page explains the machinery behind them. Where it and a workflow disagree, the workflow is right and this page needs fixing.
 
