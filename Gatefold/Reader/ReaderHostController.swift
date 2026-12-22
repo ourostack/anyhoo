@@ -2735,6 +2735,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A closed reader's page is retired: new preferences would only load pages nobody sees (#109).
         guard !closed else { return }
         readyLeaf.drop(.moved)
+        readyBeneath.drop(.moved)
         // One page becoming two is the unfold: the right page swings open once it has laid out.
         // A turned iPad fades to its spread (gatefold#537): the leaf is the unfold's, on a device that opens.
         // Only the book opening from its cover lifts it, on a page of pages (`PostureLeaf`): half open to flat, or
@@ -4779,7 +4780,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A page on screen says its content moved: links may stand elsewhere. The page keeps every tap until a new map is
     /// read, as after a highlight's change. A page off screen (a chapter loading beside this one) changes no map.
     private func pageMoved(_ web: WKWebView) {
-        guard TurnZoneTaps.isOnScreen(web, in: navigator.view) else { beneathMoves += 1; return }
+        guard TurnZoneTaps.isOnScreen(web, in: navigator.view) else {
+            // The chapter kept ready changed: it is pictured again once it is quiet.
+            beneathMoves += 1
+            readHitMapSoon()
+            return
+        }
         moveSerial += 1
         // And it may look different with nothing moved (a picture that arrived late): its leaf is made again once the
         // map is read again.
@@ -6238,34 +6244,38 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// answer nor a picture: each came late on its own, 291 ms and 278 ms of two crossings in probe run 51070944408
     /// (#1173). Used only if the turn lands on that very page (`beneathKey`).
     private var readyBeneath = ReadyLeaf<LeafPicture>()
-    private var beneathMaking: Task<Void, Never>?
+    private var beneathAsks = LeafAsks()
     /// Times a page out of sight said its content changed (`PageMoveWatch`): a picture from before one isn't used.
     private var beneathMoves = 0
 
-    /// The page `web` shows: its document, layout, scroll and place, the theme and the highlights.
-    private func beneathKey(_ web: WKWebView) -> String {
-        let scroll = web.scrollView
-        return "\(ObjectIdentifier(web)) \(web.url?.absoluteString ?? "") \(web.convert(web.bounds, to: navigator.view)) \(scroll.contentOffset) \(scroll.contentSize) \(weakModel?.theme.rawValue ?? "") d\(decorationSerial) m\(beneathMoves)"
+    /// The page a turn `forward` or back into the chapter in `web` lands on, or nil when `web` doesn't stand there yet (a
+    /// chapter's end moves with the type's size): its document, layout and scroll, the theme and the highlights.
+    private func beneathKey(_ web: WKWebView, forward: Bool) -> String? {
+        let scroll = web.scrollView, x = scroll.contentOffset.x, last = scroll.contentSize.width - scroll.bounds.width
+        let atRight = forward == (navigator.settings.readingProgression == .rtl)
+        guard pagesRunAcross, abs(x - (atRight ? last : 0)) < 1 else { return nil }
+        return "\(ObjectIdentifier(web)) \(web.url?.absoluteString ?? "") \(web.convert(web.bounds, to: navigator.view)) \(x) \(scroll.contentSize) \(weakModel?.theme.rawValue ?? "") d\(decorationSerial) m\(beneathMoves)"
     }
 
     /// Pictures the chapter kept ready, once it has loaded and the page is still, as `makeLeafIfIdle` does the page.
     private func pictureKeptChapter() {
-        guard beneathMaking == nil, !closed, !isTurning, pageSettled, let model = weakModel,
+        guard beneathAsks.ask() else { return }
+        guard !closed, !isTurning, pageSettled, let model = weakModel, let forward = chapterReadyForward,
               model.pageTurn == .curl || model.pageTurn == .fade, model.layout.posture != .spread,
               UIApplication.shared.applicationState == .active, let host = navigator.viewIfLoaded,
               let web = navigator.spreadLoads.first(where: { $0.isLoaded && !Self.webViewsOnScreen(in: host).contains($0.webView) })?.webView,
-              !readyBeneath.holds(key: beneathKey(web)) else { return }
-        beneathMaking = Task { [weak self] in
-            let ask = await Self.askReadyOnceLoaded([web], loadLimit: Self.readyLoadLimit, deadline: .seconds(2)) { _ in false }
+              let asked = beneathKey(web, forward: forward), !readyBeneath.holds(key: asked) else { beneathAsks.notMade(); return }
+        Task { [weak self] in
+            let ask = await Self.askReadyOnceLoaded([web], loadLimit: Self.readyLoadLimit, deadline: .seconds(2))
             guard let self else { return }
-            defer { self.beneathMaking = nil }
-            guard ask.shown, case .ready = PageReady.judge(asked: ask.asked, answers: ask.answers, timedOut: ask.timedOut),
-                  !self.isTurning, !self.closed else { return }
+            defer { if self.beneathAsks.made() { self.pictureKeptChapter() } }
+            guard ask.shown, case .ready = PageReady.judge(asked: ask.asked, answers: ask.answers, timedOut: ask.timedOut), !self.closed else { return }
+            // The page says from here on when it changes (`pageMoved`); one that can't isn't kept.
             self.pageMoveWatch.watch(web)
-            _ = await self.pageCalls.ask("kept chapter", web, ReaderJS.hitMap, arguments: ["watch": true], within: TurnZoneTaps.hitMapLimit) { $0 as? String }
-            guard !self.isTurning, !self.closed else { return }
-            let key = self.beneathKey(web), config = WKSnapshotConfiguration()
-            guard let image = try? await web.takeSnapshot(configuration: config), !self.closed, self.beneathKey(web) == key else { return }
+            guard await self.pageCalls.ask("kept chapter", web, ReaderJS.hitMap, arguments: ["watch": true], within: TurnZoneTaps.hitMapLimit, { $0 as? String }) != nil,
+                  !self.isTurning, !self.closed, let key = self.beneathKey(web, forward: forward),
+                  let image = try? await web.takeSnapshot(configuration: WKSnapshotConfiguration()),
+                  !self.closed, self.beneathKey(web, forward: forward) == key else { return }
             let host = self.navigator.view!, frame = web.convert(web.bounds, to: host)
             guard Self.redrawReason([(image, frame)], bounds: host.bounds) == nil else { return }
             self.readyBeneath.keep(LeafPicture(image: image, frame: frame), key: key)
@@ -9126,6 +9136,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private var underlineTask: Task<Void, Never>?
+    private var underlined = false
 
     /// Underlines the other device's words with the ribbon colour: drawn in over 0.6 s, held while the
     /// Back pill is up (8 s), then faded. A page turn takes it away sooner (`clearUnderline`). A search match
@@ -9139,6 +9150,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let decoration = Decoration(id: "sync", locator: locator, style: .init(id: fades ? .gatefoldSync : .gatefoldMatch,
                                                                                       config: ThemePalette.hexString(color)))
         navigator.apply(decorations: [decoration], in: "gatefold-sync")
+        underlined = true
         decorationsChanged()
         underlineTask?.cancel()
         underlineTask = nil
@@ -9150,7 +9162,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    /// Called on every turn: with nothing underlined, the pictures kept for the next turns still show their pages.
     func clearUnderline() {
+        guard underlined else { return }
+        underlined = false
         underlineTask?.cancel()
         underlineTask = nil
         navigator.apply(decorations: [], in: "gatefold-sync")
@@ -9879,7 +9894,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let before = pictureCost
         let why = "the turn's page beneath"
         if wholeBecause == nil, loadMessage?.superview == nil, !pageLoadPending, let web = Self.webViewOnScreen(in: navigator.view),
-           readyBeneath.holds(key: beneathKey(web)), let kept = readyBeneath.take(key: beneathKey(web)) {
+           let key = beneathKey(web, forward: lastTurnForward), readyBeneath.holds(key: key), let kept = readyBeneath.take(key: key) {
             lastSnapshotFrames = liveWebFrames()
             lastSnapshotLooks = 1
             readerLog.notice("ready: \(why, privacy: .public), a chapter kept ready, was pictured before the turn")
