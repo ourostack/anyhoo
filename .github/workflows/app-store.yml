@@ -1,0 +1,35 @@
+name: App Store
+
+# Every TestFlight build of main goes on to App Review, and goes live when Apple approves it. A newer build replaces one
+# still waiting. A rejection, or anything else Apple refuses, becomes an `app-review` issue here. How it works:
+# https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
+on:
+  workflow_run: { workflows: [TestFlight], types: [completed], branches: [main] }
+  schedule: [{ cron: "23 * * * *" }]
+  workflow_dispatch:
+
+permissions: { contents: read, issues: write, pull-requests: read, deployments: read }
+
+concurrency: { group: app-store, cancel-in-progress: false }
+
+jobs:
+  release:
+    name: Send the newest build to App Review
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: internal-testflight
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - name: Each published build is tagged testflight/build-N in this clone
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python3 -I scripts/ci-testflight-builds.py tags
+      - uses: ourostack/apple-distribution-kit/app-store@ce16cb36358a0eb7e42af60e9eb82972910cb4cf
+        with:
+          bundle-id: bot.ouro.gatefold
+          listing: distribution/app-store/listing.json
+          build-tags: testflight/build-
+          key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}

@@ -76,6 +76,7 @@ case "$1 $2" in
       [ -s "$FAKE/auto-notify.next" ] && cp "$FAKE/auto-notify.next" "$FAKE/auto-notify"
     fi
     echo '{"ok":true}' ;;
+  "store next-version") echo 9.9.1 ;;
   *) echo "fake kit: unexpected $*" >&2; exit 2 ;;
 esac
 FAKE
@@ -98,7 +99,8 @@ JSON
 FAKE
 cat > "$work/bin/xcodebuild" <<'FAKE'
 #!/usr/bin/env bash
-# Fake xcodebuild: the archive does nothing; the export writes an IPA where -exportPath says.
+# Fake xcodebuild: the archive only notes its arguments; the export writes an IPA where -exportPath says.
+echo "$*" >> "$FAKE/xcodebuild-calls"
 while [ $# -gt 0 ]; do
   if [ "$1" = -exportPath ]; then mkdir -p "$2" && echo fake-ipa > "$2/Gatefold.ipa"; fi
   shift
@@ -254,6 +256,10 @@ if [ "$(cat "$work/push-on-external.exit")" = 0 ] \
   && [ "$(manifest_build push-on-external)" = '{"autoNotifyEnabled":true,"notifyTesters":true}' ]; then
   ok "a build that goes to an external group: push left on, no PATCH, the manifest unchanged"
 else bad "a build that goes to an external group: push left on, no PATCH, the manifest unchanged" push-on-external; fi
+
+if grep -q "^Publishing Gatefold 9.9.1 (28)" "$work/push-off" && grep -q "^archive .* MARKETING_VERSION=9.9.1" "$work/push-off.fake/xcodebuild-calls"; then
+  ok "the app is built with the version number the kit gives, not project.yml's"
+else bad "the app is built with the version number the kit gives, not project.yml's" push-off; fi
 
 [ "$fails" = 0 ] || { echo "$fails failed (work dir $work)"; exit 1; }
 echo "all passed"
