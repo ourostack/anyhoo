@@ -157,7 +157,6 @@ struct ReaderScreen: View {
                 ReaderChrome(
                     model: model,
                     layout: layout,
-                    insets: proxy.safeAreaInsets,
                     screenSafeArea: screenSafeArea,
                     occlusions: occlusions(in: proxy),
                     onClose: onClose,
@@ -325,7 +324,6 @@ struct ReaderScreen: View {
                 // neither has a spread bending half open, nor a scrolling page (`PostureLeaf`).
                 if model.postureLeaf == .fold, old.posture == .spread, new.posture != .spread { fold() }
             }
-            .onChange(of: pillRoom(proxy: proxy, layout: layout), initial: true) { _, room in model.setFootRoom(room) }
         }
         .ignoresSafeArea()
         // Behind the reader and not ignoring the safe area, so it reads the screen's own (the controls stand in it).
@@ -497,20 +495,11 @@ struct ReaderScreen: View {
     }
 
     /// How much of the screen's foot the bottom paper must cover (0: none): only under a "landed" slip, itself paper.
-    /// Never under the Back pill: it is Liquid Glass, floating over the page, and the words run on under it and show
-    /// around it. Paper laid under it took the page's last lines away (Ari, 2026-11-27).
+    /// Never under the Back pill: it is Liquid Glass, in the band a page keeps clear of words, and floating over a
+    /// scrolling page's. Paper laid under it took the page's last lines away (Ari, 2026-11-27).
     private func footerNeed(proxy: GeometryProxy, layout: ReaderLayout) -> CGFloat {
         guard model.slip != nil, model.slipKind == .landed else { return 0 }
         return slipBottomBand(proxy) + slipHeight + 16
-    }
-
-    /// The room a scrolling page keeps at its foot while the Back pill stands alone over it, so its last line can
-    /// scroll up clear of the pill: from the screen's foot to a gap above the pill (`ReaderChrome.backButton`).
-    private func pillRoom(proxy: GeometryProxy, layout: ReaderLayout) -> CGFloat {
-        // Not under a pill moved to the top, clear of a search match low on the page (gatefold#652).
-        let backAlone = model.pillUp && !model.chromeVisible && model.backEdge == .foot
-        guard backAlone, model.scrollsReflowable else { return 0 }
-        return max(proxy.safeAreaInsets.bottom, 12) + 8 + 44 + 8
     }
 
     /// Measures the line the bottom paper would reach, whenever the paper or the page changes.
@@ -921,6 +910,11 @@ struct ReaderScreen: View {
     @ViewBuilder
     private func pageNumbers(pages: [CGRect], hidden: Bool, shown: Bool) -> some View {
         let band = model.textBand.bottom
+        // The way back stands where a phone page's number does: the number steps to the side for it, no larger than fits
+        // there, and gives way to the longer words of a jump that didn't go. A tablet's stands above the pill, a
+        // spread's either side.
+        let aside = model.pillUp && pages.count == 1 && band < 3 * BackPill.height
+        let shown = shown && !aside
         // Numbers for a different count of pages (the page reflowed into a spread or out of one, and its numbers
         // aren't asked for yet) don't fit these pages: the slot says it's counting until they do, never blank (gatefold#262).
         let fitting = model.screenNumbers.flatMap { $0.count == pages.count ? $0 : nil }
@@ -931,13 +925,14 @@ struct ReaderScreen: View {
                         Text("\(n)")
                             .font(model.tabletBands.map { .system(size: $0.folioSize).monospacedDigit() } ?? .caption.monospacedDigit())
                             .foregroundStyle(model.theme.head)
-                            .frame(width: r.width, height: band)
-                            .offset(x: r.minX, y: r.maxY - band)
+                            .frame(width: max(0, r.width - 32), height: band, alignment: aside ? .trailing : .center)
+                            .offset(x: r.minX + 16, y: r.maxY - band)
+                            .dynamicTypeSize(...(aside ? DynamicTypeSize.large : .accessibility5))
                             .accessibilityIdentifier("reader.pageNumber")
                     }
                 }
             }
-            .opacity(hidden || !model.pageReady ? 0 : 1)
+            .opacity(hidden || !model.pageReady || aside && (model.jumpGaveUp || model.backGaveUp) ? 0 : 1)
             .animation(.easeOut(duration: 0.25), value: hidden)
             .allowsHitTesting(false)
         } else if model.preferences.showsPageNumbers, model.awaitingNumber, let first = pages.first, let last = pages.last {
@@ -951,7 +946,7 @@ struct ReaderScreen: View {
                 .lineLimit(1)
                 .frame(width: r.width, height: band)
                 .offset(x: r.minX, y: r.maxY - band)
-                .opacity(hidden ? 0 : 1)
+                .opacity(hidden || aside ? 0 : 1)
                 .animation(.easeOut(duration: 0.25), value: hidden)
                 .transition(.opacity)
                 .allowsHitTesting(false)

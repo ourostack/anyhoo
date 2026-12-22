@@ -261,7 +261,8 @@ public struct ScreenPageStore: Sendable {
 
     /// v2 (build 18): a count is taken only in the chapter it names. Earlier counts could hold the
     /// previous chapter's columns, so they are counted again rather than trusted.
-    static let version = "v2"
+    /// v3: every page keeps room at its foot for the way back (gatefold#1225), so a phone's pages are cut shorter.
+    static let version = "v3"
 
     private func url(book: String, layout: ScreenPageLayout) -> URL {
         let safe = book.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? book

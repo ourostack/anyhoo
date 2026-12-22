@@ -1,16 +1,16 @@
 import XCTest
 
-/// The Back pill floats over the page; it never takes the page's foot away (Ari, 2026-11-27). Opened at another
-/// device's place, Gatefold offers "Back to the start" in a Liquid Glass pill, and with it the last few lines of the
-/// page went: an opaque band of paper was laid under the pill, from the line above it to the foot of the screen, so
-/// the pill "never sat on a line". Glass floats over content: the words run on under it and show around it.
+/// The Back pill never stands on a line of a page (gatefold#1225): on page 1 of The Machine Stops it covered the last
+/// line's middle, as it would on any page whose words reach the foot. Every page keeps the pill's band clear, so with
+/// the pill up no line's frame (`reader.lineFrames`, which never reads the words) meets the pill's, on the page he
+/// jumped to and the pages after it, at the default text size and the largest. `BackPillTests` holds the pill to that
+/// band at every size.
 ///
-/// The check is an overlay check, the shape Ouro Feel's own will take: with the pill up and the controls down, read
-/// where every line stands (`reader.lineFrames`) and the screen, and every line shows its ink beside the pill, outside
-/// the pill's own frame. The probe never reads the words. A Contents jump brings the pill up here (the Cloud's first
-/// open does the same, with the same pill). Judged in reads, never seconds; `HangGuard` only catches a hang.
+/// A scrolling page runs on under the glass, as Ari chose (2026-11-27, when opaque paper under the pill took the page's
+/// last lines away): there every line still shows its ink beside the pill. Judged in reads, never seconds; `HangGuard`
+/// only catches a hang.
 @MainActor
-final class BackPillFloatsUITests: XCTestCase {
+final class BackPillClearOfTextUITests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -21,7 +21,10 @@ final class BackPillFloatsUITests: XCTestCase {
 
     override func tearDown() { app.terminate() }
 
-    func testTheBackPillFloatsOverEveryLine() { check(pageTurn: "curl") }
+    func testTheBackPillStandsClearOfEveryLine() { check(pageTurn: "curl") }
+    func testTheBackPillStandsClearOfEveryLineAtTheLargestText() {
+        check(pageTurn: "curl", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL", "-GatefoldFontScale", "2.4"])
+    }
     func testTheBackPillFloatsOverEveryLineInScroll() { check(pageTurn: "scroll") }
 
     private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
@@ -81,13 +84,13 @@ final class BackPillFloatsUITests: XCTestCase {
         add(a)
     }
 
-    private func check(pageTurn: String) {
+    private func check(pageTurn: String, _ extra: [String] = []) {
         app.launchArguments = [
             "-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
             "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldLineFramesProbe", "YES",
             "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31", "-GatefoldTheme", "daylight",
             "-GatefoldPageTurn", pageTurn,
-        ]
+        ] + extra
         app.launch()
         let ready = readsUntil(reads: 600) { el("reader.pageReady").exists && (el("reader.pageReady").value as? String) == "1" }
         XCTAssertTrue(ready.ok, "the book opened (\(ready.reads) reads)")
@@ -119,6 +122,29 @@ final class BackPillFloatsUITests: XCTestCase {
         XCTAssertTrue(readsUntil(reads: 50) { !contents.exists }.ok, "the controls went down")
         XCTAssertTrue(readsUntil(reads: 50) { back.exists && !back.frame.isEmpty }.ok, "the way back stands on the page alone")
 
+        guard pageTurn == "scroll" else {
+            var lowest: CGFloat = 0
+            // The page he jumped to, then two turns on: the pill leaves at the third (`JumpBack.turnsToKeep`).
+            for turn in 0...2 {
+                if turn > 0 {
+                    let words = el("reader.visibleText"), was = words.value as? String
+                    el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+                    XCTAssertTrue(readsUntil(reads: 150) { words.value as? String != was }.ok, "the page turned (\(at), turn \(turn))")
+                }
+                let lines = settledLines("\(turn) turns on")
+                XCTAssertGreaterThan(lines.count, 5, "the probe found the page's lines (\(at), \(turn) turns on)")
+                XCTAssertTrue(back.exists, "the pill is still up \(turn) turns on")
+                let pill = back.frame
+                attach(app.windows.firstMatch.screenshot(), "\(name)-\(turn)")
+                print("BACKPILL \(at), \(turn) turns on: pill \(pill), \(lines.count) lines, last at y \(lines.map(\.maxY).max() ?? 0)")
+                lowest = max(lowest, lines.map(\.maxY).max() ?? 0)
+                let covered = lines.filter { $0.intersects(pill) }
+                XCTAssertTrue(covered.isEmpty, "\(at), \(turn) turns on: the pill at \(pill) stands on \(covered)")
+            }
+            // A page that stops short proves nothing: one of them fills to its foot (a tablet's band is deeper).
+            XCTAssertGreaterThan(lowest, back.frame.minY - (window.width > 700 && window.height > 700 ? 220 : 80), "no page's words reached its foot (\(at))")
+            return
+        }
         let lines = settledLines("with the pill up")
         XCTAssertGreaterThan(lines.count, 5, "the probe found the page's lines (\(at))")
         // Let the paper (if any) finish fading in: its own measures run 120, 600 and 1400 ms after the pill comes.
