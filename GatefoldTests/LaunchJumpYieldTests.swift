@@ -62,7 +62,21 @@ final class UnconfirmedJumpPage: ReaderPage {
 /// the jump to 0.31 still read as loading; his forward turn landed, then the jump's resend put the page
 /// back on 0.31, and the test read "the forward turn didn't happen".
 @MainActor @Suite(.serialized) struct LaunchJumpYieldTests {
-    @Test func aTurnWhileTheLaunchJumpIsOnItsWayIsNeverJumpedOver() async throws {
+    private struct Opened {
+        let app: AppModel, model: ReaderModel, page: UnconfirmedJumpPage, target: Locator, next: Locator
+
+        @MainActor func saved() -> Locator? {
+            app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+
+        @MainActor func waitUntilSaved(at place: Locator) async throws {
+            for _ in 0..<200 where saved()?.locations.progression != place.locations.progression { try await Task.sleep(for: .milliseconds(10)) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// A launch jump to 0.31, unconfirmed past two resends (every JumpLanding.resendEvery reads); `turn` runs on the 3rd read.
+    private func open() async throws -> Opened {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
@@ -72,13 +86,37 @@ final class UnconfirmedJumpPage: ReaderPage {
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
         let opening = Locator(href: try #require(AnyURL(string: publication.readingOrder[0].url().string)), mediaType: .xhtml,
                               locations: .init(progression: 0, totalProgression: 0))
-        // Unconfirmed past two resends (every JumpLanding.resendEvery reads); he turns on the 3rd read.
         let page = UnconfirmedJumpPage(at: opening, readsUnconfirmed: JumpLanding.resendEvery * 3, turnAtRead: 3)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
         page.model = model
-        let target = try #require(await ReaderSyncTests.locate(publication, 0.31))
-        let next = try #require(await ReaderSyncTests.locate(publication, 0.32))
+        let target = await ReaderSyncTests.locate(publication, 0.31), next = await ReaderSyncTests.locate(publication, 0.32)
+        return Opened(app: app, model: model, page: page, target: try #require(target), next: try #require(next))
+    }
+
+    /// His tap on a warm book while its launch jump shows its file's first page, on the way to its place, keeps the place
+    /// the jump lands on. The tap kept the file's first page, and the landing then counted as kept (gatefold#30).
+    @Test func aTapOnAWarmBookMidJumpKeepsWhereTheJumpLands() async throws {
+        let o = try await open()
+        let (model, page) = (o.model, o.page)
+        try #require((o.target.locations.progression ?? 0) > 0, "the jump's place is its file's first page: the test proves nothing")
+        page.turn = { [weak model] in
+            page.currentLocation = o.target.copy(locations: { $0.progression = 0 })
+            model?.activate()
+            // The tap's own keep has its turn before the jump goes on.
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        model.warm()
+        try await o.waitUntilSaved(at: o.target)
+        #expect(page.turn == nil, "he never tapped mid-jump: the test proves nothing")
+        #expect(o.saved()?.href.string == o.target.href.string && o.saved()?.locations.progression == o.target.locations.progression,
+                "kept \(o.saved()?.href.string ?? "nothing") @\(o.saved()?.locations.progression ?? -1), not where the jump landed")
+        model.close()
+    }
+
+    @Test func aTurnWhileTheLaunchJumpIsOnItsWayIsNeverJumpedOver() async throws {
+        let o = try await open()
+        let (model, page, target, next) = (o.model, o.page, o.target, o.next)
         page.turn = { [weak model] in
             // His turn: Readium moves to the next page and the reader is told.
             page.currentLocation = next
@@ -92,13 +130,9 @@ final class UnconfirmedJumpPage: ReaderPage {
                     && page.currentLocation?.locations.progression == next.locations.progression,
                 "the page is back on the jump's place, not the page he turned to")
         // His turn is the place kept, once its write (on its own task) is done.
-        func saved() -> Locator? {
-            app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
-        }
-        for _ in 0..<200 where saved()?.locations.progression != next.locations.progression { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(saved()?.href.string == next.href.string && saved()?.locations.progression == next.locations.progression,
-                "kept \(saved()?.href.string ?? "nothing") @\(saved()?.locations.progression ?? -1), not the page he turned to")
+        try await o.waitUntilSaved(at: next)
+        #expect(o.saved()?.href.string == next.href.string && o.saved()?.locations.progression == next.locations.progression,
+                "kept \(o.saved()?.href.string ?? "nothing") @\(o.saved()?.locations.progression ?? -1), not the page he turned to")
         model.close()
     }
 }
