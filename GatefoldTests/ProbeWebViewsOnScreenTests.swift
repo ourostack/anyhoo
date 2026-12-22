@@ -27,4 +27,16 @@ import WebKit
         [hidden, clear, page].forEach(host.addSubview)
         #expect(ReaderHostController.webViewsOnScreen(in: host) == [page])
     }
+
+    /// Kept ready, a chapter waits beneath the page at the page's own frame, so WebKit has it drawn (#1173).
+    @Test func aChapterWaitingBeneathThePageIsNotAsked() {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 466, height: 543))
+        let beneath = UIView(frame: host.bounds)
+        beneath.alpha = 0.01
+        beneath.accessibilityElementsHidden = true
+        beneath.addSubview(WKWebView(frame: host.bounds))
+        let page = WKWebView(frame: host.bounds)
+        [beneath, page].forEach(host.addSubview)
+        #expect(ReaderHostController.webViewsOnScreen(in: host) == [page])
+    }
 }

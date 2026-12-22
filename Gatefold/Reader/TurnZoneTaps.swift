@@ -114,7 +114,7 @@ import WebKit
 extension TurnZoneTaps {
     /// Whether `web` shows in `host`: shown, not faded out, and over some of it.
     static func isOnScreen(_ web: WKWebView, in host: UIView) -> Bool {
-        !web.isHidden && web.alpha > 0.01 && web.isDescendant(of: host) && web.convert(web.bounds, to: host).intersects(host.bounds)
+        ReaderHostController.webViewsOnScreen(in: host).contains(web)
     }
 
     /// How long a page has to say where its links and highlights are: it answers within two frames, or 100 ms on a
@@ -128,15 +128,7 @@ extension TurnZoneTaps {
     static func readHitMap(in host: UIView, watch: PageMoveWatch? = nil,
                            calls: PageCalls? = nil) async -> [(rect: CGRect, inBook: Bool)]? {
         let calls = calls ?? PageCalls()
-        var webs: [WKWebView] = []
-        func walk(_ v: UIView) {
-            if let web = v as? WKWebView {
-                if isOnScreen(web, in: host) { webs.append(web) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(host)
+        let webs = ReaderHostController.webViewsOnScreen(in: host)
         guard !webs.isEmpty else { return nil }
         var rects: [(rect: CGRect, inBook: Bool)] = []
         for web in webs {

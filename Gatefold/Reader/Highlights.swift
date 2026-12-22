@@ -232,7 +232,7 @@ final class HighlightStore {
             guard let self, !Task.isCancelled, let host = self.model?.host else { return }
             var drawn = 0
             var points: [String] = []
-            for web in Self.visibleWebViews(in: host.navigator.view) {
+            for web in ReaderHostController.webViewsOnScreen(in: host.navigator.view) {
                 guard let json = await Self.evaluate(Self.probeScript, in: web),
                       let probe = try? JSONDecoder().decode(Probe.self, from: Data(json.utf8)) else { continue }
                 drawn += probe.count
@@ -279,19 +279,6 @@ final class HighlightStore {
                               hereBox: here ? [here.left, here.top, here.right, here.bottom] : null });
     })()
     """
-
-    private static func visibleWebViews(in root: UIView) -> [WKWebView] {
-        var found: [WKWebView] = []
-        func walk(_ v: UIView) {
-            if let web = v as? WKWebView {
-                if !web.isHidden, web.alpha > 0.01, web.convert(web.bounds, to: root).intersects(root.bounds) { found.append(web) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(root)
-        return found
-    }
 
     private static func evaluate(_ script: String, in web: WKWebView) async -> String? {
         await withCheckedContinuation { continuation in

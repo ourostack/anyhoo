@@ -1010,6 +1010,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // or out of every window may never answer (`PageCalls`).
         pageCalls.cancelAll()
         readyLeaf.drop(.closed)
+        readyBeneath.drop(.closed)
         // A turn under way as the book closes isn't counted, and its watch stops here.
         turnInput = nil
         frames.stop(counting: false)
@@ -2351,7 +2352,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         Task { [weak self] in
             var seen = false, loading = false
             for _ in 0..<300 {
-                guard let self, let web = Self.firstWebView(in: self.navigator.view) else {
+                guard let self, let web = Self.webViewsOnScreen(in: self.navigator.view).first else {
                     try? await Task.sleep(for: .milliseconds(20)); continue
                 }
                 let t = Date().timeIntervalSince(start)
@@ -2374,18 +2375,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         guard let host = navigator.view, navigator.settings.readingProgression == .ltr,
               !navigator.settings.verticalText else { return unread("not a left-to-right paginated page") }
-        var best: (web: WKWebView, area: CGFloat)?
-        func walk(_ v: UIView) {
-            if let web = v as? WKWebView {
-                let seen = web.convert(web.bounds, to: host).intersection(host.bounds)
-                let area = seen.isNull ? 0 : seen.width * seen.height
-                if !web.isHidden, web.alpha > 0.01, area > (best?.area ?? 0) { best = (web, area) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(host)
-        guard let web = best?.web else { return unread("no web view on screen") }
+        guard let web = Self.webViewOnScreen(in: host) else { return unread("no web view on screen") }
         guard let file = web.url?.lastPathComponent, !file.isEmpty,
               (named.href.string.components(separatedBy: "#").first ?? "").removingPercentEncoding?
                 .split(separator: "/").last.map(String.init) == file else {
@@ -2429,12 +2419,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // test can say which came first, and by how much.
         markForTest("reader.pageReadyAt", String(format: "%.1f", LaunchClock.sinceLaunch))
         if let ms = weakModel?.upAfterParseMs { markForTest("reader.upAfterParse", "\(ms)") }
-    }
-
-    private static func firstWebView(in view: UIView) -> WKWebView? {
-        if let web = view as? WKWebView { return web }
-        for sub in view.subviews { if let web = firstWebView(in: sub) { return web } }
-        return nil
     }
 
     // MARK: Keys
@@ -2695,18 +2679,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The web view on screen: the one most of the page's bounds show (Readium keeps its neighbours loaded beside it).
     private static func webViewOnScreen(in page: UIView) -> WKWebView? {
-        var best: (web: WKWebView, area: CGFloat)?
-        func walk(_ view: UIView) {
-            if let web = view as? WKWebView, web.window != nil, !web.isHidden {
-                let shown = web.convert(web.bounds, to: page).intersection(page.bounds)
-                let area = shown.isNull ? 0 : shown.width * shown.height
-                if area > (best?.area ?? 0) { best = (web, area) }
-                return
-            }
-            view.subviews.forEach(walk)
+        func shown(_ web: WKWebView) -> CGFloat {
+            let part = web.convert(web.bounds, to: page).intersection(page.bounds)
+            return part.width * part.height
         }
-        walk(page)
-        return best?.web
+        return webViewsOnScreen(in: page).filter { $0.window != nil }.max { shown($0) < shown($1) }
     }
 
     /// The page as it was before the device turned, whole, for the turn's reflow to cover the page with until the
@@ -2758,6 +2735,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A closed reader's page is retired: new preferences would only load pages nobody sees (#109).
         guard !closed else { return }
         readyLeaf.drop(.moved)
+        readyBeneath.drop(.moved)
         // One page becoming two is the unfold: the right page swings open once it has laid out.
         // A turned iPad fades to its spread (gatefold#537): the leaf is the unfold's, on a device that opens.
         // Only the book opening from its cover lifts it, on a page of pages (`PostureLeaf`): half open to flat, or
@@ -3109,7 +3087,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // forever, and counting waits on the reflow. Once the web view has loaded, give it a second to
         // settle by itself, then start it again (build 18 waited out the 12 s below: a fresh open on
         // the iPad's side counted from 11 s after the page showed).
-        if Self.firstWebView(in: navigator.view).map({ $0.isLoading }) ?? true {
+        if Self.webViewsOnScreen(in: navigator.view).first.map({ $0.isLoading }) ?? true {
             Task { @MainActor [weak self] in
                 @MainActor func stalled() -> Bool {
                     guard let self else { return false }
@@ -3123,7 +3101,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 while ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .milliseconds(200))
                     guard stalled(), let self else { return }
-                    if let web = Self.firstWebView(in: self.navigator.view), !web.isLoading { loaded = true; break }
+                    if let web = Self.webViewsOnScreen(in: self.navigator.view).first, !web.isLoading { loaded = true; break }
                 }
                 // Still loading after 10 s: the 12 s watchdog's business, not this.
                 guard loaded else { return }
@@ -3202,7 +3180,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// the page is still loading its chapter (a load the watchdog waits out).
     private func pageStoppedAnswering(generation: Int) {
         guard generation == reflowGeneration, settledGeneration != generation, !closed, let place = hisPlace() else { return }
-        if Self.firstWebView(in: navigator.view)?.isLoading ?? false {
+        if Self.webViewsOnScreen(in: navigator.view).first?.isLoading ?? false {
             readerLog.notice("reflow: no reply to its script in \(String(describing: Self.replyLimit), privacy: .public), on a page still loading; the watchdog waits on it")
             return
         }
@@ -3360,7 +3338,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The page's web view is the page's width, not loading, and its script's viewport is that width, in the
     /// reader's columns.
     private func pageHasItsSize(generation: Int) async -> Bool {
-        guard let web = Self.firstWebView(in: navigator.view), web.window != nil, !web.isLoading else { return false }
+        guard let web = Self.webViewsOnScreen(in: navigator.view).first, web.window != nil, !web.isLoading else { return false }
         let width = web.bounds.width
         guard width > 0, abs(width - navigator.view.bounds.width) < 1 else { return false }
         // The reflow's first scripts: under the page's reply deadline (`replies`).
@@ -4802,7 +4780,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A page on screen says its content moved: links may stand elsewhere. The page keeps every tap until a new map is
     /// read, as after a highlight's change. A page off screen (a chapter loading beside this one) changes no map.
     private func pageMoved(_ web: WKWebView) {
-        guard TurnZoneTaps.isOnScreen(web, in: navigator.view) else { return }
+        guard TurnZoneTaps.isOnScreen(web, in: navigator.view) else {
+            // The chapter kept ready changed: it is pictured again once it is quiet.
+            beneathMoves += 1
+            beneathQuiet?.cancel()
+            beneathQuiet = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                if !Task.isCancelled { self?.pictureKeptChapter() }
+            }
+            return
+        }
         moveSerial += 1
         // And it may look different with nothing moved (a picture that arrived late): its leaf is made again once the
         // map is read again.
@@ -4817,6 +4804,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         decorationSerial += 1
         // Highlights his or synced from another device: the leaf is made again with them once they are drawn.
         readyLeaf.drop(.highlights)
+        readyBeneath.drop(.highlights)
         readHitMapSoon()
     }
 
@@ -5895,6 +5883,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     func disablePanningIfNeeded() {
         let ownsSwipes = model.pageTurn == .curl || model.pageTurn == .fade
+        // The chapter kept ready is drawn before a turn shows it, unless a finger can slide it in from the side (#1173).
+        navigator.neighboursWaitBeneath = ownsSwipes || model.scrollsReflowable
         func walk(_ v: UIView) {
             if let scroll = v as? UIScrollView {
                 scroll.scrollsToTop = false
@@ -6213,6 +6203,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// it, Readium idle, nothing selected, and the app in front. Called when the page has laid out and been still two
     /// frames (its map read) and when Readium becomes idle; never on a timer.
     private func makeLeafIfIdle() {
+        pictureKeptChapter()
         guard leafAsks.ask() else { return }
         guard !closed, !isTurning, pageSettled, !navigator.isNavigating,
               let model = weakModel, model.pageTurn == .curl || model.pageTurn == .fade,
@@ -6250,6 +6241,50 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
                 self.lateImageStep()
             }
+        }
+    }
+
+    /// The chapter kept ready beneath the page, pictured while he reads, so a turn into it waits for neither its first
+    /// answer nor a picture: each came late on its own, 291 ms and 278 ms of two crossings in probe run 51070944408
+    /// (#1173). Used only if the turn lands on that very page (`beneathKey`).
+    private var readyBeneath = ReadyLeaf<LeafPicture>()
+    private var beneathAsks = LeafAsks()
+    /// Times a page out of sight said its content changed (`PageMoveWatch`): a picture from before one isn't used.
+    private var beneathMoves = 0
+    private var beneathQuiet: Task<Void, Never>?
+
+    /// The page a turn `forward` or back into the chapter in `web` lands on, or nil when `web` doesn't stand there yet (a
+    /// chapter's end moves with the type's size): its document, layout and scroll, the theme and the highlights.
+    private func beneathKey(_ web: WKWebView, forward: Bool) -> String? {
+        let scroll = web.scrollView, x = scroll.contentOffset.x, last = scroll.contentSize.width - scroll.bounds.width
+        let atRight = forward == (navigator.settings.readingProgression == .rtl)
+        guard pagesRunAcross, abs(x - (atRight ? last : 0)) < 1 else { return nil }
+        return "\(ObjectIdentifier(web)) \(web.url?.absoluteString ?? "") \(web.convert(web.bounds, to: navigator.view)) \(x) \(scroll.contentSize) \(weakModel?.theme.rawValue ?? "") d\(decorationSerial) m\(beneathMoves)"
+    }
+
+    /// Pictures the chapter kept ready, once it has loaded and the page is still, as `makeLeafIfIdle` does the page.
+    private func pictureKeptChapter() {
+        guard beneathAsks.ask() else { return }
+        guard !closed, !isTurning, pageSettled, let model = weakModel, let forward = chapterReadyForward,
+              model.pageTurn == .curl || model.pageTurn == .fade, model.layout.posture != .spread,
+              UIApplication.shared.applicationState == .active, let host = navigator.viewIfLoaded,
+              let web = navigator.spreadLoads.first(where: { $0.isLoaded && !Self.webViewsOnScreen(in: host).contains($0.webView) })?.webView,
+              let asked = beneathKey(web, forward: forward), !readyBeneath.holds(key: asked) else { beneathAsks.notMade(); return }
+        Task { [weak self] in
+            let ask = await Self.askReadyOnceLoaded([web], loadLimit: Self.readyLoadLimit, deadline: .seconds(2))
+            guard let self else { return }
+            defer { if self.beneathAsks.made() { self.pictureKeptChapter() } }
+            guard ask.shown, case .ready = PageReady.judge(asked: ask.asked, answers: ask.answers, timedOut: ask.timedOut), !self.closed else { return }
+            // The page says from here on when it changes (`pageMoved`); one that can't isn't kept.
+            self.pageMoveWatch.watch(web)
+            guard await self.pageCalls.ask("kept chapter", web, ReaderJS.hitMap, arguments: ["watch": true], within: TurnZoneTaps.hitMapLimit, { $0 as? String }) != nil,
+                  !self.isTurning, !self.closed, let key = self.beneathKey(web, forward: forward),
+                  let image = try? await web.takeSnapshot(configuration: WKSnapshotConfiguration()),
+                  !self.closed, self.beneathKey(web, forward: forward) == key else { return }
+            let host = self.navigator.view!, frame = web.convert(web.bounds, to: host)
+            guard Self.redrawReason([(image, frame)], bounds: host.bounds) == nil else { return }
+            self.readyBeneath.keep(LeafPicture(image: image, frame: frame), key: key)
+            readerLog.notice("turn: the chapter kept ready is pictured, holding \(Self.pictureBytes(image), privacy: .public)")
         }
     }
 
@@ -6339,6 +6374,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         readyLeaf.drop(.memory)
+        readyBeneath.drop(.memory)
     }
 
     // MARK: A chapter that never places
@@ -7811,6 +7847,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     guard let self else { return }
                     // A leaf is a whole screen's pixels: none is kept while he is away.
                     self.readyLeaf.drop(.background)
+                    self.readyBeneath.drop(.background)
                     self.endArrival()
                     // Kept, not sent: iOS may end the app before a send finishes. Sent at the next launch or return.
                     GatefoldTelemetry.shared.captureLater(self.turnFrames.take(), sent: .left, pipeline: MetalCurl.pipeline)
@@ -8048,7 +8085,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         noteKeptChapterForTest(load, event)
         noteChapterLaunch(load, event)
         switch event {
-        case .shown: shownSpreads.insert(load.id)
+        case .shown:
+            shownSpreads.insert(load.id)
+            // Shown, not loaded: only by now has Readium moved a chapter before this one to its end.
+            pictureKeptChapter()
         case .began, .cleared, .terminated: shownSpreads.remove(load.id)
         default: break
         }
@@ -8916,7 +8956,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var found: (WKWebView, Int, CGRect)?
         var index = 0
         func walk(_ v: UIView) {
-            guard found == nil else { return }
+            guard found == nil, !Self.waitsBeneath(v) else { return }
             if let w = v as? WKWebView {
                 let frame = w.convert(w.bounds, to: host)
                 if frame.intersects(host.bounds), frame.width > 0 { found = (w, index, frame) }
@@ -8998,6 +9038,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         var pages: [PageShows.WebPage] = []
         func walk(_ v: UIView) {
+            if Self.waitsBeneath(v) { return }
             if let w = v as? WKWebView {
                 // Readium shows a spread by its web view's scroll view (`showSpread`).
                 pages.append(.init(inView: w.convert(w.bounds, to: host).intersects(host.bounds), shown: shown(w.scrollView)))
@@ -9101,6 +9142,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private var underlineTask: Task<Void, Never>?
+    private var underlined = false
 
     /// Underlines the other device's words with the ribbon colour: drawn in over 0.6 s, held while the
     /// Back pill is up (8 s), then faded. A page turn takes it away sooner (`clearUnderline`). A search match
@@ -9114,6 +9156,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let decoration = Decoration(id: "sync", locator: locator, style: .init(id: fades ? .gatefoldSync : .gatefoldMatch,
                                                                                       config: ThemePalette.hexString(color)))
         navigator.apply(decorations: [decoration], in: "gatefold-sync")
+        underlined = true
         decorationsChanged()
         underlineTask?.cancel()
         underlineTask = nil
@@ -9125,7 +9168,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    /// Called on every turn: with nothing underlined, the pictures kept for the next turns still show their pages.
     func clearUnderline() {
+        guard underlined else { return }
+        underlined = false
         underlineTask?.cancel()
         underlineTask = nil
         navigator.apply(decorations: [], in: "gatefold-sync")
@@ -9176,6 +9222,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// process can still be launching or loading, and a script sent to it waits seconds for that.
     static func webViewsOnScreen(in host: UIView) -> [WKWebView] {
         func walk(_ v: UIView) -> [WKWebView] {
+            if waitsBeneath(v) { return [] }
             if let w = v as? WKWebView {
                 return !w.isHidden && w.alpha > 0.01 && w.convert(w.bounds, to: host).intersects(host.bounds) ? [w] : []
             }
@@ -9183,6 +9230,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         return walk(host)
     }
+
+    /// Whether `v` holds the chapter kept ready: it waits beneath the page, at the page's own frame and all but
+    /// transparent, so WebKit has it drawn before a turn shows it (Readium's `PaginationView.placeViews`).
+    static func waitsBeneath(_ v: UIView) -> Bool { v.accessibilityElementsHidden && v.alpha > 0 && v.alpha < 0.02 }
 
     // MARK: Helpers
 
@@ -9270,6 +9321,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let host = navigator.view else { return }
         var hidden: [WKWebView] = []
         func walk(_ v: UIView) {
+            if Self.waitsBeneath(v) { return }
             if let w = v as? WKWebView {
                 if w.scrollView.alpha < 0.01, !w.isLoading, w.window != nil,
                    w.convert(w.bounds, to: host).intersects(host.bounds) { hidden.append(w) }
@@ -9390,6 +9442,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // Hidden ones count too: Readium hides a web view still loading by its scroll view's alpha
         // (`unveilPlacedPages`), so the one on its way is often the hidden one.
         func loading(_ v: UIView) -> Bool {
+            if Self.waitsBeneath(v) { return false }
             if let w = v as? WKWebView { return w.isLoading && w.convert(w.bounds, to: host).intersects(host.bounds) }
             return v.subviews.contains(where: loading)
         }
@@ -9418,6 +9471,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let at = readiumSpinner.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "gone"
         var webs: [String] = []
         func walk(_ v: UIView) {
+            if Self.waitsBeneath(v) { return }
             if let w = v as? WKWebView {
                 let f = w.convert(w.bounds, to: host)
                 if f.intersects(host.bounds) { webs.append("\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)) loading \(w.isLoading)") }
@@ -9447,16 +9501,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                  offMain: Bool = false) async -> (image: UIImage, frame: CGRect?) {
         let host = navigator.view!
         let bounds = host.bounds
-        var webs: [(WKWebView, CGRect)] = []
-        func walk(_ v: UIView) {
-            if let w = v as? WKWebView {
-                let frame = w.convert(w.bounds, to: host)
-                if !w.isHidden, w.alpha > 0.01, frame.intersects(bounds) { webs.append((w, frame)) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(host)
+        let webs = Self.webViewsOnScreen(in: host).map { ($0, $0.convert($0.bounds, to: host)) }
         lastSnapshotFrames = webs.map(\.1)
         var parts: [(UIImage, CGRect)] = []
         // Main's time in each snapshot call: WebKit holds main there while the render server draws (`PictureCost`).
@@ -9621,7 +9666,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// picture the page as it did before.
     func askPageReady(why: String, deadline: Duration = .seconds(2)) async -> Bool {
         let started = CACurrentMediaTime()
-        let webs = visibleWebViews()
+        let webs = Self.webViewsOnScreen(in: navigator.view)
         // A spread whose own load has yet to commit is still loading (`waitForLoads`).
         let ask = await Self.askReadyOnceLoaded(webs, loadLimit: Self.readyLoadLimit, deadline: deadline) { [weak self] web in
             self?.navigator.spreadLoads.first { $0.webView === web }?.committed == false
@@ -9816,22 +9861,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.notice("ready: checked (tests only), \(why, privacy: .public): bare=\(signature.isBare(paper: paper), privacy: .public) black=\(signature.isBlack(paper: paper), privacy: .public) settled=\(signature.matches(again), privacy: .public) loading=\(loading, privacy: .public), in \(ms, privacy: .public) ms")
     }
 
-    /// The web views in view, as `snapshot()` pictures them.
-    private func visibleWebViews() -> [WKWebView] {
-        let host = navigator.view!
-        var webs: [WKWebView] = []
-        func walk(_ v: UIView) {
-            if let w = v as? WKWebView {
-                let frame = w.convert(w.bounds, to: host)
-                if !w.isHidden, w.alpha > 0.01, frame.intersects(host.bounds) { webs.append(w) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(host)
-        return webs
-    }
-
     /// Where the web views sat in the host for the last snapshot: the turn's leaf and the page beneath
     /// are drawn from them, so the live page must be at the same place when the overlay lifts.
     private(set) var lastSnapshotFrames: [CGRect] = []
@@ -9842,17 +9871,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The visible web views' frames in the host now.
     private func liveWebFrames() -> [CGRect] {
         let host = navigator.view!
-        var out: [CGRect] = []
-        func walk(_ v: UIView) {
-            if let w = v as? WKWebView {
-                let frame = w.convert(w.bounds, to: host)
-                if !w.isHidden, w.alpha > 0.01, frame.intersects(host.bounds) { out.append(frame) }
-                return
-            }
-            v.subviews.forEach(walk)
-        }
-        walk(host)
-        return out
+        return Self.webViewsOnScreen(in: host).map { $0.convert($0.bounds, to: host) }
     }
 
     /// After a turn: did the page beneath the overlay (as drawn) and the live page agree, and did the
@@ -9880,6 +9899,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func turnBeneathPicture(wholeBecause: String?) async -> (image: UIImage, frame: CGRect?) {
         let before = pictureCost
         let why = "the turn's page beneath"
+        if wholeBecause == nil, loadMessage?.superview == nil, !pageLoadPending, let web = Self.webViewOnScreen(in: navigator.view),
+           let key = beneathKey(web, forward: lastTurnForward), readyBeneath.holds(key: key), let kept = readyBeneath.take(key: key) {
+            lastSnapshotFrames = liveWebFrames()
+            lastSnapshotLooks = 1
+            readerLog.notice("ready: \(why, privacy: .public), a chapter kept ready, was pictured before the turn")
+            noteTurnPictures(before.since(before), fellBack: false)
+            return (kept.image, kept.frame)
+        }
         if loadMessage?.superview == nil, !pageLoadPending, await askPageReady(why: why) {
             let (image, frame) = await picture(wholeBecause: wholeBecause)
             pictureKept(image)
