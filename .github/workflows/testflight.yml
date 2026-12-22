@@ -167,6 +167,8 @@ jobs:
       GATEFOLD_SHA: ${{ needs.gate.outputs.sha }}
       # wc -m counts characters only under a UTF-8 locale (What to Test's 4000 check in ci-publish-testflight.sh).
       LC_ALL: en_US.UTF-8
+      # apple-distribution-kit acts in Ari's Apple team, so signing commands that others see as his carry who asked and what they said.
+      KIT_WHY: "Ari asked for every app to ship as soon as it is ready (2026-12-19: \"no tap needed!!! go public when ready! for anything!\"): every green main push publishes an Anyhoo build to TestFlight."
     steps:
       - uses: actions/checkout@v4
         with:
@@ -283,7 +285,7 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         run: |
           set -euo pipefail
-          node "$APPLE_DISTRIBUTION_KIT_BIN" signing profiles \
+          node "$APPLE_DISTRIBUTION_KIT_BIN" signing profiles --why "$KIT_WHY" \
             --state "$RUNNER_TEMP/adk-signing/state.json" \
             --team-id 743GT2AJ24 \
             --bundle-id bot.ouro.gatefold \
@@ -327,7 +329,7 @@ jobs:
       - name: Revoke API-created development certificates (safety net)
         if: always() && steps.asc_credentials.outcome == 'success' && env.GATEFOLD_FRESH == 'true'
         continue-on-error: true
-        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json"
+        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --why "$KIT_WHY" --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json"
 
       - name: Delete signing keychain
         if: always() && steps.signing_identity.outcome != 'skipped' && env.GATEFOLD_FRESH == 'true'
