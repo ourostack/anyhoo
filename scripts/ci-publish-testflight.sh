@@ -71,6 +71,9 @@ key_path="$(jq -er .privateKeyPath "$APPLE_DISTRIBUTION_KIT_CONFIG")"
 provider_id="$(jq -er .team.providerPublicId "$MANIFEST")"
 version="$(sed -nE 's/^ *MARKETING_VERSION: *"?([0-9.]+)"?.*/\1/p' project.yml | head -1)"
 [[ -n "$version" ]] || fail "could not read MARKETING_VERSION from project.yml"
+# Apple closes a version number once it approves it, so past project.yml's own the kit counts up (1.1, then 1.1.1).
+version="$(kit store next-version --bundle-id "$BUNDLE_ID" --project "$version" --config "$APPLE_DISTRIBUTION_KIT_CONFIG")" \
+  || fail "could not work out the next version number: $version"
 
 # 1. The app, and the next build number.
 asc_get --path /v1/apps --query "filter[bundleId]=$BUNDLE_ID" --query limit=1 > "$out/asc-app.json"
@@ -91,7 +94,7 @@ echo "Publishing Gatefold $version ($build) from $(git rev-parse --short HEAD)"
 xcodegen generate
 xcodebuild archive -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" \
-  -xcconfig "$GATEFOLD_SIGNING_XCCONFIG" CURRENT_PROJECT_VERSION="$build" > "$out/archive.log" 2>&1 \
+  -xcconfig "$GATEFOLD_SIGNING_XCCONFIG" CURRENT_PROJECT_VERSION="$build" MARKETING_VERSION="$version" > "$out/archive.log" 2>&1 \
   || { tail -80 "$out/archive.log"; fail "archive failed"; }
 xcodebuild -exportArchive -archivePath "$out/Gatefold.xcarchive" -exportPath "$out/export" \
   -exportOptionsPlist "$GATEFOLD_EXPORT_OPTIONS_PLIST" > "$out/export.log" 2>&1 \
