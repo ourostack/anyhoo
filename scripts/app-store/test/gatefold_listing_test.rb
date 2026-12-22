@@ -29,7 +29,7 @@ class GatefoldListingTest < Minitest::Test
   def test_the_name_is_a_placeholder_wherever_it_appears
     strip = ->(v) { v.is_a?(Hash) ? v.reject { |k, _| k.start_with?("_") }.transform_values(&strip) : v }
     text = JSON.generate(strip.call(raw_listing))
-    refute_match(/\bGatefold\b/, text.gsub(%r{ourostack(\.github\.io)?/gatefold}, ""), "write {{name}}, not the old name")
+    refute_match(/\bGatefold\b/, text, "write {{name}}, not the old name")
     assert_equal "{{name}}", raw_listing.dig("localizations", "en-US", "name")
     assert_includes raw_listing.dig("review", "notes"), "{{name}}"
   end
@@ -120,7 +120,7 @@ class GatefoldListingTest < Minitest::Test
       File.write(unnamed, JSON.generate({ "name" => nil, "icon" => false }))
       out, status = Open3.capture2e(RbConfig.ruby, stager, "--apply", "--build-number", "1", "--identity", unnamed)
       refute status.success?
-      assert_includes out, "waits for the new name"
+      assert_includes out, "identity.json has no name"
       no_icon = File.join(dir, "no-icon.json")
       File.write(no_icon, JSON.generate({ "name" => "Bookmark", "icon" => false }))
       out, status = Open3.capture2e(RbConfig.ruby, stager, "--apply", "--build-number", "1", "--identity", no_icon)

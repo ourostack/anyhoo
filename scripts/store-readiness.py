@@ -35,7 +35,7 @@ PROJECT_YML = "project.yml"
 PRIVACY_PAGE = "docs/privacy/index.html"
 DISTRIBUTION = "distribution/apple-distribution.json"
 LISTING = "distribution/app-store/listing.json"  # the App Store copy and App Review's notes
-PRIVACY_URL = "https://ourostack.github.io/gatefold/privacy/"
+PRIVACY_URL = "https://ouroboros.bot/anyhoo/privacy/"
 SOURCE_GLOBS = ["Gatefold/**/*.swift", "Packages/*/Sources/**/*.swift"]
 
 # Apple's required-reason API categories: what in Swift reaches each, and the reasons that fit an app like this one.

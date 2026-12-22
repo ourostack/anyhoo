@@ -46,7 +46,7 @@ case "${1:-}" in
   report)
     verify_vendored
     report_file="${2:-xray-actions/report.json}"
-    node "$GEN" check "$DECLARATIONS" "$OUT" --report "$report_file" --app "Gatefold" --commit "${GITHUB_SHA:-local}"
+    node "$GEN" check "$DECLARATIONS" "$OUT" --report "$report_file" --app "Anyhoo" --commit "${GITHUB_SHA:-local}"
     # The generator fails only on drift; a must claim that does not hold, or none at all, fails the report here.
     python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["summary"]; sys.exit(0 if s["must"] > 0 and s["mustHolding"] == s["must"] else 1)' "$report_file" || {
       echo "error: a must claim does not hold (or there are none). Fix: read $report_file and make the claim hold, or fix the claim set." >&2

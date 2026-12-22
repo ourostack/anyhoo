@@ -328,10 +328,10 @@ def selftest():
         def __init__(self, code, out): self.returncode, self.stdout = code, out
     asked = []
     now = lambda args, **k: asked.append(args) or Done(0, "no-changelog\nci\n")
-    assert pr_labels("ourostack/gatefold", "887", [], run=now) == ["no-changelog", "ci"], "the labels it has now"
-    assert asked[0][:2] == ["gh", "api"] and asked[0][2] == "repos/ourostack/gatefold/issues/887/labels", asked
+    assert pr_labels("ourostack/anyhoo", "887", [], run=now) == ["no-changelog", "ci"], "the labels it has now"
+    assert asked[0][:2] == ["gh", "api"] and asked[0][2] == "repos/ourostack/anyhoo/issues/887/labels", asked
     down = lambda args, **k: Done(1, "")
-    assert pr_labels("ourostack/gatefold", "887", ["from-event"], run=down) == ["from-event"], "the event's, if the API fails"
+    assert pr_labels("ourostack/anyhoo", "887", ["from-event"], run=down) == ["from-event"], "the event's, if the API fails"
     assert pr_labels("", "887", ["from-event"], run=now) == ["from-event"], "the event's, with no repository to ask"
     # Ouro Current adds the fragment .github/ouro-current.json declares to each Ouro UI update pull request; it must
     # pass this check with the longest release names and versions it fills in.

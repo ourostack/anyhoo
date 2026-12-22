@@ -24,7 +24,7 @@
         "category": "BOOKS",
         "screenshots": [],
         "privacy": {
-          "policyUrl": "https://ourostack.github.io/gatefold/privacy/",
+          "policyUrl": "https://ouroboros.bot/anyhoo/privacy/",
           "collectsData": true
         },
         "exportCompliance": {
@@ -46,7 +46,7 @@
           "notifyTesters": true
         },
         "betaApp": {
-          "description": "Anyhoo reads your PocketBook Cloud library and keeps your place with your InkPad.",
+          "description": "Anyhoo keeps your place in every book, on your iPhone, your iPad and your PocketBook e-reader.",
           "feedbackEmail": "16390116+arimendelow@users.noreply.github.com",
           "marketingUrl": "https://ouroboros.bot"
         }

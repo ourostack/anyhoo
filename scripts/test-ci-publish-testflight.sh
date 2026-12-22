@@ -85,7 +85,7 @@ cat > "$work/bin/curl" <<'FAKE'
 # publish job waited, and its publish step ran 22:19:01-23:26:56Z. The token must be the fake one.
 for a in "$@"; do case "$a" in
   "Authorization: Bearer fake-github-token") auth=ok ;;
-  */repos/ourostack/gatefold/actions/runs/43318514534/attempts/1/jobs\?*) url=ok ;;
+  */repos/ourostack/anyhoo/actions/runs/43318514534/attempts/1/jobs\?*) url=ok ;;
 esac; done
 [ "${auth:-}" = ok ] && [ "${url:-}" = ok ] || { echo "curl: (22) 404" >&2; exit 22; }
 cat <<'JSON'
@@ -122,7 +122,7 @@ run() {
   mkdir -p "$FAKE"
   FAKE_UPLOAD_EXIT="$2" FAKE_PROCESSING="$3" FAKE_UPLOAD_STDERR="$4" FAKE_UPLOAD_STDOUT="${5:-}" FAKE_BUILD=28 \
     FAKE_UPLOADED="${7:-2026-11-12T14:28:56-08:00}" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/$name.github-output" \
-    GITHUB_RUN_ATTEMPT="${6:-1}" GITHUB_RUN_ID=43318514534 GITHUB_REPOSITORY=ourostack/gatefold \
+    GITHUB_RUN_ATTEMPT="${6:-1}" GITHUB_RUN_ID=43318514534 GITHUB_REPOSITORY=ourostack/anyhoo \
     GITHUB_API_URL=https://api.github.com GATEFOLD_GITHUB_TOKEN=fake-github-token \
     APPLE_DISTRIBUTION_KIT_BIN=fake-cli.js APPLE_DISTRIBUTION_KIT_CONFIG="$work/asc.json" \
     GATEFOLD_SIGNING_XCCONFIG=fake.xcconfig GATEFOLD_EXPORT_OPTIONS_PLIST=fake.plist \

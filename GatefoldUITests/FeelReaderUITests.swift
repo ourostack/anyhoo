@@ -136,13 +136,13 @@ final class FeelReaderUITests: XCTestCase {
     /// (strict). A strict mark fails once the check passes, so the fix removes it here; a mark seen only once is not
     /// strict, so a lucky pass doesn't turn main red. Never a skip.
     private static let known: [String: (issue: String, strict: Bool)] = {
-        let headOverText = (issue: "https://github.com/ourostack/gatefold/issues/417", strict: true)
-        let noControls = (issue: "https://github.com/ourostack/gatefold/issues/418", strict: true)
+        let headOverText = (issue: "https://github.com/ourostack/anyhoo/issues/417", strict: true)
+        let noControls = (issue: "https://github.com/ourostack/anyhoo/issues/418", strict: true)
         var marks = [
             "the running heads cover no text|closed, scroll": headOverText,
             "the running heads cover no text|open, portrait, scroll": headOverText,
             "the running heads cover no text|open, on its side, scroll": headOverText,
-            "still while idle, reading|open, portrait, scroll": (issue: "https://github.com/ourostack/gatefold/issues/419", strict: false),
+            "still while idle, reading|open, portrait, scroll": (issue: "https://github.com/ourostack/anyhoo/issues/419", strict: false),
         ]
         for posture in ["open, portrait", "open, on its side"] {
             for mode in ["scroll", "paged"] { marks["the controls come up|\(posture), \(mode)"] = noControls }
