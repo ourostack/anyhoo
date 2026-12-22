@@ -90,8 +90,8 @@ final class UnconfirmedJumpPage: ReaderPage {
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
         page.model = model
-        return Opened(app: app, model: model, page: page, target: try #require(await ReaderSyncTests.locate(publication, 0.31)),
-                      next: try #require(await ReaderSyncTests.locate(publication, 0.32)))
+        let target = await ReaderSyncTests.locate(publication, 0.31), next = await ReaderSyncTests.locate(publication, 0.32)
+        return Opened(app: app, model: model, page: page, target: try #require(target), next: try #require(next))
     }
 
     /// His tap on a warm book while its launch jump shows its file's first page, on the way to its place, keeps the place
