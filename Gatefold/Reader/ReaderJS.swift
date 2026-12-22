@@ -421,12 +421,12 @@ enum ReaderJS {
           if (pin) { const parent = pin.parentNode; pin.remove(); if (parent) { parent.normalize(); } removed = 1; }
           return removed;
         },
-        // One page's twin of `pinToTop`: starts the page at `quote` when it isn't on the page's
-        // first line. A new look (a font, the text's size, its spacing, the margins) cuts the chapter into new pages,
-        // and the page that holds his words began dozens of words before them (FineTunePlaceUITests). A break from
-        // an earlier look goes first: this layout's lines decide where the page starts. When his first word is the end
-        // of one begun on the page before, the break goes before that whole word, never inside it, so the page still
-        // holds his opening words (`VisibleRange.contains`).
+        // One page's twin of `pinToTop`: starts the page at `quote` unless it already does, but for the end of a word
+        // begun on the page before. A new look (a font, the text's size, its spacing, the margins) cuts the chapter into
+        // new pages, and the page that holds his words began dozens of words before them, or a few on their own line
+        // (FineTunePlaceUITests). A break from an earlier look goes first: this layout's lines decide where the page
+        // starts. When his first word is the end of one begun on the page before, the break goes before that whole word,
+        // never inside it, so the page still holds his opening words (`VisibleRange.contains`).
         // Returns 1 when a break went in.
         pinPage: function (quote) {
           const laidOut = parseInt(getComputedStyle(document.documentElement).columnCount, 10);
@@ -456,8 +456,10 @@ enum ReaderJS {
               if (rect.left < 0 || rect.left >= w) { return 0; }
               const head = first(0, w);
               if (!head) { return 0; }
-              const line = parseFloat(getComputedStyle(node.parentElement || document.body).lineHeight) || 24;
-              if (rect.top - head.getBoundingClientRect().top < line * 0.5) { return 0; }
+              const before = document.createRange();
+              before.setStart(head.startContainer, head.startOffset);
+              before.setEnd(node, offset);
+              if (norm(before.toString()).split(" ").length <= 1) { return 0; }
             }
             const rest = offset > 0 ? node.splitText(offset) : node;
             const pin = document.createElement("span");
