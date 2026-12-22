@@ -18,7 +18,6 @@ HitchUITests/testSearchJump	The hitch census: measures each move's frames and ne
 HitchUITests/testFoldAndUnfold	The hitch census: measures each move's frames and never fails on a figure; probe workflows run it, and a regression check against the still-page floor comes later.
 LiveSyncUITests	Runs against the real PocketBook Cloud on a test account; off unless the runner sets GATEFOLD_LIVE_EMAIL.
 PageCountCostUITests	Measures what counting a book's pages costs; a measurement for comparing builds, not a check.
-PageNumberTimingUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 PageTurnPlacementUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 PanelCaptureUITests	Takes the review panel's screenshots; not a check. panel.yml runs it on demand.
 PanelFitUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
