@@ -1,7 +1,5 @@
 # Anyhoo agent notes
 
-The app and this repository were called Gatefold until December 2026. The targets, modules, folders and bundle ID keep that name, and `gatefold#N` in comments is this repository's #N.
-
 ## Delivery
 
 - Trunk-based. Each proven change ships as its own small pull request from `main`, opened after review and validation with auto-merge on, and merges on green ([prs-merge-within-30-minutes](https://github.com/ourostack/.github/blob/main/agents/prs-merge-within-30-minutes.md)). There is no merge order: a pull request waits on another only when it can't build without it.

@@ -1,5 +1,7 @@
 # How Anyhoo's CI works
 
+Anyhoo was called Gatefold until December 2026. The code keeps that name where nobody using the app sees it (targets, folders, the bundle ID, runner labels, simulator names), and `gatefold#N` means this repository's #N.
+
 The rules an agent follows are in [AGENTS.md](AGENTS.md) ("CI"). This page explains the machinery behind them. Where it and a workflow disagree, the workflow is right and this page needs fixing.
 
 ## What each event runs
