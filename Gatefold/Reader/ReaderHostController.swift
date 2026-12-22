@@ -4783,7 +4783,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard TurnZoneTaps.isOnScreen(web, in: navigator.view) else {
             // The chapter kept ready changed: it is pictured again once it is quiet.
             beneathMoves += 1
-            readHitMapSoon()
+            beneathQuiet?.cancel()
+            beneathQuiet = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                if !Task.isCancelled { self?.pictureKeptChapter() }
+            }
             return
         }
         moveSerial += 1
@@ -6247,6 +6251,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var beneathAsks = LeafAsks()
     /// Times a page out of sight said its content changed (`PageMoveWatch`): a picture from before one isn't used.
     private var beneathMoves = 0
+    private var beneathQuiet: Task<Void, Never>?
 
     /// The page a turn `forward` or back into the chapter in `web` lands on, or nil when `web` doesn't stand there yet (a
     /// chapter's end moves with the type's size): its document, layout and scroll, the theme and the highlights.
@@ -8080,7 +8085,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         noteKeptChapterForTest(load, event)
         noteChapterLaunch(load, event)
         switch event {
-        case .shown: shownSpreads.insert(load.id)
+        case .shown:
+            shownSpreads.insert(load.id)
+            // Shown, not loaded: only by now has Readium moved a chapter before this one to its end.
+            pictureKeptChapter()
         case .began, .cleared, .terminated: shownSpreads.remove(load.id)
         default: break
         }
@@ -8099,9 +8107,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .answered:
             guard !load.isLoaded, let wait = stalledLoads.answered(load.id, ms: ms) else { return }
             waitOnStalled(load.id, for: wait)
-        case .loaded:
-            endStalled(load.id, .loaded, ms: ms)
-            pictureKeptChapter()
+        case .loaded: endStalled(load.id, .loaded, ms: ms)
         case .failed: endStalled(load.id, .failed, ms: ms)
         case .cleared: endStalled(load.id, .gone, ms: ms)
         }
