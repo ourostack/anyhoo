@@ -8,7 +8,8 @@ The last link of the cloud's self-repair loop. The canary (cloud-canary.yml) ope
 issue when PocketBook Cloud changes under us. Each pass of this:
 
 1. Assigns an open `cloud-drift` issue to Copilot's coding agent, with the instructions below, and
-   labels it `agent-fixing`. Never twice.
+   labels it `agent-fixing`. Once, and once more for each pull request of Copilot's that was closed
+   unmerged with the canary red since (not one labelled `needs-human`: a person has that).
 2. Sees Copilot's pull request for it through:
    - when Copilot has finished (its title loses "[WIP]"), approves its workflow runs that wait for
      approval (runs a bot's pushes start wait for a person), labels it `cloud-drift-fix`, which starts
@@ -88,10 +89,32 @@ def outside(files):
     return sorted(f for f in files if not any(f == s or (s.endswith("/") and f.startswith(s)) for s in SCOPE))
 
 
+def is_copilots(pr):
+    """By its branch, in this repository: GitHub names the person whose token assigned Copilot as the author."""
+    return pr["headRefName"].startswith("copilot/") and not pr["isCrossRepository"]
+
+
+def refs(pr, drift):
+    """The drift issues a pull request is for."""
+    linked = {r["number"] for r in pr.get("closingIssuesReferences") or []}
+    return drift & (linked | {n for n in drift if f"#{n}" in (pr.get("body") or "")})
+
+
+def closed_fix(n, closed, comments):
+    """Copilot's last pull request for issue n, if it closed unmerged, the canary has been red since, and the
+    issue wasn't handed out again for it already."""
+    last = max((p for p in closed if refs(p, {n})), key=lambda p: p["closedAt"], default=None)
+    if not last or HUMAN in names(last["labels"]) or any(f"{MARK} again {last['number']} -->" in c["body"] for c in comments):
+        return None
+    canary = [c for c in comments if c["author"]["login"] == "github-actions" and c["body"].startswith("The cloud canary ")]
+    red = canary and canary[-1]["body"].startswith("The cloud canary went red") and canary[-1]["createdAt"] > last["closedAt"]
+    return last["number"] if red else None
+
+
 def plan(issues, prs, facts, recent=0):
     """The actions for one pass, as (verb, number, detail) tuples. Pure, for the selftest.
 
-    issues: open cloud-drift issues (number, labels, assignees). prs: open pull requests by Copilot
+    issues: open cloud-drift issues (number, labels, assignees, closed_fix). prs: open pull requests by Copilot
     (number, title, isDraft, headRefOid, labels, body, closingIssuesReferences, autoMergeRequest).
     facts[pr number]: {"waiting": [run ids awaiting approval], "gate": (state, description) or None,
     "failed": [names of failed checks other than the gate], "marks": [markers already posted],
@@ -103,9 +126,7 @@ def plan(issues, prs, facts, recent=0):
     drift = {i["number"] for i in issues}
     linked = set()
     for pr in prs:
-        refs = {r["number"] for r in pr.get("closingIssuesReferences") or []}
-        refs |= {n for n in drift if f"#{n}" in (pr.get("body") or "")}
-        mine = refs & drift
+        mine = refs(pr, drift)
         if not mine:
             continue
         linked |= mine
@@ -154,20 +175,27 @@ def plan(issues, prs, facts, recent=0):
             merges += 1
     for i in issues:
         n = i["number"]
-        if n in linked or HUMAN in names(i.get("labels")) or FIXING in names(i.get("labels")):
+        if n in linked or HUMAN in names(i.get("labels")):
             continue
-        if any(a.get("login") in COPILOT for a in i.get("assignees") or []):
+        given = FIXING in names(i.get("labels")) or any(a.get("login") in COPILOT for a in i.get("assignees") or [])
+        if given and not i.get("closed_fix"):
             continue
-        acts.append(("assign", n, None))
+        acts.append(("assign", n, i.get("closed_fix")))
     return acts
 
 
 def gather():
     issues = ghj("issue", "list", "-R", REPO, "--label", DRIFT, "--state", "open",
                  "--json", "number,labels,assignees") or []
-    fields = "number,title,isDraft,headRefOid,labels,body,closingIssuesReferences,autoMergeRequest,author"
+    fields = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,labels,body,closingIssuesReferences,autoMergeRequest,closedAt"
     prs = [p for p in ghj("pr", "list", "-R", REPO, "--state", "open", "--json", fields) or []
-           if (p.get("author") or {}).get("login") in COPILOT]
+           if is_copilots(p)]
+    if issues:
+        closed = [p for p in ghj("pr", "list", "-R", REPO, "--search", "is:closed is:unmerged head:copilot/", "--json", fields) or []
+                  if is_copilots(p)]
+        for i in issues:
+            i["closed_fix"] = closed_fix(i["number"], closed, ghj(
+                "issue", "view", str(i["number"]), "-R", REPO, "--json", "comments", "-q", ".comments"))
     facts = {}
     for p in prs:
         sha = p["headRefOid"]
@@ -213,6 +241,9 @@ def do(act):
         body = {"assignees": ["copilot-swe-agent[bot]"],
                 "agent_assignment": {"target_repo": REPO, "base_branch": "main",
                                      "custom_instructions": INSTRUCTIONS.replace("{issue}", str(n))}}
+        if detail:  # assigned already, so take Copilot off first: only a new assignment starts it
+            body["agent_assignment"]["custom_instructions"] += f"\nPull request #{detail} for this was closed unmerged. Read why first.\n"
+            gh("api", "-X", "DELETE", f"repos/{REPO}/issues/{n}/assignees", "--input", "-", input=json.dumps({"assignees": body["assignees"]}))
         gh("api", "-X", "POST", f"repos/{REPO}/issues/{n}/assignees", "--input", "-", input=json.dumps(body))
         # Assigning with a person's token also assigns that person; the drain owns the issue, so take them off.
         extra = requesters((ghj("api", f"repos/{REPO}/issues/{n}") or {}).get("assignees"))
@@ -221,7 +252,8 @@ def do(act):
         label("issue", n, FIXING)
         gh("issue", "comment", str(n), "-R", REPO, "--body",
            "Handed to Copilot's coding agent (`scripts/cloud-drift-dispatch.py`). Its pull request runs "
-           "against the real cloud before it merges.")
+           "against the real cloud before it merges."
+           + (f" #{detail} was closed unmerged and the canary is still red.\n\n{MARK} again {detail} -->" if detail else ""))
     elif verb == "approve-run":
         # The approve endpoint is only for forks' runs (403 for Copilot's); a person's re-run starts it instead.
         gh("run", "rerun", str(detail), "-R", REPO)
@@ -291,10 +323,24 @@ def selftest():
     assert requesters(None) == []
     assert plan_([dict(issue, labels=L(DRIFT, FIXING))], [], {}) == []
     assert plan_([dict(issue, assignees=[{"login": "Copilot"}])], [], {}) == []
+    # Copilot's pull request closed unmerged (#458) and the canary red since: handed out again, once per pull request.
+    red = {"author": {"login": "github-actions"}, "body": "The cloud canary went red: x", "createdAt": "2026-12-09T06:38:47Z"}
+    shut = {"number": 58, "closedAt": "2026-11-22T17:15:40Z", "labels": [], "body": "", "closingIssuesReferences": [{"number": 50}]}
+    assert closed_fix(50, [shut, dict(shut, number=57, closedAt="2026-11-20T00:00:00Z")], [red]) == 58
+    assert closed_fix(50, [shut], [red, {"author": {"login": "x"}, "body": f"Handed over. {MARK} again 58 -->"}]) is None
+    assert closed_fix(50, [shut], [red, dict(red, body="The cloud canary is green again: x")]) is None
+    assert closed_fix(50, [shut], [dict(red, createdAt="2026-11-20T00:00:00Z")]) is None
+    assert closed_fix(50, [shut], [dict(red, author={"login": "x"})]) is None, "only the canary says red"
+    assert closed_fix(50, [dict(shut, labels=L(HUMAN))], [red]) is closed_fix(51, [shut], [red]) is None
+    given = dict(issue, labels=L(DRIFT, FIXING), assignees=[{"login": "Copilot"}], closed_fix=58)
+    assert plan_([given], [], {}) == [("assign", 50, 58)]
+    assert plan_([dict(given, labels=L(DRIFT, HUMAN))], [], {}) == []
+    assert is_copilots({"headRefName": "copilot/fix", "isCrossRepository": False})
+    assert not is_copilots({"headRefName": "copilot/fix", "isCrossRepository": True}), "a fork can use the name"
     wip = {"number": 60, "title": "[WIP] Tolerate the new shape", "isDraft": True, "headRefOid": "a1",
            "labels": [], "body": "Fixes #50", "closingIssuesReferences": [], "autoMergeRequest": None}
     # Still working: nothing, not even its waiting runs; the issue is not handed out again.
-    assert plan_([issue], [wip], {60: {"waiting": [7]}}) == []
+    assert plan_([issue], [wip], {60: {"waiting": [7]}}) == plan_([given], [wip], {}) == []
     done = dict(wip, title="Tolerate the new shape")
     assert plan_([issue], [done], {}) == [("label", 60, FIX), ("ready", 60, None)]
     gated = dict(done, isDraft=False, labels=L(FIX))
