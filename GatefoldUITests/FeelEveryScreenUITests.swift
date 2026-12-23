@@ -69,6 +69,21 @@ final class FeelEveryScreenUITests: XCTestCase {
         check("Reader controls", ignoring: Self.topButtons) { self.topButtonsClearTheLines($0) }
     }
 
+    /// As a person meets the controls: a bare page, then a tap in the middle. No line moves and neither top button covers
+    /// one (a first line under Close on an upright iPhone 17e, anyhoo#1299).
+    func testTappingForTheControls() {
+        guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldLineFramesProbe", "YES"]), let bare = settledLines("bare") else { return }
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "A bare page, upright"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCTAssertFalse(el("reader.close").exists, "the page opened with its controls up, so the tap was not checked")
+        el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard shown("reader.close", "the reader's controls after a tap"), let up = settledLines("after the tap") else { return }
+        XCTAssertEqual(up, bare, "the tap moved the page's lines")
+        topButtonsClearTheLines("after a tap, upright")
+    }
+
     func testReaderSheets() {
         for (sheet, sign, name) in [("contents", "contents.header", "Contents"), ("search", "", "Search"),
                                     ("appearance", "appearance.panel", "Your Page"), ("customize", "appearance.fonts", "Fine-Tune")] {
@@ -93,12 +108,13 @@ final class FeelEveryScreenUITests: XCTestCase {
 
     private static let topButtons = ["reader.close", "reader.bookmark"]
 
-    /// Neither top button stands on a line of the page (`reader.lineFrames`, as `ControlsOverPageUITests` reads it).
-    private func topButtonsClearTheLines(_ pose: String) {
+    /// The page's lines on screen, once they stop changing (`reader.lineFrames`, as `ControlsOverPageUITests` reads it).
+    /// Nil, with the test failed, when they were never read.
+    private func settledLines(_ pose: String) -> [CGRect]? {
         let probe = el("reader.lineFrames")
         var last = "", same = 0
         for read in 0..<100 where same < 3 {
-            if AppGone.ended(app, "the lines' settle", read: read) { return }
+            if AppGone.ended(app, "the lines' settle", read: read) { return nil }
             let now = (probe.value as? String) ?? ""
             same = now == last && now.hasPrefix("pass 3: ") ? same + 1 : 0
             last = now
@@ -110,8 +126,14 @@ final class FeelEveryScreenUITests: XCTestCase {
         }
         guard same >= 3, lines.count > 3 else {
             XCTFail("Reader controls, \(pose): the page's lines were never read (\(last.prefix(80))), so the buttons were not checked")
-            return
+            return nil
         }
+        return lines
+    }
+
+    /// Neither top button stands on a line of the page.
+    private func topButtonsClearTheLines(_ pose: String) {
+        guard let lines = settledLines(pose) else { return }
         // The turn's cover, the old page whole, has gone by now; the first picture can catch it on a slow Mac.
         let settled = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         settled.name = "Reader controls, \(pose), once settled"
