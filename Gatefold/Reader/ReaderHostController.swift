@@ -4711,7 +4711,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         inset.right = 0
         let sizeClass = view.traitCollection.verticalSizeClass
         let configured = Self.contentInsets[sizeClass] ?? Self.contentInsets[.regular] ?? (top: 0, bottom: 0)
-        inset.top = max(inset.top, configured.top)
+        // A page that starts at the top buttons is below the status bar already. Its band is theirs, whether or not the
+        // status bar is up, so no line moves as the controls come and go.
+        inset.top = weakModel?.layout.startsAtControls == true ? PageSafeArea.uprightBand : max(inset.top, configured.top)
         inset.bottom = max(inset.bottom, configured.bottom)
         return inset
     }
@@ -4733,6 +4735,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             } else { v.subviews.forEach(walk) }
         }
         walk(navigator.view)
+    }
+
+    /// The page began, or stopped, starting at the top buttons (a turn of the phone, or a page loaded before the screen was
+    /// measured). Readium asks for its inset again only when the safe area or the size class changes, which can come before
+    /// the new layout does, so each live page asks again now.
+    func refreshPageBand() {
+        func walk(_ v: UIView) {
+            if v is WKWebView { v.superview?.safeAreaInsetsDidChange() } else { v.subviews.forEach(walk) }
+        }
+        walk(navigator.view)
+        if let standby = standbyPage { walk(standby.navigator.view) }
     }
 
     /// A link in the book (a contents page, a cross-reference) jumps like the contents sheet does:
