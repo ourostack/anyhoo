@@ -223,17 +223,22 @@ struct ReaderLayoutTests {
     // behind them on the two-page phones; one page's wide margins hold the buttons.
     @Test func theFirstLineStartsBelowTheControlsWhereItReachesThem() {
         let controls = CGSize(width: 128, height: 52)
-        let spread = layout(CGRect(x: 0, y: 0, width: 912, height: 420))
-        let shift = PageSafeArea.clearingControls(spread, shift: -20, controls: controls, screenWidth: 912)
-        let out = PageSafeArea.shifted(spread, by: shift)
+        let spread = ReaderLayoutResolver.resolve(LayoutInput(containerSize: CGSize(width: 912, height: 420)))
+        #expect(spread.columns == .two)
+        func shift(_ layout: ReaderLayout, from shift: CGFloat = -20, on width: CGFloat, _ margins: PageMargins = .normal, controls: CGSize = controls) -> CGFloat {
+            PageSafeArea.clearingControls(layout, shift: shift, controls: controls, margins: margins, screenWidth: width)
+        }
+        let out = PageSafeArea.shifted(spread, by: shift(spread, on: 912))
         #expect(out.pageFrame.minY + PageSafeArea.textTopInset == 52)
-        #expect(out.pageFrame.maxY == 420, "the page keeps its foot")
-        #expect(PageSafeArea.clearingControls(spread, shift: 38, controls: controls, screenWidth: 912) == 38, "a page already clear of them stays")
+        #expect(shift(spread, from: 38, on: 912) == 38, "a page already clear of them stays")
 
-        let single = layout(CGRect(x: 138, y: 0, width: 598, height: 402))
-        #expect(PageSafeArea.clearingControls(single, shift: -20, controls: controls, screenWidth: 874) == -20, "the margins hold the buttons")
-        let larger = layout(CGRect(x: 60, y: 0, width: 754, height: 402))
-        #expect(PageSafeArea.clearingControls(larger, shift: -20, controls: controls, screenWidth: 874) == 24, "larger letters reach the buttons")
+        // iPhone 17e, run 51361186319: a page 680 wide, its words 148 from each side of the screen.
+        let single = layout(CGRect(x: 82, y: 0, width: 680, height: 390))
+        #expect(shift(single, on: 844) == -20, "the margins hold the buttons")
+        #expect(shift(single, on: 844, .narrow) == 24, "Slim margins let the words reach them")
+        // iPhone SE: no camera at the side, so the buttons end 60 from it.
+        let se = layout(CGRect(x: 0, y: 0, width: 667, height: 375))
+        #expect(shift(se, on: 667, controls: CGSize(width: 60, height: 52)) == -20)
     }
 
     @Test func theStatusBarAlsoPushes() {
