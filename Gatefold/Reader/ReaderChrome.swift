@@ -157,6 +157,8 @@ struct ReaderChrome: View {
             // identity tore the tapped pill out from under his finger.
             if model.hasPill, inline {
                 measuredBack
+            } else if model.backPlaceKept, inline {
+                Color.clear.frame(width: backSize.width, height: backSize.height)
             }
             if !showAppearance {
                 // Where you are in the book, and a scrubber to go anywhere: a slim capsule.
