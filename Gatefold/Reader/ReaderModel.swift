@@ -5264,7 +5264,11 @@ final class ReaderModel {
         return backJumps
     }
     @ObservationIgnored private var backJumps = 0
-    @ObservationIgnored private var pendingBack: (jump: Int, locator: Locator?)?
+    @ObservationIgnored private var pendingBack: (jump: Int, locator: Locator?)? {
+        didSet { if backOnItsWay != (pendingBack != nil) { backOnItsWay = pendingBack != nil } }
+    }
+    /// A jump of his is on its way to offering the way back (`pendingBack`), so the bar keeps the pill's place.
+    private(set) var backOnItsWay = false
 
     /// The page on screen holds `place`: in its file, and (mid-file) in the page's range. Read a few
     /// times: a jump that has only just come back may not have painted yet.
@@ -5345,6 +5349,10 @@ final class ReaderModel {
     var pillUp: Bool { (slip == nil || slipFolded) && (jumpGaveUp || (showJumpBack && backLocator != nil)) }
     /// The pill has something to say: a way back, or a jump that didn't go.
     var hasPill: Bool { jumpGaveUp || backLocator != nil }
+    /// The pill's place in the bar is kept from his jump's start until the pill goes, so the scrubber beside it holds
+    /// still: the pill came in once the jump landed, and the scrubber slid out from under a finger already on it, which
+    /// read as the book's start (anyhoo probe run 51282489509, a scrub 39 ms after the pill came).
+    var backPlaceKept: Bool { hasPill || backOnItsWay }
 
     /// The pill's tap: his jump that didn't go, sent again, or the way back.
     func pillTapped() async {
