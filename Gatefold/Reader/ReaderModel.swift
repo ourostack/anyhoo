@@ -1850,7 +1850,8 @@ final class ReaderModel {
     var backLabel: String {
         if jumpGaveUp { return "Couldn't get there. Try again" }
         if backGaveUp { return "Couldn't go back. Try again" }
-        if (backLocator?.locations.totalProgression ?? 1) < 0.005 { return "Back to the start" }
+        // A pending jump's way back sizes the pill's kept place too, so the pill lands in a place its own width.
+        if ((backLocator ?? pendingBack?.locator)?.locations.totalProgression ?? 1) < 0.005 { return "Back to the start" }
         return "Back to where you were"
     }
 
