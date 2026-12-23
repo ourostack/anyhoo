@@ -222,7 +222,10 @@ final class PlaceUndoUITests: XCTestCase {
         let first = openFresh(["-GatefoldHoldBackSends", "25"])
         let held = el("reader.loadingHeld"), veil = el("reader.veil")
         contentsJump(to: "Chapter XL")
-        XCTAssertTrue(veil.waitForExistence(timeout: 10) && veil.waitForNonExistence(timeout: 240), "the jump's veil lifts")
+        // The jump arrived under its veil (`reader.veilArrived` stays set), and the veil lifted. A jump that loads at
+        // once lifts its veil in about 1.5 s, which a loaded runner's first look can miss (main run 51245613609).
+        XCTAssertTrue(readsUntil(reads: 300) { el("reader.veilArrived").valueText() == "1" }.ok
+                      && veil.waitForNonExistence(timeout: 240), "the jump's veil lifts")
         let jumped = waitForWords(changingFrom: first, timeout: 30)
         XCTAssertNotEqual(opening(jumped), opening(first), "the jump moved the page")
         if control("reader.contents").exists { el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
