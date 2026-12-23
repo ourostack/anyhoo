@@ -10,8 +10,8 @@ let package = Package(
     ],
     dependencies: [
         // Readium is iOS-only, so the adapter target links it on iOS and compiles to nothing on macOS.
-        // Our fork's main, on the same revision as the app (project.yml): 3.11.1 plus our fixes (swift-toolkit#1 to #13, #15 to #29, #31 to #39, #41, #42, #45 to #52).
-        .package(url: "https://github.com/ourostack/swift-toolkit.git", revision: "1270b09a63313006325339366d23279cbd2ab3d3"),
+        // Our fork's main, on the same revision as the app (project.yml): 3.11.1 plus our fixes (swift-toolkit#1 to #13, #15 to #29, #31 to #39, #41, #42, #45 to #53).
+        .package(url: "https://github.com/ourostack/swift-toolkit.git", revision: "05f45fe6d251a0a42ca801a1d768e976b14a37b5"),
         // One definition of a whole percent, shared with the reader.
         .package(path: "../GatefoldCore"),
     ],
