@@ -481,9 +481,11 @@ final class ReaderModel {
     /// unfold's leaf only when this is `.unfold`.
     @ObservationIgnored private(set) var postureLeaf: PostureLeaf?
     var pageTurn: PageTurnStyle { preferences.effectivePageTurn(reduceMotion: reduceMotion) }
+    /// The book's words flow to fit the page; a fixed-layout page is a picture fitted to the screen.
+    var isReflowable: Bool { publication.metadata.layout != .fixed }
     /// A reflowable book scrolling: its page can stay at the screen's top with its text inset below the camera
     /// (`PageSafeArea.placing`). A fixed-layout page keeps Readium's own insets.
-    var scrollsReflowable: Bool { pageTurn == .scroll && publication.metadata.layout != .fixed }
+    var scrollsReflowable: Bool { pageTurn == .scroll && isReflowable }
     var totalProgression: Double { location?.locations.totalProgression ?? 0 }
     /// Where the scrubber's thumb stands when he isn't dragging it: on the page on screen. A jump's veil keeps
     /// the old page up until the new one has painted, while Readium already names the new place; the thumb

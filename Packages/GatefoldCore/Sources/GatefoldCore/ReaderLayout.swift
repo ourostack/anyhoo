@@ -183,6 +183,12 @@ public enum PageSafeArea {
         return out
     }
 
+    /// The shift that also starts the first line at `foot`, the foot of the reader's top controls, or below it.
+    /// Kept whether or not they are up, so no line moves as they come and go.
+    public static func clearingControls(_ layout: ReaderLayout, shift: CGFloat, foot: CGFloat) -> CGFloat {
+        max(shift, foot - (layout.pageFrame.minY + textTopInset))
+    }
+
     /// The page moved down by `shift` points, keeping its foot.
     public static func shifted(_ layout: ReaderLayout, by shift: CGFloat) -> ReaderLayout {
         guard shift > 0 else { return layout }

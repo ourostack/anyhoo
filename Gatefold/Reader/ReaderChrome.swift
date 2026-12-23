@@ -62,6 +62,9 @@ struct ReaderChrome: View {
 
     static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
 
+    /// Where the Close and bookmark buttons end: Ouro HX's gap from the screen's top, or the safe area, and the button.
+    static func topBarFoot(safeTop: CGFloat) -> CGFloat { max(safeTop, OuroImmersiveControlsMetrics.edgeGap) + GlassIconButton.side }
+
     /// What every reflowable page keeps clear of words at its foot for the way back: the pill where Ouro HX rests it, on the home
     /// indicator, and a gap above. Kept whether or not the pill is up, so no line moves as it comes and goes.
     static func pillBand(safeBottom: CGFloat) -> CGFloat {
@@ -267,6 +270,7 @@ private struct PillButton: View {
 }
 
 struct GlassIconButton: View {
+    static let side: CGFloat = 44
     @Environment(\.glassTint) private var glassTint
     let systemName: String
     let label: String
@@ -288,7 +292,7 @@ struct GlassIconButton: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(tint ?? .primary)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 44, height: 44)
+                .frame(width: Self.side, height: Self.side)
         }
         .buttonStyle(.plain)
         .readerGlass(glassTint, interactive: true, in: Capsule(style: .continuous))

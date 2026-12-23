@@ -210,6 +210,16 @@ struct ReaderLayoutTests {
         #expect(PageSafeArea.placing(l, shift: -20, scrolling: true) == l, "no clearance to carry")
     }
 
+    // An iPhone on its side: no status bar, and buttons from 8 to 52 pt. The words started at 28, behind them.
+    @Test func theFirstLineStartsBelowTheControls() {
+        let l = layout(CGRect(x: 0, y: 0, width: 912, height: 420))
+        let shift = PageSafeArea.clearingControls(l, shift: -20, foot: 52)
+        let out = PageSafeArea.shifted(l, by: shift)
+        #expect(out.pageFrame.minY + PageSafeArea.textTopInset == 52)
+        #expect(out.pageFrame.maxY == 420, "the page keeps its foot")
+        #expect(PageSafeArea.clearingControls(l, shift: 38, foot: 52) == 38, "a page already clear of them stays")
+    }
+
     @Test func theStatusBarAlsoPushes() {
         let out = PageSafeArea.clearingTop(layout(CGRect(x: 0, y: 0, width: 600, height: 800)), safeTop: 44, occlusions: [])
         #expect(out.pageFrame.minY == 44 + PageSafeArea.gap - PageSafeArea.textTopInset)
