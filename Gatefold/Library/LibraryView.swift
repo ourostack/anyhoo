@@ -107,7 +107,11 @@ struct LibraryView: View, Equatable {
         // insets the system's own, however the hardware reports them. The reader measures and holds nothing else:
         // turning the window re-ran everything inside it though its size and insets were the same (probe run
         // 47599530094), so the shelf takes them from `room`, which changes only when they do.
-        ZStack {
+        //
+        // The shelf is an overlay on what measures it, so its own size can't reach the measurement. As two layers of a
+        // stack they shared the wider one's size: with a phone on its side the shelf took the safe width plus the side
+        // inset, the reader measured that, and the shelf grew by 68 pt a layout without end. The app froze until it was
+        // closed (anyhoo run 51320886122). An iPad has no side inset, and the Duo's isn't on the leading side.
         GeometryReader { outer in
             Color.clear
                 .onChange(of: ShelfRoom(outer), initial: true) { _, now in room = now }
@@ -119,6 +123,7 @@ struct LibraryView: View, Equatable {
                     applyHeader(values)
                 })
         }
+        .overlay(alignment: .topLeading) {
         // Scrolls the shelf back to its top when a note comes, so it's seen.
         ScrollViewReader { proxy in
         #if DEBUG
