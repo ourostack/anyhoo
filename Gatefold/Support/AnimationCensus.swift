@@ -96,10 +96,10 @@ enum ViewAnimationLedger {
     /// told one stop for each start it is still owed, through its own `+[XCTAnimationsIdleNotifier animationDidStop]`,
     /// and the ledger closes it. UIKit started one of its block animations twice, stopped it once and freed its layer in
     /// the Search sheet in main runs 46643836298 and 46676547102, and every tap after waited 60 s (gatefold#856); no
-    /// wait in a test could end that, as nothing was left to stop it. The same with its layer alive but off screen and
-    /// the animation no longer on it is put back too (gatefold#1060), and so is one that never stopped whose layer is
-    /// freed, as a freed layer draws nothing and sends no stop (main run 47661572439). A hold on a layer a window shows,
-    /// one still on its layer, or one on a live layer that never stopped, stays a hold. One line for each put back, saying what it was; none if XCTest
+    /// wait in a test could end that, as nothing was left to stop it. The same with its layer alive and the
+    /// animation no longer on it is put back too, off screen (gatefold#1060) or on (#1302), and so is one that never
+    /// stopped whose layer is freed, as a freed layer draws nothing and sends no stop (main run 47661572439). One still
+    /// on its layer, or one on a live layer that never stopped, stays a hold. One line for each put back, saying what it was; none if XCTest
     /// couldn't be told.
     @MainActor
     static func balanceStranded(over seconds: CFTimeInterval) -> [String] {
@@ -111,7 +111,7 @@ enum ViewAnimationLedger {
                 : "started \(stranded.starts) times, stopped \(stranded.stops)"
             let what = "\(AnimationCensus.describe(stranded.animation)) \(runs), open \(String(format: "%.1f", stranded.age)) s, "
                 + "its layer (key \(stranded.key)\(stranded.views.map { ", on \($0)" } ?? "")) "
-                + (stranded.layerGone ? "gone" : "off screen, the animation no longer on it")
+                + (stranded.layerGone ? "gone" : "\(stranded.onScreen ? "on" : "off") screen, the animation no longer on it")
             guard told == stranded.extra else {
                 readerLog.notice("xctest hold: couldn't tell XCTest of \(stranded.extra - told, privacy: .public) stop(s) it is owed: \(what, privacy: .public)")
                 return nil
@@ -405,18 +405,21 @@ enum ViewAnimationLedger {
 
     /// An open animation UIKit stranded in XCTest's count: it started more times than it stopped, nothing can stop it
     /// again, and it has been open `seconds` or more. Nothing can stop it when its layer is gone, whether or not it ever
-    /// stopped (a freed layer draws nothing and sends no stop: main run 47661572439), or when it ran its course and its
-    /// layer lives but is in no scene's window with the animation no longer on it (UIKit's `_UITouchPassthroughView` in
-    /// a rotation, main run 47558707458, gatefold#1060). `extra` is how far it holds the count above none. One still on
-    /// its layer, one on a layer a window shows, or one on a live layer that never stopped, is not. UI tests only: the census loop that puts these back runs only there (`startIfUITest`).
+    /// stopped (a freed layer draws nothing and sends no stop: main run 47661572439), or when it stopped once and is no
+    /// longer on its layer, whether that layer is off screen (UIKit's `_UITouchPassthroughView` in a rotation, main run
+    /// 47558707458, gatefold#1060) or on it (a backdrop behind the status bar, after a turn: run 51401678408, #1302).
+    /// `extra` is how far it holds the count above none. One still on its layer, or one on a live layer that never
+    /// stopped, is not. UI tests only: the census loop that puts these back runs only there (`startIfUITest`).
     struct Stranded {
         let animation: CAAnimation
         let starts: Int
         let stops: Int
         let key: String
         let age: CFTimeInterval
-        /// Its layer is gone; else it lives off screen, without the animation.
+        /// Its layer is gone; else it lives, without the animation.
         let layerGone: Bool
+        /// Its layer lives in a scene's window.
+        let onScreen: Bool
         /// The views it was added on ("UIView<UINavigationBar"), if any.
         let views: String?
         var extra: Int { starts - stops }
@@ -436,24 +439,24 @@ enum ViewAnimationLedger {
         }()
         return candidates.compactMap { entry, layer, key in
             // A live layer's only if it ran its course; a freed one's whatever its stops, as nothing can be moving.
-            if let layer, entry.stops < 1 || !offScreenWithout(entry.animation, layer: layer, key: key) { return nil }
+            if let layer, entry.stops < 1 || layer.animation(forKey: key) === entry.animation { return nil }
             return Stranded(animation: entry.animation, starts: entry.starts, stops: entry.stops, key: key,
-                            age: now - entry.since, layerGone: layer == nil, views: views(of: entry.animation))
+                            age: now - entry.since, layerGone: layer == nil, onScreen: layer.map(onScreen) ?? false,
+                            views: views(of: entry.animation))
         }.sorted { $0.age > $1.age }
     }
 
-    /// Whether `layer` is in no scene's window and no longer carries `animation` under `key`, so nothing can stop it.
+    /// Whether `layer` is in a scene's window.
     @MainActor
-    private static func offScreenWithout(_ animation: CAAnimation, layer: CALayer, key: String) -> Bool {
-        guard layer.animation(forKey: key) !== animation else { return false }
+    private static func onScreen(_ layer: CALayer) -> Bool {
         // A window's layer need not be the root: UIKit can host it under a layer of its own, so the walk looks at every
         // layer up from this one, not only the last (gatefold#1065's first CI run held one on a window as off screen).
         var up: CALayer? = layer
         while let at = up {
-            if let window = at.delegate as? UIWindow { return window.windowScene == nil }
+            if let window = at.delegate as? UIWindow { return window.windowScene != nil }
             up = at.superlayer
         }
-        return true
+        return false
     }
 
     /// Closes a stranded animation once XCTest has been told of each stop it missed: the ledger's count drops as

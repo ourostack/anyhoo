@@ -313,23 +313,52 @@ final class ViewAnimationLedgerTests: XCTestCase {
         withExtendedLifetime(layer) {}
     }
 
-    /// The same with its layer on screen stays a hold: one a window shows is the app's to look at.
-    func testOneStrandedOnALayerOnScreenStaysAHold() throws {
+    /// The same with its layer on screen: a 0.30 s fade on a backdrop behind the status bar, started twice and stopped
+    /// once as the phone turned upright on the empty shelf (run 51401678408, #1302). It is no longer on its layer, so
+    /// nothing can stop it again there either.
+    func testOneStrandedOnALayerOnScreenAndNoLongerOnItIsPutBack() throws {
+        let layer = try layerOnScreen()
+        defer { layer.removeFromSuperlayer() }
+        let one = animation("position", 0.32, on: layer, starts: 2, stops: 1)
+        defer { ViewAnimationLedger.forget(one) }
+        XCTAssertNil(layer.animation(forKey: "position"), "the animation is no longer on it")
+        let (told, verdict) = try look(over: 0)
+        XCTAssertEqual(told, 1, "XCTest is told of the one stop it was owed")
+        XCTAssertEqual(open("position", 0.32), 0, "it is closed")
+        XCTAssertFalse(verdict.report.contains("held XCTest's idle wait: position 0.32 s"), "a count put back is no hold: \(verdict.report)")
+        XCTAssertTrue(verdict.report.contains("its layer (key position) on screen, the animation no longer on it"), verdict.report)
+    }
+
+    /// One on a layer a window shows that is still on that layer, or that never stopped, stays a hold: the app's to
+    /// look at.
+    func testOneOnScreenThatCanStillStopStaysAHold() throws {
+        let layer = try layerOnScreen()
+        defer { layer.removeFromSuperlayer() }
+        let added = CABasicAnimation(keyPath: "position")
+        added.duration = 100.35
+        layer.add(added, forKey: "position")
+        let onIt = try XCTUnwrap(layer.animation(forKey: "position"))
+        ViewAnimationLedger.added(onIt, to: layer, key: "position")
+        ViewAnimationLedger.started(onIt)
+        ViewAnimationLedger.started(onIt)
+        ViewAnimationLedger.stopped(onIt)
+        defer { ViewAnimationLedger.forget(onIt) }
+        let neverStopped = animation("opacity", 0.36, on: layer, starts: 1, stops: 0)
+        defer { ViewAnimationLedger.forget(neverStopped) }
+        let (told, verdict) = try look(over: 0)
+        XCTAssertEqual(told, 0, "XCTest is told nothing: \(verdict.report)")
+        XCTAssertEqual(open("position", 100.35), 1, "the one still on its layer stays open")
+        XCTAssertEqual(open("opacity", 0.36), 1, "the one that never stopped stays open")
+        XCTAssertFalse(verdict.passes, "they hold the test: \(verdict.report)")
+    }
+
+    private func layerOnScreen() throws -> CALayer {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first)
         let layer = CALayer()
         layer.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
         window.layer.addSublayer(layer)
-        defer { layer.removeFromSuperlayer() }
-        let held = animation("position", 0.32, on: layer, starts: 2, stops: 1)
-        defer { ViewAnimationLedger.forget(held) }
-        let (told, verdict) = try look(over: 0)
-        // UIKit can host a window's layer under one of its own, so the census looks for the window all the way up.
-        let above = sequence(first: window.layer, next: \.superlayer).dropFirst().map { String(describing: type(of: $0)) }
-        XCTAssertEqual(told, 0, "XCTest is told nothing (the window's layer is under \(above))")
-        XCTAssertEqual(open("position", 0.32), 1, "it stays open")
-        XCTAssertFalse(verdict.passes, "it holds the test: \(verdict.report)")
-        XCTAssertTrue(verdict.report.contains("held XCTest's idle wait: position 0.32 s"), "it is the hold named: \(verdict.report)")
+        return layer
     }
 
     /// One still on its layer stays a hold, even with the layer off screen: something can still stop it (its layer may
