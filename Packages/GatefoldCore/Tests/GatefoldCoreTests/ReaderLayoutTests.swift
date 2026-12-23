@@ -210,6 +210,15 @@ struct ReaderLayoutTests {
         #expect(PageSafeArea.placing(l, shift: -20, scrolling: true) == l, "no clearance to carry")
     }
 
+    @Test func onlyAnIPhoneOnItsSideIsASidewaysPhone() {
+        #expect(PageSafeArea.isSidewaysPhone(CGSize(width: 956, height: 440)))
+        #expect(PageSafeArea.isSidewaysPhone(CGSize(width: 667, height: 375)))
+        #expect(PageSafeArea.isSidewaysPhone(CGSize(width: 678, height: 466)), "a Duo shut")
+        #expect(!PageSafeArea.isSidewaysPhone(CGSize(width: 951, height: 669)), "a Duo open")
+        #expect(!PageSafeArea.isSidewaysPhone(CGSize(width: 440, height: 956)), "upright")
+        #expect(!PageSafeArea.isSidewaysPhone(CGSize(width: 1133, height: 744)), "an iPad mini")
+    }
+
     // An iPhone on its side: no status bar, and a button in each top corner down to 52 pt. The words started at 28,
     // behind them on the two-page phones; one page's wide margins hold the buttons.
     @Test func theFirstLineStartsBelowTheControlsWhereItReachesThem() {
