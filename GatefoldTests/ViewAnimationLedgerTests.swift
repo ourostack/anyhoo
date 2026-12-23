@@ -430,6 +430,31 @@ final class ViewAnimationLedgerTests: XCTestCase {
         withExtendedLifetime(layer) {}
     }
 
+    /// One the ledger never saw stop, while XCTest counts none open, holds no tap: it is closed and noted, XCTest is told
+    /// of no stop, and the guard passes (main run 51440466966).
+    func testOneStillOpenWhileXCTestCountsNoneIsClosedNotHeld() throws {
+        let ask = ViewAnimationLedger.xctestInProgress
+        defer { ViewAnimationLedger.xctestInProgress = ask }
+        let left = slide(0.2193)
+        ViewAnimationLedger.started(left, at: CACurrentMediaTime() - 12)
+        defer { ViewAnimationLedger.forget(left) }
+
+        // Over 0 s: an earlier test's held main (`testAFadeWithMainHeldInItsMiddleIsNotHeldLong`) is taken off its age.
+        ViewAnimationLedger.xctestInProgress = { true }
+        let held = try look(over: 0)
+        XCTAssertFalse(held.verdict.passes, "XCTest still counts one open, so it is a hold: \(held.verdict.report)")
+
+        // XCTest can count none only once the host app's own animations have stopped. Closed before then, one's stop would
+        // come later and take one from the next test's count.
+        spin(until: { !ViewAnimationLedger.opened().contains { $0.animation !== left } })
+        ViewAnimationLedger.xctestInProgress = { false }
+        let idle = try look(over: 0)
+        XCTAssertTrue(idle.verdict.passes, idle.verdict.report)
+        XCTAssertEqual(idle.told, 0, "XCTest has every stop already")
+        XCTAssertTrue(idle.verdict.report.contains("stopped unseen"), idle.verdict.report)
+        XCTAssertFalse(ViewAnimationLedger.opened().contains { $0.animation === left }, "the ledger let it go")
+    }
+
     /// One the ledger saw start but never saw added to a layer isn't one whose layer is gone: the census can't say
     /// where it is, so it stays a hold, and says the ledger saw no add for it rather than a bare "on no layer".
     func testOneWithNoAddSeenStaysAHoldAndSaysSo() throws {
