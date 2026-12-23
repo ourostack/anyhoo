@@ -77,8 +77,11 @@ FAULTS = XCODEBUILD + MARKS + MORE
 # 143287943571): both tries to download the build said "Unable to make request: ENOTFOUND", so no test ran. Not in
 # FAULTS: an upload after a failed test can say the same, so only scripts/ci-retry.py reads it, from a job whose every
 # error is one of these.
+# Checkout's own words for it: main's App run 51287898158, "Unfold at 0.12" (job 158441594346), three fetches said it
+# before any step of ours ran (gatefold#1285).
 UNREACHABLE = [
     ("the runner couldn't reach GitHub", re.compile(r"Unable to make request: E[A-Z]+\b")),
+    ("the runner couldn't reach GitHub", re.compile(r"unable to access 'https://github\.com/[^']*': Could not resolve host")),
 ]
 
 # What XCUITest says when a test fails on a starved runner with no assertion (gatefold#363): main's App run
@@ -260,6 +263,9 @@ def selftest():
         ("Unable to download artifact(s): Failed to ListArtifacts: Unable to make request: ENOTFOUND",
          "the runner couldn't reach GitHub"),
         ("Failed to CreateArtifact: Unable to make request: ENOTFOUND", "the runner couldn't reach GitHub"),
+        ("unable to access 'https://github.com/ourostack/anyhoo/': Could not resolve host: github.com",
+         "the runner couldn't reach GitHub"),
+        ("fatal: couldn't find remote ref refs/heads/gone", None),
         ("Unable to download artifact(s): Artifact not found for name: gatefold-tests-abc", None),
         ("Failed to CreateArtifact: Received non-retryable error: Failed request: (409) Conflict", None),
     ]

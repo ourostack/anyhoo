@@ -71,8 +71,8 @@ terminate"): an assertion beside it keeps it red. A shard or
 place whose runner was lost ("The hosted runner lost
 communication with the server", with no other error but exit codes) is retried like a cancelled one, once: main's
 Real unfold run 46419964540 failed 0.12 that way and nothing retried it. So is one whose runner couldn't reach GitHub
-(`unreachable`: every error is an artifact action's "Unable to make request: ENOTFOUND" or another network code, and
-no step of ours failed): main's run 46831022123 failed duo-pagenumber that way, both downloads of the build, no test run. A runner starved of memory can drop, so `plan`
+(`unreachable`: every error is an artifact action's "Unable to make request: ENOTFOUND" or another network code, or
+checkout's "Could not resolve host" beside its git's exit code, and no step of ours failed): main's run 46831022123 failed duo-pagenumber that way, both downloads of the build, no test run. A runner starved of memory can drop, so `plan`
 prints how many jobs in the run lost their runner, retries and builds included. A cancelled or lost shard is not
 retried either when its log already shows a test case that failed (`failed_test`):
 main's run 46354781409 at 30d4fa79 failed RotationMidTransitionUITests.swift:462 in ipad-rotate-midturn, GitHub then
@@ -369,12 +369,17 @@ def lost_runner(annotations):
     return any(LOST.search(m) for m in errors) and all(LOST.search(m) or FAULTS.EXIT_CODE.search(m) for m in errors)
 
 
+# Checkout's line for its git that failed, beside the fetch's own words (gatefold#1285).
+GIT_FAILED = re.compile(r"^The process '\S*/git' failed with exit code \d+$")
+
+
 def unreachable(annotations):
-    """`annotations` of one failed job. True when every error is GitHub's artifact action failing to reach GitHub
-    (scripts/ci-runner-faults.py's UNREACHABLE): no step of ours failed, so no test can have. A step's exit code beside
-    it, an assertion or a failed test case keeps it failed."""
+    """`annotations` of one failed job. True when every error is GitHub's artifact action or checkout failing to reach
+    GitHub (scripts/ci-runner-faults.py's UNREACHABLE), or checkout's git failing beside it: no step of ours failed, so no
+    test can have. A step's exit code beside it, an assertion or a failed test case keeps it failed."""
     errors = [a.get("message", "") for a in annotations if a.get("annotation_level") == "failure"]
-    return bool(errors) and all(FAULTS.fault(m, FAULTS.UNREACHABLE) for m in errors)
+    return (any(FAULTS.fault(m, FAULTS.UNREACHABLE) for m in errors)
+            and all(FAULTS.fault(m, FAULTS.UNREACHABLE) or GIT_FAILED.search(m) for m in errors))
 
 
 def lost_jobs(jobs):
@@ -1572,6 +1577,12 @@ def selftest():
                    "message": "Unable to download artifact(s): Artifact not found for name: gatefold-tests-abc"}
         check(not unreachable([missing]), "an artifact that isn't there: the build's, not the network's, so not retried")
         check(not unreachable(dropped) and not unreachable(unbooted), "a lost runner or no app code: their own rules")
+        git = {"annotation_level": "failure", "title": "", "message": "The process '/opt/homebrew/bin/git' failed with exit code 128"}
+        dns = {"annotation_level": "failure", "title": "",
+               "message": "unable to access 'https://github.com/ourostack/anyhoo/': Could not resolve host: github.com"}
+        check(unreachable([offline[0], git, dns, dns, dns]), "Unfold at 0.12's checkout (gatefold#1285): couldn't reach GitHub")
+        check(not unreachable([git]), "checkout's git failing alone: not the network's, so not retried")
+        check(not unreachable([git, dns, missing]), "another error beside it: not retried")
         un = lambda name: {**j(name, "failure"), "unreachable": True}
         r = classify([un("Duo shard (duo-pagenumber) / Tests"), t("Duo", "duo-contents", "success")], prefixes, "duo")
         check(r[1] == ["duo-pagenumber"] and r[0]["duo"] == "bad", f"a shard that couldn't reach GitHub is retried, bad until it passes: {r}")
