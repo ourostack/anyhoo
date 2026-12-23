@@ -124,8 +124,8 @@ final class FeelEveryScreenUITests: XCTestCase {
 
     /// Both checks, upright and on its side, with a picture of each.
     private func check(_ screen: String, file: StaticString = #filePath, line: UInt = #line) {
-        for (pose, at) in [(FeelPose.portrait, "upright"), (FeelPose.landscape, "on its side")] {
-            pose.apply(OuroFeel(app))
+        for (turned, at) in [(UIDeviceOrientation.portrait, "upright"), (.landscapeLeft, "on its side")] {
+            XCUIDevice.shared.orientation = turned
             RunLoop.current.run(until: Date().addingTimeInterval(2.5))
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = "\(screen), \(at)"
@@ -138,6 +138,6 @@ final class FeelEveryScreenUITests: XCTestCase {
                 print("FEEL: \(screen), \(at), \(what) \(result.passed ? "passed" : "FAILED")")
             }
         }
-        FeelPose.portrait.apply(OuroFeel(app))
+        XCUIDevice.shared.orientation = .portrait
     }
 }
