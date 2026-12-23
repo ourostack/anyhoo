@@ -439,12 +439,16 @@ final class ViewAnimationLedgerTests: XCTestCase {
         ViewAnimationLedger.started(left, at: CACurrentMediaTime() - 12)
         defer { ViewAnimationLedger.forget(left) }
 
+        // Over 0 s: an earlier test's held main (`testAFadeWithMainHeldInItsMiddleIsNotHeldLong`) is taken off its age.
         ViewAnimationLedger.xctestInProgress = { true }
-        let held = try look(over: 10)
+        let held = try look(over: 0)
         XCTAssertFalse(held.verdict.passes, "XCTest still counts one open, so it is a hold: \(held.verdict.report)")
 
+        // XCTest can count none only once the host app's own animations have stopped. Closed before then, one's stop would
+        // come later and take one from the next test's count.
+        spin(until: { !ViewAnimationLedger.opened().contains { $0.animation !== left } })
         ViewAnimationLedger.xctestInProgress = { false }
-        let idle = try look(over: 10)
+        let idle = try look(over: 0)
         XCTAssertTrue(idle.verdict.passes, idle.verdict.report)
         XCTAssertEqual(idle.told, 0, "XCTest has every stop already")
         XCTAssertTrue(idle.verdict.report.contains("stopped unseen"), idle.verdict.report)
