@@ -4509,6 +4509,7 @@ final class ReaderModel {
             again: (() async -> Void)? = nil, unless overtaken: () -> Bool = { false }) async -> Bool {
         reflowTouches = 0
         if his { hisMoves += 1 }
+        if his, LaunchOptions.isUITest { hisJumpsMadeForTest += 1 }
         hasMoved = true
         moves += 1
         let move = moves
@@ -4519,14 +4520,20 @@ final class ReaderModel {
             if his, LaunchOptions.isUITest { noteHisJumpForProbe(locator) }
             // A newer move began while this one found its place in the book: it is that move's page now, and this
             // one is never sent after it (`HisJumpWinsTests`).
-            guard moves == move, !overtaken() else { return true }
+            guard moves == move, !overtaken() else {
+                if his { host?.probeEnded(path, "overtaken") }
+                return true
+            }
             // His own jumps only: a Cloud landing (`his: false`) records its place once it has settled.
             if his { jumpOnItsWay = (locator, move, lastReported ?? page?.currentLocation) }
             isJumpingToPlace = his
             var outcome = RefusedJumps.Outcome.taken
             let jump = await veiled(toward: locator.href) {
                 // A newer move began while the veil pictured the page he left: its go went first, and this one stays.
-                guard self.moves == move else { return }
+                guard self.moves == move else {
+                    if his { self.host?.probeEnded(path, "overtaken") }
+                    return
+                }
                 if his { outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken } else { _ = await self.page?.go(to: locator) }
             }
             isJumpingToPlace = false
@@ -5352,6 +5359,8 @@ final class ReaderModel {
     /// ...", with each jump's file as it was made and how each jump of his (and each turn that waited) ended at the host.
     private(set) var hisJumpsProbe = ""
     @ObservationIgnored private var hisJumpTargets: [String] = []
+    /// UI tests: his jumps by place made so far, counted as each begins, sent or not (`LaunchOptions.readiumBusyForJump`).
+    @ObservationIgnored private(set) var hisJumpsMadeForTest = 0
 
     /// UI tests: a move of his ended at the host (`probeEnds`): the probe says so. A turn's end can come after the last
     /// jump of his is back (run 47470525502: the deferred swipe's turn went 1 ms after its scrub came back), and only a

@@ -346,10 +346,12 @@ enum LaunchOptions {
     /// scrubs are; "turn@0" is a tap's turn forward. A jump made while Readium is still busy with the one before, or with
     /// the turn, is refused (`RefusedJumps`).
     static var probeJumps: String? { isUITest ? defaults.string(forKey: "GatefoldProbeJumps") : nil }
-    /// UI tests only: his jump with this number (1 for his first since the open, counting every jump of his Readium is
-    /// sent) finds Readium busy until its limit: each send is refused, as Readium refuses a go while it loads, so the jump
-    /// gives up (`RefusedJumps`) however fast the runner. Readium itself refuses only while busy, which a fast runner
-    /// can leave no room for.
+    /// UI tests only: his jump by place with this number (1 for his first since the open, counted as each begins, sent
+    /// or not) finds Readium busy until its limit: each send is refused, as Readium refuses a go while it loads, so the
+    /// jump gives up (`RefusedJumps`) however fast the runner. Readium itself refuses only while busy, which a fast runner
+    /// can leave no room for. Counted as he made them, not as Readium was sent them: a jump overtaken before its send is
+    /// never sent (it ends `overtaken`), and on a starved runner the third scrub was then the second send, and landed
+    /// (probe run 51246518570).
     static var readiumBusyForJump: Int? {
         guard isUITest, defaults.object(forKey: "GatefoldReadiumBusyForJump") != nil else { return nil }
         return defaults.integer(forKey: "GatefoldReadiumBusyForJump")
