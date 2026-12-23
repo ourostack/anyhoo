@@ -62,8 +62,11 @@ final class FeelEveryScreenUITests: XCTestCase {
     }
 
     func testReaderControls() {
-        guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowChrome", "YES"]), shown("reader.close", "the reader's controls") else { return }
-        check("Reader controls")
+        guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowChrome", "YES", "-GatefoldLineFramesProbe", "YES"]),
+              shown("reader.close", "the reader's controls") else { return }
+        // Accessibility gives the chapter's other pages a place at this page's edge, under the buttons (iPhone 17e, run
+        // 51339209438), so the two top buttons are judged against the lines on screen instead.
+        check("Reader controls", ignoring: Self.topButtons) { self.topButtonsClearTheLines($0) }
     }
 
     func testReaderSheets() {
@@ -85,6 +88,36 @@ final class FeelEveryScreenUITests: XCTestCase {
     func testTheEndOfABook() {
         guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowEnd", "YES"]), shown("endLeaf", "the end of the book") else { return }
         check("The end of a book")
+    }
+
+    private static let topButtons = ["reader.close", "reader.bookmark"]
+
+    /// Neither top button stands on a line of the page (`reader.lineFrames`, as `ControlsOverPageUITests` reads it).
+    private func topButtonsClearTheLines(_ pose: String) {
+        let probe = el("reader.lineFrames")
+        var last = "", same = 0
+        for read in 0..<100 where same < 3 {
+            if AppGone.ended(app, "the lines' settle", read: read) { return }
+            let now = (probe.value as? String) ?? ""
+            same = now == last && now.hasPrefix("pass 3: ") ? same + 1 : 0
+            last = now
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let lines = last.dropFirst("pass 3: ".count).split(separator: ";").compactMap { item -> CGRect? in
+            let n = item.split(separator: ",").compactMap { Double($0) }
+            return n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+        }
+        guard same >= 3, lines.count > 3 else {
+            XCTFail("Reader controls, \(pose): the page's lines were never read (\(last.prefix(80))), so the buttons were not checked")
+            return
+        }
+        for id in Self.topButtons {
+            let button = el(id)
+            guard button.exists else { XCTFail("Reader controls, \(pose): \(id) was not on screen, so it was not checked"); continue }
+            let under = lines.filter { $0.intersects(button.frame) }
+            print("LINES: \(pose), \(id) at \(button.frame), \(under.count) of \(lines.count) lines under it; first line \(lines.min { $0.minY < $1.minY } ?? .zero)")
+            XCTAssertTrue(under.isEmpty, "Reader controls, \(pose): \(id) at \(button.frame) covers \(under)")
+        }
     }
 
     // MARK: The walk
@@ -123,7 +156,7 @@ final class FeelEveryScreenUITests: XCTestCase {
     }
 
     /// Both checks, upright and on its side, with a picture of each.
-    private func check(_ screen: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func check(_ screen: String, ignoring: [String] = [], file: StaticString = #filePath, line: UInt = #line, also: ((String) -> Void)? = nil) {
         for (turned, at) in [(UIDeviceOrientation.portrait, "upright"), (.landscapeLeft, "on its side")] {
             XCUIDevice.shared.orientation = turned
             RunLoop.current.run(until: Date().addingTimeInterval(2.5))
@@ -132,11 +165,12 @@ final class FeelEveryScreenUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
             let feel = OuroFeel(app)
-            for (result, what) in [(feel.clearOfChrome(), "clear of the chrome"), (feel.wordsAreWhole(), "words whole")] {
+            for (result, what) in [(feel.clearOfChrome(ignoring: ignoring), "clear of the chrome"), (feel.wordsAreWhole(), "words whole")] {
                 feel.record(result, name: "\(screen), \(at): \(what)")
                 if !result.passed { XCTFail("\(screen), \(at), \(what):\n\(result.text)", file: file, line: line) }
                 print("FEEL: \(screen), \(at), \(what) \(result.passed ? "passed" : "FAILED")")
             }
+            also?(at)
         }
         XCUIDevice.shared.orientation = .portrait
     }
