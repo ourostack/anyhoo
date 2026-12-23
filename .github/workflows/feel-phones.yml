@@ -36,5 +36,4 @@ jobs:
       at-once: 2
       prepare: |
         xcodebuild -downloadComponent MetalToolchain
-        brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
         xcodegen generate
