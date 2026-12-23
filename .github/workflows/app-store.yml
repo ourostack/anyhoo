@@ -25,7 +25,7 @@ jobs:
       - name: Each published build is tagged testflight/build-N in this clone
         env: { GH_TOKEN: "${{ github.token }}" }
         run: python3 -I scripts/ci-testflight-builds.py tags
-      - uses: ourostack/apple-distribution-kit/app-store@ce16cb36358a0eb7e42af60e9eb82972910cb4cf
+      - uses: ourostack/apple-distribution-kit/app-store@a6605e2fecbf595258fc98a10c095625044da39d
         with:
           bundle-id: bot.ouro.gatefold
           listing: distribution/app-store/listing.json
