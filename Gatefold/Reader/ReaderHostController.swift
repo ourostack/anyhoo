@@ -4615,8 +4615,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         // A page loaded into the same web view while the scripts ran (the open's launch jump, cover to chapter) says no
         // `spreadNotLoaded`, and a read begun on the cover finished on the chapter, found no words and was kept as the
-        // cover's, over his place (gatefold#1287). Readium naming another file now: read again on the page shown.
+        // cover's, over his place (gatefold#1287). Readium naming another file now, or no words read on a page the script
+        // says is another file (Readium's report still to come): read again on the page shown.
         if navigator.currentLocation?.href.string != location.href.string { throw SpreadChanged() }
+        if found == nil, let doc = read?.g?.doc, !ScreenPageGeometry.document(doc, isChapter: location.href.string) {
+            throw SpreadChanged()
+        }
         // The words' place is the read's own: Readium's report only when it names the spread the words were read on. A
         // report from before the page last moved named the spread before while the script read the words on the next
         // (main run 46762668411, Words3 round 3: Readium 0.16667, the script at 8256 pt), and the two were kept as one.
