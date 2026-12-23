@@ -33,6 +33,12 @@ if [[ "$1" == */asc-build-auto-notify.mjs ]]; then
 fi
 shift
 echo "$*" >> "$FAKE/kit-calls"
+# The kit refuses a command other people see without --why and its reason (needs-why, exit 2), as the real one does:
+# run 51355257840 built build 130 and its upload was refused for it.
+case "$1 $2" in
+  "xcode run"|"testflight publish")
+    [[ " $* " =~ \ --why\ [^-] ]] || { echo '{"error":{"code":"needs-why","exit":2}}'; exit 2; } ;;
+esac
 case "$1 $2" in
   "asc get")
     # With FAKE_STEP5 unset, step 5's first call fails. With it set, step 5 and the read-back get answers: the
@@ -126,7 +132,7 @@ run() {
     FAKE_UPLOADED="${7:-2026-11-12T14:28:56-08:00}" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/$name.github-output" \
     GITHUB_RUN_ATTEMPT="${6:-1}" GITHUB_RUN_ID=43318514534 GITHUB_REPOSITORY=ourostack/anyhoo \
     GITHUB_API_URL=https://api.github.com GATEFOLD_GITHUB_TOKEN=fake-github-token \
-    APPLE_DISTRIBUTION_KIT_BIN=fake-cli.js APPLE_DISTRIBUTION_KIT_CONFIG="$work/asc.json" \
+    APPLE_DISTRIBUTION_KIT_BIN=fake-cli.js APPLE_DISTRIBUTION_KIT_CONFIG="$work/asc.json" KIT_WHY="a test's reason" \
     GATEFOLD_SIGNING_XCCONFIG=fake.xcconfig GATEFOLD_EXPORT_OPTIONS_PLIST=fake.plist \
     GATEFOLD_WHATS_NEW_FILE="$work/whats-new.txt" GATEFOLD_BUILD_NUMBER=28 GATEFOLD_ARTIFACT_DIR="$work/$name.out" \
     bash "$here/ci-publish-testflight.sh" > "$work/$name" 2>&1

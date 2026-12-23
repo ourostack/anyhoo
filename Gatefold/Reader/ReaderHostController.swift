@@ -1562,11 +1562,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         // A change between the first read and the watch is asked about too.
         ask()
-        let took = await withCheckedContinuation { once.wait($0) } ?? false
+        var took = await withCheckedContinuation { once.wait($0) } ?? false
         watch.invalidate()
         deadline.cancel()
-        if took { agreed() }
         let page = await pageLength() ?? -1
+        // The page grew again as its scroll view took one length (an unfold's page laid out at 39942, 40418 and 40893 pt):
+        // that length was kept as the page's, and the restore's check measured his words on it and called the spread
+        // off them (gatefold#1297). Its new length is waited for in the time left; only a length the page has is kept.
+        if took, page > 0, abs(length() - page) >= 1 {
+            let left = (limit ?? Self.landingScreenWait) - (ContinuousClock.now - started)
+            readerLog.notice("screen: the scroll view took \(Int(length()), privacy: .public) pt as the page grew to \(Int(page), privacy: .public) pt; waiting again")
+            if left > .zero { return await scrollViewTakesThePagesLength(web, across: across, within: left) }
+            took = false
+        }
+        if took { agreed() }
         let way = across ? "wide" : "tall"
         readerLog.notice("screen: the scroll view was \(stale, privacy: .public) pt \(way, privacy: .public), the page \(Int(first), privacy: .public) pt; \(took ? "it took the page's length" : "it never took the page's length", privacy: .public) after \(ReaderModel.ms(since: started), privacy: .public) ms (now \(Int(length()), privacy: .public) of \(Int(page), privacy: .public) pt)")
         return took

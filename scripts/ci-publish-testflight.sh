@@ -59,7 +59,7 @@ uploaded_in_earlier_attempt() {
   return 1
 }
 
-for v in APPLE_DISTRIBUTION_KIT_BIN APPLE_DISTRIBUTION_KIT_CONFIG GATEFOLD_SIGNING_XCCONFIG GATEFOLD_EXPORT_OPTIONS_PLIST GATEFOLD_WHATS_NEW_FILE; do
+for v in APPLE_DISTRIBUTION_KIT_BIN APPLE_DISTRIBUTION_KIT_CONFIG GATEFOLD_SIGNING_XCCONFIG GATEFOLD_EXPORT_OPTIONS_PLIST GATEFOLD_WHATS_NEW_FILE KIT_WHY; do
   [[ -n "${!v:-}" ]] || fail "$v is not set"
 done
 [[ -s "$GATEFOLD_WHATS_NEW_FILE" ]] || fail "the What's New file is empty"
@@ -116,7 +116,7 @@ shasum -a 256 "$ipa" | tee "$out/Gatefold.ipa.sha256"
 #    a rerun publishes the same commit. A build uploaded at any other time is another run's, and the upload fails.
 upload_ok=true
 poll_checks=120
-kit xcode run --kind altool-upload --mode apply --package-path "$ipa" --platform ios \
+kit xcode run --kind altool-upload --mode apply --why "$KIT_WHY" --package-path "$ipa" --platform ios \
   --api-key "$key_id" --api-issuer "$issuer_id" --p8-file-path "$key_path" \
   --provider-public-id "$provider_id" --json > "$out/altool-upload.raw" || upload_ok=false
 # Keep the key and issuer IDs, in the argv or in altool's own output, out of the log and the published artifact.
@@ -211,7 +211,7 @@ else
   echo "TestFlight's new-build push stays on for build $build: it also goes to $external_groups"
 fi
 for mode in dry-run apply; do
-  kit testflight publish --mode "$mode" --manifest "$out/apple-distribution.release.json" --channel ios-testflight \
+  kit testflight publish --mode "$mode" --why "$KIT_WHY" --manifest "$out/apple-distribution.release.json" --channel ios-testflight \
     --app-id "$app_id" --build-id "$build_id" --build-beta-detail-id "$detail_id" \
     --group-id "$GROUP_NAME=$group_id" --artifact "$out/testflight-publish-$mode.json" \
     --config "$APPLE_DISTRIBUTION_KIT_CONFIG" --json > "$out/testflight-publish-$mode-output.json" \
