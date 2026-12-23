@@ -77,6 +77,9 @@ public struct ReaderLayout: Equatable, Sendable {
     /// Room a scrolling page keeps clear above its first line inside itself (`PageSafeArea.placing`), on top of
     /// `PageSafeArea.textTopInset`: a scrolling page stays at the screen's top so its text runs there.
     public var textTopClearance: CGFloat = 0
+    /// An upright iPhone's page of flowing words: it starts where the reader's top buttons do (`PageSafeArea.uprightShift`),
+    /// so its words keep a band as tall as those buttons above them, and no more for the status bar.
+    public var startsAtControls = false
 }
 
 public enum ReaderLayoutResolver {
@@ -186,6 +189,23 @@ public enum PageSafeArea {
     /// A screen the shape of an iPhone on its side. The tallest is 440 pt, and an iPhone Duo
     /// shut is 466; open, it is over 600 either way.
     public static func isSidewaysPhone(_ size: CGSize) -> Bool { size.width > size.height && size.height < 500 }
+
+    /// A screen the shape of an iPhone held upright. The widest is 440 pt, and an iPhone Duo shut is 466, with its camera
+    /// at the side.
+    public static func isUprightPhone(_ size: CGSize) -> Bool { size.height > size.width && size.width < 460 }
+
+    /// The band above the words on an upright iPhone. As tall as the reader's top buttons, so a page that starts where they
+    /// do has its first line at their foot.
+    public static let uprightBand: CGFloat = 44
+
+    /// The shift that puts an upright iPhone's page where the reader's top buttons start: `gap` below the camera's band
+    /// across the top, where Ouro HX places them. The system reports that band with the status bar up or down, so the page
+    /// is the same either way. Nil where it reports none.
+    public static func uprightShift(_ layout: ReaderLayout, size: CGSize, occlusions: [CGRect]) -> CGFloat? {
+        guard isUprightPhone(size) else { return nil }
+        let bands = occlusions.filter { $0.minY <= 0 && $0.minX <= 0 && $0.maxX >= size.width }
+        return bands.map(\.maxY).max().map { $0 + gap - layout.pageFrame.minY }
+    }
 
     /// The shift that also keeps the first line clear of the reader's top controls, which take `controls` from each top
     /// corner of the screen. Kept whether or not they are up, so no line moves as they come and go. A single page whose

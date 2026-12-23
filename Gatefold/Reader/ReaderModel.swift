@@ -2892,11 +2892,13 @@ final class ReaderModel {
             pendingReflowReason = reason
         }
         let clearanceChanged = new.textTopClearance != layout.textTopClearance
+        let bandChanged = new.startsAtControls != layout.startsAtControls
         postureLeaf = PostureLeaf.plays(from: layout.posture, to: new.posture, scrolls: scrollsReflowable, hasFold: hasFold,
                                         hingeMoved: hingeMovedLately)
         if new.posture != layout.posture { hingeMovedAt = nil }
         layout = new
         if clearanceChanged { host?.refreshScrollInset() }
+        if bandChanged { host?.refreshPageBand() }
         if columnsChanged {
             applyPreferences(reflow: true)
         } else {

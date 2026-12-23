@@ -241,6 +241,27 @@ struct ReaderLayoutTests {
         #expect(shift(se, on: 667, controls: CGSize(width: 60, height: 52)) == -20)
     }
 
+    // An upright iPhone: the camera's band across the top, then the buttons 8 below it and 44 tall. Bands as four phones
+    // reported them, and where their buttons stood (run 51361186319).
+    @Test(arguments: [(390, 844, 47, 99), (402, 874, 54, 106), (440, 956, 54, 106), (375, 667, 20, 72)] as [(CGFloat, CGFloat, CGFloat, CGFloat)])
+    func anUprightPhonesFirstLineStartsAtTheButtonsFoot(width: CGFloat, height: CGFloat, band: CGFloat, foot: CGFloat) throws {
+        let size = CGSize(width: width, height: height)
+        let page = layout(CGRect(origin: .zero, size: size))
+        let shift = try #require(PageSafeArea.uprightShift(page, size: size, occlusions: [CGRect(x: 0, y: 0, width: width, height: band)]))
+        let out = PageSafeArea.shifted(page, by: shift)
+        #expect(out.pageFrame.minY + PageSafeArea.uprightBand == foot)
+        #expect(out.pageFrame.maxY == height, "the page keeps its foot")
+    }
+
+    @Test func onlyAnUprightPhoneStartsAtItsButtons() {
+        let duo = CGSize(width: 466, height: 678)
+        #expect(PageSafeArea.uprightShift(layout(CGRect(origin: .zero, size: duo)), size: duo, occlusions: [CGRect(x: 0, y: 0, width: 466, height: 40)]) == nil, "a Duo shut")
+        let phone = CGSize(width: 402, height: 874)
+        #expect(PageSafeArea.uprightShift(layout(CGRect(origin: .zero, size: phone)), size: phone, occlusions: []) == nil, "nothing reported yet")
+        #expect(!PageSafeArea.isUprightPhone(CGSize(width: 874, height: 402)))
+        #expect(!PageSafeArea.isUprightPhone(CGSize(width: 744, height: 1133)), "an iPad mini")
+    }
+
     @Test func theStatusBarAlsoPushes() {
         let out = PageSafeArea.clearingTop(layout(CGRect(x: 0, y: 0, width: 600, height: 800)), safeTop: 44, occlusions: [])
         #expect(out.pageFrame.minY == 44 + PageSafeArea.gap - PageSafeArea.textTopInset)
