@@ -129,6 +129,8 @@ enum ViewAnimationLedger {
     @MainActor
     static func reportHolds(over seconds: CFTimeInterval, to holds: HoldsFile?, last: inout String,
                             lastAt: inout CFTimeInterval) {
+        // First, so XCTest is never told of a stop it already has.
+        if xctestInProgress() == false { closeAllAsXCTestIsIdle() }
         for line in takeNotes() {
             readerLog.notice("xctest ledger: \(line, privacy: .public)")
             holds?.write(IdleHolds.notePrefix + line)
@@ -481,6 +483,26 @@ enum ViewAnimationLedger {
 
     /// Tells XCTest one more of its animations stopped; false when it can't. A unit test puts its own here.
     nonisolated(unsafe) static var tellXCTestOneStopped: () -> Bool = XCTestIdleCount.oneStopped
+
+    /// Whether XCTest counts any animation open now, nil if it can't say. A unit test puts its own here.
+    nonisolated(unsafe) static var xctestInProgress: () -> Bool? = { XCTestIdleCount.inProgress }
+
+    /// XCTest counts none open, so its idle wait waits on nothing, and whatever the ledger still has open stopped in a
+    /// way it couldn't pair: with no animation, or as a copy from another block. Main run 51440466966 failed a test on
+    /// one "open 11.8 s" while XCTest's waits for idle took under 1.5 s. A real hold keeps XCTest's count above none, so
+    /// it is never closed here. Starts and stops come on main, as this does, so none is halfway counted.
+    @MainActor
+    private static func closeAllAsXCTestIsIdle() {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = CACurrentMediaTime()
+        for (id, entry) in open.sorted(by: { $0.value.since < $1.value.since }) {
+            notes.append("XCTest counts none open, so this one stopped unseen: \(describe(entry.animation)) open "
+                + "\(String(format: "%.1f", now - entry.since)) s\(blockOf[id].map { ", its block added \($0)" } ?? ""); closed")
+            close(id)
+        }
+        counted = 0
+    }
 
     /// " started N times, stopped M" for an open animation that has started more than once, else nothing.
     static func restarts(of animation: CAAnimation) -> String {
