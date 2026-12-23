@@ -36,4 +36,13 @@ struct PageTopTests {
             #expect(PageTop.settled(62, known: true, size: size, posture: .single, active: true) == 46.33)
         }
     }
+
+    /// Where Close ended on each iPhone on its side, measured in run 51381984657: the room the page keeps must reach it. The
+    /// SE's was taken as 60, so Close covered the first word there.
+    @Test(arguments: [(956, 440, 114), (912, 420, 116.67), (874, 402, 114), (844, 390, 107), (667, 375, 80)] as [(CGFloat, CGFloat, CGFloat)])
+    func aSidewaysPageKeepsRoomForTheWholeCloseButton(width: CGFloat, height: CGFloat, closeEnds: CGFloat) {
+        let room = ReaderChrome.sidewaysTopControls(on: CGSize(width: width, height: height))
+        #expect(room.width >= closeEnds)
+        #expect(room.height == 52)
+    }
 }

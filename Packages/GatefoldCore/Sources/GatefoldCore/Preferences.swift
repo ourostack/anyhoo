@@ -144,6 +144,11 @@ public enum PageMargins: String, CaseIterable, Codable, Sendable {
     public func readiumFactor(pageWidth: Double, viewWidth: Double) -> Double {
         min(4, max(0.2, share(pageWidth: pageWidth) * pageWidth / Self.readiumGutter(viewWidth: viewWidth)))
     }
+
+    /// The margin that factor leaves either side of the words, in points.
+    public func side(pageWidth: Double, viewWidth: Double) -> Double {
+        readiumFactor(pageWidth: pageWidth, viewWidth: viewWidth) * Self.readiumGutter(viewWidth: viewWidth)
+    }
 }
 
 public enum PageTurnStyle: String, CaseIterable, Codable, Sendable {

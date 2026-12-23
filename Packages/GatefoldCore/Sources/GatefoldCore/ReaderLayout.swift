@@ -183,6 +183,20 @@ public enum PageSafeArea {
         return out
     }
 
+    /// A screen the shape of an iPhone on its side. The tallest is 440 pt, and an iPhone Duo
+    /// shut is 466; open, it is over 600 either way.
+    public static func isSidewaysPhone(_ size: CGSize) -> Bool { size.width > size.height && size.height < 500 }
+
+    /// The shift that also keeps the first line clear of the reader's top controls, which take `controls` from each top
+    /// corner of the screen. Kept whether or not they are up, so no line moves as they come and go. A single page whose
+    /// margins are wide enough for them to stand beside its words needs none.
+    public static func clearingControls(_ layout: ReaderLayout, shift: CGFloat, controls: CGSize, margins: PageMargins, screenWidth: CGFloat) -> CGFloat {
+        let page = layout.pageFrame
+        let margin = margins.side(pageWidth: layout.columns == .two ? page.width / 2 : page.width, viewWidth: page.width)
+        guard min(page.minX, screenWidth - page.maxX) + margin < controls.width else { return shift }
+        return max(shift, controls.height - (page.minY + textTopInset))
+    }
+
     /// The page moved down by `shift` points, keeping its foot.
     public static func shifted(_ layout: ReaderLayout, by shift: CGFloat) -> ReaderLayout {
         guard shift > 0 else { return layout }

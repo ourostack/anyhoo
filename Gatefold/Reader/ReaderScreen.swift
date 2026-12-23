@@ -90,7 +90,8 @@ struct ReaderScreen: View {
             // remembered column (`StatusColumn`) keeps the status bar down but doesn't stop the open screen's page
             // settling its top; the folded Duo's page settles on its first frame, before its column is seen, and
             // holds there when the column grows under Contents and shrinks again (gatefold#415's CI).
-            let layout = Self.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: occlusions(in: proxy), bare: !model.chromeVisible && !columnTaken, scrolling: model.scrollsReflowable)
+            let layout = Self.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: occlusions(in: proxy), bare: !model.chromeVisible && !columnTaken, scrolling: model.scrollsReflowable,
+                                     reflowable: model.isReflowable, margins: model.preferences.margins)
             let safeTop = ReaderChrome.safeTop(proxy.safeAreaInsets)
             // Where the top bar starts: below a band across the window's top, as ReaderChrome sets it.
             let barTop = max(safeTop, clearance.top)
@@ -1035,12 +1036,18 @@ struct ReaderScreen: View {
     /// clearance (with the status bar up, the folded Duo's status column reaches twice as far down).
     /// `scrolling`: a scrolling page stays at the screen's top and carries the clearance for its text inset instead,
     /// so the text runs up to the top as it scrolls (`PageSafeArea.placing`).
-    static func placed(_ input: LayoutInput, fontScale: Double, proxy: GeometryProxy, occlusions: [CGRect], bare: Bool, scrolling: Bool) -> ReaderLayout {
+    /// `reflowable`: an iPhone on its side has no status bar to push the page down, so its words started behind the
+    /// Close and bookmark buttons. There a page of flowing words keeps their room too, unless its margins hold them. Read
+    /// from the page's own size, never the size class, which could come a pass later and lay a turned page out twice.
+    static func placed(_ input: LayoutInput, fontScale: Double, proxy: GeometryProxy, occlusions: [CGRect], bare: Bool, scrolling: Bool, reflowable: Bool, margins: PageMargins) -> ReaderLayout {
         let layout = measured(ReaderLayoutResolver.resolve(input), fontScale: fontScale)
         // The status column's taller report belongs to the status bar, which a bare page hides.
         let occlusions = occlusions.filter { $0.height <= 120 }
         let fresh = PageSafeArea.clearingTop(layout, safeTop: proxy.safeAreaInsets.top, occlusions: occlusions).pageFrame.minY - layout.pageFrame.minY
-        let shift = PageTop.settled(fresh, known: bare && !occlusions.isEmpty, size: proxy.size, posture: layout.posture)
+        let settled = PageTop.settled(fresh, known: bare && !occlusions.isEmpty, size: proxy.size, posture: layout.posture)
+        let shift = reflowable && PageSafeArea.isSidewaysPhone(proxy.size)
+            ? PageSafeArea.clearingControls(layout, shift: settled, controls: ReaderChrome.sidewaysTopControls(on: proxy.size), margins: margins, screenWidth: proxy.size.width)
+            : settled
         // Only where nothing but the camera sits above the text: under a phone's status bar and island the
         // scrolling page keeps its place below them.
         return PageSafeArea.placing(layout, shift: shift, scrolling: scrolling && proxy.safeAreaInsets.top < 1)
@@ -1223,7 +1230,8 @@ struct WarmPage: View {
         GeometryReader { proxy in
             let input = LayoutInput(containerSize: proxy.size, division: FoldReader.division(in: proxy), hinge: hinge, forced: LaunchOptions.forcedPosture,
                                     shown: model.layout.posture)
-            let layout = ReaderScreen.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: FoldReader.occlusions(in: proxy), bare: false, scrolling: model.scrollsReflowable)
+            let layout = ReaderScreen.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: FoldReader.occlusions(in: proxy), bare: false, scrolling: model.scrollsReflowable,
+                                     reflowable: model.isReflowable, margins: model.preferences.margins)
             ZStack(alignment: .topLeading) {
                 if let host = model.hostController {
                     ReaderHostView(controller: host)

@@ -62,6 +62,15 @@ struct ReaderChrome: View {
 
     static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
 
+    /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
+    /// reader ignores the safe area, so its layout can't read the camera's side: a phone over twice as wide as it is tall
+    /// has one, taken at the widest, iPhone Air's. An iPhone SE has none, but its sides are still inset 20.
+    static func sidewaysTopControls(on screen: CGSize) -> CGSize {
+        let inset: CGFloat = screen.width > 2 * screen.height ? 68 : 20
+        return CGSize(width: inset + OuroImmersiveControlsMetrics.sideGap + GlassIconButton.side,
+                      height: OuroImmersiveControlsMetrics.edgeGap + GlassIconButton.side)
+    }
+
     /// What every reflowable page keeps clear of words at its foot for the way back: the pill where Ouro HX rests it, on the home
     /// indicator, and a gap above. Kept whether or not the pill is up, so no line moves as it comes and goes.
     static func pillBand(safeBottom: CGFloat) -> CGFloat {
@@ -267,6 +276,7 @@ private struct PillButton: View {
 }
 
 struct GlassIconButton: View {
+    static let side: CGFloat = 44
     @Environment(\.glassTint) private var glassTint
     let systemName: String
     let label: String
@@ -288,7 +298,7 @@ struct GlassIconButton: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(tint ?? .primary)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 44, height: 44)
+                .frame(width: Self.side, height: Self.side)
         }
         .buttonStyle(.plain)
         .readerGlass(glassTint, interactive: true, in: Capsule(style: .continuous))
