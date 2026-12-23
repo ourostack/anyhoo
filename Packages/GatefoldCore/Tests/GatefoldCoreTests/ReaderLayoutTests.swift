@@ -236,9 +236,10 @@ struct ReaderLayoutTests {
         let single = layout(CGRect(x: 82, y: 0, width: 680, height: 390))
         #expect(shift(single, on: 844) == -20, "the margins hold the buttons")
         #expect(shift(single, on: 844, .narrow) == 24, "Slim margins let the words reach them")
-        // iPhone SE: no camera at the side, so the buttons end 60 from it.
+        // iPhone SE, run 51381984657: no camera at the side, but iOS still insets it 20, so Close ends 80 from it, over words
+        // that start at 64.
         let se = layout(CGRect(x: 0, y: 0, width: 667, height: 375))
-        #expect(shift(se, on: 667, controls: CGSize(width: 60, height: 52)) == -20)
+        #expect(shift(se, on: 667, controls: CGSize(width: 80, height: 52)) == 24)
     }
 
     // An upright iPhone: the camera's band across the top, then the buttons 8 below it and 44 tall. Bands as four phones
