@@ -1,0 +1,40 @@
+name: Ouro Feel on every iPhone
+
+# Every screen, upright and on its side, on six iPhones from the largest to an SE (FeelEveryScreenUITests): nothing
+# under the clock, a bar or a floating button, and no words cut off. Ouro UI for Apple's feel-phones.yml builds once and
+# runs the phones. Main's shards have only an iPad and a Duo, so no other run sees an iPhone's own shapes.
+#
+# Nightly, by hand, and on a pull request that changes the walk itself: the enterprise's Macs are few ("macOS lanes" in
+# app.yml), so it takes two at a time and never holds up a pull request or TestFlight.
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/feel-phones.yml
+      - GatefoldUITests/FeelEveryScreenUITests.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feel-phones-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  feel:
+    name: Ouro Feel
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      runner: xcode-27
+      at-once: 2
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+        xcodegen generate
