@@ -102,7 +102,9 @@ class AppStoreListingTest < Minitest::Test
   end
 
   def test_plan_for_a_fresh_app_covers_every_write_and_never_submits
-    steps = AppStoreListing.plan(listing: listing, snapshot: empty_snapshot, screenshots: shots,
+    first = JSON.parse(JSON.generate(listing))
+    first["localizations"]["en-US"]["whatsNew"] = nil
+    steps = AppStoreListing.plan(listing: first, snapshot: empty_snapshot, screenshots: shots,
                                  secrets: { "demoAccountName" => "johnnyappleseed", "demoAccountPassword" => "s3cret" })
     actions = steps.map { |s| s["action"] }
     # A first release has no phased release: phasing only paces automatic updates (listing.json's phasedRelease).
@@ -116,6 +118,10 @@ class AppStoreListingTest < Minitest::Test
     assert_equal "$version", phased_steps.find { |s| s["action"] == "create_phased_release" }["versionId"]
     version_localization = steps.find { |s| s["action"] == "create_version_localization" }
     refute version_localization["attributes"].key?("whatsNew"), "a first version carries no What's New"
+    later = JSON.parse(JSON.generate(listing))
+    later["localizations"]["en-US"]["whatsNew"] = "Fixed."
+    later_steps = AppStoreListing.plan(listing: later, snapshot: empty_snapshot, screenshots: shots, secrets: {})
+    assert_equal "Fixed.", later_steps.find { |s| s["action"] == "create_version_localization" }["attributes"]["whatsNew"]
     review = steps.find { |s| s["action"] == "create_review_detail" }
     assert_equal "johnnyappleseed", review["attributes"]["demoAccountName"]
     assert_equal "$version", review["versionId"]
