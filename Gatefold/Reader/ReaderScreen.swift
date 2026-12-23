@@ -1028,7 +1028,7 @@ struct ReaderScreen: View {
     private var statusBarHidden: Bool { !model.chromeVisible || coverScreen || catchUpTabShowing }
 
     func pageTopClearance(_ layout: ReaderLayout, clearance: ChromeClearance) -> CGFloat {
-        PageSafeArea.textTopInset + layout.textTopClearance
+        (layout.startsAtControls ? PageSafeArea.uprightBand : PageSafeArea.textTopInset) + layout.textTopClearance
     }
 
     /// The resolved layout, measured, with its first line clear of the status bar and camera.
@@ -1039,18 +1039,24 @@ struct ReaderScreen: View {
     /// `reflowable`: an iPhone on its side has no status bar to push the page down, so its words started behind the
     /// Close and bookmark buttons. There a page of flowing words keeps their room too, unless its margins hold them. Read
     /// from the page's own size, never the size class, which could come a pass later and lay a turned page out twice.
+    /// Upright, the page starts where those buttons do and its band is their height (`PageSafeArea.uprightShift`).
     static func placed(_ input: LayoutInput, fontScale: Double, proxy: GeometryProxy, occlusions: [CGRect], bare: Bool, scrolling: Bool, reflowable: Bool, margins: PageMargins) -> ReaderLayout {
         let layout = measured(ReaderLayoutResolver.resolve(input), fontScale: fontScale)
         // The status column's taller report belongs to the status bar, which a bare page hides.
         let occlusions = occlusions.filter { $0.height <= 120 }
         let fresh = PageSafeArea.clearingTop(layout, safeTop: proxy.safeAreaInsets.top, occlusions: occlusions).pageFrame.minY - layout.pageFrame.minY
-        let settled = PageTop.settled(fresh, known: bare && !occlusions.isEmpty, size: proxy.size, posture: layout.posture)
+        let upright = reflowable && PageSafeArea.isUprightPhone(proxy.size)
+        let below = upright ? PageSafeArea.uprightShift(layout, size: proxy.size, occlusions: occlusions) : nil
+        // Remembered apart from the shift an earlier build kept at this size, which left the words under the buttons.
+        let settled = PageTop.settled(below ?? fresh, known: bare && !occlusions.isEmpty, size: proxy.size, posture: layout.posture, atControls: upright)
         let shift = reflowable && PageSafeArea.isSidewaysPhone(proxy.size)
             ? PageSafeArea.clearingControls(layout, shift: settled, controls: ReaderChrome.sidewaysTopControls(on: proxy.size), margins: margins, screenWidth: proxy.size.width)
             : settled
         // Only where nothing but the camera sits above the text: under a phone's status bar and island the
         // scrolling page keeps its place below them.
-        return PageSafeArea.placing(layout, shift: shift, scrolling: scrolling && proxy.safeAreaInsets.top < 1)
+        var placed = PageSafeArea.placing(layout, shift: shift, scrolling: scrolling && proxy.safeAreaInsets.top < 1)
+        placed.startsAtControls = upright
+        return placed
     }
 
     private func ribbonX(_ layout: ReaderLayout, clearance: ChromeClearance) -> CGFloat {
@@ -1317,9 +1323,9 @@ enum PageTop {
     private static let defaultsKey = "GatefoldPageTopShift"
 
     /// The clearance a bare page last reported at this size, settled once per launch.
-    static func settled(_ fresh: CGFloat, known: Bool, size: CGSize, posture: Posture,
+    static func settled(_ fresh: CGFloat, known: Bool, size: CGSize, posture: Posture, atControls: Bool = false,
                         active: Bool = UIApplication.shared.applicationState == .active) -> CGFloat {
-        let key = "\(Int(size.width))x\(Int(size.height))-\(posture.rawValue)"
+        let key = "\(Int(size.width))x\(Int(size.height))-\(posture.rawValue)\(atControls ? "-controls" : "")"
         var stored = memory.store.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
         let remembered = stored[key]
         // Only a reading he could be looking at is remembered: once Gatefold leaves, iOS lays it out

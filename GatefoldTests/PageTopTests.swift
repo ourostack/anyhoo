@@ -28,6 +28,17 @@ struct PageTopTests {
         }
     }
 
+    @Test func anUprightPhoneForgetsWhatAnEarlierBuildRemembered() {
+        PageTop.$memory.withValue(memory) {
+            PageTop.forgetEverything()
+            let phone = CGSize(width: 402, height: 874)
+            // An earlier build kept the shift that left the first line under the Close button.
+            #expect(PageTop.settled(34, known: true, size: phone, posture: .single, active: true) == 34)
+            PageTop.forgetLaunch()
+            #expect(PageTop.settled(62, known: true, size: phone, posture: .single, atControls: true, active: true) == 62)
+        }
+    }
+
     @Test func aLaunchKeepsTheClearanceItStartedWith() {
         PageTop.$memory.withValue(memory) {
             PageTop.forgetEverything()
