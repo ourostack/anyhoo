@@ -33,18 +33,25 @@ final class BookOpener {
     /// UI tests only (`LaunchOptions.slowChapterSeconds`): set once the opened page shows; chapters asked for after it are
     /// served late. Read on Readium's thread as each chapter is served.
     nonisolated static let slowChaptersArmed = OSAllocatedUnfairLock(initialState: false)
-    /// UI tests only: the chapters served late so far, and the jump probe's waits for the next one (`slowChapterHeld`).
-    nonisolated private static let slowChapterHolds = OSAllocatedUnfairLock<(count: Int, waits: [Int: (after: Int, wait: CheckedContinuation<Void, Never>)], next: Int)>(initialState: (0, [:], 0))
+    /// UI tests only: the chapters served late so far, by path, and the jump probe's waits for one (`slowChapterHeld`).
+    nonisolated private static let slowChapterHolds = OSAllocatedUnfairLock<(held: [String], waits: [Int: (after: Int, file: String?, wait: CheckedContinuation<Void, Never>)], next: Int)>(initialState: ([], [:], 0))
     /// UI tests only: how many chapters have been served late so far.
-    nonisolated static var slowChaptersHeld: Int { slowChapterHolds.withLock { $0.count } }
-    /// UI tests only: returns once more than `count` chapters have been served late, or after `limit`: a held chapter is
-    /// one Readium is loading for a jump, so it is busy until the chapter comes. True if one was.
-    nonisolated static func slowChapterHeld(after count: Int, limit: Duration) async -> Bool {
+    nonisolated static var slowChaptersHeld: Int { slowChapterHolds.withLock { $0.held.count } }
+    /// A chapter served late after the first `count`, of `file` (by its file name) when one is named.
+    nonisolated private static func holds(_ held: [String], after count: Int, of file: String?) -> Bool {
+        let name = { (path: String) in path.split(separator: "/").last.map(String.init) ?? path }
+        return held.dropFirst(count).contains { file == nil || name($0) == name(file ?? "") }
+    }
+    /// UI tests only: returns once a chapter, `file` when named, has been served late after the first `count`, or after
+    /// `limit`: a held chapter is one Readium is loading for a jump, so it is busy until the chapter comes. True if one
+    /// was. A hold of another file never counts: the open's kept chapter, held on another thread a few ms after its
+    /// launch ended, was taken for a jump's (gatefold#1308).
+    nonisolated static func slowChapterHeld(after count: Int, of file: String?, limit: Duration) async -> Bool {
         let id = slowChapterHolds.withLock { s -> Int in s.next += 1; return s.next }
         await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
             let now = slowChapterHolds.withLock { s -> Bool in
-                if s.count > count { return true }
-                s.waits[id] = (count, wait)
+                if holds(s.held, after: count, of: file) { return true }
+                s.waits[id] = (count, file, wait)
                 return false
             }
             if now { wait.resume(); return }
@@ -53,7 +60,7 @@ final class BookOpener {
                 slowChapterHolds.withLock { $0.waits.removeValue(forKey: id) }?.wait.resume()
             }
         }
-        return slowChaptersHeld > count
+        return slowChapterHolds.withLock { holds($0.held, after: count, of: file) }
     }
     #if DEBUG
     /// Tests only: while held, each stylesheet WebKit asks of a book (`.css`) waits until `releaseStylesheets()`, or 60 s.
@@ -96,10 +103,11 @@ final class BookOpener {
     }
     #endif
 
-    nonisolated private static func noteSlowChapterHeld() {
+    nonisolated private static func noteSlowChapterHeld(_ path: String) {
         let due = slowChapterHolds.withLock { s -> [CheckedContinuation<Void, Never>] in
-            s.count += 1
-            let ids = s.waits.filter { $0.value.after < s.count }.map(\.key)
+            s.held.append(path)
+            let held = s.held
+            let ids = s.waits.filter { holds(held, after: $0.value.after, of: $0.value.file) }.map(\.key)
             return ids.compactMap { s.waits.removeValue(forKey: $0)?.wait }
         }
         due.forEach { $0.resume() }
@@ -152,7 +160,7 @@ final class BookOpener {
                     if let holdNextChapter { await BookOpener.waitOutNextChapterHold(path, seconds: holdNextChapter) }
                     if let slowChapter, !BookOpener.appReading.get(), BookOpener.slowChaptersArmed.withLock({ $0 }) {
                         readerLog.notice("UI test: \(path, privacy: .public) is served \(slowChapter, privacy: .public) s late")
-                        BookOpener.noteSlowChapterHeld()
+                        BookOpener.noteSlowChapterHeld(path)
                         try? await Task.sleep(for: .seconds(slowChapter))
                     }
                     var styled = BookStyle.inject(into: html)

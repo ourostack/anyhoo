@@ -5393,7 +5393,7 @@ final class ReaderModel {
     /// UI tests: makes the probe's steps once the opened page shows, each at its time from now and without waiting for
     /// the one before, with chapters served late from now on (`LaunchOptions.slowChapterSeconds`).
     private func runJumpProbe() {
-        // "<what>@<seconds>", or "<what>@held": sent once a chapter is served late after the jump before it was sent, so
+        // "<what>@<seconds>", or "<what>@held": sent once the jump before it has its own chapter served late, so
         // Readium is busy loading it (`-GatefoldSlowChapterSeconds`), whatever the runner's speed (App run 47455350788:
         // the third of "@0,@1.0,@1.6" met an idle Readium, and the arm that needs it refused had nothing to give up).
         let steps = (LaunchOptions.probeJumps ?? "").split(separator: ",").compactMap { step -> (what: String, at: Double?)? in
@@ -5423,12 +5423,14 @@ final class ReaderModel {
                     try? await Task.sleep(until: began + .milliseconds(Int(at * 1000)))
                 } else {
                     let waited = ContinuousClock.now
-                    let held = await BookOpener.slowChapterHeld(after: heldBeforeLast, limit: .seconds(30))
-                    readerLog.notice("probe: \(held ? "a chapter held" : "no chapter held within 30 s", privacy: .public), \(Self.ms(since: waited), privacy: .public) ms on")
+                    // Its jump's own chapter: the open's kept one, held a few ms after its launch, isn't it (gatefold#1308).
+                    let held = await BookOpener.slowChapterHeld(after: heldBeforeLast, of: target, limit: .seconds(30))
+                    readerLog.notice("probe: \(held ? "a chapter held" : "no chapter held within 30 s", privacy: .public) (\(target ?? "any", privacy: .public)), \(Self.ms(since: waited), privacy: .public) ms on")
                 }
                 guard let self, !self.isClosed else { return }
                 heldBeforeLast = BookOpener.slowChaptersHeld
                 if step.what == "turn" {
+                    target = nil
                     readerLog.notice("probe: a turn forward at \(Self.ms(since: began), privacy: .public) ms")
                     self.host?.turn(forward: true)
                 } else if let to = Double(step.what) {
