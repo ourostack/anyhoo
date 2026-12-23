@@ -74,7 +74,7 @@ packages:
   # ourostack/ouro-ui-apple#200).
   OuroUIApple:
     url: https://github.com/ourostack/ouro-ui-apple
-    minorVersion: 1.15.0
+    revision: 1c4ffd8faaafb2479a8e0d60122bdc36c91effb6
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:

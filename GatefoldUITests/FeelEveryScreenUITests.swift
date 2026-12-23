@@ -81,7 +81,8 @@ final class FeelEveryScreenUITests: XCTestCase {
             } else {
                 guard shown(sign, name) else { continue }
             }
-            check(name)
+            // The text settings lie over the page on purpose, so only what is on them is judged.
+            check(name, on: ["appearance", "customize"].contains(sheet) ? "appearance.panel" : nil)
         }
     }
 
@@ -163,8 +164,8 @@ final class FeelEveryScreenUITests: XCTestCase {
         return false
     }
 
-    /// Both checks, upright and on its side, with a picture of each.
-    private func check(_ screen: String, ignoring: [String] = [], file: StaticString = #filePath, line: UInt = #line, also: ((String) -> Void)? = nil) {
+    /// Both checks, upright and on its side, with a picture of each. `panel`: only what is on it, for one meant to cover the page.
+    private func check(_ screen: String, on panel: String? = nil, ignoring: [String] = [], file: StaticString = #filePath, line: UInt = #line, also: ((String) -> Void)? = nil) {
         for (turned, at) in [(UIDeviceOrientation.portrait, "upright"), (.landscapeLeft, "on its side")] {
             XCUIDevice.shared.orientation = turned
             RunLoop.current.run(until: Date().addingTimeInterval(2.5))
@@ -173,7 +174,9 @@ final class FeelEveryScreenUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
             let feel = OuroFeel(app)
-            for (result, what) in [(feel.clearOfChrome(ignoring: ignoring), "clear of the chrome"), (feel.wordsAreWhole(), "words whole")] {
+            let clear = panel.map { feel.clearOfChrome(on: $0, ignoring: ignoring) } ?? feel.clearOfChrome(ignoring: ignoring)
+            let whole = panel.map { feel.wordsAreWhole(on: $0) } ?? feel.wordsAreWhole()
+            for (result, what) in [(clear, "clear of the chrome"), (whole, "words whole")] {
                 feel.record(result, name: "\(screen), \(at): \(what)")
                 if !result.passed { XCTFail("\(screen), \(at), \(what):\n\(result.text)", file: file, line: line) }
                 print("FEEL: \(screen), \(at), \(what) \(result.passed ? "passed" : "FAILED")")
