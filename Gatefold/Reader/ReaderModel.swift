@@ -5391,6 +5391,16 @@ final class ReaderModel {
             return (String(parts[0]), at)
         }
         Task { [weak self] in
+            // The open's kept chapter, asked for as the cover lifts, launches before the first step: a new web view
+            // asked for just before the jump's takes the page process WebKit keeps warm, and the jump's page waited 6 s
+            // on CI for a cold one, past the turn's limit (gatefold#1280: all 5 gave-ups had the ask 18 to 80 ms before
+            // the jump).
+            let launching = ContinuousClock.now
+            while let self, !self.isClosed, !self.coverLifted || self.host?.keptChapterLaunching == true,
+                  ContinuousClock.now - launching < .seconds(30) {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            readerLog.notice("probe: the kept chapter's launch waited \(Self.ms(since: launching), privacy: .public) ms")
             let began = ContinuousClock.now
             var made: [Task<Void, Never>] = []
             var target: String?
