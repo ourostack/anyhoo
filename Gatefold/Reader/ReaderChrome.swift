@@ -64,10 +64,10 @@ struct ReaderChrome: View {
 
     /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
     /// reader ignores the safe area, so its layout can't read the camera's side: a phone over twice as wide as it is tall
-    /// has one, taken at the widest, iPhone Air's, and an iPhone SE has none.
+    /// has one, taken at the widest, iPhone Air's. An iPhone SE has none, but its sides are still inset 20.
     static func sidewaysTopControls(on screen: CGSize) -> CGSize {
-        let camera: CGFloat = screen.width > 2 * screen.height ? 68 : 0
-        return CGSize(width: camera + OuroImmersiveControlsMetrics.sideGap + GlassIconButton.side,
+        let inset: CGFloat = screen.width > 2 * screen.height ? 68 : 20
+        return CGSize(width: inset + OuroImmersiveControlsMetrics.sideGap + GlassIconButton.side,
                       height: OuroImmersiveControlsMetrics.edgeGap + GlassIconButton.side)
     }
 
