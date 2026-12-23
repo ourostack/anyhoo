@@ -145,7 +145,9 @@ final class FeelEveryScreenUITests: XCTestCase {
             // Accessibility gives the icon's frame; the glass around it is 44 pt.
             let icon = button.frame
             let glass = CGRect(x: icon.midX - 22, y: icon.midY - 22, width: 44, height: 44)
-            let under = lines.filter { $0.intersects(glass) }
+            // Half a point of overlap is the rounding in an accessibility frame (a button that ends at 106.0000006 over a
+            // line that starts at 106, iPhone 18 Pro Max, run 51381984657), not a covered word.
+            let under = lines.filter { $0.intersects(glass.insetBy(dx: 0.5, dy: 0.5)) }
             print("LINES: \(pose), \(id) at \(glass), \(under.count) of \(lines.count) lines under it; first line \(lines.min { $0.minY < $1.minY } ?? .zero)")
             XCTAssertTrue(under.isEmpty, "Reader controls, \(pose): \(id) at \(glass) covers \(under)")
         }
