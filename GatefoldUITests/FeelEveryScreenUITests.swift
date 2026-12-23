@@ -111,12 +111,20 @@ final class FeelEveryScreenUITests: XCTestCase {
             XCTFail("Reader controls, \(pose): the page's lines were never read (\(last.prefix(80))), so the buttons were not checked")
             return
         }
+        // The turn's cover, the old page whole, has gone by now; the first picture can catch it on a slow Mac.
+        let settled = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        settled.name = "Reader controls, \(pose), once settled"
+        settled.lifetime = .keepAlways
+        add(settled)
         for id in Self.topButtons {
             let button = el(id)
             guard button.exists else { XCTFail("Reader controls, \(pose): \(id) was not on screen, so it was not checked"); continue }
-            let under = lines.filter { $0.intersects(button.frame) }
-            print("LINES: \(pose), \(id) at \(button.frame), \(under.count) of \(lines.count) lines under it; first line \(lines.min { $0.minY < $1.minY } ?? .zero)")
-            XCTAssertTrue(under.isEmpty, "Reader controls, \(pose): \(id) at \(button.frame) covers \(under)")
+            // Accessibility gives the icon's frame; the glass around it is 44 pt.
+            let icon = button.frame
+            let glass = CGRect(x: icon.midX - 22, y: icon.midY - 22, width: 44, height: 44)
+            let under = lines.filter { $0.intersects(glass) }
+            print("LINES: \(pose), \(id) at \(glass), \(under.count) of \(lines.count) lines under it; first line \(lines.min { $0.minY < $1.minY } ?? .zero)")
+            XCTAssertTrue(under.isEmpty, "Reader controls, \(pose): \(id) at \(glass) covers \(under)")
         }
     }
 
