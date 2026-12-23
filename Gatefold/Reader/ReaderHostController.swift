@@ -287,6 +287,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     /// Nil until the first chapter kept beside the page is asked for.
     private var openNeighbour: OpenNeighbour?
+    /// UI tests: the open's kept chapter is asked for and its request hasn't reached the server yet (`runJumpProbe`).
+    var keptChapterLaunching: Bool {
+        switch openNeighbour {
+        case .asked, .seen: return true
+        case nil, .counted: return false
+        }
+    }
 
     /// Keeps the chapter beside the nearer end of the one he's in loaded beside the page, so a turn across that end finds
     /// it ready. With none, the leaf lay flat over his old page for 1.4 s while the next chapter loaded into the page's
