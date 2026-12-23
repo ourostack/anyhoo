@@ -62,8 +62,10 @@ struct ReaderChrome: View {
 
     static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
 
-    /// Where the Close and bookmark buttons end: Ouro HX's gap from the screen's top, or the safe area, and the button.
-    static func topBarFoot(safeTop: CGFloat) -> CGFloat { max(safeTop, OuroImmersiveControlsMetrics.edgeGap) + GlassIconButton.side }
+    /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
+    /// reader ignores the safe area, so its layout can't read the camera's side: this takes the widest, iPhone Air's.
+    static let sidewaysTopControls = CGSize(width: 68 + OuroImmersiveControlsMetrics.sideGap + GlassIconButton.side,
+                                            height: OuroImmersiveControlsMetrics.edgeGap + GlassIconButton.side)
 
     /// What every reflowable page keeps clear of words at its foot for the way back: the pill where Ouro HX rests it, on the home
     /// indicator, and a gap above. Kept whether or not the pill is up, so no line moves as it comes and goes.

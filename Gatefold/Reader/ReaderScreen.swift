@@ -1038,7 +1038,7 @@ struct ReaderScreen: View {
     /// `scrolling`: a scrolling page stays at the screen's top and carries the clearance for its text inset instead,
     /// so the text runs up to the top as it scrolls (`PageSafeArea.placing`).
     /// `besideControls`: an iPhone on its side has no status bar to push the page down, so its words started behind the
-    /// Close and bookmark buttons. There the page keeps their room too.
+    /// Close and bookmark buttons. There the page keeps their room too, unless its margins hold them.
     static func placed(_ input: LayoutInput, fontScale: Double, proxy: GeometryProxy, occlusions: [CGRect], bare: Bool, scrolling: Bool, besideControls: Bool = false) -> ReaderLayout {
         let layout = measured(ReaderLayoutResolver.resolve(input), fontScale: fontScale)
         // The status column's taller report belongs to the status bar, which a bare page hides.
@@ -1046,7 +1046,7 @@ struct ReaderScreen: View {
         let fresh = PageSafeArea.clearingTop(layout, safeTop: proxy.safeAreaInsets.top, occlusions: occlusions).pageFrame.minY - layout.pageFrame.minY
         let settled = PageTop.settled(fresh, known: bare && !occlusions.isEmpty, size: proxy.size, posture: layout.posture)
         let shift = besideControls
-            ? PageSafeArea.clearingControls(layout, shift: settled, foot: ReaderChrome.topBarFoot(safeTop: proxy.safeAreaInsets.top))
+            ? PageSafeArea.clearingControls(layout, shift: settled, controls: ReaderChrome.sidewaysTopControls, screenWidth: proxy.size.width)
             : settled
         // Only where nothing but the camera sits above the text: under a phone's status bar and island the
         // scrolling page keeps its place below them.

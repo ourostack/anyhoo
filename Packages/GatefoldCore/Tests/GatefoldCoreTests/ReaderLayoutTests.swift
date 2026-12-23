@@ -210,14 +210,21 @@ struct ReaderLayoutTests {
         #expect(PageSafeArea.placing(l, shift: -20, scrolling: true) == l, "no clearance to carry")
     }
 
-    // An iPhone on its side: no status bar, and buttons from 8 to 52 pt. The words started at 28, behind them.
-    @Test func theFirstLineStartsBelowTheControls() {
-        let l = layout(CGRect(x: 0, y: 0, width: 912, height: 420))
-        let shift = PageSafeArea.clearingControls(l, shift: -20, foot: 52)
-        let out = PageSafeArea.shifted(l, by: shift)
+    // An iPhone on its side: no status bar, and a button in each top corner down to 52 pt. The words started at 28,
+    // behind them on the two-page phones; one page's wide margins hold the buttons.
+    @Test func theFirstLineStartsBelowTheControlsWhereItReachesThem() {
+        let controls = CGSize(width: 128, height: 52)
+        let spread = layout(CGRect(x: 0, y: 0, width: 912, height: 420))
+        let shift = PageSafeArea.clearingControls(spread, shift: -20, controls: controls, screenWidth: 912)
+        let out = PageSafeArea.shifted(spread, by: shift)
         #expect(out.pageFrame.minY + PageSafeArea.textTopInset == 52)
         #expect(out.pageFrame.maxY == 420, "the page keeps its foot")
-        #expect(PageSafeArea.clearingControls(l, shift: 38, foot: 52) == 38, "a page already clear of them stays")
+        #expect(PageSafeArea.clearingControls(spread, shift: 38, controls: controls, screenWidth: 912) == 38, "a page already clear of them stays")
+
+        let single = layout(CGRect(x: 138, y: 0, width: 598, height: 402))
+        #expect(PageSafeArea.clearingControls(single, shift: -20, controls: controls, screenWidth: 874) == -20, "the margins hold the buttons")
+        let larger = layout(CGRect(x: 60, y: 0, width: 754, height: 402))
+        #expect(PageSafeArea.clearingControls(larger, shift: -20, controls: controls, screenWidth: 874) == 24, "larger letters reach the buttons")
     }
 
     @Test func theStatusBarAlsoPushes() {
