@@ -5479,7 +5479,8 @@ final class ReaderModel {
     /// The words of a page shown before its location is reported (a restore that left it unsettled).
     func probeShownPage(_ text: String) {
         guard LaunchOptions.isUITest, reopenPicture == nil, !isClosed else { return }
-        pageWordsProbe = String(text.prefix(2400))
+        // A bare page shows no words, whatever a read begun before it went bare brings (`ReaderHostController.updateSign`).
+        pageWordsProbe = host?.showsBarePage == true ? "" : String(text.prefix(2400))
     }
 
     /// For UI tests: the words of the place his last move saved, so a test can tell a word's tail the
@@ -5511,7 +5512,7 @@ final class ReaderModel {
     }
 
     private func refreshBookmarkState(_ visible: VisibleRange?) {
-        if LaunchOptions.isUITest, reopenPicture == nil, let text = visible?.text { pageWordsProbe = String(text.prefix(2400)) }
+        if let text = visible?.text { probeShownPage(text) }
         if LaunchOptions.columnsProbe, reopenPicture == nil, visible != nil {
             columnsLook += 1
             let look = columnsLook
