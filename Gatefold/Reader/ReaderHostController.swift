@@ -7083,6 +7083,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var signDeadline: Task<Void, Never>?
     /// Since when the page has been bare under a jump on its way, with no veil over it.
     private var bareSince: ContinuousClock.Instant?
+    /// UI tests: the page shows paper alone, so the words probe reads none (`ReaderModel.probeShownPage`).
+    var showsBarePage: Bool { bareSince != nil }
 
     /// The sign is watched from now on, and looked at once.
     private func watchSign() {
@@ -7131,7 +7133,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let page = pageShowsNow
         // A bare page with no veil gets the sign whether or not a jump is on its way: a jump whose reload made no page
         // leaves one with nothing watching it. A picture over the page (a reflow's, a settle's) is not bare.
+        let wasBare = bareSince != nil
         if veil == nil, page == .bare, reflowCover == nil, settlePicture == nil { bareSince = bareSince ?? .now } else { bareSince = nil }
+        // UI tests: a bare page shows no words, so the words probe reads none, and reads the screen again as the page
+        // leaves bare. It kept the page he left's words over paper and the spinner, so a test's settle ended on them
+        // while the jump's chapter still loaded, and read its place before Readium placed it (probe run 51246518570).
+        if LaunchOptions.isUITest, wasBare != (bareSince != nil) {
+            if bareSince != nil { weakModel?.probeShownPage("") } else { refreshShownProbe() }
+        }
         let veilHeld = veil == nil ? nil : veilTappedAt.map { ContinuousClock.now - $0 } ?? .zero
         let on = LastResort.showsSign(veilHeld: veilHeld, bareFor: bareSince.map { ContinuousClock.now - $0 }, underAJump: placementWatching)
         if on {
