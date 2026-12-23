@@ -183,6 +183,15 @@ public enum PageSafeArea {
         return out
     }
 
+    /// The shift that also keeps the first line clear of the reader's top controls, which take `controls` from each top
+    /// corner of the screen. Kept whether or not they are up, so no line moves as they come and go. A single page whose
+    /// margins are wide enough for them to stand beside its words needs none.
+    public static func clearingControls(_ layout: ReaderLayout, shift: CGFloat, controls: CGSize, screenWidth: CGFloat) -> CGFloat {
+        let page = layout.pageFrame
+        guard min(page.minX, screenWidth - page.maxX) + Measure.readiumPadding < controls.width else { return shift }
+        return max(shift, controls.height - (page.minY + textTopInset))
+    }
+
     /// The page moved down by `shift` points, keeping its foot.
     public static func shifted(_ layout: ReaderLayout, by shift: CGFloat) -> ReaderLayout {
         guard shift > 0 else { return layout }
