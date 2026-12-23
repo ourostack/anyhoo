@@ -3780,6 +3780,10 @@ final class ReaderModel {
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
         let judgedMove = moves
+        // Whether a turn or jump of ours came since the last report, as this report arrived: another report of the same
+        // move, finishing during this one's reads, would have it look like the layout's and keep nothing (main run
+        // 51177000277: the launch jump's place was never written, and the reopen opened at the book's start).
+        let noMoveOfOursOnArrival = moves == movesAtLastReport
         let claim = readerMoved && !hisMove && !touchedAtReport && hasMoved && !isWarming ? moves : nil
         if let claim { claimedMove = claim; contestingReport = nil }
         // A claim that ends without a write leaves the move to the next report.
@@ -3845,7 +3849,7 @@ final class ReaderModel {
             // No turn, no jump and no swipe since the last report, and his words are still the first on
             // screen: the layout moved Readium's page boundary (page numbers coming on, a number taking
             // the "Counting pages…" slot), not the reader. His page, its words and its place stay.
-            if !hisMove, !touchedSinceLocation, moves == movesAtLastReport, let held, held.text != nil,
+            if !hisMove, !touchedSinceLocation, noMoveOfOursOnArrival, let held, held.text != nil,
                keeper.anchor?.text == held.text {
                 keeper.userSettled(on: held)
                 anchorLocator = heldLocator
