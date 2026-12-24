@@ -387,3 +387,12 @@ jobs:
           python3 -I scripts/ci-testflight-builds.py record || {
             echo "::error::Build $BUILD is on TestFlight but its record failed; add it by hand (BUILD=$BUILD SHA=$SHA python3 -I scripts/ci-testflight-builds.py record) before the next publish."
             exit 1; }
+
+  # Every screen on every iPhone, for each build that went out. It doesn't hold the build back: a red one is fixed on main.
+  feel:
+    name: Feel of the published build
+    needs: [gate, publish]
+    if: needs.publish.result == 'success' && needs.publish.outputs.build != ''
+    uses: ./.github/workflows/feel-phones.yml
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
