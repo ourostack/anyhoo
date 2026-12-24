@@ -2,13 +2,14 @@
 # Watch one Actions run without spending the API: for agents and people waiting on a run.
 #   scripts/gh-watch-run.sh RUN_ID [--repo OWNER/NAME] [--every SECONDS] [--until done|change]
 #
-# Each poll makes one call, `gh run view RUN_ID --json status,conclusion`, and polls are at least 180 s apart. Read
+# Each poll makes one call, `gh api --include` for the run, and polls are at least 180 s apart. Read
 # the run's jobs yourself only after this reports a change. It prints a line when the status first appears and on
 # every change after it, and nothing while the status holds.
 #
-# On a rate limit (an HTTP 403 or 429, or "rate limit" in gh's error) it reads the core limit's reset once
-# (`gh api rate_limit`, which costs nothing against the limit) and sleeps until 10 s past it, at least 60 s, then
-# carries on. Any other error is retried at the poll interval; five in a row end the watch.
+# On a rate limit (an HTTP 403 or 429, or "rate limit" in gh's error) it sleeps until 10 s past the reset in the
+# refusal's own headers, at least 60 s, or one poll when they show calls left (a secondary limit) or no reset. GitHub
+# keeps two core counts for one token, with different resets, and `gh api rate_limit` shows only one; which one GitHub
+# enforces is not known, so the refusal's is used. Any other error is retried at the poll interval; five in a row end the watch.
 #
 # --until done (the default) waits for the run to finish: exit 0 when it ends success, skipped or neutral, 1 when it
 # ends any other way (failure, cancelled, timed out). --until change exits 0 at the first status that differs from
@@ -44,8 +45,8 @@ if [ "$every" -lt "$MIN_EVERY" ]; then
   exit 2
 fi
 
-repo_args=()
-[ -n "$repo" ] && repo_args=(--repo "$repo")
+[ -n "$repo" ] || repo='{owner}/{repo}'  # gh fills these in from the folder's repository
+path="repos/$repo/actions/runs/$run"
 
 stamp() { date -u +%H:%M:%SZ; }
 clock() {  # an epoch second as HH:MM:SSZ, on macOS and Linux alike
@@ -54,7 +55,10 @@ clock() {  # an epoch second as HH:MM:SSZ, on macOS and Linux alike
 
 sleep_out_limit() {
   local reset now wait
-  reset=$(gh api rate_limit --jq .resources.core.reset 2>/dev/null)
+  reset=$(printf '%s\n' "$answer" | tr -d '\r' | awk -F': *' '
+    tolower($1) == "x-ratelimit-remaining" { left = $2 }
+    tolower($1) == "x-ratelimit-reset" { reset = $2 }
+    END { if (left == "0") print reset }')
   now=$($GH_WATCH_NOW)
   case "$reset" in ""|*[!0-9]*) wait=$every ;; *) wait=$(( reset - now + 10 )) ;; esac
   [ "$wait" -lt 60 ] && wait=60
@@ -65,9 +69,9 @@ sleep_out_limit() {
 errfile=$(mktemp "${TMPDIR:-/tmp}/gh-watch-run.XXXXXX")  # gh's last error; one small file per watch
 first="" last="" errors=0
 while :; do
-  if answer=$(gh run view "$run" ${repo_args[@]+"${repo_args[@]}"} --json status,conclusion \
-      --jq '"\(.status) \(.conclusion)"' 2> "$errfile"); then
+  if answer=$(gh api --include "$path" --jq '"\(.status) \(.conclusion // "")"' 2> "$errfile"); then
     errors=0
+    answer="${answer##*$'\n'}"  # the last line; the headers come before it
     status="${answer%% *}"
     conclusion="${answer#* }"
     [ "$conclusion" = "$answer" ] && conclusion=""
