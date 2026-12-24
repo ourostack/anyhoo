@@ -1,7 +1,8 @@
 name: App Store
 
 # Every TestFlight build of main goes on to App Review, and goes live when Apple approves it. A version already with App
-# Review keeps its place, and the newest build goes after it. A rejection, or anything else Apple refuses, becomes an `app-review` issue here. How it works:
+# Review keeps its place, and the newest build goes after it. A rejection, or anything else Apple refuses, becomes an
+# `app-review` issue here. How it works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 on:
   workflow_run: { workflows: [TestFlight], types: [completed], branches: [main] }
