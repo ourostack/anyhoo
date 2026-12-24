@@ -9,21 +9,21 @@ fails=0
 
 cat > "$work/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
-# Fake gh. Logs each call to $FAKE/calls. `run view` answers with line N of $FAKE/answers on its Nth call:
+# Fake gh. Logs each call to $FAKE/calls. `api --include` answers with line N of $FAKE/answers on its Nth call:
 # "403" is a rate limit, "403s" a secondary rate limit, "502" a server error, anything else "<status> <conclusion>".
+head() { printf 'HTTP/2.0 %s\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: %s\r\n\r\n' "$1" "$2" "$FAKE_RESET"; }
 echo "$*" >> "$FAKE/calls"
 case "$1 $2" in
-  "run view")
+  "api --include")
     n=$(( $(cat "$FAKE/views" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/views"
     answer=$(sed -n "${n}p" "$FAKE/answers")
     case "$answer" in
-      403) echo "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)" >&2; exit 1 ;;
-      403s) echo "HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again." >&2; exit 1 ;;
+      403) head 403 0; echo "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)" >&2; exit 1 ;;
+      403s) head 403 900; echo "HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again." >&2; exit 1 ;;
       502) echo "HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/1)" >&2; exit 1 ;;
       "") echo "fake gh: no answer $n" >&2; exit 1 ;;
-      *) echo "$answer" ;;
+      *) head 200 900; echo "$answer" ;;
     esac ;;
-  "api rate_limit") echo "$FAKE_RESET" ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -60,7 +60,7 @@ sleeps() { tr '\n' ' ' < "$work/$1/sleeps" | sed 's/ $//'; }
 # 1. A run that finishes green: one cheap status call per poll, 180 s apart, nothing else read.
 watch green "queued " "in_progress " "completed success" -- 42 --repo o/r
 expect green "exit code" "$(cat "$work/green/code")" 0
-expect green "status calls" "$(calls green 'run view 42 --repo o/r --json status,conclusion')" 3
+expect green "status calls" "$(calls green 'api --include repos/o/r/actions/runs/42 ')" 3
 expect green "no other calls" "$(lines green calls)" 3
 expect green "sleeps" "$(sleeps green)" "180 180"
 expect green "one line per change" "$(lines green out)" 3
@@ -70,7 +70,7 @@ expect green "last line" "$(tail -1 "$work/green/out" | cut -d' ' -f2-)" "run 42
 watch red "in_progress " "in_progress " "in_progress " "completed failure" -- 43 --repo o/r
 expect red "exit code" "$(cat "$work/red/code")" 1
 expect red "lines" "$(lines red out)" 2
-expect red "status calls" "$(calls red 'run view')" 4
+expect red "status calls" "$(calls red 'actions/runs/43')" 4
 
 # 3. A cancelled run is not green.
 watch cancelled "completed cancelled" -- 44 --repo o/r
@@ -80,7 +80,7 @@ expect cancelled "no sleep after the end" "$(lines cancelled sleeps)" 0
 # 4. --until change stops at the first change from the status first seen, finished or not.
 watch change "queued " "queued " "in_progress " "completed success" -- 45 --repo o/r --until change
 expect change "exit code" "$(cat "$work/change/code")" 0
-expect change "status calls" "$(calls change 'run view')" 3
+expect change "status calls" "$(calls change 'actions/runs/45')" 3
 expect change "last line" "$(tail -1 "$work/change/out" | cut -d' ' -f2-)" "run 45: in_progress"
 
 # 5. --every below 180 s is refused before any call.
@@ -93,23 +93,24 @@ expect fast "says why" "$(grep -c '180' "$work/fast/err" | tr -d ' ')" 1
 watch slow "queued " "completed success" -- 47 --repo o/r --every 300
 expect slow "sleeps" "$(sleeps slow)" "300"
 
-# 7. A rate limit: read the core reset once and sleep until 10 s past it, then poll at once.
+# 7. A rate limit: sleep until 10 s past the reset the refusal carries, then poll at once, reading nothing else.
 RESET=1000600 watch limited "queued " 403 "completed success" -- 48 --repo o/r
 expect limited "exit code" "$(cat "$work/limited/code")" 0
-expect limited "one reset read" "$(calls limited 'api rate_limit --jq .resources.core.reset')" 1
+expect limited "no other calls" "$(lines limited calls)" 3
 expect limited "sleeps" "$(sleeps limited)" "180 430"
 expect limited "says until when" "$(grep -c 'rate limit' "$work/limited/err" | tr -d ' ')" 1
 
-# 8. A secondary limit whose core reset is already past still waits 60 s, not 0.
-RESET=999000 watch secondary "queued " 403s "completed success" -- 49 --repo o/r
+# 8. A secondary limit, with calls still left, waits one poll, not until the reset; a reset already past waits 60 s, not 0.
+RESET=1003600 watch secondary "queued " 403s "completed success" -- 49 --repo o/r
 expect secondary "exit code" "$(cat "$work/secondary/code")" 0
-expect secondary "sleeps" "$(sleeps secondary)" "180 60"
+expect secondary "sleeps" "$(sleeps secondary)" "180 180"
+RESET=999000 watch past "queued " 403 "completed success" -- 49 --repo o/r
+expect past "sleeps" "$(sleeps past)" "180 60"
 
 # 9. Any other error is retried at the poll interval; five in a row give up with exit 2.
 watch broken 502 502 502 502 502 "completed success" -- 50 --repo o/r
 expect broken "exit code" "$(cat "$work/broken/code")" 2
-expect broken "status calls" "$(calls broken 'run view')" 5
-expect broken "no reset read" "$(calls broken 'api rate_limit')" 0
+expect broken "status calls" "$(calls broken 'actions/runs/50')" 5
 
 # 10. An error that clears resets the count.
 watch blip 502 502 502 502 "queued " 502 "completed success" -- 51 --repo o/r
@@ -119,6 +120,10 @@ expect blip "exit code" "$(cat "$work/blip/code")" 0
 watch usage "completed success" -- --repo o/r
 expect usage "exit code" "$(cat "$work/usage/code")" 2
 expect usage "no calls" "$(lines usage calls)" 0
+
+# 12. Without --repo, gh fills the repository in from the folder.
+watch here "completed success" -- 52
+expect here "path" "$(calls here 'repos/{owner}/{repo}/actions/runs/52')" 1
 
 echo "$fails failed"
 [ "$fails" = 0 ]
