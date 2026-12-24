@@ -214,7 +214,7 @@ jobs:
         with:
           repository: ourostack/apple-distribution-kit
           # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
-          ref: a6605e2fecbf595258fc98a10c095625044da39d
+          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -229,7 +229,7 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_DIST_SHA256: 7c3907844dbebfdff6cb53ee36eda0e91b0afbe4fb9ff60fa4739db66fe67a7c
+          EXPECTED_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
         run: |
           set -euo pipefail
           npm ci --loglevel=error
