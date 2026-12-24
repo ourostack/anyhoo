@@ -4,10 +4,10 @@ name: Ouro check
 # wrong. It runs the release that .github/ouro-hx-installed.json records.
 on:
   pull_request:
-    paths: ["docs/**", "ouro-check.json", ".github/ouro-hx-installed.json", ".github/workflows/ouro-check.yml"]
+    paths: ["docs/**", ".github/ouro-check.json", ".github/ouro-hx-installed.json", ".github/workflows/ouro-check.yml"]
   push:
     branches: [main]
-    paths: ["docs/**", "ouro-check.json", ".github/ouro-hx-installed.json", ".github/workflows/ouro-check.yml"]
+    paths: ["docs/**", ".github/ouro-check.json", ".github/ouro-hx-installed.json", ".github/workflows/ouro-check.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,3 +25,4 @@ jobs:
       - uses: ourostack/ouro-ui/.github/actions/check@v1.3.1352
         with:
           targets: _site
+          config: .github/ouro-check.json

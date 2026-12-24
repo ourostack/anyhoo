@@ -1,0 +1,20 @@
+{
+  "waive": {
+    "/": {
+      "no-walk": "The site's walk is below. The app has none on record yet: ourostack/anyhoo#1272."
+    }
+  },
+  "walks": [
+    {
+      "surface": "site",
+      "flow": "find out what Anyhoo is, get help with it, and get back from a wrong address",
+      "seats": {
+        "a new person": "The home page says what Anyhoo is in its first paragraph and that it is free. Privacy and support are at the end of the page and in its foot.",
+        "someone on a keyboard": "Tab reaches every link in reading order, and each draws its ring. A wrong address is two stops from help.",
+        "someone with text at 200%": "Nothing runs off the side at 390 wide on any page; the button's words wrap inside it."
+      },
+      "copy": [{ "where": "the not-found page's button", "candidates": ["Home", "Anyhoo support", "Get help with Anyhoo"], "chosen": "Get help with Anyhoo" }],
+      "walked": ["screenshots/walks/site-home.png", "screenshots/walks/site-support.png", "screenshots/walks/site-not-found.png", "screenshots/walks/site-not-found-large-text.png"]
+    }
+  ]
+}
