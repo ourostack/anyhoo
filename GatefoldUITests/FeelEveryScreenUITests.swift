@@ -3,8 +3,8 @@ import OuroFeelCore
 import XCTest
 
 /// Ouro Feel over every screen a reader meets, upright and on its side: no words and no control sit under the clock, a
-/// bar or a floating button, and words are whole, keep a margin from the sides and are meant for people. `.github/workflows/feel-phones.yml` runs it on every current
-/// iPhone, largest to smallest; `FeelReaderUITests` has the checks that need the reader's own rules, on the Duo.
+/// bar or a floating button, and words are whole, keep a margin from the sides and are meant for people.
+/// `.github/workflows/feel-phones.yml` runs it on every current iPhone, largest to smallest; `FeelReaderUITests` has the checks that need the reader's own rules, on the Duo.
 ///
 /// Poopalz's screens ran under the clock and its tab rail on Ari's phone while its tests passed on another
 /// (2026-12-22). One test per group of screens, so a red names where it is and one slow launch costs one group.
