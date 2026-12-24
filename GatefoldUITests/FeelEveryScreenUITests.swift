@@ -3,7 +3,7 @@ import OuroFeelCore
 import XCTest
 
 /// Ouro Feel over every screen a reader meets, upright and on its side: no words and no control sit under the clock, a
-/// bar or a floating button, and no words are cut off. `.github/workflows/feel-phones.yml` runs it on every current
+/// bar or a floating button, and words are whole, keep a margin from the sides and are meant for people. `.github/workflows/feel-phones.yml` runs it on every current
 /// iPhone, largest to smallest; `FeelReaderUITests` has the checks that need the reader's own rules, on the Duo.
 ///
 /// Poopalz's screens ran under the clock and its tab rail on Ari's phone while its tests passed on another
@@ -188,7 +188,7 @@ final class FeelEveryScreenUITests: XCTestCase {
         return false
     }
 
-    /// Both checks, upright and on its side, with a picture of each. `panel`: only what is on it, for one meant to cover the page.
+    /// Every look-only check, upright and on its side, with a picture of each. `panel`: only what is on it, for one meant to cover the page.
     private func check(_ screen: String, on panel: String? = nil, ignoring: [String] = [], file: StaticString = #filePath, line: UInt = #line, also: ((String) -> Void)? = nil) {
         for (turned, at) in [(UIDeviceOrientation.portrait, "upright"), (.landscapeLeft, "on its side")] {
             XCUIDevice.shared.orientation = turned
@@ -198,12 +198,10 @@ final class FeelEveryScreenUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
             let feel = OuroFeel(app)
-            let clear = panel.map { feel.clearOfChrome(on: $0, ignoring: ignoring) } ?? feel.clearOfChrome(ignoring: ignoring)
-            let whole = panel.map { feel.wordsAreWhole(on: $0) } ?? feel.wordsAreWhole()
-            for (result, what) in [(clear, "clear of the chrome"), (whole, "words whole")] {
-                feel.record(result, name: "\(screen), \(at): \(what)")
-                if !result.passed { XCTFail("\(screen), \(at), \(what):\n\(result.text)", file: file, line: line) }
-                print("FEEL: \(screen), \(at), \(what) \(result.passed ? "passed" : "FAILED")")
+            for result in feel.look(on: panel, floating: ignoring) {
+                feel.record(result, name: "\(screen), \(at): \(result.check)")
+                if !result.passed { XCTFail("\(screen), \(at), \(result.check):\n\(result.text)", file: file, line: line) }
+                print("FEEL: \(screen), \(at), \(result.check) \(result.passed ? "passed" : "FAILED")")
             }
             also?(at)
         }
