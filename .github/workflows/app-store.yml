@@ -1,7 +1,7 @@
 name: App Store
 
-# Every TestFlight build of main goes on to App Review, and goes live when Apple approves it. A newer build replaces one
-# still waiting. A rejection, or anything else Apple refuses, becomes an `app-review` issue here. How it works:
+# Every TestFlight build of main goes on to App Review, and goes live when Apple approves it. A version already with App
+# Review keeps its place, and the newest build goes after it. A rejection, or anything else Apple refuses, becomes an `app-review` issue here. How it works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 on:
   workflow_run: { workflows: [TestFlight], types: [completed], branches: [main] }
@@ -25,7 +25,7 @@ jobs:
       - name: Each published build is tagged testflight/build-N in this clone
         env: { GH_TOKEN: "${{ github.token }}" }
         run: python3 -I scripts/ci-testflight-builds.py tags
-      - uses: ourostack/apple-distribution-kit/app-store@0887abf7c2ec26bfe25ab259ff731155c2d2955a
+      - uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           bundle-id: bot.ouro.gatefold
           listing: distribution/app-store/listing.json
