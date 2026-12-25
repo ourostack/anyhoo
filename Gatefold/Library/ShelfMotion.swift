@@ -8,10 +8,12 @@ import SwiftUI
     static let still: Duration = .seconds(1)
 
     private var movedAt: ContinuousClock.Instant?
-    private(set) var isMoving = false
+    /// The scroll views moving now: the shelf itself, and its rows, each of which stops on its own.
+    private var moving: Set<UUID> = []
+    var isMoving: Bool { !moving.isEmpty }
 
-    func changed(moving: Bool) {
-        isMoving = moving
+    func changed(_ view: UUID, moving isMoving: Bool) {
+        if isMoving { moving.insert(view) } else { moving.remove(view) }
         movedAt = .now
     }
 
@@ -32,9 +34,16 @@ import SwiftUI
 
 extension View {
     /// This scroll view's movement counts as the shelf's.
-    func movesTheShelf() -> some View {
-        onScrollPhaseChange { _, new in ShelfMotion.shared.changed(moving: new != .idle) }
+    func movesTheShelf() -> some View { modifier(MovesTheShelf()) }
+}
+
+private struct MovesTheShelf: ViewModifier {
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, new in ShelfMotion.shared.changed(id, moving: new != .idle) }
             // Gone mid-scroll, it says no more: nothing may wait on it.
-            .onDisappear { ShelfMotion.shared.changed(moving: false) }
+            .onDisappear { ShelfMotion.shared.changed(id, moving: false) }
     }
 }

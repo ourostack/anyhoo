@@ -741,7 +741,8 @@ struct RootView: View {
         // loading at once made each take three times as long, and the first tap waited on all three).
         // A warm page isn't forced into view, so the wait has a bound: a minute, since a slow host took
         // 14 to 67 s for one page and the 8 s this was before let three web views load at once (gatefold#113).
-        var previous: ReaderModel?
+        // A book already open behind the shelf counts as the one before: the shelf's books changing starts this again.
+        var previous = warm.last
         for id in keys where !warm.contains(where: { $0.bookID == id }) {
             if let previous {
                 var waited = 0

@@ -592,6 +592,7 @@ struct LibraryView: View, Equatable {
                     }
                     .scrollClipDisabled()
                     .modifier(SafeEdgeFade(active: trailingReserved))
+                    .movesTheShelf()
                     .accessibilityIdentifier("library.finished")
                     }
                 }
