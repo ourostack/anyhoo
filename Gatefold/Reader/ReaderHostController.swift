@@ -1343,7 +1343,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private func screen(sized: Bool) -> ScreenNow? {
-        guard !isLoadingChapter, let page = navigator.viewIfLoaded,
+        guard !isLoadingChapter, !navigator.settings.verticalText, let page = navigator.viewIfLoaded,
               let web = Self.webViewOnScreen(in: page), let path = web.url?.path else { return nil }
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }

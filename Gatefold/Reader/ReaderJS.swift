@@ -148,6 +148,13 @@ enum ReaderJS {
     (function () {
       if (window.gatefold) { return true; }
       const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+      // How far into the chapter's columns `rect` starts: from its first page's outer edge, which is the right one in a
+      // right-to-left book, where `scrollLeft` runs below zero (anyhoo#869).
+      function alongColumns(rect) {
+        const into = Math.abs(document.scrollingElement.scrollLeft);
+        const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+        return into + (rtl ? window.innerWidth - rect.right : rect.left);
+      }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
         if (!r || !r.startContainer || r.startContainer.nodeType !== Node.TEXT_NODE) { return null; }
@@ -324,7 +331,7 @@ enum ReaderJS {
         // Where the page ends in the resource, as a progression (paginated and scrolled).
         pageEnd: function () {
           const se = document.scrollingElement;
-          if (se.scrollWidth > window.innerWidth + 1) { return Math.min(1, (se.scrollLeft + window.innerWidth) / se.scrollWidth); }
+          if (se.scrollWidth > window.innerWidth + 1) { return Math.min(1, (Math.abs(se.scrollLeft) + window.innerWidth) / se.scrollWidth); }
           if (se.scrollHeight > window.innerHeight + 1) { return Math.min(1, (se.scrollTop + window.innerHeight) / se.scrollHeight); }
           return 1;
         },
@@ -354,7 +361,7 @@ enum ReaderJS {
             range.setEnd(node, Math.min(node.data.length, offset + 1));
             const se = document.scrollingElement, rect = range.getBoundingClientRect();
             if (se.scrollWidth <= window.innerWidth + 1) { return Math.max(0, Math.min(1, (rect.top + se.scrollTop) / se.scrollHeight)); }
-            return Math.max(0, Math.min(1, (rect.left + se.scrollLeft) / se.scrollWidth));
+            return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
           }
           return null;
         },
@@ -377,7 +384,7 @@ enum ReaderJS {
             return onScreen ? 0 : null;
           }
           const rect = el.getBoundingClientRect();
-          return Math.max(0, Math.min(1, (rect.left + Math.abs(se.scrollLeft)) / se.scrollWidth));
+          return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
         },
         // Which page of the spread `quote` starts on: 0 left, 1 right, -1 before the spread, 2 after it.
         sideOf: function (quote) {
