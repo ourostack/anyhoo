@@ -37,7 +37,7 @@ A name it reads:
     and the jobs that only judge others (the gates, the retry plans and verdicts, the proof): nothing more to run.
   - In a person's dispatch, Real unfold's jobs (`Unfold at <place> / Place`, `Retry (<place>) / Place`, the places'
     plan and judge, and the check `Real unfold`): the places it names, or all five for a job that judges them all, and
-    no shard. red-main's list maps none of them.
+    no shard. red-main's runs on main map them too; its runs on `auto-revert/verify-<sha>` don't (below).
 Anything else, a shard it doesn't know, or a list that names no job to run (only judges) runs the full suite in
 red-main's verify runs (on `auto-revert/verify-<sha>`), so a name this script doesn't know can't turn a verify run green:
 it fails closed. Its list can name jobs this doesn't map; on `auto-revert/verify-<sha>`, Real unfold's among them. Its
