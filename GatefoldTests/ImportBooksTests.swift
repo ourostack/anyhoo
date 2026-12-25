@@ -131,7 +131,8 @@ import Testing
         #expect(store.book("same-file")?.isOnDevice == true)
         #expect(store.book("other-edition")?.isOnDevice == false)
         // The same file again is the book now here.
-        #expect(await store.importBooks(from: [try copy("dracula", into: scratch())], source: .files).alreadyHere.first?.id == "same-file")
+        let again = await store.importBooks(from: [try copy("dracula", into: scratch())], source: .files)
+        #expect(again.alreadyHere.first?.id == "same-file")
     }
 
     /// The other way round (the coordinator's App Review path): a book on the shelf from before he signed in, the

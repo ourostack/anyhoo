@@ -269,7 +269,8 @@ struct FileTests {
         await h.transport.on("PUT", "/api/v1.1/files/", .json(#"{"id":7,"name":"ee.epub","bytes":"5001","fast_hash":"ff","mtime":"2026-10-31 21:56:29"}"#))
         let result = try await h.cloud().upload(fileAt: file)
         #expect(result.fastHash == (uploads ? "ff" : "ee"))
-        #expect(await h.transport.requests("PUT", "/files/").isEmpty == !uploads)
+        let puts = await h.transport.requests("PUT", "/files/").count
+        #expect(puts == (uploads ? 1 : 0))
     }
 
     @Test func deletesAndConfirmsTheBookIsGone() async throws {
