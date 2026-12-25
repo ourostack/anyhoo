@@ -14,7 +14,6 @@ final class LaunchHoldWatch: NSObject {
     private static var started = false
     private static var current: LaunchHoldWatch?
     private static var ranObserver: NSObjectProtocol?
-    private static var forwardObserver: NSObjectProtocol?
     static let lastRunKey = "GatefoldLastRun"
 
     private var hold: LaunchHold
@@ -23,17 +22,20 @@ final class LaunchHoldWatch: NSObject {
     /// Whether the shelf's covers are drawn; asked each frame of a shelf launch until they are.
     private let coversDrawn: @MainActor () -> Bool
     private let toFirstFrameMs: Int?
+    /// How long after the first frame the app came forward: 0 when it was on screen already.
+    private let waitedMs: Int
     private let prewarmed: Bool
     private var link: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
 
     private init(firstFrame: Double, kind: LaunchHold.Kind, opensTo: LaunchHold.Opens,
-                 coversDrawn: @escaping @MainActor () -> Bool, toFirstFrameMs: Int?, prewarmed: Bool) {
+                 coversDrawn: @escaping @MainActor () -> Bool, toFirstFrameMs: Int?, waitedMs: Int, prewarmed: Bool) {
         hold = LaunchHold(firstFrame: firstFrame)
         self.kind = kind
         self.opensTo = opensTo
         self.coversDrawn = coversDrawn
         self.toFirstFrameMs = toFirstFrameMs
+        self.waitedMs = waitedMs
         self.prewarmed = prewarmed
     }
 
@@ -52,38 +54,48 @@ final class LaunchHoldWatch: NSObject {
                                                              queue: .main) { _ in
             MainActor.assumeIsolated { ran(now: Date().timeIntervalSince1970, defaults: .standard) }
         }
-        // iOS can still count the app as in the background as its first frame draws, though he is opening it: its frames
-        // are seen from when it comes forward. Real devices reported almost none of their launches (gatefold#1070).
+        // iOS may still count the app as in the background as its first frame draws, though he is opening it: suspected of
+        // why real devices reported almost none of their launches (gatefold#1070). Its frames are watched once it comes
+        // forward, and `waited` says such a launch apart.
         whenForward(inBackground: UIApplication.shared.applicationState == .background) { waitedMs in
-            // Launched into the background (a background fetch) and opened later: no one was waiting for its first frame.
-            guard LaunchHold.isHisLaunch(cameForwardAfterMs: waitedMs) else { return unmeasured(.background) }
+            // Started ahead of him (a prewarm) and opened later: he wasn't waiting for its first frame.
+            guard LaunchHold.isHisLaunch(cameForwardAfterMs: waitedMs) else { return unmeasured(.background, waitedMs: waitedMs) }
             let watch = LaunchHoldWatch(firstFrame: CACurrentMediaTime(), kind: kind, opensTo: opensTo, coversDrawn: coversDrawn,
-                                        toFirstFrameMs: toFirstFrameMs.map { $0 + waitedMs }, prewarmed: prewarmed)
+                                        toFirstFrameMs: toFirstFrameMs, waitedMs: waitedMs, prewarmed: prewarmed)
             current = watch
             watch.start()
         }
     }
 
-    /// Runs `then` once the app is on screen, with how long that took in milliseconds: at once unless `inBackground`,
-    /// else the first time the app becomes active.
+    /// Runs `then` once the app is coming on screen, with how long that took in milliseconds: at once unless
+    /// `inBackground`, else at the first notice that it is entering the foreground or active. `now`'s clock goes on
+    /// while the device sleeps, so an app opened an hour later never reads as a moment.
     static func whenForward(inBackground: Bool, center: NotificationCenter = .default,
-                            now: @escaping @MainActor () -> Double = { CACurrentMediaTime() },
+                            now: @escaping @MainActor () -> Date = { Date() },
                             then: @escaping @MainActor (Int) -> Void) {
         guard inBackground else { return then(0) }
         let from = now()
-        forwardObserver = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                guard let observer = forwardObserver else { return }
-                center.removeObserver(observer)
-                forwardObserver = nil
-                then(Int(((now() - from) * 1_000).rounded()))
+        let wait = ForwardWait()
+        wait.observers = [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard !wait.observers.isEmpty else { return }
+                    wait.observers.forEach(center.removeObserver)
+                    wait.observers = []
+                    then(max(0, Int((now().timeIntervalSince(from) * 1_000).rounded())))
+                }
             }
         }
     }
 
-    private static func unmeasured(_ why: LaunchHold.Unmeasured) {
+    /// One wait's observers, kept until it ends.
+    @MainActor private final class ForwardWait {
+        var observers: [NSObjectProtocol] = []
+    }
+
+    private static func unmeasured(_ why: LaunchHold.Unmeasured, waitedMs: Int) {
         readerLog.notice("launch: not timed (\(why.rawValue, privacy: .public))")
-        GatefoldTelemetry.shared.capture("gatefold_launch_unmeasured", properties: GatefoldTelemetry.launchUnmeasuredProperties(why, prewarmed: prewarmed))
+        GatefoldTelemetry.shared.capture("gatefold_launch_unmeasured", properties: GatefoldTelemetry.launchUnmeasuredProperties(why, waitedMs: waitedMs, prewarmed: prewarmed))
     }
 
     private static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
@@ -138,13 +150,13 @@ final class LaunchHoldWatch: NSObject {
         observers = []
         Self.current = nil
         guard let ms = hold.report else {
-            return Self.unmeasured(.left)
+            return Self.unmeasured(.left, waitedMs: waitedMs)
         }
         let covers = hold.coversDrawnMs.map { "\($0) ms after the first frame" } ?? "not inside the 5 s"
         readerLog.notice("launch: the longest gap between frames in the 5 s after the first, \(ms, privacy: .public) ms (\(LaunchHold.bucket(ms: ms), privacy: .public)), \(self.kind.rawValue, privacy: .public) launch to the \(self.opensTo.rawValue, privacy: .public); covers drawn \(self.opensTo == .shelf ? covers : "unmeasured (a book)", privacy: .public)")
-        let toCoversDrawnMs = toFirstFrameMs.flatMap { first in hold.coversDrawnMs.map { first + $0 } }
+        let toCoversDrawnMs = toFirstFrameMs.flatMap { first in hold.coversDrawnMs.map { first + waitedMs + $0 } }
         let properties = GatefoldTelemetry.launchHoldProperties(ms: ms, kind: kind, opensTo: opensTo, toFirstFrameMs: toFirstFrameMs,
-                                                                toCoversDrawnMs: toCoversDrawnMs, prewarmed: prewarmed,
+                                                                toCoversDrawnMs: toCoversDrawnMs, waitedMs: waitedMs, prewarmed: prewarmed,
                                                                 ownBeforeFirstFrameMs: OwnLaunchWork.shared.ownMsBeforeFirstFrame)
         GatefoldTelemetry.shared.capture("gatefold_launch_hold", properties: properties)
     }

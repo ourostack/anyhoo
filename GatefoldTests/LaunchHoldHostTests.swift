@@ -26,7 +26,7 @@ final class LaunchHoldHostTests: XCTestCase {
 
     /// What `whenForward` ran with, and the time it reads.
     @MainActor private final class Forward {
-        var clock = 10.0
+        var clock = Date(timeIntervalSince1970: 10)
         var waited: [Int] = []
     }
 
@@ -38,16 +38,16 @@ final class LaunchHoldHostTests: XCTestCase {
     }
 
     /// A launch whose first frame drew while iOS still counted the app as in the background is watched when it comes
-    /// forward, once. It was dropped, so real devices reported almost none of their launches (gatefold#1070).
+    /// forward, once. It was dropped (gatefold#1070).
     func testALaunchStillInTheBackgroundIsWatchedOnceItComesForward() {
         let center = NotificationCenter()
         let seen = Forward()
         LaunchHoldWatch.whenForward(inBackground: true, center: center, now: { seen.clock }) { seen.waited.append($0) }
         XCTAssertEqual(seen.waited, [], "watched before anyone could see it")
-        seen.clock = 10.4
-        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        seen.clock = Date(timeIntervalSince1970: 10.4)
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         XCTAssertEqual(seen.waited, [400])
-        seen.clock = 90
+        seen.clock = Date(timeIntervalSince1970: 90)
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertEqual(seen.waited, [400], "a later return is no launch")
     }

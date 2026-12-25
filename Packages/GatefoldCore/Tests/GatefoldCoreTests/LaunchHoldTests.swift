@@ -98,10 +98,10 @@ struct LaunchHoldTests {
     }
 
     /// A launch whose first frame drew while iOS still counted the app as in the background is his when it comes
-    /// forward a moment later, and not when he opens it minutes after (gatefold#1070).
+    /// forward within 10 s, and not when he opens it later (gatefold#1070).
     @Test func aLaunchThatComesForwardAtOnceIsHis() {
         #expect(LaunchHold.isHisLaunch(cameForwardAfterMs: 0))
-        #expect(LaunchHold.isHisLaunch(cameForwardAfterMs: 400))
-        #expect(!LaunchHold.isHisLaunch(cameForwardAfterMs: 60_000))
+        #expect(LaunchHold.isHisLaunch(cameForwardAfterMs: 10_000))
+        #expect(!LaunchHold.isHisLaunch(cameForwardAfterMs: 10_001))
     }
 }

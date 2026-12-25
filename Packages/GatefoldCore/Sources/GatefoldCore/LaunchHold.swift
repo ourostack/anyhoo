@@ -32,9 +32,9 @@ public struct LaunchHold: Sendable {
     /// inside the window.
     public enum Unmeasured: String, Sendable { case background, left }
 
-    /// Whether a launch whose first frame drew in the background was still his own: it came forward this soon after.
-    /// iOS brings an app he taps forward within a moment; one it started for itself waits until he next opens it.
-    public static func isHisLaunch(cameForwardAfterMs ms: Int) -> Bool { ms <= 2_000 }
+    /// Whether a launch whose first frame drew in the background was still his own: it came forward within 10 s, well
+    /// past the slowest launch of his. One iOS made ahead of him waits until he next opens the app.
+    public static func isHisLaunch(cameForwardAfterMs ms: Int) -> Bool { ms <= 10_000 }
 
     /// What the launch opened to: the shelf, or a book reopened over it.
     public enum Opens: String, Sendable { case shelf, book }
