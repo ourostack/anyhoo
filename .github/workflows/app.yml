@@ -1597,7 +1597,7 @@ jobs:
       lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   # A shard GitHub cancelled from outside (about 1 in 12, during the simulator's first boot; gatefold#404) runs again in
-  # this run, on a fresh runner, as soon as its own group of shards has ended: each group has its own `retry-plan-*`,
+  # this run, on a fresh runner, as soon as its own group of shards and the build have ended: each group has its own `retry-plan-*`,
   # `retry-*` and `retry-verdict-*`, so a cancelled shard of a fast group no longer waits for the slowest group
   # (gatefold#630). rerun-runner.yml could only rerun it after the whole run ended, an hour later. A run with a
   # cancelled job still ends "cancelled" whatever else passes (probe run 44714274715), so the run's own conclusion says
@@ -1610,7 +1610,7 @@ jobs:
   # try passes them, so on a pull request it runs the pull-request list (ci-retry.py `retry_caller_problems`).
   retry-plan-ipad-place:
     name: Which ipad-place shards to retry
-    # `build` too, in every plan: a job that gave its Mac back to a queued build retries once it's built (#1397).
+    # `build` too, in each shard group's plan: a shard that gave its Mac back to a queued build retries once it's built (#1397).
     needs: [changes, build, ipad-place]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
@@ -2095,7 +2095,7 @@ jobs:
   # once; any other place that failed is never retried (scripts/ci-retry.py, GROUP=unfold).
   retry-plan-unfold:
     name: Which places were cancelled
-    needs: [changes, build, unfold]
+    needs: [changes, unfold]
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.reader != 'false' && needs.changes.outputs.unfold != 'false' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed job's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -2471,8 +2471,6 @@ jobs:
         id: artifact
         timeout-minutes: 36
         uses: ./.github/actions/await-build
-        with:
-          queued-limit: "0" # nothing in this run retries this job, so it waits on
       - id: fetch
         # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
         # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.

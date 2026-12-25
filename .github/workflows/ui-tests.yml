@@ -224,9 +224,12 @@ jobs:
         run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
-        # Up to the build's own 35 min; it usually lands 2 to 4 min after the run starts.
+        # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
+        # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
         timeout-minutes: 36
         uses: ./.github/actions/await-build
+        with:
+          queued-limit: "1320"
       - name: The ${{ inputs.device }} finished booting
         # Before the download: a first boot holds the runner's load at 500 to 760, and a download beside it stalls to
         # its 4-min limit (gatefold#198). boot-sim.sh retries a boot that fails or hangs (#57); this waits with a limit.

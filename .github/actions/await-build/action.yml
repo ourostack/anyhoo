@@ -2,15 +2,14 @@ name: Wait for this commit's build
 description: >-
   Waits until `Build for testing`, in this same run, has uploaded the app and its tests for this commit and this job's
   Xcode, so a simulator job can boot alongside the build instead of after it (gatefold#39). Fails when the build ends
-  red or cancelled, or passes with another Xcode's name: never a skip, which would count as a pass. Needs the
+  red or cancelled, passes with another Xcode's name, or is still queued at `queued-limit`: never a skip, which would count as a pass. Needs the
   `actions: read` permission and the Xcode already selected.
 inputs:
   queued-limit:
     description: >-
-      Give this job's Mac back once the build has still not got one of its own after this many seconds; 0 waits on. Its
-      error says no app code ran, so scripts/ci-retry.py runs the shard or place again once the build is done (#1397). A
-      build takes 5 to 7 min once it has a Mac, and setup has 30, so one still queued at 22 min can't finish in time.
-    default: "1320"
+      Seconds after which a build still waiting for a Mac fails this job, so it gives its own Mac back; 0 waits on. The
+      error says no app code ran, so scripts/ci-retry.py runs a UI shard again once the build is done (#1397).
+    default: "0"
 outputs:
   artifact:
     description: The artifact's name, gatefold-tests-<commit>-xcode-<version>-<build>.
