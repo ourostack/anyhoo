@@ -31,12 +31,12 @@ A name it reads:
   - `Release build for devices`; `Unit tests (iPhone Duo)` or its `, once more`: that job.
   - The jobs every run runs anyway (What this change touches, Build for testing, CI scripts, offline, GatefoldCore tests)
     and the jobs that only judge others (the gates, the retry plans and verdicts, the proof): nothing more to run.
-  - In a person's dispatch, or red-main's on main, Real unfold's jobs (`Unfold at <place> / Place`, `Retry (<place>) / Place`, the places'
-    plan and judge, and the check `Real unfold`): Real unfold's places, and no shard. On `auto-revert/verify-<sha>` red-main's list maps none of them.
+  - In a person's dispatch, Real unfold's jobs (`Unfold at <place> / Place`, `Retry (<place>) / Place`, the places'
+    plan and judge, and the check `Real unfold`): Real unfold's places, and no shard. red-main's list maps none of them.
 Anything else, a shard it doesn't know, or a list that names no job to run (only judges) runs the full suite in
 red-main's verify runs (on `auto-revert/verify-<sha>`), so a name this script doesn't know can't turn a verify run green:
 it fails closed. Its list can name jobs this doesn't map; on `auto-revert/verify-<sha>`, Real unfold's among them. Its
-runs on main with the commit in `sha` do the same, but map Real unfold's jobs, so a red place alone doesn't start every
+runs on main with the commit in `sha` do the same, but do map Real unfold's jobs, as a person's dispatch does, so a red place alone doesn't start every
 shard. They passed for a person's until #1378: 51537692372 and 51421324935 skipped Real unfold and reported it green. A dispatch by anyone else (a
 probe, by hand) fails instead, in `changes`, with an error naming each such name and the closest job name it maps, and
 app.yml then cancels the run before any macOS job starts: #847's probes (runs 46653747024 and 46653752728) passed
