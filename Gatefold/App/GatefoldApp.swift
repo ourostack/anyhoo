@@ -750,6 +750,9 @@ struct RootView: View {
                     waited += 1
                 }
                 try? await Task.sleep(for: .milliseconds(300))
+                // Not under his finger: a page process launching beside a scroll takes the CPU from it. The first book
+                // doesn't wait, since his tap is likeliest there.
+                await ShelfMotion.shared.untilStill()
             }
             guard !Task.isCancelled, warmKeys == keys, let book = app.library.book(id), let url = app.library.fileURL(of: book),
                   let publication = try? await BookOpener.shared.open(url), !Task.isCancelled, warmKeys == keys else { return }

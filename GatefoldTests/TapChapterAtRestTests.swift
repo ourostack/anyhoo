@@ -55,6 +55,8 @@ import UIKit
         let deadline = ContinuousClock.now + .seconds(120)
         while !model.pageReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
         try #require(model.pageReady, "the warm open reached its first page within 2 min")
+        // Nobody sees it move, so it takes no picture to hide a move behind (gatefold#125).
+        #expect(host.pageCoveredForTest, "a book behind the shelf counts as seen")
         try await Task.sleep(for: .seconds(1))
         let before = host.chapterAsksForTest.count
 
@@ -64,6 +66,7 @@ import UIKit
         try await Task.sleep(for: .milliseconds(1500))
         let zoomEnded = ContinuousClock.now
         host.viewDidAppear(true)
+        #expect(!host.pageCoveredForTest, "the page he opened counts as unseen")
         let inZoom = host.chapterAsksForTest.dropFirst(before).filter { $0 <= zoomEnded }
         func s(_ at: ContinuousClock.Instant) -> String { String(format: "%.2f", Double((at - tap) / .milliseconds(1)) / 1000) }
         print("TAPCHAPTER zoom: chapter asked \(inZoom.count) times, at \(inZoom.map(s)) s after the tap; count held \(host.countHeldForTest), counting \(host.countingForTest)")

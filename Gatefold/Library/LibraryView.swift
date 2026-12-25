@@ -195,6 +195,7 @@ struct LibraryView: View, Equatable {
         .contentMargins(.leading, room.leading, for: .scrollIndicators)
         .contentMargins(.trailing, room.trailing, for: .scrollIndicators)
         .ignoresSafeArea(.container, edges: .horizontal)
+        .movesTheShelf()
         .background(Color.paper)
         #if DEBUG
         // UI tests: the side insets the shelf keeps clear of, as it measured them (verbatim, so an
@@ -557,6 +558,7 @@ struct LibraryView: View, Equatable {
                     .scrollClipDisabled()
                     .modifier(SafeEdgeFade(active: trailingReserved))
                     .scrollTargetBehavior(.viewAligned)
+                    .movesTheShelf()
                     .accessibilityIdentifier("library.readingNow")
                 }
             }
