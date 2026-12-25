@@ -52,6 +52,11 @@ final class TouchCount {
 
     fileprivate func note(_ event: UIEvent) {
         guard event.type == .touches, let touches = event.allTouches else { return }
+        for t in touches where t.phase != .moved && t.phase != .stationary {
+            let at = t.location(in: nil)
+            let states = (t.gestureRecognizers ?? []).map { "\(type(of: $0)):\($0.state.rawValue)" }.joined(separator: ",")
+            readerLog.notice("raw touch: phase \(t.phase.rawValue, privacy: .public) at \(Int(at.x), privacy: .public),\(Int(at.y), privacy: .public) on \(t.view.map { String(describing: type(of: $0)) } ?? "none", privacy: .public) at \(t.timestamp, privacy: .public); \(states, privacy: .public)")
+        }
         follow(touches, in: event)
         let new = touches.count(where: { $0.phase == .began })
         guard new > 0 else { return }

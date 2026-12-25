@@ -626,6 +626,7 @@ struct BookTile: View {
     var body: some View {
         let state = app.library.state(of: book)
         Button {
+            readerLog.notice("shelf tap: \(book.id, privacy: .public) \(String(describing: state), privacy: .public)")
             switch state {
             case .onDevice: onOpen(book)
             // One tap reads it: it downloads, then opens if he is still here (`OpenAfterDownload`).
@@ -757,6 +758,7 @@ struct PressScale: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(duration: 0.25, bounce: 0.3), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, on in readerLog.notice("shelf press: \(on, privacy: .public)") }
     }
 }
 

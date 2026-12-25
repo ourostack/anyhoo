@@ -54,10 +54,10 @@ jobs:
           runs=("$RUNNER_TEMP"/dd/Build/Products/*.xctestrun)
           xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "$DESTINATION" -test-iterations 15 \
             -only-testing:GatefoldUITests/NothingAnimatesUnseenUITests/testNothingAnimatesUnderTheReader \
-            -resultBundlePath "$RUNNER_TEMP/read.xcresult" > "$RUNNER_TEMP/bridge/test.log" 2>&1
-          status=$?
+            -resultBundlePath "$RUNNER_TEMP/read.xcresult" > "$RUNNER_TEMP/bridge/test.log" 2>&1 && status=0 || status=$?
           xcrun simctl spawn "${DESTINATION##*id=}" log show --last 45m --info --debug --style compact --predicate 'subsystem == "bot.ouro.gatefold"' > "$RUNNER_TEMP/bridge/reader.log" 2>&1 || true
           grep -E "error:|Test Case|LOSTTAP" "$RUNNER_TEMP/bridge/test.log" | cut -c1-900
+          [ "$status" = 0 ] || ditto -c -k --keepParent "$RUNNER_TEMP/read.xcresult" "$RUNNER_TEMP/bridge/read.xcresult.zip" || true
           exit $status
       - name: Failures
         if: always()
