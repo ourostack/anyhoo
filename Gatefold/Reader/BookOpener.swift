@@ -260,6 +260,7 @@ final class BookOpener {
 
     private func parse(_ url: URL) async throws -> Publication {
         guard let fileURL = FileURL(url: url) else { throw OpenError.unreadable("The file is missing.") }
+        async let offTheWeb: Void = BookWebBlock.ready()
         // Readium 3 predates strict concurrency; its retriever and opener are only used from here.
         nonisolated(unsafe) let retriever = assetRetriever
         nonisolated(unsafe) let opener = opener
@@ -271,6 +272,7 @@ final class BookOpener {
         switch await opener.open(asset: asset, allowUserInteraction: false, sender: nil) {
         case let .success(publication):
             guard publication.conforms(to: .epub) else { throw OpenError.notAnEPUB }
+            await offTheWeb
             return publication
         case let .failure(error):
             throw OpenError.unreadable(error.localizedDescription)
