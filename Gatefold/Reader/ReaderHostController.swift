@@ -308,6 +308,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// True when it asked the navigator for the chapter (a web view beside the page, so a page process launched).
     /// `besideTheCount`: a count under way doesn't hold it back (the open's own ask, one web view, as the count begins).
     @discardableResult func prepareNextChapter(besideTheCount: Bool = false) -> Bool {
+        // The open's own ask is still waiting for a quiet page: a turn's or a count's end is not that.
+        guard besideTheCount || !openChapterOwed else { return false }
         let forward = navigator.currentLocation?.locations.progression.map { $0 >= 0.5 } ?? lastTurnForward
         guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming, !isTurning, besideTheCount || (counter == nil && !countPausedForTurns),
               chapterReadyForward != forward else { return false }
@@ -354,7 +356,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func untilOpenPageQuiet() async {
         openChapterStirred = .now
         while !closed, !Task.isCancelled {
-            if weakModel?.chromeVisible == true || isTurning || veil != nil || jumpStarting || placementWatching { openChapterStirred = .now }
+            // Someone reading with VoiceOver can keep the controls up all along.
+            let choosing = weakModel?.chromeVisible == true && !UIAccessibility.isVoiceOverRunning
+            if choosing || isTurning || veil != nil || jumpStarting || placementWatching { openChapterStirred = .now }
             let left = openChapterStirred + Self.openChapterQuiet - .now
             guard left > .zero else { return }
             try? await Task.sleep(for: max(left, .milliseconds(50)))

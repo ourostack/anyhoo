@@ -45,7 +45,7 @@ import UIKit
         // A new book: its count begins before the page has been left alone long enough, and doesn't hold the ask back.
         let shownAt = ContinuousClock.now
         var askedWhileCounting = false, countedFor = Duration.zero
-        while first.screenPages == nil || (firstHost.countingForTest && !askedWhileCounting), ContinuousClock.now < mapped {
+        while first.screenPages == nil || countedFor == .zero || (firstHost.countingForTest && !askedWhileCounting), ContinuousClock.now < mapped {
             if firstHost.countingForTest {
                 countedFor = ContinuousClock.now - shownAt
                 if !firstHost.chapterAsksForTest.isEmpty { askedWhileCounting = true }
@@ -53,6 +53,7 @@ import UIKit
             try await Task.sleep(for: .milliseconds(20))
         }
         print("JUMPFIRST new book: asked while counting \(askedWhileCounting), counting until \(countedFor) after the page")
+        #expect(countedFor > .zero, "no count was seen, so nothing is tested")
         #expect(askedWhileCounting || countedFor < .seconds(4), "a new book's count held back the chapter beside its page")
         let laidOut = first.screenPages
         end(first, firstHost)
