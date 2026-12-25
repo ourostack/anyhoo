@@ -682,6 +682,9 @@ struct RootView: View {
         // Stop any landing or settle first, so the place sent below is the last one.
         model.close()
         reopenPicture = nil
+        // A turn he asked of its picture goes with it: left, it held the landing guard off in the books after.
+        app.reopenQueuedTurn = nil
+        app.reopenCurl.reset()
         // Told of his place and session now, before the reader goes, so the close lands on the shelf as it is.
         app.library.uncoverShelf()
         reader = nil

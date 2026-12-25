@@ -255,7 +255,8 @@ struct ReaderScreen: View {
                     // Reopened at launch: his page as he left it, until the live one is laid out beneath.
                     ReopenPictureView(image: picture, leaf: model.reopenLeaf, isSpread: model.reopenSpread, theme: model.theme,
                                       curl: model.reopenCurl, onTurn: { model.queueReopenTurn(forward: $0) },
-                                      onMiddleTap: { model.controlsTapped(visible: !model.chromeVisible) })
+                                      onMiddleTap: { model.controlsTapped(visible: !model.chromeVisible) },
+                                      controlsUp: model.chromeVisible)
                         .transition(model.reopenFades ? .opacity : .identity)
                         .zIndex(3)
                 } else if !model.pageReady {

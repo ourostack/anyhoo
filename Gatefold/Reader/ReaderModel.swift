@@ -1310,6 +1310,12 @@ final class ReaderModel {
             let same = !reopenAdapted && (reopenPageFrame.map { abs($0.minY - layout.pageFrame.minY) < 1 && abs($0.height - layout.pageFrame.height) < 1 && abs($0.width - layout.pageFrame.width) < 1 } ?? true)
             // A turn asked of the picture: its lifted leaf lands on the live page beneath, then the
             // picture goes. Without a lifted leaf (no leaf to lift), the turn plays on the live page.
+            // Asked after a jump still on its way, it is the newer move: it is played where the jump lands.
+            if app.reopenQueuedTurn != nil {
+                for _ in 0..<240 where host?.jumpUnderWay == true && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
+            }
+            // Closed meanwhile: the picture and its turn went with the book.
+            guard !isClosed else { return }
             let queued = hisMoves == movesAtQueuedTurn ? app.reopenQueuedTurn : nil
             if queued == nil, app.reopenQueuedTurn != nil { readerLog.notice("reopen: the turn asked of the picture is dropped: he has gone elsewhere since") }
             app.reopenQueuedTurn = nil

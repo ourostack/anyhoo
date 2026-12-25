@@ -5484,11 +5484,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     struct ShownScreen: Decodable { var w: Double; var l: Double; var v: Double; var doc: String }
 
+    /// A jump is on its way: a turn asked for now waits for it to land.
+    var jumpUnderWay: Bool { veil != nil || jumpStarting }
+
     /// Lands a turn whose leaf was lifted on the reopen picture: the live page moves on beneath the
     /// picture, the leaf's underside becomes that page, and the leaf turns away over it. Returns false
     /// (the leaf laid back down) at the start or end of the book.
     func landLiftedTurn(forward: Bool, curl lifted: CurlModel) async -> Bool {
-        // Nor while a jump is on its way: this turn is older than it, and would move him off where it lands (gatefold#237).
+        // Nor while a jump is on its way, which it would move him off (gatefold#237): the picture waits for one first.
         guard !isTurning, veil == nil, !jumpStarting else { return false }
         turnInput = .swipe
         isTurning = true
