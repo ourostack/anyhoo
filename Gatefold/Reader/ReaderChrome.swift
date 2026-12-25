@@ -10,6 +10,7 @@ import SwiftUI
 struct ReaderChrome: View {
     let model: ReaderModel
     let layout: ReaderLayout
+    let screen: CGSize
     /// The screen's own safe area: the reader ignores it, so nothing inside it can read it.
     var screenSafeArea = EdgeInsets()
     /// What the system covers (the folded Duo's camera and status column), in the reader's points.
@@ -21,6 +22,13 @@ struct ReaderChrome: View {
     /// The foot's width, and the way back's own (its label on one line), to judge whether it fits beside the scrubber.
     @State private var barWidth: CGFloat = 0
     @State private var backSize: CGSize = .zero
+    private var backInBar: Bool { Self.backFitsInBar(barWidth: barWidth, backWidth: backSize.width) }
+
+    /// A page of flowing words keeps the pill's band clear. A fixed page is a picture fitted to the screen, which leaves
+    /// that band empty only on an upright phone; elsewhere the way back waits with the controls, unless a jump failed.
+    private var pillHasRoom: Bool {
+        model.isReflowable || PageSafeArea.isUprightPhone(screen) || model.jumpGaveUp || model.backGaveUp
+    }
 
     var body: some View {
         let up = model.chromeVisible
@@ -30,7 +38,7 @@ struct ReaderChrome: View {
             // band every page keeps clear of words at its foot (`pillBand`), so it never covers a line (gatefold#1225).
             Color.clear
                 .allowsHitTesting(false)
-                .ouroImmersiveControls(isPresented: !model.chromeVisible && model.pillUp, safeArea: screenSafeArea, occlusions: occlusions) {
+                .ouroImmersiveControls(isPresented: !model.chromeVisible && model.pillUp && pillHasRoom, safeArea: screenSafeArea, occlusions: occlusions) {
                     EmptyView()
                 } bottom: {
                     backButton
@@ -38,9 +46,18 @@ struct ReaderChrome: View {
             Color.clear
                 .allowsHitTesting(false)
                 .ouroImmersiveControls(isPresented: model.chromeVisible, safeArea: screenSafeArea, occlusions: occlusions) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Self.topGap) {
                         GlassIconButton(systemName: "xmark", label: "Close Book", id: "reader.close", action: onClose)
                         Spacer(minLength: 0)
+                        // Where the bar has no room for the way back, it stands between these two: every page keeps their
+                        // row clear of words. Above the bar it covered the page's last lines (gatefold#1230).
+                        if model.hasPill, layout.posture != .tabletop, !backInBar {
+                            ViewThatFits(in: .horizontal) {
+                                ForEach(BackPill.sizes, id: \.self) { backButton.dynamicTypeSize(...$0) }
+                            }
+                            .transition(.scale.combined(with: .opacity))
+                            Spacer(minLength: 0)
+                        }
                         bookmarkButton
                     }
                 } bottom: {
@@ -59,6 +76,9 @@ struct ReaderChrome: View {
         .tint(model.theme.text)
         .environment(\.glassTint, model.theme.background.opacity(0.7))
     }
+
+    /// Between the top row's buttons.
+    static let topGap: CGFloat = 4
 
     static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
 
@@ -128,35 +148,21 @@ struct ReaderChrome: View {
     static let barToolsWidth: CGFloat = (3 * 44 + 8) + 44 + 3 * 10
 
     /// Whether the way back fits in the bar beside a usable scrubber; where it doesn't (the folded Duo), it stands on
-    /// its own row just above the bar, as it does with the controls down.
+    /// the top row, between Close and Bookmark.
     static func backFitsInBar(barWidth: CGFloat, backWidth: CGFloat) -> Bool {
         barWidth - backWidth - barToolsWidth >= scrubberMinWidth
-    }
-
-    private var measuredBack: some View {
-        backButton.transition(.scale.combined(with: .opacity))
     }
 
     /// The foot's bar: Back after a Jump, where Apple Books keeps it (lower leading), the scrubber, then the
     /// capsule of Contents, Share and Your Page, and Search.
     private var bottomBar: some View {
-        let inline = Self.backFitsInBar(barWidth: barWidth, backWidth: backSize.width)
-        return barRow(inline: inline)
+        barRow(inline: backInBar)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
             // The way back's width is known before it shows, so it comes up in its place the first time.
             .background {
                 backButton.hidden().accessibilityHidden(true)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { backSize = $0 }
-            }
-            // An overlay never changes the bar's layout, so the bar holds still when the way back comes.
-            .overlay(alignment: .top) {
-                if model.hasPill, !inline {
-                    measuredBack
-                        // Its own height and a gap above the bar's top: an alignment guide here was ignored, and
-                        // the pill sat on the bar over the scrubber and the tools (App run 45077295788).
-                        .offset(y: -(backSize.height + 8))
-                }
             }
     }
 
@@ -165,7 +171,7 @@ struct ReaderChrome: View {
             // One pill for every way back (no identity per place): Back leaves a way back of its own, and a new
             // identity tore the tapped pill out from under his finger.
             if model.hasPill, inline {
-                measuredBack
+                backButton.transition(.scale.combined(with: .opacity))
             } else if model.backPlaceKept, inline {
                 Color.clear.frame(width: backSize.width, height: backSize.height)
             }
@@ -231,6 +237,8 @@ struct ReaderChrome: View {
 /// label grows with his text as far as it fits a phone, and a long press shows it larger, as the system's bars do.
 struct BackPill: View {
     static let height: CGFloat = 44
+    /// Its text sizes, largest first, for a row that takes the largest that fits.
+    static let sizes: [DynamicTypeSize] = [.xxLarge, .xLarge, .large, .medium, .small, .xSmall]
     let label: String
     var gaveUp = false
     var tint: Color?

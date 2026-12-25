@@ -15,6 +15,17 @@ import Testing
         }
     }
 
+    /// With the controls up on a phone it stands between Close and Bookmark, at a size of its own that fits (gatefold#1230).
+    @Test func itFitsBetweenTheTopButtonsOfTheNarrowestPhone() throws {
+        let room = 375 - 2 * OuroImmersiveControlsMetrics.sideGap - 2 * GlassIconButton.side - 2 * ReaderChrome.topGap
+        let smallest = try #require(BackPill.sizes.last)
+        for label in ["Back to where you were", "Back to the start", "Couldn't go back. Try again", "Couldn't get there. Try again"] {
+            let width = UIHostingController(rootView: BackPill(label: label) {}.dynamicTypeSize(smallest))
+                .sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+            #expect(width <= room, "\(label) is \(width) pt wide")
+        }
+    }
+
     @Test(arguments: [0, 20, 21, 34]) func theBandHoldsThePillWhereOuroRestsIt(_ safeBottom: CGFloat) {
         let screen = CGSize(width: 402, height: 874)
         let pill = OuroImmersiveControlsPlacement.resolve(

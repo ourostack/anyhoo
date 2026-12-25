@@ -6,6 +6,8 @@ import XCTest
 /// jumped to and the pages after it, at the default text size and the largest. `BackPillTests` holds the pill to that
 /// band at every size.
 ///
+/// With the controls up it stands in the bar, or between Close and Bookmark where the bar has no room (gatefold#1230).
+///
 /// A scrolling page runs on under the glass, as Ari chose (2026-11-27, when opaque paper under the pill took the page's
 /// last lines away): there every line still shows its ink beside the pill. Judged in reads, never seconds; `HangGuard`
 /// only catches a hang.
@@ -141,6 +143,27 @@ final class BackPillClearOfTextUITests: XCTestCase {
                 lowest = max(lowest, lines.map(\.maxY).max() ?? 0)
                 let covered = lines.filter { $0.intersects(pill) }
                 XCTAssertTrue(covered.isEmpty, "\(at), \(turn) turns on: the pill at \(pill) stands on \(covered)")
+            }
+            // The controls up over the same page: the pill keeps off its lines, and off every other button (gatefold#1230).
+            for _ in 0..<3 where !contents.exists {
+                el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = readsUntil(reads: 25) { contents.exists && contents.isHittable }
+            }
+            var pill = CGRect.null, same = 0
+            let still = readsUntil(reads: 60) {
+                let now = back.exists ? back.frame : .null
+                same = now == pill && !now.isEmpty ? same + 1 : 0
+                pill = now
+                return same >= 5
+            }
+            XCTAssertTrue(still.ok, "the pill stands still with the controls up (\(at))")
+            let under = settledLines("the controls up")
+            attach(app.windows.firstMatch.screenshot(), "\(name)-controls-up")
+            print("BACKPILL \(at), controls up: pill \(pill), last line at y \(under.map(\.maxY).max() ?? 0)")
+            let covered = under.filter { $0.intersects(pill) }
+            XCTAssertTrue(covered.isEmpty, "\(at), controls up: the pill at \(pill) stands on \(covered)")
+            for id in ["reader.close", "reader.bookmark", "reader.scrubber", "reader.contents", "reader.search"] {
+                XCTAssertFalse(el(id).frame.intersects(pill), "\(at): the pill at \(pill) stands on \(id) at \(el(id).frame)")
             }
             // A page that stops short proves nothing: one of them fills to its foot (a tablet's band is deeper).
             XCTAssertGreaterThan(lowest, back.frame.minY - (window.width > 700 && window.height > 700 ? 220 : 80), "no page's words reached its foot (\(at))")
