@@ -466,6 +466,41 @@ import Testing
         f.model.close()
     }
 
+    /// He takes the page over once the chapter is on the screen, Readium still naming the one he left: the page he took is
+    /// his place, not the chapter he left (gatefold#827).
+    @Test func aContentsJumpHeTakesOverKeepsThePageOnTheScreen() async throws {
+        final class Beats { var count = 0; var act: (@MainActor (Int) -> Void)? }
+        let beats = Beats()
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { @MainActor in
+            beats.count += 1
+            beats.act?(beats.count)
+            await Task.yield()
+        })
+        await f.model.load()
+        let left = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(left)
+        let entry = try await placedEntry(f)
+        nonisolated(unsafe) let publication = f.publication
+        let opened = try #require(await publication.locate(entry.link))
+        let shown = opened.copy(locations: { $0.fragments = []; $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.linkOpens = nil
+        f.page.fragmentAt = [:]
+        for _ in 0..<20 { await Task.yield() }
+        let before = saved(f)
+        beats.act = { beat in
+            guard beat == 2 else { return }
+            f.page.screen = f.page.screenShowing(shown)
+            f.model.noteInteraction()
+        }
+        await f.model.go(to: entry)
+        try #require(beats.count >= 2, "the jump ended before he could take the page")
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(ContentsIndex.sameResource(kept.href.string, shown.href.string), "kept in \(kept.href.string), not the chapter on the screen")
+        #expect(kept.locations.progression == 0.5)
+        f.model.close()
+    }
+
     /// A contents jump inside its file can be overtaken while its file is still laying out (another jump
     /// of his, from the veil's moment): the newer move's page is the place, never the file's first page the
     /// contents jump passed through.
@@ -878,6 +913,66 @@ import Testing
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
         #expect(kept.locations.progression == 0.95, "the second look kept \(kept.locations.progression ?? -1) in the file, not the page shown")
         #expect(kept.text.highlight != nil, "the place kept has no words")
+        f.model.close()
+    }
+
+    /// His finger is on the page as Readium names the reloaded file's start: neither that start nor the point between two
+    /// pages is his place. The place saved stands, and once the page rests it is looked for again (gatefold#152).
+    @Test func aStaleFileStartUnderHisFingerWaitsForThePageToRest() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        f.model.setPreferences { $0.pageTurn = .slide }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        func at(_ progression: Double) -> Locator {
+            opened.copy(locations: { $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
+        }
+        f.page.namesAnchorWords = true
+        f.page.anchorText = "stand-in words on his page"
+        f.page.currentLocation = at(0.9)
+        f.page.screen = f.page.screenShowing(at(0.9))
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(at(0.9))
+        await waitWhile { saved(f) == before }
+        let his = try #require(saved(f), "his swipe wasn't kept")
+
+        f.page.isUnderHisHand = true
+        f.page.screen?.scrollLeft += 0.4 * ScriptedPage.viewport
+        f.page.anchorReadsAt = at(0.91)
+        f.page.currentLocation = at(0)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(at(0))
+        #expect(saved(f) == his, "a place was written under his finger")
+
+        // He turns the page after all, and it rests there, Readium still at the start.
+        f.page.anchorReadsAt = at(0.95)
+        f.page.screen = f.page.screenShowing(at(0.95))
+        f.page.isUnderHisHand = false
+        for _ in 0..<600 where saved(f) == his { try await Task.sleep(for: .milliseconds(50)) }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) })
+        #expect(kept.locations.progression == 0.95, "the page he came to rest on wasn't kept, but \(kept.locations.progression ?? -1)")
+        f.model.close()
+    }
+
+    /// In Scroll the words just read say where he is when Readium names the chapter's start (gatefold#152).
+    @Test func aStaleFileStartInScrollGivesWayToTheWordsJustRead() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let start = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.anchorReadsAt = start.copy(locations: { $0.progression = 0.8 })
+        f.page.anchorText = "stand-in words down the chapter"
+        f.page.namesAnchorWords = true
+        f.page.currentLocation = start
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(start)
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.8, "the place kept is \(kept.locations.progression ?? -1) in the chapter, not his words'")
         f.model.close()
     }
 
