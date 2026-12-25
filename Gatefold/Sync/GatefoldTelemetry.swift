@@ -528,10 +528,16 @@ final class GatefoldTelemetry: @unchecked Sendable {
         return p
     }
 
-    /// An open's steps, in order: the book read, the reader naming a place in it, his own place settled, and that
-    /// page's loading done. The first page shows after the last.
-    enum OpenStep: String, CaseIterable {
+    /// An open's steps: the book read, the reader naming a first place in it, the place it opens on settled (another
+    /// device's, when it lands there), and that page's loading done.
+    enum OpenStep: String {
         case book = "to_book", location = "to_location", settled = "to_settled", loaded = "to_loaded"
+
+        /// Milliseconds from `start` to each step. One done by then is left out: the book was opened behind the shelf
+        /// before he tapped it, and he didn't wait for that step.
+        static func times(_ at: [OpenStep: Date], from start: Date) -> [OpenStep: Int] {
+            at.compactMapValues { $0 > start ? Int($0.timeIntervalSince(start) * 1000) : nil }
+        }
     }
 
     private static func name(of state: DownloadState) -> String {
