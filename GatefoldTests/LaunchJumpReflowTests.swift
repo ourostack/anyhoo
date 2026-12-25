@@ -15,6 +15,7 @@ final class TwoStepJumpPage: ReaderPage {
     /// The chapter is still loading.
     var loadingChapter = false
     var isLoadingChapter: Bool { loadingChapter }
+    var showsLoadingSign: Bool { loadingChapter }
     weak var model: ReaderModel?
     /// Reads of the page on screen before the jump shows its place.
     let readsToLand: Int

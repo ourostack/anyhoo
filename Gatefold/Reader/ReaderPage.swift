@@ -16,6 +16,8 @@ protocol ReaderPage: AnyObject {
     /// The chapter on its way is still loading (Readium's spinner up, or a web view still loading): a jump
     /// there is waited for, not given up on.
     var isLoadingChapter: Bool { get }
+    /// Readium's loading sign is up in place of the page: there are no words yet to scroll.
+    var showsLoadingSign: Bool { get }
     func go(to link: ReadiumShared.Link) async
     /// A jump of his (`ReaderHostController.go(his:)`): sent, and if Readium refuses it while its navigator is busy, held
     /// and sent again once it is idle, within `limit`. How it ended.
@@ -127,6 +129,7 @@ extension ReaderPage {
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
+    var showsLoadingSign: Bool { false }
     var isTurning: Bool { false }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }

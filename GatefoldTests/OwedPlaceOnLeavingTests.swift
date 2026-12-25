@@ -521,6 +521,46 @@ final class UnreportedJumpPage: ReaderPage {
         #expect((saved.locations.totalProgression ?? 0) > 0.01, "kept at the book's start (\(saved.locations.totalProgression ?? -1))")
     }
 
+    /// In Scroll a Contents entry partway into its file goes by the same path: its place in the book is known, so leaving
+    /// keeps that, never the file's start (gatefold#284).
+    @Test func leavingAScrollModeContentsJumpKeepsThePlaceInItsFile() async throws {
+        let (app, model, _) = try await open("scroll-entry-leave")
+        model.setPreferences { $0.pageTurn = .scroll }
+        let file = model.publication.readingOrder[10]
+        let link = ReadiumShared.Link(href: "\(file.href)#partway", mediaType: file.mediaType)
+        // The entry's place in the book, a little into its file.
+        let located = await model.publication.locate(ReadiumShared.Link(href: file.href, mediaType: file.mediaType))
+        let start = try #require(located?.locations.totalProgression)
+        await model.go(to: TOCEntry(id: 901, title: "Partway", level: 0, link: link, progression: start + 0.002, placedInFile: true))
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
+        #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the entry's place")
+    }
+
+    /// Under a reflow he turned, then jumped partway into a file still loading. As the reflow ends Readium names that file's
+    /// start: it is not kept as the jump's place, and leaving keeps the target (gatefold#450).
+    @Test func aReflowEndingUnderAJumpNeverKeepsItsFilesStart() async throws {
+        let (app, model, page) = try await open("reflow-end-jump")
+        model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
+        model.reflowDidBegin()
+        model.userTurnedPage()
+        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await model.go(toProgression: 0.43, rememberBack: true)
+        let target = try #require(page.sent.last, "the jump went out")
+        try #require((target.locations.progression ?? 0) > 0, "the jump goes to a file's start, so nothing is tested")
+        page.currentLocation = target.copy(locations: { $0.progression = 0; $0.position = nil })
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: nil)
+        for _ in 0..<50 { try await Task.sleep(for: .milliseconds(10)) }
+        model.close()
+        for _ in 0..<200 where savedPlace(app) == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(saved.href.string == target.href.string)
+        #expect(saved.locations.progression == target.locations.progression,
+                "kept at \(saved.locations.progression ?? -1) in its file, not the jump's target (\(target.locations.progression ?? -1))")
+    }
+
     /// A link to a place inside a file, whose place isn't known until the file loads: nothing is written for it, never the
     /// file's start (gatefold#254).
     @Test func leavingALinkIntoAFileStillLoadingWritesNoFileStart() async throws {

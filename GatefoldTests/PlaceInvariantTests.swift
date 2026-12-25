@@ -438,6 +438,42 @@ import Testing
         f.model.close()
     }
 
+    /// A Contents jump to an entry not yet placed in its file, still loading, when a rotation's restore stalls and leaves the
+    /// file's first page shown: he leaves, and that page, which he never chose, is not his place (gatefold#281).
+    @Test func leavingAnUnplacedContentsJumpUnderAStalledReflowKeepsNoFileStart() async throws {
+        final class Beats { var count = 0; var act: (@MainActor (Int) -> Void)? }
+        let beats = Beats()
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { @MainActor in
+            beats.count += 1
+            beats.act?(beats.count)
+            await Task.yield()
+        })
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let placed = try await placedEntry(f)
+        let entry = TOCEntry(id: placed.id, title: placed.title, level: placed.level, link: placed.link, progression: placed.progression)
+        let href = try #require(AnyURL(string: entry.link.url().removingFragment().string))
+        let fileStart = Locator(href: href, mediaType: .xhtml, locations: .init(progression: 0))
+        // Its chapter never gives the entry's place.
+        f.page.linkOpens = nil
+        f.page.fragmentAt = [:]
+        var noted = false
+        var owed: Locator?
+        beats.act = { beat in
+            guard beat == 1 else { return }
+            f.page.currentLocation = fileStart
+            f.model.keeper.reflowWillBegin(.rotation, move: f.model.hisMoves)
+            f.model.reflowDidBegin()
+            noted = f.model.reflowShownUnsettled(fileStart) != nil
+            owed = f.model.owedPlaceOnLeaving()
+        }
+        await f.model.go(to: entry)
+        try #require(noted, "the page shown under the stalled reflow was never noted, so nothing is tested")
+        #expect(owed == nil, "leaving keeps the file's first page, a place he never chose")
+        f.model.close()
+    }
+
     /// A contents jump inside its file can be overtaken while its file is still laying out (another jump
     /// of his, from the veil's moment): the newer move's page is the place, never the file's first page the
     /// contents jump passed through.
@@ -1589,9 +1625,9 @@ import Testing
     /// the place; both reports are the landing's.
     /// `counted`: the book's screen pages are counted, as on a real iPad once the count is done, so the
     /// screen page decides what is the landing's own page; else Readium's positions do.
-    @Test(arguments: ["percent", "exact, two steps"], [false, true]) func aStrayTouchPastTheVeilLeavesTheCatchUpItsOwnReport(place: String, counted: Bool) async throws {
+    @Test(arguments: ["percent", "percent, the old page named again", "exact, two steps"], [false, true]) func aStrayTouchPastTheVeilLeavesTheCatchUpItsOwnReport(place: String, counted: Bool) async throws {
         let f = try await S.make(remote: { pub, mapper in
-            place == "percent" ? ReadingPosition(cfi: nil, totalProgression: 0.7, updated: Date(), source: .pocketBookNative)
+            place.hasPrefix("percent") ? ReadingPosition(cfi: nil, totalProgression: 0.7, updated: Date(), source: .pocketBookNative)
                 : try await S.inkPadPlace(pub, mapper, index: 12, percent: 40)
         }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) },
            startAt: 0.05, jumpBeat: { await Task.yield() })
@@ -1610,7 +1646,7 @@ import Testing
         f.page.reportsBeforeReturn = true
         // Readium reports the start of the page it lands on: here, the place itself.
         f.page.pageStartsBefore = 0
-        if place != "percent" { f.page.dropsPlaceInFile = 1 }
+        if !place.hasPrefix("percent") { f.page.dropsPlaceInFile = 1 }
         f.page.holdsJumps = true
         f.page.loadingChapter = true
         let taking = Task { await f.model.acceptSuggestion() }
@@ -1618,6 +1654,13 @@ import Testing
         try #require(f.model.jumpsPastTheVeil == 1, "the catch-up wasn't on its way past the veil's limit")
         // A touch that began and went nowhere: no tap clears it, no swipe reports it.
         f.model.noteInteraction()
+        // Readium names the page he was on again: a report that moved nothing is no swipe of his (gatefold#180).
+        if place.hasSuffix("named again") {
+            let before = Self.kept(f)
+            await f.model.locationDidChange(try #require(f.page.currentLocation))
+            for _ in 0..<50 { await Task.yield() }
+            #expect(Self.kept(f) == before, "the page he was on was written as a swipe of his")
+        }
         f.page.loadingChapter = false
         f.page.holdsJumps = false
         f.page.releaseJumps()
