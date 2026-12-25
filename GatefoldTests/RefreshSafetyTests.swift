@@ -163,6 +163,23 @@ import Testing
         for fragment in Self.raw { #expect(!message.contains(fragment), "\(error) → \(message)") }
     }
 
+    /// gatefold#1380: after too many tries, the sign-in screen says how long the Cloud asked for, never less.
+    @Test(arguments: [(30, "a minute"), (60, "a minute"), (61, "2 minutes"), (840, "14 minutes"), (3541, "an hour"),
+                      (3600, "an hour"), (3601, "61 minutes"), (7201, "3 hours")] as [(TimeInterval, String)])
+    func theSignInScreenSaysHowLongToWait(_ wait: TimeInterval, _ words: String) {
+        let message = FriendlyError.signInMessage(for: CloudError.rateLimited(retryAfter: wait))
+        #expect(message?.hasSuffix("Try again in \(words).") == true, "\(message ?? "nil")")
+        #expect(message?.range(of: #"\p{L}-\p{L}"#, options: .regularExpression) == nil, "no word breaks at its hyphen")
+    }
+
+    @Test func theSignInScreenSaysAsBeforeWithNoWaitToGive() {
+        for wait in [nil, 0, -5, .infinity, .nan, 86401] as [TimeInterval?] {
+            #expect(FriendlyError.signInMessage(for: CloudError.rateLimited(retryAfter: wait)) == FriendlyError.server.message)
+        }
+        #expect(FriendlyError.signInMessage(for: CloudError.invalidCredentials) == FriendlyError.wrongPassword.message)
+        #expect(FriendlyError.signInMessage(for: CancellationError()) == nil)
+    }
+
     @Test func theShelfLineIsNeverRawText() {
         guard case let .other(message)? = LibraryStore.SyncProblem(NSError(domain: "Foo", code: 3)) else { Issue.record("expected .other"); return }
         #expect(message == FriendlyError.unknown.message)
