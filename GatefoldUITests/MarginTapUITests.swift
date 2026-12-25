@@ -256,7 +256,8 @@ final class MarginTapUITests: XCTestCase {
         let held = r.landed()
         r.at(0.6, 0.5).press(forDuration: 0.05, thenDragTo: r.at(0.6, 0.5).withOffset(CGVector(dx: -120, dy: 0)),
                              withVelocity: Self.flickSpeed, thenHoldForDuration: 0.3)
-        _ = readsUntil(reads: Self.brushReads, "a drag held before it is let go") { r.landed() > held }
+        let took = readsUntil(reads: Self.brushReads, "a drag held before it is let go") { (r.el("reader.turning").value as? String) == "1" }
+        print("BRUSH held drag: the leaf was seen lifted \(took.ok)")
         _ = readsUntil(reads: Self.reads, "the page stands still after the held drag") { (r.el("reader.turning").value as? String) == "0" }
         XCTAssertEqual(r.landed(), held, "a drag held part way before it is let go turns no page")
         // A quick flick a little longer than a fingertip still turns, as does half the window (the spazz run's swipes).

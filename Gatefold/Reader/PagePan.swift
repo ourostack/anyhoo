@@ -8,7 +8,8 @@ final class PagePan: UIPanGestureRecognizer {
     private(set) var stillBeforeLift: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first { movedAt = touch.timestamp; stillBeforeLift = 0 }
+        // A second finger down doesn't end the first one's rest.
+        if movedAt == nil, let touch = touches.first { movedAt = touch.timestamp; stillBeforeLift = 0 }
         super.touchesBegan(touches, with: event)
     }
 
