@@ -120,16 +120,20 @@ final class ReopenLandingUITests: XCTestCase {
             }
             let head = String(left.prefix(40))
             let settled = XCUIScreen.main.screenshot()
-            // Judged against the same page settled: a chapter's last page can hold two lines at its top and no ink in
-            // the band (Alice's chapter VII, gatefold#197).
+            // Judged against his page's own ink, in its picture or once settled, whichever has more (a page that stays
+            // blank settles with none): a chapter's last page can hold two lines at its top and almost no ink in the
+            // band (Alice's chapter VII, gatefold#197).
             let pages = leftPage.width > leftPage.height ? 2 : 1
-            let shares = zip(Self.inkShares(bare.image, pages: pages), Self.inkShares(settled.image, pages: pages))
-            for (side, (share, whole)) in shares.enumerated() where pictured != nil && share < min(0.004, whole / 2) {
+            let atLift = Self.inkShares(bare.image, pages: pages)
+            let own = [pictured, settled].compactMap { $0 }.map { Self.inkShares($0.image, pages: pages) }
+            for (side, share) in atLift.enumerated() where pictured != nil {
+                let whole = own.compactMap { $0.indices.contains(side) ? $0[side] : nil }.max() ?? 0
+                guard share < min(0.004, whole / 2) else { continue }
                 let shot = XCTAttachment(screenshot: bare)
                 shot.name = "\(book)-round-\(round)-bare"
                 shot.lifetime = .keepAlways
                 add(shot)
-                misses.append("round \(round): page \(side + 1) had no words when the reopen picture lifted (ink \(share), \(whole) once settled)")
+                misses.append("round \(round): page \(side + 1) had no words when the reopen picture lifted (ink \(share), \(whole) on his page)")
             }
             // The picture is of his page: the live page that replaces it is the same, ink for ink
             // (a picture kept at an earlier leave showed an earlier page until the live one came).
@@ -208,16 +212,16 @@ final class ReopenLandingUITests: XCTestCase {
         }
     }
 
-    /// Alice from the end of chapter VI, across the opening of chapter VII.
+    /// Alice from chapter VII, its short last page, and across the opening of chapter VIII in the third round.
     func testReopensOnHisPageAcrossAChapterOpening() {
         chain(book: "gutenberg-alice-in-wonderland", at: ProcessInfo.processInfo.environment["GATEFOLD_REOPEN_AT"] ?? "0.52",
-              reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 2, seed: 7) { 0 }
+              reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 3, seed: 7) { 0 }
     }
 
     /// Opened from the shelf each time, leaving a second after the last turn, as a quick reader does.
     func testReopensOnHisPageAfterAQuickLeave() {
         chain(book: "gutenberg-pride-and-prejudice", at: ProcessInfo.processInfo.environment["GATEFOLD_REOPEN_AT"] ?? "0.33",
-              reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 2, seed: 23, freshOpen: true) { 1 }
+              reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 3, seed: 23, freshOpen: true) { 1 }
     }
 
     /// Opened and left without turning a page (the review's second path), across Alice's chapters.

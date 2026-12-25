@@ -1056,6 +1056,22 @@ jobs:
             pr_tests: none
             cold: false
             lane: 7
+          - shard: ipad-landing
+            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 4
+          - shard: ipad-landing-more
+            # Main only: a reopen lands on his page across a chapter opening, on a spread and at its end (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 7
           - shard: ipad-place-finetune-more
             # Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
             tests: >-
