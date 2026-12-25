@@ -254,7 +254,7 @@ def left(job_start, limit, boot, setup, reserve, cap, now):
     if took > boot * 60:
         return None, None, (f"Setup (the build wait, the boot and the download) took {took // 60} min {took % 60} s, "
                             f"past the {boot} min this job holds for it, so its tests can't have their whole {budget} "
-                            f"min. Infrastructure, not the app: no test ran. Rerun the failed job (gatefold#353)")
+                            f"min. Infrastructure, not the app. No app code ran, so scripts/ci-retry.py runs the shard once more (gatefold#353)")
     # Never past `boot`, so the step never runs into the reserve by more than GRACE.
     tests_end = max(now, job_start + min(setup, boot) * 60) + budget * 60
     until = min(tests_end + GRACE, now + cap * 60)

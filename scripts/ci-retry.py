@@ -1049,6 +1049,14 @@ def selftest():
         {"annotation_level": "failure", "title": "", "message": "The action 'The warm iPhone Duo's cache key' has timed out after 2 minutes."},
     ]
     check(no_app_code(unbooted), "a shard whose simulator never booted (boot-sim.sh exited 97, the cache key timed out): no app code ran")
+    # #1372's ipad-reviewer-smoke (job 160263233716) held its Mac 30 min 45 s for a build that was itself queued for one,
+    # ran no test, and nothing retried it: its words didn't say no app code ran (#1397). ci-within.py's own words now do.
+    exit1 = {"annotation_level": "failure", "title": "", "message": "Process completed with exit code 1."}
+    said = lambda out: [{"annotation_level": "failure", "title": "", "message": m} for m in re.findall(r"^::error(?: title=[^:]*)?::(.+)$", out, re.M)]
+    late_setup = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ci-within.py"), "left", str(int(time.time()) - 1919),
+                                 "78", "30", "12", "17", "600"], capture_output=True, text=True)
+    errors = said(late_setup.stdout + late_setup.stderr)
+    check(late_setup.returncode != 0 and errors and no_app_code(errors + [exit1]), "setup past its 30 min (#1372): no app code ran")
     launch = {"annotation_level": "failure", "title": "The runner, not the app", "message": "No test started: the test "
               "runner could not be installed or launched. No app code ran; rerun it on a fresh runner (gatefold#135)."}
     check(no_app_code([unbooted[0], launch, unbooted[2]]), "a test runner that never launched: no app code ran")
