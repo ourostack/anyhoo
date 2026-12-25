@@ -879,6 +879,9 @@ struct RootView: View {
                 // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
                 if book.id == app.reopenBookID { app.reopenBookID = nil }
                 reopenPicture = nil
+                // And a turn asked of it, which the next book would take for its own.
+                app.reopenQueuedTurn = nil
+                app.reopenCurl.reset()
                 BookOpener.forgetTap()
             }
         }
