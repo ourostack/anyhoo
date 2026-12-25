@@ -154,6 +154,45 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// He taps the page, which moves nothing, then turns the iPad: Readium's report of the page it laid out is no move
+    /// of his, and the saved place stays on his words (anyhoo#1376, main run 51743479747). A finger down as the iPad
+    /// turns that then swipes is a move, and its page is kept.
+    @Test(arguments: [false, true]) func aTapBeforeARotationIsNotAMove(thenSwipes: Bool) async throws {
+        let f = try await Self.open()
+        func saved() -> Locator? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+        // His move: a swipe brings his page, and its place is saved.
+        let his = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = his
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await f.model.locationDidChange(his)
+        for _ in 0..<200 where saved()?.href != his.href { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(saved()?.href == his.href, "his swipe kept no place")
+
+        // A tap that brings neither the controls nor a report: one that lets a jump's veil go, say.
+        f.model.noteInteraction()
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.rotation)
+        f.model.reflowDidBegin()
+        if thenSwipes { f.model.noteDrag() }
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        let after = Locator(href: his.href, mediaType: .xhtml, locations: .init(progression: 0.1, totalProgression: 0.335))
+        f.page.currentLocation = after
+        await f.model.locationDidChange(after)
+        for _ in 0..<40 where saved()?.locations.progression != after.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+        let kept = saved()?.locations.progression
+        if thenSwipes {
+            #expect(kept == after.locations.progression, "his swipe kept no place: \(kept ?? -1)")
+        } else {
+            #expect(kept == his.locations.progression, "the page the layout brought was saved as his place: \(kept ?? -1)")
+        }
+        f.model.close()
+    }
+
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While
     /// they were on their way, Readium reported the page the layout brought, with no move of his, and that report
     /// started a look of the landing guard's. When the columns landed, the restore's own look was turned away by the

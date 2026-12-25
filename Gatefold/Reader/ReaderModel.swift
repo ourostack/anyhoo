@@ -3062,6 +3062,13 @@ final class ReaderModel {
 
     func reflowDidBegin() {
         dragsAtReflow = drags
+        // A touch from before it that never travelled was a tap, and a tap moves no page: the layout's report after this
+        // reflow would have been taken for a swipe of his, and his place saved as the page's start (anyhoo#1376).
+        if touchedSinceLocation, dragsSinceLocation == 0 {
+            readerLog.notice("reflow: a touch before it that never travelled is no move of his")
+            touchesSinceLocation = 0
+            touchBeforeReflow = true
+        }
         shownUnsettled = nil
         shownNotes += 1
         reflowCount += 1
@@ -4024,6 +4031,7 @@ final class ReaderModel {
     /// only shows the controls changes no location, so it moves nothing.
     func noteInteraction() {
         touchesSinceLocation += 1
+        touchBeforeReflow = false
         if host?.veilIsUp != true { unveiledInputs += 1 }
     }
     /// He opened Contents: a jump still on its way with no veil over it gives way to him (gatefold#254).
@@ -4039,6 +4047,12 @@ final class ReaderModel {
     /// drag there (one that springs back, or runs up the page) is no scroll.
     func noteDrag() {
         drags += 1
+        dragsSinceLocation += 1
+        // The finger that was down as the reflow began, travelling only now: his swipe after all.
+        if touchBeforeReflow {
+            touchBeforeReflow = false
+            touchesSinceLocation += 1
+        }
         guard keeper.reflowing != nil, pageTurn == .scroll || pageTurn == .slide else { return }
         reflowTouches += 1
     }
@@ -4068,7 +4082,13 @@ final class ReaderModel {
     func dragDidNotTurn() { reflowTouches = 0 }
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.
-    @ObservationIgnored private var touchesSinceLocation = 0
+    @ObservationIgnored private var touchesSinceLocation = 0 {
+        didSet { if touchesSinceLocation == 0 { dragsSinceLocation = 0 } }
+    }
+    /// Drags on the page since the last location report: a touch without one is a tap.
+    @ObservationIgnored private var dragsSinceLocation = 0
+    /// A touch was let go of as a reflow began, for it hadn't travelled (`reflowDidBegin`).
+    @ObservationIgnored private var touchBeforeReflow = false
     /// Drags on the page since the reflow under way began and not yet counted as a move of his
     /// (gatefold#171); a tap that only shows or hides the controls, a turn and a jump clear them.
     @ObservationIgnored private var reflowTouches = 0
