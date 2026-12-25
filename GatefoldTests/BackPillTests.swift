@@ -26,6 +26,17 @@ import Testing
         }
     }
 
+    /// A fixed page on a phone's side, a shut Duo or an iPad fills the pill's band (gatefold#1230).
+    @Test func itFloatsOnlyWhereThePageLeavesItRoom() {
+        let upright = CGSize(width: 402, height: 874), others = [CGSize(width: 874, height: 402), CGSize(width: 466, height: 678), CGSize(width: 834, height: 1194)]
+        #expect(ReaderChrome.pillHasRoom(reflowable: false, screen: upright, jumpFailed: false))
+        for screen in others {
+            #expect(!ReaderChrome.pillHasRoom(reflowable: false, screen: screen, jumpFailed: false))
+            #expect(ReaderChrome.pillHasRoom(reflowable: true, screen: screen, jumpFailed: false))
+            #expect(ReaderChrome.pillHasRoom(reflowable: false, screen: screen, jumpFailed: true))
+        }
+    }
+
     @Test(arguments: [0, 20, 21, 34]) func theBandHoldsThePillWhereOuroRestsIt(_ safeBottom: CGFloat) {
         let screen = CGSize(width: 402, height: 874)
         let pill = OuroImmersiveControlsPlacement.resolve(

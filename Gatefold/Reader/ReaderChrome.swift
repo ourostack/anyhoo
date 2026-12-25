@@ -26,12 +26,13 @@ struct ReaderChrome: View {
 
     /// A page of flowing words keeps the pill's band clear. A fixed page is a picture fitted to the screen, which leaves
     /// that band empty only on an upright phone; elsewhere the way back waits with the controls, unless a jump failed.
-    private var pillHasRoom: Bool {
-        model.isReflowable || PageSafeArea.isUprightPhone(screen) || model.jumpGaveUp || model.backGaveUp
+    static func pillHasRoom(reflowable: Bool, screen: CGSize, jumpFailed: Bool) -> Bool {
+        reflowable || jumpFailed || PageSafeArea.isUprightPhone(screen)
     }
 
     var body: some View {
         let up = model.chromeVisible
+        let pillHasRoom = Self.pillHasRoom(reflowable: model.isReflowable, screen: screen, jumpFailed: model.jumpGaveUp || model.backGaveUp)
         ZStack(alignment: .bottom) {
             // No dim and no paper under the controls: the page shows as it is, every line where it was (build 53).
             // After a Jump the way back stays up for a while without the controls, where their bar would rest: in the
