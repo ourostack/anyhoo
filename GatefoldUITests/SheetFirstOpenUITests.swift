@@ -23,8 +23,9 @@ final class SheetFirstOpenUITests: XCTestCase {
     /// in an eleventh (gatefold#1122); the slowness this test was written for took about 500 ms more (622 ms against
     /// 127 and 113, run 47693402722).
     static let overRepeatsMs = 200.0
-    /// A busy runner only ever adds time, so one slow launch says little and the best of a few says what Search's own
-    /// first open costs: a launch within the margin ends the test, and a Search grown slow is over it in every one.
+    /// The first launch after an install costs more (232 and 461 ms over in two of three rounds, run 51852990441), so
+    /// one slow launch says little: a launch within the margin ends the test. A Search grown slow is over it in every
+    /// one: built its old slow way, it was 292 to 580 ms over in all nine launches (run 51858948141).
     private static let launches = 3
     /// The longest any open may hold the screen, on any runner.
     static let ceilingMs = 1000.0
