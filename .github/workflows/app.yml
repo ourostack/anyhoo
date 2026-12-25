@@ -644,7 +644,7 @@ jobs:
           TESTS: ${{ (needs.changes.outputs.native != 'false' || github.event_name == 'pull_request' && needs.changes.outputs.compile != 'false') }}
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project Gatefold.xcodeproj -scheme Gatefold \
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
             -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/dd" 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -60
           ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun
@@ -735,6 +735,10 @@ jobs:
           bash scripts/test-ci-simulator.sh
           sh scripts/ci-app-log.sh --selftest
           bash scripts/test-ci-app-log.sh
+      # SwiftPM looked in the runner's shared cache for a clone that wasn't there, and the build failed before compiling.
+      - name: Every build clones its packages into its own folder, never the runner's shared cache (gatefold#1262)
+        run: |
+          ! grep -rnE '^ *xcodebuild (build|build-for-testing|test|archive) ' .github/workflows scripts | grep -v -e ' -disablePackageRepositoryCache '
       - name: The settle gate before the first test, offline (load.log samples written as the sampler writes them)
         run: bash scripts/test-ci-settle.sh
       - name: A shard whose test runner never started, or a starved runner failed, is told from one whose test failed (gatefold#135, #363)
@@ -2380,7 +2384,7 @@ jobs:
       - name: Release build for devices (the same binary runs on the Mac as Designed for iPad)
         run: |
           set -o pipefail
-          xcodebuild build -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
+          xcodebuild build -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/release" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -50
       - name: The shipped app can't move his place by itself (test-only launch jumps are compiled out)
         run: |

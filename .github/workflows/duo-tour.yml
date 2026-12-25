@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/duo/shots"
-          xcodebuild build-for-testing -project Gatefold.xcodeproj -scheme Gatefold \
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
             -destination "${{ steps.sim.outputs.destination }}" -only-testing:GatefoldUITests/DemoUITests \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -40
           # CoreSimulator sometimes restarts right after a build ("Mach error -308, server died"); wait for the device and try again.

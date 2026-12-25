@@ -81,7 +81,7 @@ jobs:
       - name: Build the app for the simulator
         run: |
           set -o pipefail
-          xcodebuild build -project Gatefold.xcodeproj -scheme Gatefold -configuration Debug \
+          xcodebuild build -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Debug \
             -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -40
       - name: Find the ouro-ui-apple revision the build resolved

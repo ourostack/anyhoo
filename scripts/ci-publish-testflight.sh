@@ -92,7 +92,7 @@ echo "Publishing Gatefold $version ($build) from $(git rev-parse --short HEAD)"
 
 # 2. Archive and export, signed manually with the imported identity.
 xcodegen generate
-xcodebuild archive -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
+xcodebuild archive -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" \
   -xcconfig "$GATEFOLD_SIGNING_XCCONFIG" CURRENT_PROJECT_VERSION="$build" MARKETING_VERSION="$version" > "$out/archive.log" 2>&1 \
   || { tail -80 "$out/archive.log"; fail "archive failed"; }
