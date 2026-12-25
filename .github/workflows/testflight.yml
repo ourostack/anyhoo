@@ -144,9 +144,27 @@ jobs:
           echo "::notice::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
+  # On the very commit that goes out, on a Duo folded shut. The kit sends no iPhone build without it.
+  feel-first:
+    name: Feel before it goes out
+    needs: gate
+    if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      app-ref: ${{ needs.gate.outputs.sha }}
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
   publish:
     name: Publish to Gatefold Internal
-    needs: gate
+    needs: [gate, feel-first]
     if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
     environment: internal-testflight
     runs-on: xcode-27
@@ -155,6 +173,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       deployments: read
     outputs:
       build: ${{ steps.publish.outputs.build }}
@@ -214,7 +233,7 @@ jobs:
         with:
           repository: ourostack/apple-distribution-kit
           # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
-          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -229,7 +248,7 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
+          EXPECTED_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -322,6 +341,7 @@ jobs:
         env:
           GATEFOLD_BUILD_NUMBER: ${{ inputs.build_number }}
           GATEFOLD_GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           GATEFOLD_TESTFLIGHT_TESTER: ${{ secrets.GATEFOLD_TESTFLIGHT_TESTER }}
           GATEFOLD_ARTIFACT_DIR: ${{ runner.temp }}/ci-testflight
         run: scripts/ci-publish-testflight.sh
