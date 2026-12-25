@@ -28,6 +28,7 @@ import Testing
     private static let onGitHub = NSHomeDirectory().hasPrefix("/Users/runner/")
 
     @Test func theJobsWidthReachesTheTests() {
+        print("PARALLEL WIDTH on a GitHub runner \(Self.onGitHub), width \(Self.width.map(String.init) ?? "none")")
         guard Self.onGitHub else { return }
         #expect(Self.width == 3, """
             the unit job's width didn't reach the tests (\(Self.width.map(String.init) ?? "none")): \
