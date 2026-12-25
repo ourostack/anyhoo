@@ -192,8 +192,9 @@ import Testing
         try #require(at > 0, "no entry before the one tapped")
         let before = f.model.toc[at - 1]
         nonisolated(unsafe) let publication = f.publication
-        let tapped = try #require(await publication.locate(entry.link))
-        let earlier = try #require(await publication.locate(before.link)).copy(locations: { $0.fragments = []; $0.progression = 0.9 })
+        let entryPlace = await publication.locate(entry.link), beforePlace = await publication.locate(before.link)
+        let tapped = try #require(entryPlace)
+        let earlier = try #require(beforePlace).copy(locations: { $0.fragments = []; $0.progression = 0.9 })
         f.page.linkOpens = tapped.copy(locations: { $0.fragments = []; $0.progression = 0 })
         f.page.fragmentAt[try #require(entry.link.url().fragment)] = 0.6
 
