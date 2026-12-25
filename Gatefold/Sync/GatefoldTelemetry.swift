@@ -516,12 +516,22 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// showed, whether it had to be forced past a load that never finished, and where its web view came from
     /// (`EPUBNavigatorViewController.WebViewOrigin`: `handed_on` from the book closed before, `made_ahead` at launch,
     /// `reused` or `new`; `unknown` when no spread was made), so devices can say how many opens waited on a new page
-    /// process (gatefold#1084).
-    static func openProperties(msToFirstPage: Int, behindShelf: Bool, forced: Bool, webView: String?) -> [String: Value] {
-        ["ms_to_first_page": .int(msBucket(msToFirstPage)),
-         "behind_shelf": .bool(behindShelf),
-         "forced": .bool(forced),
-         "web_view": .string(webView ?? "unknown")]
+    /// process (gatefold#1084). `steps` says how long after that start each step it finished was done, so a slow open
+    /// names the slow step (gatefold#1063).
+    static func openProperties(msToFirstPage: Int, behindShelf: Bool, forced: Bool, webView: String?,
+                               steps: [OpenStep: Int] = [:]) -> [String: Value] {
+        var p: [String: Value] = ["ms_to_first_page": .int(msBucket(msToFirstPage)),
+                                  "behind_shelf": .bool(behindShelf),
+                                  "forced": .bool(forced),
+                                  "web_view": .string(webView ?? "unknown")]
+        for (step, ms) in steps { p[step.rawValue] = .int(msBucket(ms)) }
+        return p
+    }
+
+    /// An open's steps, in order: the book read, the reader naming a place in it, his own place settled, and that
+    /// page's loading done. The first page shows after the last.
+    enum OpenStep: String, CaseIterable {
+        case book = "to_book", location = "to_location", settled = "to_settled", loaded = "to_loaded"
     }
 
     private static func name(of state: DownloadState) -> String {

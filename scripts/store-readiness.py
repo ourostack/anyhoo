@@ -92,6 +92,8 @@ TELEMETRY_EVENTS = {
     "gatefold_hand_off": {"NSPrivacyCollectedDataTypeProductInteraction", "NSPrivacyCollectedDataTypeOtherDiagnosticData"},
     # A catalog page's books and how many of them the catalog gave a picture: counts only.
     "gatefold_catalog_covers": {"NSPrivacyCollectedDataTypeOtherDiagnosticData"},
+    # A book's first page: how long it took to show and when each step of the open was done (all in buckets, #1063),
+    # whether it opened behind the shelf, whether it was forced, and where its web view came from (#1084).
     "gatefold_open": {"NSPrivacyCollectedDataTypePerformanceData"},
     "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A turn or jump into another chapter: turn or jump, how long its words took to show (in buckets), whether its web

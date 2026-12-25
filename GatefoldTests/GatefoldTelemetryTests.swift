@@ -384,6 +384,18 @@ struct GatefoldPlaceTelemetryTests {
         #expect(p["web_view"] == .string("handed_on"))
     }
 
+    /// An open says how long each step it finished took, in the total's wide steps, and nothing for one it didn't
+    /// finish (gatefold#1063).
+    @Test func anOpenSaysWhenEachStepWasDone() {
+        let p = GatefoldTelemetry.openProperties(msToFirstPage: 2_700, behindShelf: false, forced: true, webView: nil,
+                                                 steps: [.book: 0, .location: 900, .settled: 1_300])
+        #expect(p["to_book"] == .int(250))
+        #expect(p["to_location"] == .int(1000))
+        #expect(p["to_settled"] == .int(2000))
+        #expect(p["to_loaded"] == nil)
+        #expect(p["ms_to_first_page"] == .int(4000))
+    }
+
     /// An open whose navigator made no spread says so, rather than sending nothing for it.
     @Test func anOpenWithNoSpreadSaysItsWebViewIsUnknown() {
         let p = GatefoldTelemetry.openProperties(msToFirstPage: 900, behindShelf: false, forced: true, webView: nil)
