@@ -48,7 +48,7 @@ import WebKit
         // The chapter's start is its first screen, not its last.
         try await until { host.screenNow() != nil }
         let first = try #require(host.screenNow(), "no screen is read in a right-to-left book")
-        try #require(first.scrollWidth >= 6 * first.viewportWidth, "the chapter is at least 6 screens long (\(first.scrollWidth) of \(first.viewportWidth) pt)")
+        try #require(first.scrollWidth >= 20 * first.viewportWidth, "the chapter is at least 20 screens long, so a page is within the 0.05 below (\(first.scrollWidth) of \(first.viewportWidth) pt)")
         #expect(abs(first.scrollLeft) < 1, "the chapter's first page read as \(first.scrollLeft) pt into it")
 
         // Two turns on: the screen is where Readium says it is, and moves away from the start.
@@ -112,7 +112,7 @@ enum RightToLeftBook {
     private static func page(_ body: String) -> String {
         """
         <?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" \
-        xml:lang="ar" lang="ar" dir="rtl"><head><title>One</title></head><body>\(body)</body></html>
+        xml:lang="ar" lang="ar"><head><title>One</title></head><body>\(body)</body></html>
         """
     }
 

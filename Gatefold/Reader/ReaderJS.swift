@@ -148,12 +148,14 @@ enum ReaderJS {
     (function () {
       if (window.gatefold) { return true; }
       const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+      function rightToLeft() {
+        return [document.documentElement, document.body].some(function (el) { return getComputedStyle(el).direction === "rtl"; });
+      }
       // How far into the chapter's columns `rect` starts: from its first page's outer edge, which is the right one in a
       // right-to-left book, where `scrollLeft` runs below zero (anyhoo#869).
       function alongColumns(rect) {
         const into = Math.abs(document.scrollingElement.scrollLeft);
-        const rtl = getComputedStyle(document.documentElement).direction === "rtl";
-        return into + (rtl ? window.innerWidth - rect.right : rect.left);
+        return into + (rightToLeft() ? window.innerWidth - rect.right : rect.left);
       }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
@@ -282,7 +284,7 @@ enum ReaderJS {
           if (document.readyState !== "complete") { return null; }
           const se = document.scrollingElement, w = window.innerWidth;
           // Right to left, the screens run the other way: not read, as before.
-          if (se.scrollWidth <= w + 1 || getComputedStyle(document.body).direction === "rtl") { return null; }
+          if (se.scrollWidth <= w + 1 || rightToLeft()) { return null; }
           const x0 = dx * w;
           const lead = (n, i) => { const c = document.createRange(); c.setStart(n, i); c.setEnd(n, i + 1); return c.getClientRects()[0]; };
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
