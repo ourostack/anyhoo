@@ -525,10 +525,12 @@ struct SessionTests {
         await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
         clock.advance(830)
         await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
-        #expect(await t.requests("POST", "/auth/login/pocketbook_de").count == 2, "no password sent during the wait")
+        let during = await t.requests("POST", "/auth/login/pocketbook_de").count
+        #expect(during == 2, "no password sent during the wait")
         clock.advance(20)
         await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
-        #expect(await t.requests("POST", "/auth/login/pocketbook_de").count == 3, "tried again once the wait is over")
+        let after = await t.requests("POST", "/auth/login/pocketbook_de").count
+        #expect(after == 3, "tried again once the wait is over")
     }
 
     @Test func pausesBetweenReSignInsGrowWhenTheCloudKeepsFailing() async throws {
