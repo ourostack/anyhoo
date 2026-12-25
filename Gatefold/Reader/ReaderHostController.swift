@@ -774,7 +774,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         view.addSubview(curlHost.view)
         curlHost.didMove(toParent: self)
 
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        let pan = PagePan(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
         view.addGestureRecognizer(pan)
         pagePan = pan
@@ -5544,10 +5544,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .ended, .cancelled:
             let v = pan.velocity(in: view).x
             let travel = point.x - panTouchDown.x
-            // A quick brush shorter than a fingertip turns nothing (gatefold#536).
+            // A quick brush shorter than a fingertip turns nothing (gatefold#536), nor does a drag held before he let it
+            // go (gatefold#110).
+            let still = (pan as? PagePan)?.stillBeforeLift ?? 0
             let complete = pan.state != .cancelled
-                && PageSwipe.turns(forward: panForward, travel: travel, velocity: v, width: view.bounds.width)
-            readerLog.notice("swipe: \(self.panForward ? "forward" : "back", privacy: .public) travelled \(Int(travel), privacy: .public) pt at \(Int(v), privacy: .public) pt/s; turns \(complete, privacy: .public)")
+                && PageSwipe.turns(forward: panForward, travel: travel, velocity: v, width: view.bounds.width, stillFor: still)
+            readerLog.notice("swipe: \(self.panForward ? "forward" : "back", privacy: .public) travelled \(Int(travel), privacy: .public) pt at \(Int(v), privacy: .public) pt/s, still \(Int(still * 1000), privacy: .public) ms; turns \(complete, privacy: .public)")
             dragLifted(complete: complete, velocity: v)
         default:
             break

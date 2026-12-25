@@ -41,11 +41,15 @@ public enum PageSwipe {
     public static let flickSpeed: CGFloat = 250
     /// A slow drag turns once it has crossed this share of the page.
     public static let dragShare: CGFloat = 0.25
+    /// Seconds a finger rests before it lifts for its swipe to have stopped. UIKit still gives the speed from before the
+    /// rest, so a drag held part way and let go turned the page (gatefold#110).
+    public static let stopped: TimeInterval = 0.08
 
-    /// `travel` and `velocity` are horizontal, negative to the left; a forward turn is a swipe to the left.
-    public static func turns(forward: Bool, travel: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
+    /// `travel` and `velocity` are horizontal, negative to the left; a forward turn is a swipe to the left. `stillFor`: how
+    /// long the finger rested before it lifted.
+    public static func turns(forward: Bool, travel: CGFloat, velocity: CGFloat, width: CGFloat, stillFor: TimeInterval = 0) -> Bool {
         let along = forward ? -travel : travel
-        let speed = forward ? -velocity : velocity
+        let speed = stillFor > stopped ? 0 : forward ? -velocity : velocity
         if speed > flickSpeed { return along >= minimumFlick }
         return speed > -flickSpeed && along > width * dragShare
     }
