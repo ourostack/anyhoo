@@ -428,6 +428,14 @@ jobs:
           pkill -f "ouro-devicehub serve" || true
           wc -l < "$RUNNER_TEMP/place.log" || true
           sh scripts/ci-app-log.sh --check "$RUNNER_TEMP"
+      - name: Keep the test's pictures (probe only)
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/proof"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/shots-out"
+          cp "$RUNNER_TEMP/shots-out/manifest.json" "$RUNNER_TEMP/proof/" || true
+          find "$RUNNER_TEMP/shots-out" -name '*.png' -exec cp {} "$RUNNER_TEMP/proof/" \;
       - uses: actions/upload-artifact@v4
         # Every run, so a green run can be audited too (gatefold#127): kept 3 days unless the job failed.
         if: always()
