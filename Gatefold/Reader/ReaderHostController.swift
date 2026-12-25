@@ -992,8 +992,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// For tests: the standby page and its load, while one is behind the page.
-    var standbyPage: (navigator: EPUBNavigatorViewController, ready: Task<Void, Never>)? {
-        standby.map { ($0.navigator, $0.ready) }
+    var standbyPage: (navigator: EPUBNavigatorViewController, locator: Locator, ready: Task<Void, Never>)? {
+        standby.map { ($0.navigator, $0.locator, $0.ready) }
     }
 
     /// A book opened ahead of a tap that won't be shown: stop its pages loading, so a book the reader
