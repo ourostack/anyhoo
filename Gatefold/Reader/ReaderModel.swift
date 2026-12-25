@@ -4078,8 +4078,11 @@ final class ReaderModel {
         readerLog.notice("reflow: his scroll, not yet reported as the device turned, is the place the restore puts back (at \(words.locations.progression ?? -1, privacy: .public))")
     }
 
-    /// A curl that sprang back turned nothing: no drag of it is left to count.
-    func dragDidNotTurn() { reflowTouches = 0 }
+    /// A curl that sprang back turned nothing: no drag of it is left to count, and its touch is a tap's.
+    func dragDidNotTurn() {
+        reflowTouches = 0
+        dragsSinceLocation = 0
+    }
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.
     @ObservationIgnored private var touchesSinceLocation = 0 {
