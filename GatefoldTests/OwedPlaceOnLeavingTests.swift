@@ -529,8 +529,8 @@ final class UnreportedJumpPage: ReaderPage {
         let file = model.publication.readingOrder[10]
         let link = ReadiumShared.Link(href: "\(file.href)#partway", mediaType: file.mediaType)
         // The entry's place in the book, a little into its file.
-        let located = await model.publication.locate(ReadiumShared.Link(href: file.href, mediaType: file.mediaType))
-        let start = try #require(located?.locations.totalProgression)
+        let positions = try await model.publication.positionsByReadingOrder().get()
+        let start = try #require(positions[10].first?.locations.totalProgression)
         await model.go(to: TOCEntry(id: 901, title: "Partway", level: 0, link: link, progression: start + 0.002, placedInFile: true))
         model.close()
         let saved = try #require(savedPlace(app), "leaving kept no place")
