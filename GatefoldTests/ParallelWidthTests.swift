@@ -5,7 +5,9 @@ import Testing
 /// The setting is Swift Testing's own, and experimental: a toolchain that drops it says nothing and runs every test at
 /// once, which failed 29 tests in probe run 48052836337, against 2 at a width of 3 in probe run 48077192077. These
 /// tests are its canary: six that may run side by side, each counting how many of them are under way, fail if more of
-/// them than the job's width ever were. Run with no width set (Xcode, a local run), they only run.
+/// them than the job's width ever were. On a GitHub runner they also fail when the width never reached them, or when no
+/// two tests run at once, so the job can't fall back to one at a time, or to no limit, unnoticed (gatefold#1208).
+/// Anywhere else (Xcode, a local run) no width is needed.
 @Suite struct ParallelWidthTests {
     private actor InFlight {
         private(set) var most = 0
@@ -20,6 +22,31 @@ import Testing
     /// prefix.
     private static var width: Int? {
         ProcessInfo.processInfo.environment["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"].flatMap(Int.init)
+    }
+
+    /// On a GitHub runner, told by where the simulator keeps this app, never by a setting that could be lost with the width.
+    private static let onGitHub = NSHomeDirectory().hasPrefix("/Users/runner/")
+
+    @Test func theJobsWidthReachesTheTests() {
+        guard Self.onGitHub else { return }
+        #expect(Self.width == 3, """
+            the unit job's width didn't reach the tests (\(Self.width.map(String.init) ?? "none")): \
+            TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH in app.yml
+            """)
+    }
+
+    private static let sideBySide = InFlight()
+
+    /// Each of the two waits for the other to be under way, which tests run one at a time never are. The two ask for their
+    /// places together; the guard only ends the wait when nothing runs beside it.
+    @Test(arguments: ["one", "the other"]) func twoTestsRunAtOnce(_ which: String) async throws {
+        guard Self.onGitHub else { return }
+        await Self.sideBySide.enter()
+        let guarded = HangGuard(.seconds(240))
+        while await Self.sideBySide.most < 2, !guarded.hasPassed { try await Task.sleep(for: .milliseconds(50)) }
+        let most = await Self.sideBySide.most
+        await Self.sideBySide.leave()
+        #expect(most == 2, "\(which) waited 4 min and no other test ran beside it: the unit job runs its tests one at a time")
     }
 
     /// Under way for long enough that any of the six run at the same time overlap.
