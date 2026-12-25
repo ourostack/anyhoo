@@ -430,7 +430,7 @@ final class LibraryStore {
             downloads[book.id] = nil
             landed?.yield(book.id)
             if openAfterDownload.landed(id, shelfInFront: shelfInFront()) == .open { openRequest = id }
-            if covers[book.id] == nil, !coversReading.contains(book.id), let meta = try? await BookOpener.shared.metadata(of: target),
+            if !LaunchOptions.holdCovers, covers[book.id] == nil, !coversReading.contains(book.id), let meta = try? await BookOpener.shared.metadata(of: target),
                let cover = meta.cover {
                 await storeCover(cover, id: book.id)
                 coverless.remove(book.id)
