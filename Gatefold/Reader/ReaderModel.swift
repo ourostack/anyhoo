@@ -5201,6 +5201,8 @@ final class ReaderModel {
     private func mayBeStrayLanding(_ l: Locator, after before: Locator?) -> Bool {
         if let to = strayBack?.to {
             guard to.href == l.href else { return false }
+            // Its chapter's start, wherever he was: a late landing names it before the page itself.
+            if (l.locations.progression ?? 0) == 0 { return true }
             guard let aim = to.locations.totalProgression else { return true }
             return isOwnPage(l, of: aim, file: to.href.string, after: before, slack: 1)
         }
