@@ -60,6 +60,41 @@ final class FeelReaderUITests: XCTestCase {
         try walk(.closed, .paged, also: ["-GatefoldHoldOpeningLoad", "2400"])
     }
 
+    /// Probe (anyhoo#418): which kinds of tap reach the app on the open Duo. The app logs "touch: landed" for each.
+    func testProbeOpenTaps() throws {
+        try pose(.openPortrait)
+        guard launch(.scroll) else { return }
+        func attempt(_ kind: String, _ act: () -> Void) {
+            let before = el("reader.close").exists
+            print("FEEL: probe \(kind) begins, controls \(before)")
+            act()
+            var changed = false
+            for _ in 0..<12 {
+                if el("reader.close").exists != before { changed = true; break }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+            print("FEEL: probe \(kind): controls \(changed ? "CHANGED" : "unchanged")")
+        }
+        print("FEEL: probe screens \(XCUIScreen.screens.count), main shot \(XCUIScreen.main.screenshot().image.size), app \(app.frame), device \(XCUIDevice.shared.orientation.rawValue)")
+        attempt("app 0.35") { app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap() }
+        attempt("page element") { el("reader.page").tap() }
+        attempt("page 0.3 press") { el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)).press(forDuration: 0.12) }
+        attempt("window 0.7") { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).tap() }
+        XCUIDevice.shared.press(.home)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        app.activate()
+        attempt("after home, 0.35") { app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap() }
+        app.terminate()
+        guard launch(.scroll) else { return }
+        attempt("second launch, 0.35") { app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap() }
+        try hinge?.set(.closed)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        attempt("closed again, 0.35") { app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap() }
+        try hinge?.set(.open)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        attempt("opened with the app up, 0.35") { app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap() }
+    }
+
     // MARK: The walk
 
     private func walk(_ posture: Posture, _ mode: Mode, also: [String] = []) throws {
