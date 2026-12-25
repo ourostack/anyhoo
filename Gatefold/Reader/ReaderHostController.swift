@@ -4016,6 +4016,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         dragging || isTurning || web?.scrollView.isTracking == true || web?.scrollView.isDecelerating == true
     }
 
+    var isUnderHisHand: Bool { hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)) }
+
     /// How many times the late look brings the scroll view to his words' spread before it lets it stand as it is.
     private static let screenMoves = 3
 

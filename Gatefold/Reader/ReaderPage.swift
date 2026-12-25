@@ -13,6 +13,9 @@ protocol ReaderPage: AnyObject {
     /// The jump on its way, sent again to a corrected place (a Contents jump's chapter, at the place it was measured
     /// at): the same jump, not a newer one of his.
     @discardableResult func go(correcting locator: Locator) async -> Bool
+    /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
+    /// way, never his place.
+    var isUnderHisHand: Bool { get }
     /// The chapter on its way is still loading (Readium's spinner up, or a web view still loading): a jump
     /// there is waited for, not given up on.
     var isLoadingChapter: Bool { get }
@@ -127,6 +130,7 @@ extension ReaderPage {
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
+    var isUnderHisHand: Bool { false }
     var isTurning: Bool { false }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }

@@ -440,7 +440,9 @@ import Testing
 
     /// A jump whose file never comes up at all: Readium still names the page he left when the reads run out, and that
     /// page was saved as the jump's place, so the next open was back in the chapter he left (gatefold#827).
-    @Test func aContentsJumpWhoseFileNeverComesUpKeepsWhereItWasGoing() async throws {
+    /// The page he left can still be the one shown, and readable, as the jump ends (`oldPageShown`).
+    @Test(arguments: [false, true])
+    func aContentsJumpWhoseFileNeverComesUpKeepsWhereItWasGoing(oldPageShown: Bool) async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { await Task.yield() })
         await f.model.load()
         let left = try #require(f.page.currentLocation)
@@ -449,6 +451,7 @@ import Testing
         // Every send is lost: the page stays on the file he left.
         f.page.linkOpens = nil
         f.page.fragmentAt = [:]
+        if oldPageShown { f.page.screen = f.page.screenShowing(left) }
         for _ in 0..<20 { await Task.yield() }
         let before = saved(f)
 
@@ -847,6 +850,59 @@ import Testing
         #expect(kept.href.string == opened.href.string)
         #expect(kept.locations.progression == 0.95, "the place kept is \(kept.locations.progression ?? -1) in the file, not the page shown")
         #expect(kept.text.highlight == "stand-in words on the page he turned back to", "the place kept has no words")
+        f.model.close()
+    }
+
+    /// The turn's second look, 700 ms on, can be the one that finds the reloaded file named at its start: the place the
+    /// first look kept stays (gatefold#128).
+    @Test func aTurnsSecondLookNeverKeepsAStaleFileStart() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let shown = opened.copy(locations: { $0.progression = 0.95; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.screen = f.page.screenShowing(shown)
+        f.page.anchorReadsAt = shown
+        f.page.anchorText = "stand-in words on the page he turned back to"
+        f.page.namesAnchorWords = true
+        f.page.currentLocation = shown
+        let before = saved(f)
+        f.model.userTurnedPage()
+        await waitWhile { saved(f) == before }
+        try #require(saved(f) != before, "the turn kept no place")
+        let writes = f.model.placeRecords
+        f.page.currentLocation = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        // The second look writes once more; about 0.7 s, given 30 s on a busy machine.
+        for _ in 0..<600 where f.model.placeRecords == writes { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(f.model.placeRecords > writes, "the turn's second look never came")
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.95, "the second look kept \(kept.locations.progression ?? -1) in the file, not the page shown")
+        #expect(kept.text.highlight != nil, "the place kept has no words")
+        f.model.close()
+    }
+
+    /// With his finger on the page the screen is between two pages: the page Readium named stands, not the point between.
+    @Test func aPageUnderHisFingerIsNoPlace() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        f.model.setPreferences { $0.pageTurn = .slide }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let settled = opened.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        // His next swipe has begun: the page's script and the scroll view are a page's part further on.
+        let between = settled.copy(locations: { $0.progression = 0.52 })
+        f.page.screen = f.page.screenShowing(settled)
+        f.page.screen?.scrollLeft += 0.7 * ScriptedPage.viewport
+        f.page.anchorReadsAt = between
+        f.page.anchorText = "stand-in words between two pages"
+        f.page.isUnderHisHand = true
+        f.page.currentLocation = settled
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(settled)
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1), between two pages")
         f.model.close()
     }
 
