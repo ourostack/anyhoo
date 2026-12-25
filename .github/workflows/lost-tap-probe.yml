@@ -1,12 +1,12 @@
-name: Probe, held covers
+name: Probe, the lost tap
 # Scratch branch only, never merged: the unseen-animation test before and after #1350.
 on:
   push:
-    branches: [probe/held-covers]
+    branches: [probe/lost-tap]
 permissions:
   contents: read
 concurrency:
-  group: held-covers
+  group: lost-tap
   cancel-in-progress: true
 jobs:
   read:
@@ -18,7 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {device: "iPad Pro 13-inch", slug: ipad-after, app: after}
+          - {device: "iPad Pro 13-inch", slug: ipad-1, app: after}
+          - {device: "iPad Pro 13-inch", slug: ipad-2, app: after}
+          - {device: "iPad Pro 13-inch", slug: ipad-3, app: after}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -50,12 +52,12 @@ jobs:
           set -uo pipefail
           mkdir -p "$RUNNER_TEMP/bridge"
           runs=("$RUNNER_TEMP"/dd/Build/Products/*.xctestrun)
-          xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "$DESTINATION" -test-iterations 10 \
+          xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "$DESTINATION" -test-iterations 15 \
             -only-testing:GatefoldUITests/NothingAnimatesUnseenUITests/testNothingAnimatesUnderTheReader \
             -resultBundlePath "$RUNNER_TEMP/read.xcresult" > "$RUNNER_TEMP/bridge/test.log" 2>&1
           status=$?
           xcrun simctl spawn "${DESTINATION##*id=}" log show --last 45m --info --debug --style compact --predicate 'subsystem == "bot.ouro.gatefold"' > "$RUNNER_TEMP/bridge/reader.log" 2>&1 || true
-          grep -E "error:|Test Case|ANIMATIONS on the shelf|ANIMATIONS the book" "$RUNNER_TEMP/bridge/test.log" | cut -c1-900
+          grep -E "error:|Test Case|LOSTTAP" "$RUNNER_TEMP/bridge/test.log" | cut -c1-900
           exit $status
       - name: Failures
         if: always()
