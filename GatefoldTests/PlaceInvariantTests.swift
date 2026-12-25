@@ -560,6 +560,40 @@ import Testing
         f.model.close()
     }
 
+    /// The same, for an entry he picked before the open had placed it inside its file: it is placed by itself as the
+    /// jump goes, so leaving keeps the chapter he chose and not the page before the jump (gatefold#296).
+    @Test func aContentsJumpToAnEntryNotYetPlacedKeepsTheChapterHeChose() async throws {
+        final class Beats { var count = 0; var act: (@MainActor (Int) async -> Void)? }
+        let beats = Beats()
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { @MainActor in
+            beats.count += 1
+            await beats.act?(beats.count)
+            await Task.yield()
+        })
+        await f.model.load()
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        let entry = try await placedEntry(f)
+        nonisolated(unsafe) let publication = f.publication
+        let opened = try #require(await publication.locate(entry.link))
+        let fileStart = opened.copy(locations: { $0.fragments = []; $0.progression = 0 }, text: { $0 = Locator.Text() })
+        f.page.linkOpens = fileStart
+        f.page.fragmentAt = [:]
+        f.page.loadingChapter = true
+        for _ in 0..<20 { await Task.yield() }
+        let before = saved(f)
+        beats.act = { beat in
+            guard beat == 2 else { return }
+            await f.model.chosenEntryRead?.value
+            f.model.close()
+        }
+        await f.model.go(to: TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: entry.progression))
+        await waitWhile { saved(f) == before }
+        let leftAt = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "leaving kept no place")
+        #expect(saved(f) != before, "leaving kept the place from before the jump")
+        #expect(ContentsIndex.sameResource(leftAt.href.string, fileStart.href.string), "the place kept on leaving is in another file")
+        #expect(abs((leftAt.locations.totalProgression ?? -1) - entry.progression) < 0.001, "the place kept on leaving is not the entry's place")
+    }
+
     /// He leaves while a contents jump is still on its way (its chapter loading): the place kept is the
     /// chapter he chose, at the entry's placed total progression, never the place before the jump and
     /// never its file's first page (gatefold#259). Gone inactive, the jump goes on, and where it lands is
