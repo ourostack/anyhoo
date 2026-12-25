@@ -5,7 +5,8 @@ TestFlight, CI strings together every fragment added since the last build, in me
 Test (`scripts/changelog.py assemble`; no model writes anything at release time). The same commits always give the
 same text.
 
-"Changes the app" means it touches `Gatefold/`, a package's `Sources/` or manifest, `project.yml` or `distribution/`.
+"Changes the app" means it touches `Gatefold/`, a package's `Sources/` or manifest, `project.yml` or
+`actions/generated/OuroActions.swift`. A build goes to TestFlight only when one of these changed.
 Tests, CI, scripts and docs need no fragment. The `Changelog fragment` check fails an app pull request without one.
 When a tester would notice nothing at all (a rename, a refactor with no visible change), label the pull request
 `no-changelog` instead.
