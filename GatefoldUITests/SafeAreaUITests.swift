@@ -112,8 +112,8 @@ final class SafeAreaUITests: XCTestCase {
         app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldSystemInsets", "0,0,0,81"]
         app.launch()
         let window = app.windows.firstMatch.frame
-        let start = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Sign In'")).firstMatch
-        XCTAssertTrue(start.waitForExistence(timeout: 30))
+        let start = app.buttons["welcome.signIn"]
+        XCTAssertTrue(start.waitForExistence(timeout: 30), "the welcome offers its sign-in")
         sleep(1)
         let right = window.maxX - 81
         for element in app.buttons.allElementsBoundByIndex where element.isHittable {
@@ -125,7 +125,7 @@ final class SafeAreaUITests: XCTestCase {
         add(shot)
 
         // On to the form: the fields and the button keep inside the inset too.
-        app.buttons["welcome.signIn"].tap()
+        start.tap()
         let email = app.textFields.firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 15))
         sleep(1)

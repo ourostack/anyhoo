@@ -3,8 +3,6 @@
 # a visible line in this file; it also fails on a line that names no test, has no why, or names a test a shard runs.
 CatchUpTabUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 DemoUITests	Drives the reader slowly for screen recordings; not a check. duo-tour.yml runs it on demand.
-HangGuardTests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
-HighlightUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 HitchUITests/testTurns	The hitch census: measures each move's frames and never fails on a figure; probe workflows run it, and a regression check against the still-page floor comes later.
 HitchUITests/testChapterBoundaryTurnsWithNoneKeptReady	Times the chapter crossings with no chapter kept ready, beside testChapterBoundaryTurns' run; it judges nothing, so probe workflows run it.
 HitchUITests/testRotation	The hitch census: measures each move's frames and never fails on a figure; probe workflows run it, and a regression check against the still-page floor comes later.
@@ -18,15 +16,10 @@ HitchUITests/testSearchJump	The hitch census: measures each move's frames and ne
 HitchUITests/testFoldAndUnfold	The hitch census: measures each move's frames and never fails on a figure; probe workflows run it, and a regression check against the still-page floor comes later.
 LiveSyncUITests	Runs against the real PocketBook Cloud on a test account; off unless the runner sets GATEFOLD_LIVE_EMAIL.
 PageCountCostUITests	Measures what counting a book's pages costs; a measurement for comparing builds, not a check.
-PageTurnPlacementUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 PanelCaptureUITests	Takes the review panel's screenshots; not a check. panel.yml runs it on demand.
-PanelFitUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
-ReopenLandingUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 ReopenTimingUITests	Measures how long the reopen picture stays; a measurement for comparing builds, not a check.
 ReopenUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
-SafeAreaUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
-SignInErrorUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
-SpreadTurnSettleUITests/testDefaultSpreadPicture	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
+SpreadTurnSettleUITests/testDefaultSpreadPicture	Takes a picture for a person to look at, and skips itself in CI; not a check.
 SyncSafetyUITests	No shard ran it when this file was written (2026-11-27); no reason recorded. Add it to a shard, or record why.
 LeafReadyUITests/testALatePictureTenTimes	A repeat for a probe's dispatch (only_tests), about 15 minutes; testALatePictureIsInTheNextTurnsLeaf runs once in ipad-undo-rest.
 MetalCurlUITests/testThePairedWorstFrameAB	The paired A/B of the curl's longest frame and the app's footprint, Metal against SwiftUI (gatefold#1048): a measurement for comparing builds, about 10 minutes; a probe's dispatch runs it (only_tests).
