@@ -902,7 +902,9 @@ struct ReaderScreen: View {
     /// The room beside the camera's band for the running head (`CameraBand.room`), clear of the folded "read on" tab,
     /// which hangs at the page's leading edge in this band. Nil when there is none.
     private func headRoom(layout: ReaderLayout, camera: CGRect) -> ClosedRange<CGFloat>? {
-        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + 112 : 0
+        // "Your place +12" is wider than a device's "InkPad +12".
+        let width: CGFloat = model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true ? 140 : 112
+        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + width : 0
         return CameraBand.room(pageFrame: layout.pageFrame, camera: camera, leadingClear: tab)
     }
 
