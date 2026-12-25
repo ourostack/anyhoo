@@ -463,8 +463,7 @@ struct SearchSheet: View {
     @State private var searching = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        NavigationStack {
             List {
                 if !query.isEmpty, !searching, results.isEmpty {
                     ContentUnavailableView.search(text: query)
@@ -497,8 +496,18 @@ struct SearchSheet: View {
             }
             .listStyle(.plain)
             .overlay { if searching && results.isEmpty { ProgressView() } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Words in this book")
+            .task(id: query) { await search() }
+            .navigationTitle("Search")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { SearchClose.close(dismiss, host: model.host) }
+                        .accessibilityLabel("Close")
+                        .accessibilityIdentifier("search.close")
+                }
+            }
         }
-        .task(id: query) { await search() }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
