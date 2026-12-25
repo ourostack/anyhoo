@@ -158,6 +158,7 @@ struct ReaderScreen: View {
                 ReaderChrome(
                     model: model,
                     layout: layout,
+                    screen: proxy.size,
                     screenSafeArea: screenSafeArea,
                     occlusions: occlusions(in: proxy),
                     onClose: onClose,
