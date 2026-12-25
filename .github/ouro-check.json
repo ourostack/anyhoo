@@ -1,10 +1,32 @@
 {
-  "waive": {
-    "/": {
-      "no-walk": "The site's walk is below. The app has none on record yet: ourostack/anyhoo#1272."
-    }
-  },
   "walks": [
+    {
+      "surface": "app",
+      "flow": "add a book from Files, open a story from Contents, and find the way back",
+      "seats": {
+        "a new person": "The empty library offers seven classics before any account, then Files, Apple Books and PocketBook Cloud. A book shared from Files opens straight at its cover.",
+        "someone reading a story collection": "Contents left out the story the book is named for (#1223, fixed). After a jump, Contents can still mark the story before the one tapped (#1337).",
+        "someone at the largest text": "The way back covered the page's last line with the controls up (#1230, fixed). At the top it stays on one line between Close and the bookmark.",
+        "someone using VoiceOver": "Judged from the labels the app gives, not by listening: every button in the library and the reader says what it does, and the scrubber says the page and the count."
+      },
+      "copy": [
+        {
+          "where": "the way back after a jump",
+          "candidates": [
+            "Back to where you were",
+            "Back to page 7",
+            "Undo jump"
+          ],
+          "chosen": "Back to where you were"
+        }
+      ],
+      "walked": [
+        "screenshots/walks/app-empty-library.png",
+        "screenshots/walks/app-contents.png",
+        "screenshots/walks/app-story-opened.png",
+        "screenshots/walks/app-way-back-large-text.png"
+      ]
+    },
     {
       "surface": "site",
       "flow": "find out what Anyhoo is, get help with it, and get back from a wrong address",
@@ -13,8 +35,23 @@
         "someone on a keyboard": "Tab reaches every link in reading order, and each draws its ring. A wrong address is two stops from help.",
         "someone with text at 200%": "Nothing runs off the side at 390 wide on any page; the button's words wrap inside it."
       },
-      "copy": [{ "where": "the not-found page's button", "candidates": ["Home", "Anyhoo support", "Get help with Anyhoo"], "chosen": "Get help with Anyhoo" }],
-      "walked": ["screenshots/walks/site-home.png", "screenshots/walks/site-support.png", "screenshots/walks/site-not-found.png", "screenshots/walks/site-not-found-large-text.png"]
+      "copy": [
+        {
+          "where": "the not-found page's button",
+          "candidates": [
+            "Home",
+            "Anyhoo support",
+            "Get help with Anyhoo"
+          ],
+          "chosen": "Get help with Anyhoo"
+        }
+      ],
+      "walked": [
+        "screenshots/walks/site-home.png",
+        "screenshots/walks/site-support.png",
+        "screenshots/walks/site-not-found.png",
+        "screenshots/walks/site-not-found-large-text.png"
+      ]
     }
   ]
 }
