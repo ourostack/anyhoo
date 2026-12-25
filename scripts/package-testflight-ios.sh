@@ -11,7 +11,7 @@ if [[ -n "${ASC_KEY_PATH:-}" ]]; then
   auth=(-authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 fi
 xcodegen generate
-xcodebuild archive -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
+xcodebuild archive -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" \
   -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 xcodebuild -exportArchive -archivePath "$out/Gatefold.xcarchive" \

@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 25
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project Gatefold.xcodeproj -scheme Gatefold \
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
             -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
             -only-testing:GatefoldUITests/PanelCaptureUITests \
             -derivedDataPath "$RUNNER_TEMP/dd" 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -40

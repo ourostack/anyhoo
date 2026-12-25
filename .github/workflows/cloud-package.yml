@@ -60,5 +60,5 @@ jobs:
           python3 -I ../../scripts/ci-simulator.py settle "$runtime"
           xcrun simctl boot "$udid" 2>/dev/null || true
           xcrun simctl bootstatus "$udid" -b
-          xcodebuild test -scheme GatefoldCloud-Package -destination "platform=iOS Simulator,id=$udid" \
+          xcodebuild test -disablePackageRepositoryCache -scheme GatefoldCloud-Package -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath "$RUNNER_TEMP/dd" | tail -n 40

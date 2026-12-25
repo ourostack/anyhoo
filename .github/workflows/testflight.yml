@@ -120,12 +120,12 @@ jobs:
             say "${SHA:0:7} is already on TestFlight (${done_at%%$'\n'*} is at or after it)."
             echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # Nothing in the app changed since the last build (only Markdown or the website): nothing to send.
+          # Nothing the app is built from changed since the last build (only the website, CI or the listing): nothing to send.
           last="$(git describe --tags --match 'testflight/build-*' --abbrev=0 "$SHA" 2>/dev/null || true)"
           app_files=""
-          [[ -n "$last" ]] && app_files="$(git diff --name-only "$last" "$SHA" | grep -vE '(\.md$|^docs/)' || true)"
+          [[ -z "$last" ]] || app_files="$(python3 -I scripts/changelog.py app --base "$last" --head "$SHA")"
           if [[ -n "$last" && -z "$app_files" ]]; then
-            say "Only Markdown or docs/ changed since $last: nothing new for TestFlight."
+            say "Nothing the app is built from changed since $last: nothing new for TestFlight."
             echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
