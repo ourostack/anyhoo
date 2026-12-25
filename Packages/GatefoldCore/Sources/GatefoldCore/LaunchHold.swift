@@ -28,6 +28,14 @@ public struct LaunchHold: Sendable {
     /// would say more, but Apple lets nothing derived from it leave the device (required reason 35F9.1).
     public enum Kind: String, Sendable { case cold, warm }
 
+    /// Why a launch wasn't timed: iOS made it in the background and it came forward long after, or it left the screen
+    /// inside the window.
+    public enum Unmeasured: String, Sendable { case background, left }
+
+    /// Whether a launch whose first frame drew in the background was still his own: it came forward this soon after.
+    /// iOS brings an app he taps forward within a moment; one it started for itself waits until he next opens it.
+    public static func isHisLaunch(cameForwardAfterMs ms: Int) -> Bool { ms <= 2_000 }
+
     /// What the launch opened to: the shelf, or a book reopened over it.
     public enum Opens: String, Sendable { case shelf, book }
 

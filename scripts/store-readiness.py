@@ -103,6 +103,7 @@ TELEMETRY_EVENTS = {
     # (#813), its time from the process starting to the first frame (in buckets) and whether iOS prewarmed it (#1070),
     # whether it opened to the shelf or into a book, and its time to the shelf's covers drawn (in buckets) (#1131).
     "gatefold_launch_hold": {"NSPrivacyCollectedDataTypePerformanceData"},
+    "gatefold_launch_unmeasured": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A page built again because it stopped answering a reflow's script, or because WebKit ended its web content process:
     # which of the two, whether the new page was swapped in, how many misses were refused a second rebuild at a place
     # already built again, and the reflow's restarts by then (#1037).

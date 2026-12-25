@@ -299,6 +299,11 @@ final class GatefoldTelemetry: @unchecked Sendable {
         return p
     }
 
+    /// A launch that wasn't timed, and why (`LaunchHold.Unmeasured`). Nothing about the books.
+    static func launchUnmeasuredProperties(_ why: LaunchHold.Unmeasured, prewarmed: Bool) -> [String: Value] {
+        ["why": .string(why.rawValue), "prewarmed": .bool(prewarmed)]
+    }
+
     /// The reopen picture as he left (`ReopenSnapshot`): how long its drawing held main, bucketed, and whether a
     /// picture was kept. Nothing about the book or the page.
     static func reopenPictureProperties(mainMs: Int, kept: Bool) -> [String: Value] {
