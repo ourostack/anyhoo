@@ -3400,7 +3400,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.error("reflow: no settle after 12 s; showing the page as it is")
         if LaunchOptions.isUITest { weakModel?.shownUnsettledProbe += 1 }
         showPageAsItIs()
-        noteShownUnsettled()
         refreshShownProbe()
     }
 

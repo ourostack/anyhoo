@@ -125,6 +125,7 @@ jobs:
 
   run:
     name: Tests
+    continue-on-error: true # a probe, never merged: its red is the answer (scratch runs end green)
     if: ${{ (inputs.full != 'false' || (inputs.pr_tests != 'none' && contains(format(' {0} ', inputs.fired), format(' {0} ', inputs.pr_when)))) && !contains(format(' {0} ', inputs.passed), format(' {0} ', inputs.shard)) }}
     runs-on: xcode-27
     # Lane (gatefold#286): on a pull request, one of 19 shard lanes every pull request shares, the one of 18 `changes`
