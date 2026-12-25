@@ -113,7 +113,8 @@ import Testing
         await model.load()
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
-        let turned = try #require(await ReaderSyncTests.locate(publication, 0.31))
+        let located = await ReaderSyncTests.locate(publication, 0.31)
+        let turned = try #require(located)
         page.currentLocation = turned
         model.userTurnedPage()
         for _ in 0..<200 where !model.placeOwed { await Task.yield() }
