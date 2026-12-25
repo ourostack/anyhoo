@@ -318,7 +318,7 @@ final class ReaderModel {
     /// Counts every move of the page (a turn, a jump, a landing, the close). A settle or a landing
     /// that started before the latest move has been overtaken and must not move or record anything.
     /// Every move of his counts a step too (see `steps`).
-    private var moves = 0 { didSet { layoutOnly = false; reportedAsItStands = nil; if moves > oldValue { steps += 1 } } }
+    private var moves = 0 { didSet { layoutOnly = false; reportedAsItStands = nil; tappedTOCEntryID = nil; if moves > oldValue { steps += 1 } } }
     /// His own moves only (his turns, the jumps and links he chose, the offer he took): never the app's (a
     /// launch jump, a Cloud landing, the close). A restore gives way once this has changed since its reflow
     /// began; a restore's own moves go straight to the navigator and are not counted at all.
@@ -327,7 +327,7 @@ final class ReaderModel {
     /// only to one of these, never to a landing of ours (gatefold#173).
     @ObservationIgnored private var hisSteps = 0 {
         // Any move of his since: a jump that gave up is no longer the one he wants, and the pill's try again goes.
-        didSet { if jumpGaveUp { clearJumpRetry() } }
+        didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() } }
     }
     /// Set from the moment the reader closes; nothing moves the page or records a place after it.
     private(set) var isClosed = false
@@ -515,16 +515,22 @@ final class ReaderModel {
         // book. Readium's own title for the page stands in only for a book with no contents at all.
         return chapterMap.chapters.isEmpty ? location?.title : chapterMap.chapter(at: totalProgression)?.title
     }
-    /// The contents entry the reader is in: the one whose anchor is above the first line on screen,
+    /// The contents entry the reader is in: the one he just tapped, until he moves on (its page can start with the last
+    /// lines of the entry before: anyhoo#1337), else the one whose anchor is above the first line on screen,
     /// else the file's own entry, else the chapter by progression (`CurrentContentsEntry`). Kept, and worked out again
     /// only when the place, the anchor or the contents change, so a Contents row reads it for free.
     private(set) var currentTOCEntryID: Int?
     /// The contents with each entry's file normalized once, for `currentTOCEntryID`.
     @ObservationIgnored private var currentContents = CurrentContentsEntry(entries: [])
 
+    /// The entry a jump from Contents landed on, until the next move or swipe.
+    @ObservationIgnored private var tappedTOCEntryID: Int? {
+        didSet { if tappedTOCEntryID != oldValue { updateCurrentTOCEntry() } }
+    }
+
     private func updateCurrentTOCEntry() {
         let progression = totalProgression
-        let id = currentContents.id(href: location?.href.string, fragment: contentsFragment) { [chapterMap] in
+        let id = tappedTOCEntryID ?? currentContents.id(href: location?.href.string, fragment: contentsFragment) { [chapterMap] in
             chapterMap.chapterIndex(at: progression)
         }
         if id != currentTOCEntryID { currentTOCEntryID = id }
@@ -4575,12 +4581,13 @@ final class ReaderModel {
         hisMoves += 1
         hasMoved = true
         moves += 1
+        let move = moves, his = hisSteps
         let back = rememberPlace()
         defer { publishBack(back) }
         let toward = AnyURL(url: entry.link.url().removingFragment().url)
         // Scrolled, Readium's own fragment scroll finds the chapter: only columns lose it.
         if pageTurn != .scroll, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
-            let move = moves, step = takeStep()
+            let step = takeStep()
             var outcome = RefusedJumps.Outcome.taken
             let jump = await veiled(step: step, toward: toward, from: .contents) {
                 guard self.moves == move else { return }
@@ -4590,7 +4597,6 @@ final class ReaderModel {
             guard outcome.went else { return jumpDidNotGo(outcome, path: .contents, back: back) { [weak self] in await self?.go(to: entry) } }
         } else {
             var outcome = RefusedJumps.Outcome.taken
-            let move = moves
             let jump = await veiled(toward: toward, from: .contents) {
                 guard self.moves == move else { return }
                 outcome = await self.page?.go(his: entry.link, path: .contents, limit: self.refusedJumpLimit) ?? .taken
@@ -4598,6 +4604,7 @@ final class ReaderModel {
             if endedQuietly(jump, back: back) { return }
             guard outcome.went else { return jumpDidNotGo(outcome, path: .contents, back: back) { [weak self] in await self?.go(to: entry) } }
         }
+        if moves == move, hisSteps == his { tappedTOCEntryID = entry.id }
         await captureAnchor()
     }
 

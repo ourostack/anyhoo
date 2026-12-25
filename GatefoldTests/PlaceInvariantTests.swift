@@ -181,6 +181,39 @@ import Testing
         f.model.close()
     }
 
+    /// After a jump from Contents the mark is on the entry he tapped, though its page starts with the last lines of the
+    /// entry before; it goes back to the page's own entry once he turns or swipes on (anyhoo#1337).
+    @Test(arguments: ["turn", "swipe"]) func contentsMarksTheEntryHeTappedUntilHeMovesOn(by move: String) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { await Task.yield() })
+        await f.model.load()
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        let entry = try await placedEntry(f)
+        let at = try #require(f.model.toc.firstIndex { $0.id == entry.id })
+        try #require(at > 0, "no entry before the one tapped")
+        let before = f.model.toc[at - 1]
+        nonisolated(unsafe) let publication = f.publication
+        let entryPlace = await publication.locate(entry.link), beforePlace = await publication.locate(before.link)
+        let tapped = try #require(entryPlace)
+        let earlier = try #require(beforePlace).copy(locations: { $0.fragments = []; $0.progression = 0.9 })
+        f.page.linkOpens = tapped.copy(locations: { $0.fragments = []; $0.progression = 0 })
+        f.page.fragmentAt[try #require(entry.link.url().fragment)] = 0.6
+
+        await f.model.go(to: entry)
+        // The page he landed on starts in the entry before.
+        await f.model.locationDidChange(earlier)
+        f.model.contentsFragment = before.link.url().fragment
+        #expect(f.model.currentTOCEntryID == entry.id, "the mark is not on the entry he tapped")
+
+        if move == "turn" {
+            f.model.userTurnedPage()
+        } else {
+            f.model.noteInteraction()
+            await f.model.locationDidChange(earlier.copy(locations: { $0.progression = 0.95 }))
+        }
+        #expect(f.model.currentTOCEntryID == before.id, "the mark stayed on the entry he tapped after a \(move)")
+        f.model.close()
+    }
+
     /// A contents entry partway through its file whose page is already on screen when its place is read, while
     /// Readium still names the file's first page: the place kept is the page shown, never the file's start (main
     /// run 46178410452, ipad-place-loading: "Chapter XXX" landed on screen at 0.42308 of its file and was kept
