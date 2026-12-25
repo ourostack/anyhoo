@@ -2525,8 +2525,9 @@ jobs:
         # launch or the app gone; a slow open that keeps running passes. #1141 crashed every open and merged (main run
         # 47858750721). After the unit tests, whatever they did: their host is this app, already installed, and an
         # install of its own took 70 to 81 s (runs 47891750754, 47882793065). It installs only when the app is missing.
+        # Not after a setup that overran (`left_unit`): that job is run again as the runner's fault, which would hide a crash here.
         id: launchcheck
-        if: ${{ !cancelled() && steps.booted.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.booted.outcome == 'success' && steps.left_unit.outcome == 'success' }}
         timeout-minutes: 4
         run: sh scripts/ci-launch-check.sh "$UDID" "$(ls -d "$RUNNER_TEMP"/dd/Build/Products/*-iphonesimulator/Gatefold.app | head -1)" "$RUNNER_TEMP/launch-check" 150
       # The test runner never started, for a reason in the machine (scripts/ci-bootstrap.py; gatefold#135): main's App
