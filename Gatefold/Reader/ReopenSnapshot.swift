@@ -319,6 +319,8 @@ struct ReopenPictureView: View {
     var curl: CurlModel? = nil
     /// A turn asked for on the picture (forward or back); returns whether it was kept (only the first is).
     var onTurn: (Bool) -> Bool = { _ in false }
+    /// A tap in the middle of the picture: the controls, as on the page (gatefold#107).
+    var onMiddleTap: () -> Void = {}
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -348,6 +350,8 @@ struct ReopenPictureView: View {
                     readerLog.notice("reopen: touch on the picture at x \(Int(value.startLocation.x), privacy: .public) moved \(Int(value.translation.width), privacy: .public),\(Int(value.translation.height), privacy: .public) of width \(Int(width), privacy: .public)")
                     if let forward = ReopenTurn.forward(start: value.startLocation, translation: value.translation, width: width, spread: isSpread), onTurn(forward) {
                         lift(forward: forward)
+                    } else if ReopenTurn.isMiddleTap(start: value.startLocation, translation: value.translation, width: width, spread: isSpread) {
+                        onMiddleTap()
                     }
                 }
         )
@@ -424,5 +428,11 @@ enum ReopenTurn {
         if start.x < edge { return false }
         if start.x > width - edge { return true }
         return nil
+    }
+
+    /// A tap between the turn zones, which asks for the controls: a finger that barely moved, as a turn's tap does.
+    static func isMiddleTap(start: CGPoint, translation: CGSize, width: CGFloat, spread: Bool = false) -> Bool {
+        abs(translation.width) < 12 && abs(translation.height) < 12 && width > 0
+            && TapZones.zone(x: start.x, viewWidth: width, spread: spread) == .middle
     }
 }

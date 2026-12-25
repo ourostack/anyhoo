@@ -5005,11 +5005,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // goes on behind it. The model lets go of its watch within a beat (its own record of the let-go); not while
             // the old page is still being pictured, before any veil is up, whose watch hasn't begun. Over a bare page it
             // holds (`JumpLanding.letsGo`), and his tap brings up the controls instead, or puts them away: the tap is
-            // answered, and he can go elsewhere.
+            // answered, and he can go elsewhere. Controls already up go down for a tap in the middle whatever the page
+            // shows: that moves nothing, and he'd have to tap again once the page arrived (gatefold#208).
             let holds = veil != nil && !JumpLanding.letsGo(onto: pageShowsNow)
-            readerLog.notice("tap: under a jump's veil at x \(Int(point.x), privacy: .public) of \(Int(width), privacy: .public); no turn\(self.veil == nil ? ", no controls" : holds ? "; the veil holds over a bare page, the controls \(self.model.chromeVisible ? "go" : "come up")" : "; the veil lets go", privacy: .public)")
+            readerLog.notice("tap: under a jump's veil at x \(Int(point.x), privacy: .public) of \(Int(width), privacy: .public); no turn\(self.veil == nil ? "" : holds ? "; the veil holds over a bare page, the controls \(self.model.chromeVisible ? "go" : "come up")" : "; the veil lets go", privacy: .public)")
             if veil != nil { weakModel?.veilTapped() }
-            if holds { model.controlsTapped(visible: !model.chromeVisible) }
+            if holds || (zone == .middle && model.chromeVisible) { model.controlsTapped(visible: !model.chromeVisible) }
             return true
         }
         let sinceUp = model.chromeVisible ? controlsUpAt.map { ", up \(Int(Date().timeIntervalSince($0) * 1000)) ms" } ?? "" : ""
@@ -5487,7 +5488,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// picture, the leaf's underside becomes that page, and the leaf turns away over it. Returns false
     /// (the leaf laid back down) at the start or end of the book.
     func landLiftedTurn(forward: Bool, curl lifted: CurlModel) async -> Bool {
-        guard !isTurning else { return false }
+        // Nor while a jump is on its way: this turn is older than it, and would move him off where it lands (gatefold#237).
+        guard !isTurning, veil == nil, !jumpStarting else { return false }
         turnInput = .swipe
         isTurning = true
         defer { isTurning = false }

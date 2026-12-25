@@ -111,12 +111,13 @@ struct ReaderScreen: View {
             // The page steps back while a slip is up, so nothing sits on its text. Never for the controls: they stand
             // in the bands beside it, over a page that holds still (gatefold build 53).
             let lifted = model.slip != nil && !model.slipFolded && push == 0
-            // The opening cover is up or fading (no reopen picture over it): the controls sit above it.
-            let controlsOverCover = !model.coverLifted && model.reopenPicture == nil
+            // The opening cover or the reopen picture is up, or the cover is fading: the controls sit above it, so a tap
+            // brings them up and Close works however long the load takes (#104, gatefold#107).
+            let controlsOverCover = !model.coverLifted || model.reopenPicture != nil
             // The Cloud's offer sits above the opening cover with the controls, so his tap on it is never
             // taken for the cover's. Not above the reopen picture: a landing taken there would jump under a
             // picture whose lift doesn't wait for it, and the picture covers the offer whole meanwhile.
-            let slipOverCover = controlsOverCover
+            let slipOverCover = !model.coverLifted && model.reopenPicture == nil
             ZStack(alignment: .topLeading) {
                 model.theme.background
 
@@ -253,7 +254,8 @@ struct ReaderScreen: View {
                 if let picture = model.reopenPicture {
                     // Reopened at launch: his page as he left it, until the live one is laid out beneath.
                     ReopenPictureView(image: picture, leaf: model.reopenLeaf, isSpread: model.reopenSpread, theme: model.theme,
-                                      curl: model.reopenCurl) { model.queueReopenTurn(forward: $0) }
+                                      curl: model.reopenCurl, onTurn: { model.queueReopenTurn(forward: $0) },
+                                      onMiddleTap: { model.controlsTapped(visible: !model.chromeVisible) })
                         .transition(model.reopenFades ? .opacity : .identity)
                         .zIndex(3)
                 } else if !model.pageReady {

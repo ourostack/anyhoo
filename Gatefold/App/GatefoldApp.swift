@@ -497,7 +497,7 @@ struct RootView: View {
         .overlay {
             if let picture = reopenPicture, reader?.reopenPicture != nil || reader == nil {
                 ReopenPictureView(image: picture.image, leaf: picture.meta.navigatorFrame, isSpread: picture.meta.columns == 2,
-                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl) { app.queueReopenTurn(forward: $0) }
+                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl, onTurn: { app.queueReopenTurn(forward: $0) })
                     .onAppear {
                         readerLog.notice("reopen: his page on screen at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (saved \(picture.meta.savedAt.formatted(.iso8601), privacy: .public))")
                     }
