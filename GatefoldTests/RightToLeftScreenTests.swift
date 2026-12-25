@@ -65,7 +65,8 @@ import WebKit
         #expect(agrees(), "Readium names \(named.locations.progression ?? -1), the screen is \(on.scrollLeft / on.scrollWidth)")
 
         // Words are found where they are, not at the chapter's start: paragraph 60 of 120 like it is halfway in.
-        let words = try #require(await host.progression(of: "60. كان الكتاب على الطاولة قرب النافذة وكانت"), "the page found none of paragraph 60's words")
+        let wordsFound = await host.progression(of: "60. كان الكتاب على الطاولة قرب النافذة وكانت")
+        let words = try #require(wordsFound, "the page found none of paragraph 60's words")
         #expect(abs(words - 59.0 / 120) < 0.05, "paragraph 60 is found at \(words) of the chapter")
 
         // Readium's name a page behind: the place kept is the screen's.
