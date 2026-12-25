@@ -5325,7 +5325,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 heldBeneath?.x = x
                 heldBeneath?.until = .now + .seconds(hold)
                 heldBeneath?.pageUntil = .now + .seconds(hold + (LaunchOptions.holdLayBackPage ?? 0))
-                readerLog.notice("UI test: the laid-back page reads as the page beneath for \(hold, privacy: .public) s (GatefoldHoldLayBackScroll): the page beneath at \(Double(x), privacy: .public) pt (\(Double(held.x), privacy: .public) as the turn moved), lifted from \(self.liftedScrollX.map { "\(Double($0))" } ?? "unknown", privacy: .public)")
+                readerLog.notice("UI test: the laid-back page reads as the page beneath for \(hold, privacy: .public) s (GatefoldHoldLayBackScroll): the page beneath at \(Double(x), privacy: .public) pt (\(Double(held.x), privacy: .public) as the turn moved), lifted from \(self.handLift.scrollX.map { "\(Double($0))" } ?? "unknown", privacy: .public)")
             }
             var laidBack = false
             for attempt in 1...Self.layBackTries {
