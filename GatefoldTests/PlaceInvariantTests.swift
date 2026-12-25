@@ -438,6 +438,31 @@ import Testing
         f.model.close()
     }
 
+    /// A jump whose file never comes up at all: Readium still names the page he left when the reads run out, and that
+    /// page was saved as the jump's place, so the next open was back in the chapter he left (gatefold#827).
+    @Test func aContentsJumpWhoseFileNeverComesUpKeepsWhereItWasGoing() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { await Task.yield() })
+        await f.model.load()
+        let left = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(left)
+        let entry = try await placedEntry(f)
+        // Every send is lost: the page stays on the file he left.
+        f.page.linkOpens = nil
+        f.page.fragmentAt = [:]
+        for _ in 0..<20 { await Task.yield() }
+        let before = saved(f)
+
+        await f.model.go(to: entry)
+        await waitWhile { saved(f) == before }
+        try #require(f.page.currentLocation?.href.string == left.href.string, "the page moved, so nothing was tested")
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "the jump kept no place")
+        #expect(ContentsIndex.sameResource(kept.href.string, entry.link.url().removingFragment().string),
+                "the place kept is \(kept.href.string), not the chapter he chose")
+        #expect(abs((kept.locations.totalProgression ?? 0) - entry.progression) < 0.001,
+                "the place kept is \(kept.locations.totalProgression ?? -1), not the entry's \(entry.progression)")
+        f.model.close()
+    }
+
     /// A contents jump inside its file can be overtaken while its file is still laying out (another jump
     /// of his, from the veil's moment): the newer move's page is the place, never the file's first page the
     /// contents jump passed through.
@@ -789,6 +814,39 @@ import Testing
             try await Task.sleep(for: .milliseconds(100))
             #expect(f.model.showJumpBack == (turn < 3), "after \(turn) turns")
         }
+        f.model.close()
+    }
+
+    /// Readium names a file's start once it has reloaded the file, while the screen shows the page he turned back to. A
+    /// touch that moved nothing brought that name again, and the start was saved as his place, pages before where he read
+    /// (gatefold#152). The turn itself is the same case (gatefold#128).
+    @Test(arguments: [true, false])
+    func aStaleFileStartIsNeverKeptOverThePageShown(byTurn: Bool) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let shown = opened.copy(locations: { $0.progression = 0.95; $0.position = nil }, text: { $0 = Locator.Text() })
+        let start = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        // The scroll view and the page's script are on the file's last page; Readium says its start.
+        f.page.screen = f.page.screenShowing(shown)
+        f.page.anchorReadsAt = shown
+        f.page.anchorText = "stand-in words on the page he turned back to"
+        f.page.namesAnchorWords = true
+        f.page.currentLocation = start
+        let before = saved(f)
+
+        if byTurn {
+            f.model.userTurnedPage()
+        } else {
+            f.model.noteInteraction()
+            await f.model.locationDidChange(start)
+        }
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.href.string == opened.href.string)
+        #expect(kept.locations.progression == 0.95, "the place kept is \(kept.locations.progression ?? -1) in the file, not the page shown")
+        #expect(kept.text.highlight == "stand-in words on the page he turned back to", "the place kept has no words")
         f.model.close()
     }
 
