@@ -985,6 +985,54 @@ import Testing
         #expect(kept.text.highlight == nil, "the page beneath's words were kept as his page's")
     }
 
+    /// Two quick brushes: the second leaf is lifted while the page beneath the first still shows, so that page is neither
+    /// his screen nor where his page comes back to.
+    @Test func aLeafLiftedDuringALayBackKeepsTheFirstLeafsPage() {
+        let his = ScreenNow(path: "1.xhtml", scrollLeft: 900, scrollWidth: 9000, viewportWidth: 900)
+        let beneath = ScreenNow(path: "1.xhtml", scrollLeft: 1800, scrollWidth: 9000, viewportWidth: 900)
+        var lift = LeafLift()
+        lift.begin(screen: his, scrollX: 900)
+        #expect(lift.up?.screen == his)
+        lift.laidBack()
+        lift.turnEnded()
+        #expect(lift.up == LeafUp(screen: nil), "let go before his page was back")
+        lift.begin(screen: beneath, scrollX: 1800)
+        #expect(lift.up == LeafUp(screen: nil) && lift.scrollX == 900, "the page beneath was taken for his")
+        lift.laidBack()
+        lift.turnEnded()
+        #expect(lift.up != nil && lift.scrollX == 900)
+        lift.pageIsBack(turning: false)
+        #expect(lift.up == nil)
+        lift.begin(screen: his, scrollX: 900)
+        #expect(lift.up?.screen == his, "the next leaf's screen wasn't read")
+    }
+
+    /// A turn refused at the book's end during a lay-back moves nothing: the first leaf's page is still waited for.
+    @Test(arguments: [false, true]) func aRefusedTurnKeepsWaitingForALaidBackPage(layingBack: Bool) {
+        var lift = LeafLift()
+        if layingBack {
+            lift.begin(screen: nil, scrollX: 900)
+            lift.laidBack()
+            lift.turnEnded()
+        }
+        lift.begin(screen: nil, scrollX: 1800)
+        #expect(lift.refused() == layingBack)
+        lift.turnEnded()
+        #expect((lift.up != nil) == layingBack)
+    }
+
+    /// A jump's leaves are turning as the laid-back page comes back: the lifted leaf goes as they end, not never.
+    @Test func aLaidBackPageBackUnderAJumpsLeavesIsLetGo() {
+        var lift = LeafLift()
+        lift.begin(screen: nil, scrollX: 900)
+        lift.laidBack()
+        lift.turnEnded()
+        lift.pageIsBack(turning: true)
+        #expect(lift.up != nil)
+        lift.turnEnded()
+        #expect(lift.up == nil)
+    }
+
     /// With his finger on the page the screen is between two pages: the page Readium named stands, not the point between.
     @Test func aPageUnderHisFingerIsNoPlace() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
