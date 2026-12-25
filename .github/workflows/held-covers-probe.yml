@@ -50,10 +50,11 @@ jobs:
           set -uo pipefail
           mkdir -p "$RUNNER_TEMP/bridge"
           runs=("$RUNNER_TEMP"/dd/Build/Products/*.xctestrun)
-          xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "$DESTINATION" -test-iterations 4 \
+          xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "$DESTINATION" -test-iterations 10 \
             -only-testing:GatefoldUITests/NothingAnimatesUnseenUITests/testNothingAnimatesUnderTheReader \
             -resultBundlePath "$RUNNER_TEMP/read.xcresult" > "$RUNNER_TEMP/bridge/test.log" 2>&1
           status=$?
+          xcrun simctl spawn "${DESTINATION##*id=}" log show --last 45m --info --debug --style compact --predicate 'subsystem == "bot.ouro.gatefold"' > "$RUNNER_TEMP/bridge/reader.log" 2>&1 || true
           grep -E "error:|Test Case|ANIMATIONS on the shelf|ANIMATIONS the book" "$RUNNER_TEMP/bridge/test.log" | cut -c1-900
           exit $status
       - name: Failures
