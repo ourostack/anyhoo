@@ -179,7 +179,7 @@ enum LaunchOptions {
     /// sheet in main runs 46643836298 and 46676547102: one block animation started twice, stopped once, and its layer
     /// freed (`ViewAnimationLedger.strandOne`, gatefold#856).
     static var strandAnIdleCount: Bool { isUITest && defaults.bool(forKey: "GatefoldStrandAnIdleCount") }
-    /// UI tests only: the Cloud's covers never arrive, so every cloud book on the shelf shows its pending cover.
+    /// UI tests only: no cover arrives, from the Cloud or a downloaded book's file, so every cloud book shows its pending cover.
     static var holdCovers: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldCovers") }
     /// UI tests only: main's stack is profiled from launch until the launch's 5 s after the first frame are over, and
     /// `launch.mainDecode` says how long of it main spent decoding a JPEG (`OwnLaunchWork`, `WarmLaunchCoversUITests`).
