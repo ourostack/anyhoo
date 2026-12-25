@@ -1626,14 +1626,18 @@ final class ReaderModel {
     }
 
     /// His own place's tab does the same, whichever way it lies. Only once he has moved: until then the reader's
-    /// progression can still be the saved place itself, not the page he was shown.
+    /// progression can still be the saved place itself, not the page he was shown. Nor while a way back is offered: he
+    /// followed a link past it, and comes back to it with Back. Until the screens are counted, Readium's positions are
+    /// too coarse to say he is there (several screens of large type share one), so only passing it does.
     private func refreshOwnPlaceTab(_ own: (progression: Double, ahead: Bool, steps: Int)) {
-        guard slipKind == .ahead, slip != nil, hisSteps != own.steps,
-              let pages = pagesBetween(totalProgression, own.progression) else { return }
-        guard own.ahead ? pages > 0 : pages < 0 else {
+        guard slipKind == .ahead, slip != nil, hisSteps != own.steps, pendingBack == nil, !showJumpBack else { return }
+        let there = countedPagesBetween(totalProgression, own.progression).map { own.ahead ? $0 <= 0 : $0 >= 0 }
+            ?? (own.ahead ? totalProgression >= own.progression : totalProgression <= own.progression)
+        guard !there else {
             readerLog.notice("his place on offer: reached by reading, so the offer goes")
             return dismissSuggestion()
         }
+        guard let pages = pagesBetween(totalProgression, own.progression), pages != 0 else { return }
         let label = SyncSlip.ownPlaceTab(pagesOn: pages)
         if label != aheadTab { aheadTab = label }
     }

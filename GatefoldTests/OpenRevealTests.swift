@@ -321,6 +321,9 @@ final class StarvedOpenPage: ReaderPage {
         }
         await reads(to: 0.302)
         #expect(model.slip != nil && model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true, "the offer went before he reached his place")
+        // Within Readium's same position, a hair before his place, with no screens counted: not there yet.
+        await reads(to: 0.3099)
+        #expect(model.slip != nil, "the offer went a screen or two before his place")
         await reads(to: 0.312)
         #expect(model.slip == nil && model.suggestion == nil, "the offer stayed up past his place: \(model.aheadTab ?? "")")
         model.close()
