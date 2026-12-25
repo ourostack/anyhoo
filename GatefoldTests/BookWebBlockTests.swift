@@ -78,6 +78,21 @@ import WebKit
 
     private static func silent(_ servers: [String: Server]) -> [String] { kinds.filter { servers[$0]?.connections == 0 } }
 
+    /// Plays the page's video once the page has one, as he would: an iPhone's web view fetches none of a video until it
+    /// is played, whatever its `preload` says, and a script run from the app counts as his tap (run 51837084899, where
+    /// the page without the rules never asked for its video in 30 s).
+    private static func playVideo(in web: WKWebView) async throws {
+        let play = """
+        (() => { const v = document.querySelector('video'); if (!v) return false;
+        v.load(); v.play().catch(() => {}); return true; })()
+        """
+        for _ in 0..<600 {
+            if (try? await web.evaluateJavaScript(play) as? Bool) == true { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("the page never had its video")
+    }
+
     @Test(.timeLimit(.minutes(3))) func aPageWithTheRulesAsksNoServer() async throws {
         // Without the rules each server hears from the page, so a silent one below is the rules' doing.
         let open = try await Self.servers()
@@ -87,6 +102,7 @@ import WebKit
         defer { withExtendedLifetime(plain) {} }
         let began = ContinuousClock.now
         plain.loadHTMLString(Self.page(open), baseURL: nil)
+        try await Self.playVideo(in: plain)
         for _ in 0..<600 where !Self.silent(open).isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         let took = ContinuousClock.now - began
         let unasked = Self.silent(open)
@@ -100,6 +116,7 @@ import WebKit
         let guarded = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: config)
         defer { withExtendedLifetime(guarded) {} }
         guarded.loadHTMLString(Self.page(blocked), baseURL: nil)
+        try await Self.playVideo(in: guarded)
         // The page's last request has failed, then as long again as the open page took to ask for everything.
         var failed = false
         for _ in 0..<600 where !failed {
