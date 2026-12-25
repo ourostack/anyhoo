@@ -176,8 +176,8 @@ final class NothingAnimatesUnseenUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         XCTAssertEqual(spans.count, 1, "the book keeps its width while light crosses its cover (\(spans.sorted()))")
-        // Tapped near its right edge, where the next book's light begins.
-        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+        // Tapped toward its right side, where the next book's light begins.
+        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5)).tap()
         XCTAssertTrue(el("reader.page").waitForExistence(timeout: 60), "the book opened")
         awaitCount()
         let left = lasting("under the reader")
