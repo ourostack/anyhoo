@@ -7,7 +7,7 @@ import WebKit
 /// The turn-zone catch trusts a page's hit map to know every link and highlight a finger in a turn zone must still
 /// reach; a box missing from a map that is trusted is a dead tap, neither the link's nor a turn.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct TurnZoneHitMapTests {
     private final class Loaded: NSObject, WKNavigationDelegate {
         var done: CheckedContinuation<Void, Never>?

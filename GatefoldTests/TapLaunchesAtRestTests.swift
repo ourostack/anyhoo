@@ -9,7 +9,7 @@ import UIKit
 /// on 3 CPUs, and the open's longest frame was 2436 ms (probe run 47985940163). A device shows smaller holds from the
 /// same cause, so this counts the launches, not milliseconds: none from his tap until the zoom and his first turn are
 /// over. The count still gets its counters once he is at rest, one launch at a time.
-@MainActor @Suite(.serialized) struct TapLaunchesAtRestTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct TapLaunchesAtRestTests {
     @Test(.timeLimit(.minutes(5))) func aTappedBookLaunchesNoPageProcessInTheZoomOrItsFirstTurn() async throws {
         let rig = try await LastResortHostTests.rig("tap-launches")
         defer { rig.model.close(); rig.window.isHidden = true }

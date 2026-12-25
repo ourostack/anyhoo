@@ -36,6 +36,12 @@ final class CountingTallyPage: ReaderPage {
 /// them held the main thread for 10-14 s a tap. While Your Page is open he is still tuning the page: no
 /// count starts until it closes, and closing it starts one count of the layout he chose.
 @MainActor @Suite(.serialized) struct CountWhileTuningTests {
+    /// Reads the tally until it moves, however long a busy machine takes; the guard only ends a hang (gatefold#308).
+    private func untilCounted(_ page: CountingTallyPage, past seen: Int) async throws {
+        let guarded = HangGuard()
+        while page.countsStarted == seen, !guarded.hasPassed { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private func opened() async throws -> (ReaderModel, CountingTallyPage) {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
@@ -51,7 +57,7 @@ final class CountingTallyPage: ReaderPage {
         await model.load()
         await model.locationDidChange(opening)
         // The open's own count, once the page is up (counted in reads of the tally, not waited out).
-        for _ in 0..<200 where page.countsStarted == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await untilCounted(page, past: 0)
         try #require(page.countsStarted >= 1, "the open never started its count")
         // The open asks for numbers more than once (the chapters cleaned, the page shown): settle on its
         // last ask, 60 reads of the tally in a row with no new count.
@@ -87,7 +93,7 @@ final class CountingTallyPage: ReaderPage {
         #expect(!model.countStalled)
         let tuned = page.countsStarted
         model.tuning = false
-        for _ in 0..<200 where page.countsStarted == tuned { try await Task.sleep(for: .milliseconds(10)) }
+        try await untilCounted(page, past: tuned)
         for _ in 0..<50 { await Task.yield() }
         #expect(page.countsStarted == tuned + 1, "closing Your Page started \(page.countsStarted - tuned) counts, not one")
         #expect(model.countStallArmed, "the count closing Your Page started has no stall watch")
@@ -99,9 +105,12 @@ final class CountingTallyPage: ReaderPage {
     /// count that had stopped. A count held behind a reflow is held, not stalled, and the slot keeps saying so.
     @Test func aCountHeldBehindAReflowIsNeverCalledStalled() async throws {
         let (model, page) = try await opened()
-        let wait = ReaderModel.countStallWait
-        ReaderModel.countStallWait = .milliseconds(100)
-        defer { ReaderModel.countStallWait = wait }
+        // Shortened for this test alone: suites running beside it keep their minute.
+        try await ReaderModel.$countStallWait.withValue(.milliseconds(100)) { try await heldBehindAReflow(model, page) }
+        model.close()
+    }
+
+    private func heldBehindAReflow(_ model: ReaderModel, _ page: CountingTallyPage) async throws {
         // A new layout whose reflow hasn't ended: its count waits for the reflow's end.
         let before = page.countsStarted
         model.keeper.reflowWillBegin(.typography)
@@ -117,7 +126,6 @@ final class CountingTallyPage: ReaderPage {
         await model.refreshScreenNumbers(recount: true)
         #expect(page.countsStarted == before + 1, "the reflow's end started \(page.countsStarted - before) counts, not one")
         #expect(model.countStallArmed, "the count the reflow's end started has no stall watch")
-        model.close()
     }
 
     /// Opening Your Page and closing it with nothing changed leaves the count it found alone.

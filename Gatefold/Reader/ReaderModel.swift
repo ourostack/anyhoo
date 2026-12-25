@@ -629,8 +629,8 @@ final class ReaderModel {
             }
         }
     }
-    /// How long a count may go without counting a chapter before the slot goes quiet; unit tests shorten it.
-    static var countStallWait: Duration = .seconds(60)
+    /// How long a count may go without counting a chapter before the slot goes quiet; a unit test shortens its own.
+    @TaskLocal static var countStallWait: Duration = .seconds(60)
     /// UI tests: "Counting pages…" was drawn at least once (CI's slow reads can miss it on screen).
     var countingShownProbe = false
     /// UI tests: how many times the number's slot was drawn empty on a page he can see, with page numbers on

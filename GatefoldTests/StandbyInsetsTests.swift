@@ -11,7 +11,7 @@ import WebKit
 /// in the page's own bands: loaded without them, its words were placed for a taller page, and once it
 /// was swapped in and Readium asked for the bands, the page re-laid out under him and showed the lines
 /// before his place (#46's reviewer leg: ReopenAfterControls 0 of 5, the web view 944 pt tall, then 758).
-@MainActor @Suite(.serialized) struct StandbyInsetsTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct StandbyInsetsTests {
     private static func webViews(in view: UIView) -> [WKWebView] {
         if let web = view as? WKWebView { return [web] }
         return view.subviews.flatMap(webViews)

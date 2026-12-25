@@ -9,7 +9,7 @@ import WebKit
 /// A page measured before its stylesheets came was laid out again once they did, and his anchor moved two pages on
 /// after the last resort's check (run 47676665399).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct LayoutSettledScriptTests {
     /// Serves the test's pages, holding back the answer to each path in `held` until `release()`. A font is always
     /// answered as one that fails to load, which ends its load as surely.
