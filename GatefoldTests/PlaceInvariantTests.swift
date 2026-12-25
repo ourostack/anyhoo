@@ -574,7 +574,8 @@ import Testing
         await f.model.locationDidChange(try #require(f.page.currentLocation))
         let entry = try await placedEntry(f)
         nonisolated(unsafe) let publication = f.publication
-        let opened = try #require(await publication.locate(entry.link))
+        let openedFound = await publication.locate(entry.link)
+        let opened = try #require(openedFound)
         let fileStart = opened.copy(locations: { $0.fragments = []; $0.progression = 0 }, text: { $0 = Locator.Text() })
         f.page.linkOpens = fileStart
         f.page.fragmentAt = [:]
