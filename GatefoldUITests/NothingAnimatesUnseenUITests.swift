@@ -168,6 +168,16 @@ final class NothingAnimatesUnseenUITests: XCTestCase {
                       "the shelf shows a pending cover and the sync check, so this test sets up the case (\(census))")
         let cover = el("book.gutenberg-pride-and-prejudice")
         XCTAssertTrue(cover.waitForExistence(timeout: 30), "the book on the shelf")
+        // A tap on a book still downloading stops its download, so the tap waits until the book is here.
+        var state = (cover.value as? String) ?? ""
+        reads = 0
+        while reads < 240, state.contains("download") || state.contains("Cloud") {
+            if AppGone.ended(app, "the book's download", read: reads) { break }
+            reads += 1
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            state = (cover.value as? String) ?? ""
+        }
+        print("ANIMATIONS the book was here after \(reads) reads (\(state))")
         cover.tap()
         XCTAssertTrue(el("reader.page").waitForExistence(timeout: 60), "the book opened")
         awaitCount()
@@ -177,5 +187,17 @@ final class NothingAnimatesUnseenUITests: XCTestCase {
         XCTAssertEqual(moving(left), [], "nothing keeps moving under the reader")
         XCTAssertLessThan(tapWait(at: CGVector(dx: 0.5, dy: 0.5), "under the reader"), 45,
                           "a tap in the reader waited on no animation (\(census))")
+        // Every book has downloaded by now, and its cover is still held: the light moves again on the shelf.
+        let close = el("reader.close")
+        XCTAssertTrue(close.waitForExistence(timeout: 30), "the tap brought up the controls")
+        close.tap()
+        XCTAssertTrue(el("library.grid").waitForExistence(timeout: 30), "back on the shelf")
+        reads = 0
+        while reads < 240, !census.contains("pending cover's light") {
+            if AppGone.ended(app, "the animation census", read: reads) { break }
+            reads += 1
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertTrue(census.contains("pending cover's light"), "the covers are still held after the downloads (\(census))")
     }
 }

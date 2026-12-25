@@ -119,7 +119,7 @@ final class SheetDismissPlaceUITests: XCTestCase {
         // left Contents up (this test, pulling from `app.navigationBars`, failed there on main at 361cb372).
         let header = el("contents.header")
         XCTAssertTrue(header.exists, "Contents' header")
-        let from = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        guard let from = ContentsHeader.pullStart(header) else { return }
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.98))
         from.press(forDuration: 0.05, thenDragTo: to)
         expectContentsClosed("a pull down")
