@@ -438,7 +438,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var covers
     @State private var reader: ReaderModel?
-    @State private var openError: String?
     @State private var opening = false
     /// The books most likely to be opened next (Reading Now's first few), already open behind the shelf.
     @State private var warm: [ReaderModel] = []
@@ -642,11 +641,6 @@ struct RootView: View {
         .onChange(of: opening) { _, now in
             if !now, let waiting = app.handedOver { app.library.openRequest = waiting.bookID }
         }
-        .alert("Couldn't Open Book", isPresented: .constant(openError != nil)) {
-            Button("OK") { openError = nil }
-        } message: {
-            Text(openError ?? "")
-        }
     }
 
     /// The first layout: if a book is being reopened, find its picture for this window and theme.
@@ -786,6 +780,7 @@ struct RootView: View {
         // handler opens the book asked for, inside this call. It found nothing opening, and the book was parsed twice
         // into two readers (main run 46317221335: the second replaced the first, whose page never came up).
         opening = true
+        app.library.openError = nil
         app.library.noteOpened(book)
         // Tests only: the count's open, heard inside this one.
         if LaunchOptions.countInsideOpen, !Self.countHeardInsideOpen {
@@ -827,6 +822,7 @@ struct RootView: View {
         Task {
             defer { opening = false }
             do {
+                if LaunchOptions.openFails { throw CocoaError(.fileReadCorruptFile) }
                 let publication = try await BookOpener.shared.open(url)
                 let parsed = Date()
                 readerLog.notice("open: parsed after \(Date().timeIntervalSince(asked), privacy: .public) s")
@@ -876,7 +872,10 @@ struct RootView: View {
                 }
             } catch {
                 readerLog.notice("open: \(book.id, privacy: .public) failed after \(Date().timeIntervalSince(asked), privacy: .public) s: \(String(describing: type(of: error)), privacy: .public)")
-                openError = FriendlyError.message(for: error)
+                app.library.openError = FriendlyError.message(for: error)
+                // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
+                if book.id == app.reopenBookID { app.reopenBookID = nil }
+                reopenPicture = nil
                 BookOpener.forgetTap()
             }
         }

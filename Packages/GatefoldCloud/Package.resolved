@@ -51,7 +51,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ourostack/swift-toolkit.git",
       "state" : {
-        "revision" : "2f7f97368be91c5480d85a1201bce7f246e6d2a7"
+        "revision" : "01d28d8f0cc6282ba60688a65fc2a7966db56f01"
       }
     },
     {

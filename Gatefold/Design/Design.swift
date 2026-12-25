@@ -604,6 +604,8 @@ enum LaunchOptions {
     static var fakeCloud: Bool { defaults.bool(forKey: "GatefoldFakeCloud") || signedIn }
     /// Fake Cloud only: start signed in.
     static var signedIn: Bool { defaults.bool(forKey: "GatefoldSignedIn") }
+    /// UI tests only: every book fails to open, as a damaged file does.
+    static var openFails: Bool { isUITest && defaults.bool(forKey: "GatefoldOpenFails") }
     static var openBook: String? { defaults.string(forKey: "GatefoldOpenBook") }
     /// Reopening the last book at launch. UI tests and the open tours start from the shelf unless they ask.
     static var allowsReopen: Bool {

@@ -58,8 +58,10 @@ final class LibraryStore {
     private(set) var isRefreshing = false
     /// The Cloud has answered at least once since launch, so an empty shelf really is empty.
     private(set) var hasRefreshed = false
-    /// An import that failed (shown as an alert: the reader just asked for it).
+    /// What couldn't be added, and what couldn't be opened: said at the top of the shelf until closed, never as an
+    /// alert, because a look in the watched folder or a reopen at launch fails with nobody asking.
     var lastError: String?
+    var openError: String?
     /// Why the last refresh didn't reach the Cloud (shown quietly on the shelf, never as an alert).
     private(set) var syncProblem: SyncProblem?
     /// When the Cloud last answered, kept across launches for "In step with your e-reader · 5 min ago".
