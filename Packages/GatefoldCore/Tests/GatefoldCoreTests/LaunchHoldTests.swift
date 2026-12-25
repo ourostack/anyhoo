@@ -96,4 +96,12 @@ struct LaunchHoldTests {
         late.coversDrawn(at: 5.2)
         #expect(late.coversDrawnMs == nil, "drawn after the window: not timed")
     }
+
+    /// A launch whose first frame drew while iOS still counted the app as in the background is his when it comes
+    /// forward within 10 s, and not when he opens it later (gatefold#1070).
+    @Test func aLaunchThatComesForwardAtOnceIsHis() {
+        #expect(LaunchHold.isHisLaunch(cameForwardAfterMs: 0))
+        #expect(LaunchHold.isHisLaunch(cameForwardAfterMs: 10_000))
+        #expect(!LaunchHold.isHisLaunch(cameForwardAfterMs: 10_001))
+    }
 }

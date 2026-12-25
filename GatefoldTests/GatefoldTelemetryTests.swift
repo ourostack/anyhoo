@@ -478,6 +478,21 @@ struct GatefoldPlaceTelemetryTests {
         #expect(p["prewarmed"] == .bool(false))
     }
 
+    /// A launch that came forward after its first frame says how long it waited, its time to that frame unchanged, so
+    /// it can be told from the rest; one that wasn't timed says only why, that wait and the prewarm (gatefold#1070).
+    @Test func aLaunchThatWaitedSaysSoAndOneNotTimedSaysWhy() {
+        let p = GatefoldTelemetry.launchHoldProperties(ms: 90, kind: .cold, opensTo: .shelf, toFirstFrameMs: 900,
+                                                       toCoversDrawnMs: nil, waitedMs: 700, prewarmed: false, ownBeforeFirstFrameMs: 37)
+        #expect(p["waited"] == .int(1000))
+        #expect(p["to_first_frame"] == .int(1000))
+        let left = GatefoldTelemetry.launchUnmeasuredProperties(.left, waitedMs: nil, prewarmed: true)
+        #expect(Set(left.keys) == ["why", "prewarmed"], "it was on screen already")
+        #expect(left["why"] == .string("left"))
+        let ahead = GatefoldTelemetry.launchUnmeasuredProperties(.background, waitedMs: 60_000, prewarmed: true)
+        #expect(ahead["why"] == .string("background"))
+        #expect(ahead["waited"] == .int(64000))
+    }
+
     /// A launch whose process start the kernel didn't give sends no times; one into a book, whose shelf is under it,
     /// sends no covers' time.
     @Test func aLaunchWithoutItsStartOrIntoABookSendsNoTimeItCannotKnow() {

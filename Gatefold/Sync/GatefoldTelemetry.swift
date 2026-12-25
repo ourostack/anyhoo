@@ -288,14 +288,24 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// out for a launch into a book and for covers not drawn inside the 5 s. And whether iOS started the process ahead
     /// of him (a prewarm), whose times include the wait for his tap. A hold moved from after the first frame to before
     /// it (gatefold#1070) shows here. And our own work on main before the first frame (`OwnLaunchWork`, gatefold#1139),
-    /// in `ownMsBucket`'s steps, fine around its 50 ms bar. Nothing about the books.
+    /// in `ownMsBucket`'s steps, fine around its 50 ms bar. A launch that drew its first frame before it came forward
+    /// says how long it waited, its other times as they were. Nothing about the books.
     static func launchHoldProperties(ms: Int, kind: LaunchHold.Kind, opensTo: LaunchHold.Opens, toFirstFrameMs: Int?,
-                                     toCoversDrawnMs: Int?, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
+                                     toCoversDrawnMs: Int?, waitedMs: Int? = nil, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
         var p: [String: Value] = ["longest_hold": .string(LaunchHold.bucket(ms: ms)), "launch": .string(kind.rawValue),
                                   "opens_to": .string(opensTo.rawValue), "prewarmed": .bool(prewarmed),
                                   "own_before_first_frame": .int(ownMsBucket(ownBeforeFirstFrameMs))]
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
         if let toFirstFrameMs { p["to_first_frame"] = .int(msBucket(toFirstFrameMs)) }
         if opensTo == .shelf, let toCoversDrawnMs { p["to_covers_drawn"] = .int(msBucket(toCoversDrawnMs)) }
+        return p
+    }
+
+    /// A launch that wasn't timed: why (`LaunchHold.Unmeasured`), how long after its first frame it came forward if it
+    /// wasn't on screen, and whether iOS started it ahead of him. Nothing about the books.
+    static func launchUnmeasuredProperties(_ why: LaunchHold.Unmeasured, waitedMs: Int?, prewarmed: Bool) -> [String: Value] {
+        var p: [String: Value] = ["why": .string(why.rawValue), "prewarmed": .bool(prewarmed)]
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
         return p
     }
 
