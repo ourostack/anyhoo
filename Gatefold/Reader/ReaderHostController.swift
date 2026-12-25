@@ -7236,11 +7236,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let size = min(sign.intrinsicContentSize.width, max(8, margin - 6))
         sign.transform = CGAffineTransform(scaleX: size / sign.intrinsicContentSize.width, y: size / sign.intrinsicContentSize.width)
         sign.center = CGPoint(x: forward ? page.maxX - margin / 2 : page.minX + margin / 2, y: page.midY)
+        // It keeps to its margin if the page turns on its side meanwhile.
+        sign.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, forward ? .flexibleLeftMargin : .flexibleRightMargin]
         sign.alpha = 0
         sign.startAnimating()
         view.addSubview(sign)
         turnSign = sign
         UIView.animate(withDuration: 0.2) { sign.alpha = 1 }
+        UIAccessibility.post(notification: .announcement, argument: sign.accessibilityLabel)
         readerLog.notice("turn: held past 1 s, so the margin says its page is coming")
         // Kept for a test, whose tap waits for the app to go idle and so misses the sign itself.
         if LaunchOptions.isUITest { markForTest("reader.turnSignShown", size <= margin ? "in the margin" : "over the words") }
