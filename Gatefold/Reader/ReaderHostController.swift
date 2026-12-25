@@ -289,6 +289,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var openNeighbour: OpenNeighbour?
     /// UI tests: the open's kept chapter is asked for and its request hasn't reached the server yet (`runJumpProbe`).
     var keptChapterLaunching: Bool {
+        if openChapterOwed, weakModel?.chromeVisible != true { return true }
         switch openNeighbour {
         case .asked, .seen: return true
         case nil, .counted: return false
@@ -310,6 +311,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming, !isTurning, counter == nil, !countPausedForTurns,
               chapterReadyForward != forward else { return false }
         chapterReadyForward = forward
+        dropOpenChapter()
         chapterAsksForTest.append(.now)
         keptChapterLoadForTest = .asked
         markForTest("reader.keptChapter", "loading")
@@ -324,6 +326,42 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.notice("chapter ready: the one \(forward ? "after" : "before", privacy: .public) loads beside the page; the app's footprint \(MemoryFootprint.text(MemoryFootprint.appBytes()), privacy: .public)")
         return true
     }
+    /// The open's kept chapter waits until the page has been left alone this long.
+    static let openChapterQuiet: Duration = .milliseconds(1500)
+    /// The open's kept chapter is still to be asked for.
+    private var openChapterOwed = false
+    private var openChapterWait: Task<Void, Never>?
+
+    /// The page is up after an open: the chapter beside it is asked for once he has left the page alone a moment, with
+    /// the controls down. Asked for as the cover lifted, its new web view took the page process a jump made just then
+    /// needed, and the jump stood still for 3 to 6 s (gatefold#1188). A jump drops the ask, as it drops the chapter; the
+    /// next turn's landing asks again.
+    func keepNextChapterOnceQuiet() {
+        guard weakModel?.isWarming == false else { return }
+        openChapterOwed = true
+        openChapterTouched()
+    }
+
+    /// He touched the page, or the controls went up or down: the wait starts over.
+    func openChapterTouched() {
+        guard openChapterOwed else { return }
+        openChapterWait?.cancel()
+        // With the controls up a jump may be next: the wait starts as they go down.
+        guard weakModel?.chromeVisible != true else { return }
+        openChapterWait = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.openChapterQuiet)
+            guard !Task.isCancelled, let self, !self.closed, self.openChapterOwed else { return }
+            self.prepareNextChapter()
+            self.dropOpenChapter()
+        }
+    }
+
+    private func dropOpenChapter() {
+        openChapterOwed = false
+        openChapterWait?.cancel()
+        openChapterWait = nil
+    }
+
     /// The launch the chapter kept ready holds after his tap, and its spread once it has begun, until its page process asks for its page.
     private var chapterLaunch: (token: Int, spread: Int?)?
 
@@ -744,6 +782,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // off before this touch can drag the page sideways under the curl.
             self?.disablePanningIfNeeded()
             self?.weakModel?.noteInteraction()
+            self?.openChapterTouched()
         }, onDrag: { [weak self] in self?.weakModel?.noteDrag() },
         onFirstDown: { [weak self] point, time in
             self?.pageTaps.glassDown(at: point, time: time)
@@ -6427,6 +6466,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func jumpStarts(toward target: Locator, losesLoadForTest: Bool = false, correcting: Bool = false) -> Bool {
         let file = Self.fileName(target.href.string)
         jumpsStartedForTest += 1
+        dropOpenChapter()
         // The model's correction of the jump on its way (`go(correcting:)`) is that jump: its target stays the one
         // watched, reloaded or shown by the last resort, and its sends wait on its reload as its own do.
         if correcting {

@@ -1230,8 +1230,9 @@ final class ReaderModel {
         if landingGuardPlace != nil { Task { [weak self] in await self?.guardLanding() } }
         withAnimation(.easeOut(duration: 0.3)) { pageReady = true } completion: { [weak self] in
             self?.coverLifted = true
-            // Once the cover is off: the next chapter loads beside the page when no count is under way.
-            self?.host?.prepareNextChapter()
+            // Once the cover is off and he has left the page alone a moment: the next chapter loads beside the page when
+            // no count is under way.
+            self?.host?.keepNextChapterOnceQuiet()
         }
         host?.resumeIfUncovered(all: true)
         if LaunchOptions.isUITest { host?.notePageWebView() }
@@ -4487,6 +4488,7 @@ final class ReaderModel {
 
     func setChrome(_ visible: Bool) {
         withAnimation(Motion.chrome) { chromeVisible = visible }
+        host?.openChapterTouched()
     }
 
     /// A tap on the page that showed or hid the controls, and did nothing else.
@@ -4507,6 +4509,7 @@ final class ReaderModel {
     /// Without the animation: the controls go down before the page is pictured for a reopen.
     func setChromeNow(_ visible: Bool) {
         chromeVisible = visible
+        host?.openChapterTouched()
     }
 
     // MARK: Jumps
