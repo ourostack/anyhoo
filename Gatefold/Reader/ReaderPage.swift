@@ -1,3 +1,4 @@
+import CoreGraphics
 import GatefoldCore
 import ReadiumShared
 
