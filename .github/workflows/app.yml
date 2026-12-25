@@ -1610,7 +1610,8 @@ jobs:
   # try passes them, so on a pull request it runs the pull-request list (ci-retry.py `retry_caller_problems`).
   retry-plan-ipad-place:
     name: Which ipad-place shards to retry
-    needs: [changes, ipad-place]
+    # `build` too, in every plan: a job that gave its Mac back to a queued build retries once it's built (#1397).
+    needs: [changes, build, ipad-place]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1698,7 +1699,7 @@ jobs:
 
   retry-plan-ipad-undo:
     name: Which ipad-undo shards to retry
-    needs: [changes, ipad-undo]
+    needs: [changes, build, ipad-undo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1778,7 +1779,7 @@ jobs:
 
   retry-plan-ipad-taps:
     name: Which ipad-taps shards to retry
-    needs: [changes, ipad-taps]
+    needs: [changes, build, ipad-taps]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1858,7 +1859,7 @@ jobs:
 
   retry-plan-ipad-reviewer:
     name: Which ipad-reviewer shards to retry
-    needs: [changes, ipad-reviewer]
+    needs: [changes, build, ipad-reviewer]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1938,7 +1939,7 @@ jobs:
 
   retry-plan-duo:
     name: Which duo shards to retry
-    needs: [changes, duo]
+    needs: [changes, build, duo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -2094,7 +2095,7 @@ jobs:
   # once; any other place that failed is never retried (scripts/ci-retry.py, GROUP=unfold).
   retry-plan-unfold:
     name: Which places were cancelled
-    needs: [changes, unfold]
+    needs: [changes, build, unfold]
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.reader != 'false' && needs.changes.outputs.unfold != 'false' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed job's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -2470,6 +2471,8 @@ jobs:
         id: artifact
         timeout-minutes: 36
         uses: ./.github/actions/await-build
+        with:
+          queued-limit: "0" # nothing in this run retries this job, so it waits on
       - id: fetch
         # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
         # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.

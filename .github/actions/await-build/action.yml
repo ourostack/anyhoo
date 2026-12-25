@@ -4,6 +4,13 @@ description: >-
   Xcode, so a simulator job can boot alongside the build instead of after it (gatefold#39). Fails when the build ends
   red or cancelled, or passes with another Xcode's name: never a skip, which would count as a pass. Needs the
   `actions: read` permission and the Xcode already selected.
+inputs:
+  queued-limit:
+    description: >-
+      Give this job's Mac back once the build has still not got one of its own after this many seconds; 0 waits on. Its
+      error says no app code ran, so scripts/ci-retry.py runs the shard or place again once the build is done (#1397). A
+      build takes 5 to 7 min once it has a Mac, and setup has 30, so one still queued at 22 min can't finish in time.
+    default: "1320"
 outputs:
   artifact:
     description: The artifact's name, gatefold-tests-<commit>-xcode-<version>-<build>.
@@ -15,6 +22,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        QUEUED_LIMIT: ${{ inputs.queued-limit }}
       run: |
         set -eu
         # The name `build` gives it; this job must have selected the same Xcode, so it names what it needs itself.
@@ -42,6 +50,10 @@ runs:
           esac
           # A line a minute: every job GitHub cancelled from outside had sat 10 to 15 min in this silent loop (gatefold#404).
           waited=$(( $(date +%s) - started ))
+          if [ "$build" = "queued null" ] && [ "$QUEUED_LIMIT" -gt 0 ] && [ "$waited" -ge "$QUEUED_LIMIT" ]; then
+            echo "::error::No app code ran: Build for testing was still waiting for a Mac after $waited s, so this job gave its own back (#1397)"
+            exit 1
+          fi
           if [ $(( waited % 60 )) -lt 15 ] && [ "$waited" -ge 60 ]; then echo "$(date -u +%T) Build for testing is ${build:-unknown} after $waited s"; fi
           sleep 15
         done
