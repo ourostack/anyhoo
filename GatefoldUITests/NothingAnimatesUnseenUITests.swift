@@ -168,6 +168,16 @@ final class NothingAnimatesUnseenUITests: XCTestCase {
                       "the shelf shows a pending cover and the sync check, so this test sets up the case (\(census))")
         let cover = el("book.gutenberg-pride-and-prejudice")
         XCTAssertTrue(cover.waitForExistence(timeout: 30), "the book on the shelf")
+        // A tap on a book still downloading stops its download, so the tap waits until the book is here.
+        var state = (cover.value as? String) ?? ""
+        reads = 0
+        while reads < 240, state.contains("download") || state.contains("Cloud") {
+            if AppGone.ended(app, "the book's download", read: reads) { break }
+            reads += 1
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            state = (cover.value as? String) ?? ""
+        }
+        print("ANIMATIONS the book was here after \(reads) reads (\(state))")
         cover.tap()
         XCTAssertTrue(el("reader.page").waitForExistence(timeout: 60), "the book opened")
         awaitCount()
