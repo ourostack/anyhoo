@@ -38,6 +38,10 @@ final class ScriptedPage: ReaderPage {
     /// Whether the page says its chapter is still loading (Readium's spinner up, the web view still loading).
     var loadingChapter = false
     var isLoadingChapter: Bool { loadingChapter }
+    /// His hand moves the page: a slide's swipe under way.
+    var isUnderHisHand = false
+    /// The page he lifted a leaf from, while the web view shows the page beneath it.
+    var leafUp: LeafUp?
     /// Reports a jump's page before the jump returns, as Readium can.
     var reportsBeforeReturn = false
     private var held: [CheckedContinuation<Void, Never>] = []
