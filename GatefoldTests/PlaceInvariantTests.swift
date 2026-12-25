@@ -953,6 +953,38 @@ import Testing
         f.model.close()
     }
 
+    /// A leaf of his is up, or laid back with the web view still on the page beneath it, in the next file or this one: his
+    /// page is the one he lifted the leaf from, whether Readium names it or the file's start.
+    /// Laid back, nothing is read off the screen: Readium's place stands.
+    @Test(arguments: ["up", "up, Readium names the file's start", "laid back"]) func aPageBeneathALeafIsNoPlace(leaf: String) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .curl }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        func at(_ progression: Double) -> Locator {
+            opened.copy(locations: { $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
+        }
+        let his = f.page.screenShowing(at(0.9))
+        f.page.leafUp = LeafUp(screen: leaf == "laid back" ? nil : his)
+        f.page.isUnderHisHand = true
+        // The page beneath: far enough on that the page and a half allowed under his finger doesn't cover it.
+        f.page.screen = f.page.screenShowing(at(0.5))
+        f.page.anchorReadsAt = at(0.5)
+        f.page.anchorText = "stand-in words on the page beneath"
+        let named = at(leaf.hasSuffix("start") ? 0 : 0.9)
+        f.page.currentLocation = named
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(named)
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        let page = ScriptedPage.viewport / his.scrollWidth
+        #expect(abs((kept.locations.progression ?? 0) - 0.9) <= page, "kept at \(kept.locations.progression ?? -1), not the page he lifted the leaf from")
+        #expect(kept.text.highlight == nil, "the page beneath's words were kept as his page's")
+    }
+
     /// With his finger on the page the screen is between two pages: the page Readium named stands, not the point between.
     @Test func aPageUnderHisFingerIsNoPlace() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)

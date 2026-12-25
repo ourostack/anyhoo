@@ -3530,7 +3530,13 @@ final class ReaderModel {
     /// a leave's write (`keepTurnNow`), Back's memory (`rememberPlace`) and a restore's stand-in (#860's
     /// `askAgainIfReadiumNamesAnotherPage`, which measures by the page's script at the cover's lift).
     func placeAsShown(naming named: Locator?) -> Locator? {
-        guard keeper.reflowing == nil, let screen = page?.screenNow() else { return nil }
+        // A leaf laid back whose page isn't back yet: the web view can still show the page beneath, never his.
+        if page?.leafUp != nil, page?.isTurning != true { return nil }
+        return page?.screenNow().flatMap { placeAsShown(on: $0, naming: named) }
+    }
+
+    private func placeAsShown(on screen: ScreenNow, naming named: Locator?) -> Locator? {
+        guard keeper.reflowing == nil else { return nil }
         let inFile = named.map { ScreenPageGeometry.document(screen.path, isChapter: $0.href.string) } ?? false
         guard let at = ScreenPageGeometry.placeAsShown(named: named?.locations.progression, inShownFile: inFile,
                                                       scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft,
@@ -3545,8 +3551,10 @@ final class ReaderModel {
 
     /// `placeAsShown` while his hand moves the page: the whole page nearest the screen, which is the one he set off from or
     /// the one beside it. Nil while Readium's place is within a page and a half of the screen: that is the page he set off
-    /// from, and it stands.
+    /// from, and it stands. Under a leaf of his, or one laid back whose page isn't back yet, the web view shows the page
+    /// beneath: the screen he lifted the leaf from is his page, and with that unread Readium's place stands.
     private func pageUnderHisHand(naming named: Locator) -> Locator? {
+        if let leaf = page?.leafUp { return leaf.screen.flatMap { placeAsShown(on: $0, naming: named) } }
         guard keeper.reflowing == nil, let screen = page?.screenNow(), screen.viewportWidth > 0,
               let shown = placeAsShown(naming: named) else { return nil }
         if shown.href == named.href, let at = named.locations.progression,
@@ -3979,9 +3987,10 @@ final class ReaderModel {
         // Readium can still name another page as this move is kept: a file it has just reloaded, at its start, while the
         // screen shows the page he turned back to, and a touch that moves nothing brings that name again. The page shown
         // is his place, with the words read on it (gatefold#152, #128). Under his hand the screen is a page on its way, so
-        // the whole page nearest it is. Not in Scroll, where the screen's place down a chapter isn't read.
+        // the whole page nearest it is. Not in Scroll, where the screen's place down a chapter isn't read, nor just after a
+        // reflow, when the scroll view can still be on the old layout's spread (up to 0.75 s after an unfold).
         let handled = page?.isUnderHisHand == true
-        if fresh == nil, !asGiven, !leaving, !placeOnly, pageTurn != .scroll, moves == judgedMove,
+        if fresh == nil, !asGiven, !leaving, !placeOnly, !justReflowed, pageTurn != .scroll, moves == judgedMove,
            let shown = handled ? pageUnderHisHand(naming: reported) : placeAsShown(naming: reported) {
             reported = shown
             here = anchorLocator.flatMap { !handled && $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown

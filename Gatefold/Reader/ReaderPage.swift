@@ -16,6 +16,9 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
+    /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
+    /// web view then shows the page beneath, which is not his until the turn lands.
+    var leafUp: LeafUp? { get }
     /// The chapter on its way is still loading (Readium's spinner up, or a web view still loading): a jump
     /// there is waited for, not given up on.
     var isLoadingChapter: Bool { get }
@@ -131,6 +134,7 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
+    var leafUp: LeafUp? { nil }
     var isTurning: Bool { false }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }
@@ -158,6 +162,12 @@ extension ReaderPage {
     func spanOnScreenNow(of named: Locator) -> ClosedRange<Double>? { nil }
     func holdLandingPicture() -> Bool { false }
     func releaseLandingPicture(landed: Bool, current: @escaping @MainActor () -> Bool) async {}
+}
+
+/// A leaf of his that is up (`ReaderPage.leafUp`).
+struct LeafUp: Equatable {
+    /// The screen as he lifted the leaf; nil when it couldn't be read, and once the leaf is laid back.
+    var screen: ScreenNow?
 }
 
 /// The screen as the web view's scroll view has it (`ReaderPage.screenNow`): its file's path as the web view loaded it,

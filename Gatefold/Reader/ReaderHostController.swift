@@ -270,7 +270,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
             }
         }
-        willSet { if isTurning, !newValue { lastTurnEnded = deadlines.now } }
+        willSet {
+            if isTurning, !newValue {
+                lastTurnEnded = deadlines.now
+                if !leafLayingBack { leafUp = nil }
+            }
+        }
     }
     /// On `deadlines`, as everything rest waits on is (`restChanged`).
     private var lastTurnEnded: ContinuousClock.Instant?
@@ -4013,10 +4018,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// His drag of the page or his turn is under way, or his finger is on the page's own scroll view (a slide's swipe).
     private func hisHandOnThePage(_ web: WKWebView?) -> Bool {
-        dragging || isTurning || web?.scrollView.isTracking == true || web?.scrollView.isDecelerating == true
+        if dragging || isTurning { return true }
+        // The web view's own scroll view, and Readium's around it, which a slide's swipe into another chapter moves.
+        var view: UIView? = web?.scrollView
+        while let now = view {
+            if let scroll = now as? UIScrollView, scroll.isTracking || scroll.isDecelerating { return true }
+            view = now.superview
+        }
+        return false
     }
 
-    var isUnderHisHand: Bool { hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)) }
+    var isUnderHisHand: Bool { leafUp != nil || hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)) }
 
     /// How many times the late look brings the scroll view to his words' spread before it lets it stand as it is.
     private static let screenMoves = 3
@@ -5127,6 +5139,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // Whether his tap came while the leaf was pictured, for the counts: CI's turns can't say how often a reader's do.
         turnLeaf = ready != nil ? .ready : leafMaking != nil ? .making : .absent
         turnInput = committed ? .tap : .swipe
+        // Lifted before the leaf before it has settled, the screen may still be the page beneath that one: not read.
+        if leafUp == nil { leafUp = LeafUp(screen: screenNow()) }
+        leafLayingBack = false
         isTurning = true
         turnsBegun += 1
         heldBeneath = nil
@@ -5322,6 +5337,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         let uncovered = curl.beneath, uncoveredFrame = curl.beneathFrame
         curl.reset()
+        // Laid back, the web view can show the page beneath for a moment yet, and a jump of his can land meanwhile: until
+        // it is settled nothing is read off the screen or the leaf.
+        leafLayingBack = !complete
+        if !complete { leafUp = LeafUp(screen: nil) }
         isTurning = false
         stopFilmstrip()
         if complete, Self.probesLanding {
@@ -5356,6 +5375,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let scrollBack = ContinuousClock.now
         let pageBack = back ? await pageComesBack(to: lifted, within: Self.layBackScrollWait - (scrollBack - started)) : false
         await nextFrame()
+        if turnsBegun == turn, !isTurning {
+            leafLayingBack = false
+            leafUp = nil
+        }
         guard let model = weakModel, !isTurning, turnsBegun == turn else { return }
         if !back {
             readerLog.notice("turn: the laid-back page's scroll view did not come back within \(Self.layBackScrollWait, privacy: .public); its words, bookmark and anchor read again as it stands")
@@ -5442,6 +5465,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private static let layBackReportWait: Duration = .milliseconds(700)
     /// Turns begun, so a judgement of a lay-back made after another turn began is dropped.
     private var turnsBegun = 0
+    /// The page he lifted a leaf from (`LeafUp`), until its turn lands or the web view is back on it.
+    private(set) var leafUp: LeafUp?
+    /// A leaf laid back whose page the web view may not show yet (`remeasureLaidBack`).
+    private var leafLayingBack = false
     /// The place reported as the turn began: the page a brush's leaf lays back on.
     private var liftedFrom: Locator?
     /// Where the web view's scroll view was as the turn began: where a brush's laid-back page comes back to.
