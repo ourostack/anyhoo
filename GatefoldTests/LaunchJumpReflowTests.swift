@@ -12,6 +12,9 @@ import Testing
 final class TwoStepJumpPage: ReaderPage {
     var currentLocation: Locator?
     var isTurning = false
+    /// The chapter is still loading.
+    var loadingChapter = false
+    var isLoadingChapter: Bool { loadingChapter }
     weak var model: ReaderModel?
     /// Reads of the page on screen before the jump shows its place.
     let readsToLand: Int
