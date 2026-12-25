@@ -119,11 +119,13 @@ final class LateLookPage: ReaderPage {
         model.wordsOnScreenCap = .milliseconds(600)
         page.lookLeaves = Self.beforeWords
         page.screenLeaves = [Self.beforeWords]
-        // His words never come, so the cap is the look's only way out: finishing at all is lifting at the cap, and the
-        // test's limit guards a hang. A fixed 3 s bar on how soon raced a busy runner.
+        // His words never come, so the cap is the look's only way out, and the asks say which cap: one at the start, then
+        // one at least 250 ms after each look, none begun past 0.6 s. A busy runner only makes them fewer. A fixed 3 s
+        // bar on how soon raced one.
         let finished = await Self.rotate(model, page: page)
         #expect(finished, "the restore didn't finish")
         #expect(page.screenAsks >= 2, "his words were put on screen only \(page.screenAsks) times before the cap")
+        #expect(page.screenAsks <= 4, "his words were put on screen \(page.screenAsks) times: the look outlasted its 0.6 s cap")
         #expect(!model.wordsOnScreenGaveUp.isEmpty, "the cover lifted without his words and said nothing")
         #expect(model.keeper.anchor == anchor, "the spread before his became his place")
         model.close()

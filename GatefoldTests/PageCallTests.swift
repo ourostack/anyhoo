@@ -52,7 +52,7 @@ struct PageCallTests {
             let (web, loaded) = try await page()
             gone = web
             let held = Task { @MainActor in
-                await longer.ask("never", web, "await new Promise(() => {}); return 'never';", within: .seconds(600)) { $0 as? String }
+                await longer.ask("never", web, "await new Promise(() => {}); return 'never';", within: .seconds(150)) { $0 as? String }
             }
             await until(5) { longer.pending == 1 }
             answer = await PageCalls().ask("never", web, "await new Promise(() => {}); return 'never';", within: .milliseconds(300)) {
@@ -93,7 +93,7 @@ struct PageCallTests {
                 // A deadline past this test's limit: the call ends because its calls
                 // were ended, or not at all. A fixed bar on how soon (1 s) was a race with a busy runner.
                 let answer = await owner.calls.ask("never", web, "await new Promise(() => {}); return 'never';",
-                                                   within: .seconds(600)) { $0 as? String }
+                                                   within: .seconds(150)) { $0 as? String }
                 withExtendedLifetime(owner) {}
                 return answer
             }
@@ -106,7 +106,7 @@ struct PageCallTests {
         #expect(calls?.pending == 0)
         #expect(gone == nil, "its task still held what it held after the call ended")
         // And a call asked after the end isn't sent: sent, the page would answer it.
-        let late = await calls?.ask("late", web, "return 'late';", within: .seconds(600)) { $0 as? String }
+        let late = await calls?.ask("late", web, "return 'late';", within: .seconds(150)) { $0 as? String }
         #expect(late == nil, "a call asked after the end was sent")
     }
 
@@ -119,7 +119,7 @@ struct PageCallTests {
         let calls = PageCalls()
         let call = Task { @MainActor in
             // A deadline past this test's limit: the call ends because its task was cancelled, or not at all.
-            await calls.ask("never", web, "await new Promise(() => {}); return 'never';", within: .seconds(600)) { $0 as? String }
+            await calls.ask("never", web, "await new Promise(() => {}); return 'never';", within: .seconds(150)) { $0 as? String }
         }
         await until(5) { calls.pending == 1 }
         try #require(calls.pending == 1, "the call was asked")
@@ -148,7 +148,7 @@ struct PageCallTests {
             call = Task { @MainActor in
                 // A deadline past this test's limit: the call ends at the close, or not at all.
                 let answer = await host.pageCalls.ask("never", web, "await new Promise(() => {}); return 'never';",
-                                                      within: .seconds(600)) { $0 as? String }
+                                                      within: .seconds(330)) { $0 as? String }
                 withExtendedLifetime(host) {}
                 return answer
             }

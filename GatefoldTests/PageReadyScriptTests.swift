@@ -322,9 +322,19 @@ struct PageReadyScriptTests {
         let (web, window, loaded) = try await show("/n.html", server: server)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         web.scrollView.alpha = 0
-        // Never shown, the show's cap is its only way out: falling back at all is falling back at the cap, and the
-        // test's limit guards a hang. A fixed 4 s bar on how soon raced a busy runner.
+        // Never shown, the show's cap is its only way out. Asked beside it, first, with a longer share for the show: still
+        // waiting when this one falls back, so this one fell back at the cap. A fixed 4 s bar raced a busy runner.
+        final class Result { var ask: ReaderHostController.ReadyAsk? }
+        let longer = Result()
+        let held = Task { @MainActor in
+            longer.ask = await ReaderHostController.askReadyOnceLoaded([web], loadLimit: .seconds(5), showLimit: .seconds(60),
+                                                                       deadline: .seconds(2))
+        }
+        await Task.yield()
         let ask = await ReaderHostController.askReadyOnceLoaded([web], loadLimit: .seconds(5), deadline: .seconds(2))
+        #expect(longer.ask == nil, "the show's cap was no shorter than a 60 s one")
+        web.scrollView.alpha = 1
+        await held.value
         #expect(!ask.shown)
         #expect(ask.timedOut)
     }
