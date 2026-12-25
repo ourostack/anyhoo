@@ -2142,7 +2142,8 @@ import Testing
             if abs(total - from) > abs((far ?? from) - from) { far = total }
         }
         let away = try #require(far)
-        let next = try #require(await S.locate(f.publication, away + (away > from ? -0.003 : 0.003)))
+        let nextFound = await S.locate(f.publication, away + (away > from ? -0.003 : 0.003))
+        let next = try #require(nextFound)
         let his = try #require(next.locations.totalProgression)
         try #require(next.href == target.href && abs(his - from) > 0.01, "the chapter is too short for a swipe well away from Back's page")
         await f.model.go(toProgression: away, rememberBack: true)
@@ -2193,7 +2194,8 @@ import Testing
         var ends = from
         let start = target.copy(locations: { $0.progression = 0; $0.position = nil; $0.totalProgression = from - 0.01 })
         if move == "turn" {
-            let turned = try #require(await S.locate(f.publication, away - 0.003))
+            let turnedFound = await S.locate(f.publication, away - 0.003)
+            let turned = try #require(turnedFound)
             ends = try #require(turned.locations.totalProgression)
             try #require(turned.href == target.href && abs(ends - from) > 0.01, "the chapter is too short for a turn well away from Back's page")
             f.page.currentLocation = turned
