@@ -105,7 +105,8 @@ import Testing
         let held = LeaveGate()
         o.model.mappingWait = { await held.wait() }
         o.model.unmappedPlaceWait = .milliseconds(20)
-        let turned = try #require(await ReaderSyncTests.locate(o.publication, 0.31))
+        let turnedFound = await ReaderSyncTests.locate(o.publication, 0.31)
+        let turned = try #require(turnedFound)
         o.page.currentLocation = turned
         o.model.userTurnedPage()
         try await o.untilWaiting(at: held)
