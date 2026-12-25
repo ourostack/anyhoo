@@ -124,10 +124,9 @@ final class RotationRepro: XCTestCase {
         }.ok
     }
 
-    /// The ordinary path, on whatever machine it gets. It went red for gatefold#133 only when the runner was so slow
-    /// that the rotation's restore outlasted the 12 s watchdog and he left before it settled (the place logs of all
-    /// three red runs kept: 42861501662, 42937215650, 42936738091); on a quicker one it passed with the bug in. Nothing
-    /// earlier tests leave behind does that, so no order of tests makes this a guard for #133 (gatefold#193). The guard is
+    /// The ordinary path, on whatever machine it gets, so no guard for gatefold#133. In every red log still kept (runs
+    /// 42861501662, 42937215650 and 42936738091 among them) the rotation's restore outlasted the 12 s watchdog and he
+    /// left before it settled, and no order of tests tried brings that about reliably (gatefold#193). The guard is
     /// `testRotateThenLeaveWhileTheRestoreWaitsOnItsPage`, which holds the restore itself.
     func testRotateThenLeaveWithoutTurning() throws {
         try rotateThenLeave()

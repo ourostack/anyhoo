@@ -885,9 +885,9 @@ jobs:
             cold: true
             lane: 6
           - shard: ipad-rotate-midturn
-            # Rotation: 182 + 160, then on main the ordinary rotate-then-leave, 545. Its order doesn't matter: #133 showed
-            # in it only when a slow runner stalled the rotation's restore, which ipad-rotate-restore's tests do
-            # themselves (#193). On a pull request only the mid-turn tests run, unless it touches the reader's place code.
+            # Rotation: 182 + 160, then on main the ordinary rotate-then-leave, 545. It doesn't need to follow the
+            # mid-turn tests: what guards #133 is ipad-rotate-restore's test that stalls the restore itself (#193).
+            # On a pull request only the mid-turn tests run, unless it touches the reader's place code.
             tests: >-
               RotationMidTransitionUITests RotationRepro/testRotateThenLeaveWithoutTurning
             skip: >-
