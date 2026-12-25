@@ -27,14 +27,14 @@ final class LaunchHoldHostTests: XCTestCase {
     /// What `whenForward` ran with, and the time it reads.
     @MainActor private final class Forward {
         var clock = Date(timeIntervalSince1970: 10)
-        var waited: [Int] = []
+        var waited: [Int?] = []
     }
 
     /// A launch on screen is watched at once.
     func testALaunchOnScreenIsWatchedAtOnce() {
         let seen = Forward()
         LaunchHoldWatch.whenForward(inBackground: false, center: NotificationCenter()) { seen.waited.append($0) }
-        XCTAssertEqual(seen.waited, [0])
+        XCTAssertEqual(seen.waited, [nil])
     }
 
     /// A launch whose first frame drew while iOS still counted the app as in the background is watched when it comes
@@ -50,6 +50,15 @@ final class LaunchHoldHostTests: XCTestCase {
         seen.clock = Date(timeIntervalSince1970: 90)
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertEqual(seen.waited, [400], "a later return is no launch")
+    }
+
+    /// The app becoming active ends the wait too, if the notice that it was entering the foreground came too early.
+    func testBecomingActiveAloneEndsTheWait() {
+        let center = NotificationCenter()
+        let seen = Forward()
+        LaunchHoldWatch.whenForward(inBackground: true, center: center, now: { seen.clock }) { seen.waited.append($0) }
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(seen.waited, [0])
     }
 
     /// Waits for the newest warm-up's trip out of the window to be done: made, or called off. The deadline only bounds

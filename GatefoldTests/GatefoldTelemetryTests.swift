@@ -485,9 +485,12 @@ struct GatefoldPlaceTelemetryTests {
                                                        toCoversDrawnMs: nil, waitedMs: 700, prewarmed: false, ownBeforeFirstFrameMs: 37)
         #expect(p["waited"] == .int(1000))
         #expect(p["to_first_frame"] == .int(1000))
-        let left = GatefoldTelemetry.launchUnmeasuredProperties(.left, waitedMs: 0, prewarmed: true)
-        #expect(Set(left.keys) == ["why", "waited", "prewarmed"])
+        let left = GatefoldTelemetry.launchUnmeasuredProperties(.left, waitedMs: nil, prewarmed: true)
+        #expect(Set(left.keys) == ["why", "prewarmed"], "it was on screen already")
         #expect(left["why"] == .string("left"))
+        let ahead = GatefoldTelemetry.launchUnmeasuredProperties(.background, waitedMs: 60_000, prewarmed: true)
+        #expect(ahead["why"] == .string("background"))
+        #expect(ahead["waited"] == .int(64000))
     }
 
     /// A launch whose process start the kernel didn't give sends no times; one into a book, whose shelf is under it,

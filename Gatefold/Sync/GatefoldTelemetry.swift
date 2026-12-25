@@ -291,20 +291,22 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// in `ownMsBucket`'s steps, fine around its 50 ms bar. A launch that drew its first frame before it came forward
     /// says how long it waited, its other times as they were. Nothing about the books.
     static func launchHoldProperties(ms: Int, kind: LaunchHold.Kind, opensTo: LaunchHold.Opens, toFirstFrameMs: Int?,
-                                     toCoversDrawnMs: Int?, waitedMs: Int = 0, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
+                                     toCoversDrawnMs: Int?, waitedMs: Int? = nil, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
         var p: [String: Value] = ["longest_hold": .string(LaunchHold.bucket(ms: ms)), "launch": .string(kind.rawValue),
                                   "opens_to": .string(opensTo.rawValue), "prewarmed": .bool(prewarmed),
                                   "own_before_first_frame": .int(ownMsBucket(ownBeforeFirstFrameMs))]
-        if waitedMs > 0 { p["waited"] = .int(msBucket(waitedMs)) }
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
         if let toFirstFrameMs { p["to_first_frame"] = .int(msBucket(toFirstFrameMs)) }
         if opensTo == .shelf, let toCoversDrawnMs { p["to_covers_drawn"] = .int(msBucket(toCoversDrawnMs)) }
         return p
     }
 
-    /// A launch that wasn't timed: why (`LaunchHold.Unmeasured`), how long after its first frame it came forward, and
-    /// whether iOS started it ahead of him. Nothing about the books.
-    static func launchUnmeasuredProperties(_ why: LaunchHold.Unmeasured, waitedMs: Int, prewarmed: Bool) -> [String: Value] {
-        ["why": .string(why.rawValue), "waited": .int(msBucket(waitedMs)), "prewarmed": .bool(prewarmed)]
+    /// A launch that wasn't timed: why (`LaunchHold.Unmeasured`), how long after its first frame it came forward if it
+    /// wasn't on screen, and whether iOS started it ahead of him. Nothing about the books.
+    static func launchUnmeasuredProperties(_ why: LaunchHold.Unmeasured, waitedMs: Int?, prewarmed: Bool) -> [String: Value] {
+        var p: [String: Value] = ["why": .string(why.rawValue), "prewarmed": .bool(prewarmed)]
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
+        return p
     }
 
     /// The reopen picture as he left (`ReopenSnapshot`): how long its drawing held main, bucketed, and whether a
