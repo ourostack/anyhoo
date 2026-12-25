@@ -61,6 +61,8 @@ final class ChapterJumpProcessUITests: XCTestCase {
         let shown = readsUntil(reads: 60) { parts(webViewProbe) != nil }
         XCTAssertTrue(shown.ok, "the page said which web view shows it\(shown.hung ? " (hang guard)" : "")")
         print("CHAPTERJUMP opened on \(webViewProbe)")
+        // The open keeps a chapter beside the page once it has been left alone; these jumps reuse that one's web view.
+        XCTAssertTrue(el("reader.keptChapter").waitForExistence(timeout: 60), "a chapter was kept beside the opened page")
 
         for jump in 1...2 {
             for _ in 0..<4 where !app.buttons["reader.contents"].exists {

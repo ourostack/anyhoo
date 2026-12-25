@@ -306,12 +306,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// turn, and never behind the shelf (it loads at his tap, `becameTheOpenBook`); a jump drops it, and the navigator reports the page in view before it loads the new place's own
     /// (ourostack/swift-toolkit's preload).
     /// True when it asked the navigator for the chapter (a web view beside the page, so a page process launched).
-    @discardableResult func prepareNextChapter() -> Bool {
+    /// `besideTheCount`: a count under way doesn't hold it back (the open's own ask, one web view, as the count begins).
+    @discardableResult func prepareNextChapter(besideTheCount: Bool = false) -> Bool {
         let forward = navigator.currentLocation?.locations.progression.map { $0 >= 0.5 } ?? lastTurnForward
-        guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming, !isTurning, counter == nil, !countPausedForTurns,
+        guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming, !isTurning, besideTheCount || (counter == nil && !countPausedForTurns),
               chapterReadyForward != forward else { return false }
         chapterReadyForward = forward
-        dropOpenChapter()
+        openChapterOwed = false
         chapterAsksForTest.append(.now)
         keptChapterLoadForTest = .asked
         markForTest("reader.keptChapter", "loading")
@@ -330,37 +331,38 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     static let openChapterQuiet: Duration = .milliseconds(1500)
     /// The open's kept chapter is still to be asked for.
     private var openChapterOwed = false
-    private var openChapterWait: Task<Void, Never>?
+    /// When he last touched the page or the controls, or a turn or a jump was last seen under way, while it is owed.
+    private var openChapterStirred = ContinuousClock.now
 
     /// The page is up after an open: the chapter beside it is asked for once he has left the page alone a moment, with
-    /// the controls down. Asked for as the cover lifted, its new web view took the page process a jump made just then
-    /// needed, and the jump stood still for 3 to 6 s (gatefold#1188). A jump drops the ask, as it drops the chapter; the
-    /// next turn's landing asks again.
+    /// the controls down and nothing on its way. Asked for as the cover lifted, its new web view took the page process a
+    /// jump made just then needed, and the jump stood still for 3 to 6 s (gatefold#1188). After such a jump it is asked
+    /// for all the same, beside the page he went to.
     func keepNextChapterOnceQuiet() {
         guard weakModel?.isWarming == false else { return }
         openChapterOwed = true
-        openChapterTouched()
-    }
-
-    /// He touched the page, or the controls went up or down: the wait starts over.
-    func openChapterTouched() {
-        guard openChapterOwed else { return }
-        openChapterWait?.cancel()
-        // With the controls up a jump may be next: the wait starts as they go down.
-        guard weakModel?.chromeVisible != true else { return }
-        openChapterWait = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.openChapterQuiet)
-            guard !Task.isCancelled, let self, !self.closed, self.openChapterOwed else { return }
-            self.prepareNextChapter()
-            self.dropOpenChapter()
+        Task { @MainActor [weak self] in
+            await self?.untilOpenPageQuiet()
+            guard let self, !self.closed, self.openChapterOwed else { return }
+            // The count has begun by now, and would hold it back until the whole book is counted.
+            self.prepareNextChapter(besideTheCount: true)
+            self.openChapterOwed = false
         }
     }
 
-    private func dropOpenChapter() {
-        openChapterOwed = false
-        openChapterWait?.cancel()
-        openChapterWait = nil
+    /// Returns once the page has been left alone for `openChapterQuiet`, or the book closes.
+    private func untilOpenPageQuiet() async {
+        openChapterStirred = .now
+        while !closed, !Task.isCancelled {
+            if weakModel?.chromeVisible == true || isTurning || veil != nil || jumpStarting || placementWatching { openChapterStirred = .now }
+            let left = openChapterStirred + Self.openChapterQuiet - .now
+            guard left > .zero else { return }
+            try? await Task.sleep(for: max(left, .milliseconds(50)))
+        }
     }
+
+    /// He touched the page, or the controls went up or down: the open's kept chapter waits again.
+    func openChapterTouched() { openChapterStirred = .now }
 
     /// The launch the chapter kept ready holds after his tap, and its spread once it has begun, until its page process asks for its page.
     private var chapterLaunch: (token: Int, spread: Int?)?
@@ -1950,6 +1952,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // loads at rest: it was asked for 600 ms after his tap, in the zoom (1.29 to 1.81 s, probe run 47985940163).
         guard !Self.countingTurns.holds(self) else { return }
         Task { @MainActor [weak self] in
+            // Not beside a jump he makes as it opens either (`keepNextChapterOnceQuiet`).
+            await self?.untilOpenPageQuiet()
             let launch = await self?.untilRest("kept chapter")
             guard let self else { return }
             guard !self.closed else { self.launchSettled(launch); return }
@@ -6466,7 +6470,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func jumpStarts(toward target: Locator, losesLoadForTest: Bool = false, correcting: Bool = false) -> Bool {
         let file = Self.fileName(target.href.string)
         jumpsStartedForTest += 1
-        dropOpenChapter()
+        openChapterTouched()
         // The model's correction of the jump on its way (`go(correcting:)`) is that jump: its target stays the one
         // watched, reloaded or shown by the last resort, and its sends wait on its reload as its own do.
         if correcting {

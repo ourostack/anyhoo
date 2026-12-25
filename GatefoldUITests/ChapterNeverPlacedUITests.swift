@@ -88,6 +88,10 @@ final class ChapterNeverPlacedUITests: XCTestCase {
         let opened = inkShare()
         print("NEVERPLACED the opened page's ink: \(String(format: "%.3f", opened))")
         XCTAssertGreaterThan(opened, 0.004, "the opened page shows its words")
+        // Asked for only once the page has been left alone: a tap before that puts it off past the jump.
+        if loses.contains("-GatefoldLoseKeptChapterLoad") {
+            XCTAssertTrue(el("reader.keptChapter").waitForExistence(timeout: 60), "a chapter was kept beside the opened page")
+        }
 
         for _ in 0..<4 where !app.buttons["reader.contents"].exists {
             el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

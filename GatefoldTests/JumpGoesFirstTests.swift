@@ -42,7 +42,18 @@ import UIKit
         // Its page map laid out and every chapter recorded, so the opens below have no count to make.
         let (first, firstHost) = try await opened()
         let mapped = ContinuousClock.now + .seconds(60)
-        while first.screenPages == nil, ContinuousClock.now < mapped { try await Task.sleep(for: .milliseconds(100)) }
+        // A new book: its count begins before the page has been left alone long enough, and doesn't hold the ask back.
+        let shownAt = ContinuousClock.now
+        var askedWhileCounting = false, countedFor = Duration.zero
+        while first.screenPages == nil || (firstHost.countingForTest && !askedWhileCounting), ContinuousClock.now < mapped {
+            if firstHost.countingForTest {
+                countedFor = ContinuousClock.now - shownAt
+                if !firstHost.chapterAsksForTest.isEmpty { askedWhileCounting = true }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        print("JUMPFIRST new book: asked while counting \(askedWhileCounting), counting until \(countedFor) after the page")
+        #expect(askedWhileCounting || countedFor < .seconds(4), "a new book's count held back the chapter beside its page")
         let laidOut = first.screenPages
         end(first, firstHost)
         var map = try #require(laidOut, "the first open laid out its page map")
@@ -66,12 +77,17 @@ import UIKit
         print("JUMPFIRST asked \(asked - lifted) after the cover lifted, \(asked - down) after the controls went")
         end(quiet, quietHost)
 
-        // A jump as the page comes up: nothing else is launched beside it.
+        // A jump as the page comes up: nothing is launched beside it, and the page he went to gets its own chapter after.
         let (jumped, jumpedHost) = try await opened()
+        let jumpedAt = ContinuousClock.now
         await jumped.go(toProgression: 0.6, rememberBack: true)
-        try await Task.sleep(for: ReaderHostController.openChapterQuiet * 2)
         #expect(jumpedHost.jumpsStartedForTest > 0, "no jump set out, so nothing is tested")
-        #expect(jumpedHost.chapterAsksForTest.isEmpty, "the chapter beside the page he left was asked for under his jump")
+        #expect(jumpedHost.chapterAsksForTest.isEmpty, "a chapter was asked for under his jump")
+        let after = ContinuousClock.now + .seconds(60)
+        while jumpedHost.chapterAsksForTest.isEmpty, ContinuousClock.now < after { try await Task.sleep(for: .milliseconds(50)) }
+        let besideHisJump = try #require(jumpedHost.chapterAsksForTest.first, "no chapter was ever kept beside the page he went to")
+        #expect(besideHisJump - jumpedAt >= ReaderHostController.openChapterQuiet)
+        print("JUMPFIRST asked \(besideHisJump - jumpedAt) after the jump set out")
         end(jumped, jumpedHost)
     }
 }
