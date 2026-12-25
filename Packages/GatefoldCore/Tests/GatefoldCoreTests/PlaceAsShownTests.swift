@@ -48,4 +48,17 @@ struct PlaceAsShownTests {
         #expect(ScreenPageGeometry.placeAsShown(named: 7200 / 36000, inShownFile: true, scrollWidth: 36000, scrollLeft: 9000,
                                                 viewportWidth: 1800) == 9000.0 / 36000)
     }
+
+    /// Scroll (gatefold#1361): the chapter runs down, so its width tells no place, not even when a wide table makes it wider
+    /// than the screen. Read by it, every place past the middle gave the chapter's start.
+    @Test(arguments: [0.0, 0.3, 0.58, 0.81, 1.0], [466.0, 600]) func pagesThatRunDownLeaveReadiumsPlace(named: Double, width: Double) {
+        #expect(ScreenPageGeometry.placeAsShown(named: named, inShownFile: true, scrollWidth: width, scrollLeft: 0,
+                                                viewportWidth: 466, runsDown: true) == nil)
+    }
+
+    /// Pages that run across still correct a stale place in a chapter that fits one screen.
+    @Test func aStalePlaceInAOneScreenChapterGivesItsStart() {
+        #expect(ScreenPageGeometry.placeAsShown(named: 0.5, inShownFile: true, scrollWidth: 900, scrollLeft: 0,
+                                                viewportWidth: 900) == 0)
+    }
 }
