@@ -792,6 +792,35 @@ import Testing
         f.model.close()
     }
 
+    /// In Scroll the pages run down, so a place read by the chapter's width was its start for any place past its middle
+    /// (gatefold#1361): Back went to the start, and the ribbon took his earlier bookmark off instead of marking his page.
+    @Test func pastAChaptersMiddleInScrollBackAndTheRibbonKeepHisPage() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        func reads(_ inFile: Double) async {
+            let here = opened.copy(locations: { $0.progression = inFile; $0.position = nil }, text: { $0 = Locator.Text() })
+            f.page.currentLocation = here
+            f.page.screen = ScreenNow(path: "/" + here.href.string, scrollLeft: 0, scrollWidth: 466, viewportWidth: 466)
+            f.page.anchorText = "stand-in words at \(inFile)"
+            f.model.noteInteraction()
+            await f.model.locationDidChange(here)
+        }
+        await reads(0.3)
+        await f.model.toggleBookmark()
+        try #require(f.model.bookmarks.items.count == 1, "the first page wasn't marked")
+        await reads(0.7)
+        await f.model.toggleBookmark()
+        #expect(f.model.bookmarks.items.count == 2, "a tap on the ribbon past the middle took his earlier bookmark off")
+
+        await f.model.follow(f.publication.readingOrder[14])
+        let back = try #require(f.model.backLocator, "the jump has no way back")
+        #expect(back.href.string == opened.href.string)
+        #expect(back.locations.progression == 0.7, "Back goes to \(back.locations.progression ?? -1) in the chapter, not the page he was on")
+        f.model.close()
+    }
+
     /// Slide mode: Readium's own swipes never call `userTurnedPage`, so the pill counts his swipes from
     /// the reports they bring. The jump's own landing report and taps that only show or hide the
     /// controls are not reading on.

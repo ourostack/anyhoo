@@ -129,6 +129,10 @@ final class ScrollModeUITests: XCTestCase {
     /// chapter he left is open again at its end, where he was, never its start.
     func testScrollingPastAChaptersEndAndBackLandsWhereHeWas() {
         let place = openedPartWayIn(goTo: "0.338")
+        // Past the chapter's middle, the place kept carries his words as it does before it (gatefold#1361).
+        XCTAssertGreaterThan(place.progression, 0.5, "opened past the chapter's middle")
+        XCTAssertTrue(readsUntil(ReaderReads.coverReads) { el("reader.savedWords").exists && !((el("reader.savedWords").value as? String) ?? "").isEmpty },
+                      "the place kept past the chapter's middle has no words")
         // Down to the chapter's end and on past it, one flick at a time, each settled before the next: a flick that
         // starts mid-chapter can only reach the end, so the one that opens the next chapter is the one that started
         // there, and the place before it is the chapter's end.

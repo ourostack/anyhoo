@@ -3535,7 +3535,8 @@ final class ReaderModel {
         let inFile = named.map { ScreenPageGeometry.document(screen.path, isChapter: $0.href.string) } ?? false
         guard let at = ScreenPageGeometry.placeAsShown(named: named?.locations.progression, inShownFile: inFile,
                                                       scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft,
-                                                      viewportWidth: screen.viewportWidth) else { return nil }
+                                                      viewportWidth: screen.viewportWidth, runsDown: pageTurn == .scroll)
+        else { return nil }
         if let named, inFile { return shownLocator(named, at: at) }
         guard let link = publication.readingOrder.first(where: {
             ScreenPageGeometry.document(screen.path, isChapter: $0.url().removingFragment().string)
@@ -5471,7 +5472,8 @@ final class ReaderModel {
             onHisPage = ScreenPageGeometry.rangeShown(
                 named: visible.start, end: anchor.progression + 0.0001,
                 inShownFile: ScreenPageGeometry.document(screen.path, isChapter: visible.href),
-                scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth)
+                scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth,
+                runsDown: pageTurn == .scroll)
         }
         guard let onHisPage else {
             readerLog.notice("bookmark: the screen shows another file than Readium names; nothing marked or removed")
