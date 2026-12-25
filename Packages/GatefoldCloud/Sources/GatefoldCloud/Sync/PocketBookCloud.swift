@@ -320,9 +320,9 @@ public actor PocketBookCloud: SyncService {
         let md5 = Data(Insecure.MD5.hash(data: data)).base64EncodedString()
         let name = url.lastPathComponent
         // With no real checksum (`verifiableMD5`), the same name and size to the byte are the same book (gatefold#368).
-        if let existing = try await library().first(where: { book in
-            book.verifiableMD5.map { $0 == md5 } ?? (book.name == name && book.bytes == Int64(data.count))
-        }) { return existing }
+        let books = try await library()
+        if let existing = books.first(where: { $0.verifiableMD5 == md5 })
+            ?? books.first(where: { $0.verifiableMD5 == nil && $0.name == name && $0.bytes == Int64(data.count) }) { return existing }
 
         let type = switch url.pathExtension.lowercased() {
         case "epub": "application/epub+zip"
