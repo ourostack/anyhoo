@@ -5150,6 +5150,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         turnSignposts.endInterval("turn: picture the page", pictureTop)
         lastTurnForward = forward
+        // From here his page lies flat until the next is ready: past a second, a sign in the margin says it is coming.
+        let waiting = signTurnIfHeld(forward: forward, since: t0)
+        defer { waiting.cancel(); dropTurnSign() }
         readerLog.notice("turn: \(forward ? "forward" : "back", privacy: .public) page pictured at \(ReaderModel.ms(since: t0), privacy: .public) ms\(ready == nil ? "" : " (its leaf was ready)", privacy: .public)")
         curl.size = size
         curl.style = model.pageTurn == .fade ? .fade : .curl
@@ -7203,6 +7206,49 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             loadingSign.removeFromSuperview()
         }
         return on
+    }
+
+    /// The sign that a held turn's page is coming: small, in the margin he turned toward, never over the words. The turn's
+    /// own picture covers the page, so it stands above that (gatefold#937).
+    private var turnSign: UIActivityIndicatorView?
+
+    /// The turn's sign, once it has waited as long as a veil may without one (`LastResort.veilSignAfter`).
+    private func signTurnIfHeld(forward: Bool, since start: ContinuousClock.Instant) -> Task<Void, Never> {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(until: start + LastResort.veilSignAfter, clock: .continuous)
+            guard !Task.isCancelled, let self, !self.closed else { return }
+            self.showTurnSign(forward: forward)
+        }
+    }
+
+    private func showTurnSign(forward: Bool) {
+        guard turnSign == nil, let model = weakModel else { return }
+        let page = navigator.view.frame
+        let pageWidth = curl.isSpread ? page.width / 2 : page.width
+        let margin = model.preferences.margins.side(pageWidth: pageWidth, viewWidth: page.width)
+        let sign = UIActivityIndicatorView(style: .medium)
+        sign.color = UIColor(model.theme.text).withAlphaComponent(0.6)
+        sign.isUserInteractionEnabled = false
+        sign.isAccessibilityElement = true
+        sign.accessibilityLabel = String(localized: "Loading the page")
+        sign.accessibilityIdentifier = "reader.turnSign"
+        // Clear of the words and the screen's edge in the narrowest margin.
+        let size = min(sign.intrinsicContentSize.width, max(8, margin - 6))
+        sign.transform = CGAffineTransform(scaleX: size / sign.intrinsicContentSize.width, y: size / sign.intrinsicContentSize.width)
+        sign.center = CGPoint(x: forward ? page.maxX - margin / 2 : page.minX + margin / 2, y: page.midY)
+        sign.alpha = 0
+        sign.startAnimating()
+        view.addSubview(sign)
+        turnSign = sign
+        UIView.animate(withDuration: 0.2) { sign.alpha = 1 }
+        readerLog.notice("turn: held past 1 s, so the margin says its page is coming")
+        // Kept for a test, whose tap waits for the app to go idle and so misses the sign itself.
+        if LaunchOptions.isUITest { markForTest("reader.turnSignShown", size <= margin ? "in the margin" : "over the words") }
+    }
+
+    private func dropTurnSign() {
+        turnSign?.removeFromSuperview()
+        turnSign = nil
     }
 
     /// A resource's file name, as its web view's URL ends: no folders, no fragment.
