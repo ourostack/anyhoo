@@ -112,6 +112,29 @@ import Testing
         #expect(linked.origin == .cloud)
     }
 
+    /// The real Cloud lists its fast_hash where the checksum was (gatefold#368), and a file he added for a book still in
+    /// his Cloud went on the shelf as a second copy.
+    @Test func aPocketBookBookWithNoRealChecksumTakesTheSameFileToo() async throws {
+        let store = makeStore()
+        let file = try copy("dracula", into: scratch())
+        let bytes = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64)
+        let title = try await BookOpener.shared.metadata(of: file).title
+        let fastHashShaped = Data(repeating: 7, count: 32).base64EncodedString()
+        await store.merge([
+            CloudBook(fastHash: "other-edition", title: title, bytes: bytes + 1, md5Base64: fastHashShaped),
+            CloudBook(fastHash: "same-file", title: title, bytes: bytes, md5Base64: fastHashShaped),
+        ])
+        let result = await store.importBooks(from: [file], source: .files)
+        #expect(result.added.isEmpty)
+        #expect(result.linkedToCloud == 1)
+        #expect(store.books.count == 2)
+        #expect(store.book("same-file")?.isOnDevice == true)
+        #expect(store.book("other-edition")?.isOnDevice == false)
+        // The same file again is the book now here.
+        let again = await store.importBooks(from: [try copy("dracula", into: scratch())], source: .files)
+        #expect(again.alreadyHere.first?.id == "same-file")
+    }
+
     /// The other way round (the coordinator's App Review path): a book on the shelf from before he signed in, the
     /// Cloud listing the same file once he does. One shelf entry: the Cloud's, so its place goes to and from the
     /// e-reader, with the file and his reading carried over, never the same book twice.
