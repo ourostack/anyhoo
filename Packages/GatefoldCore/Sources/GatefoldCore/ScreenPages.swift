@@ -178,6 +178,12 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         return x >= scrollLeft - 1 && x < scrollLeft + viewportWidth - 1
     }
 
+    /// A scroll view's native offset across, which counts from the left, as the distance from the chapter's start: the
+    /// right in a right-to-left chapter (anyhoo#869). The same sum turns such a distance back into an offset.
+    public static func fromStart(_ x: Double, scrollWidth: Double, viewportWidth: Double, rightToLeft: Bool) -> Double {
+        rightToLeft ? max(0, scrollWidth - viewportWidth) - x : x
+    }
+
     /// The scroll view's offset for the screen that holds a point in the chapter (`holds`), never past the last screen.
     public static func screenHolding(progression: Double, scrollWidth: Double, viewportWidth: Double) -> Double {
         guard viewportWidth > 0, scrollWidth > viewportWidth else { return 0 }
