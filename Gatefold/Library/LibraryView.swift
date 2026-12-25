@@ -133,6 +133,7 @@ struct LibraryView: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .id(Self.topID)
+                troubleNote
                 arrivalNote
                 if let greeting {
                     Text(greeting)
@@ -270,10 +271,8 @@ struct LibraryView: View, Equatable {
             OuroButton("Choose from Files", systemImage: "folder", size: .lg, fullWidth: true) { appleBooksGuide = false; importing = true }
                 .accessibilityIdentifier("appleBooks.chooseFiles")
         }
-        .alert("Couldn't Add That", isPresented: .constant(library.lastError != nil)) {
-            Button("OK") { library.lastError = nil }
-        } message: {
-            Text(library.lastError ?? "")
+        .onChange(of: library.openError ?? library.lastError, initial: true) { _, trouble in
+            if trouble != nil { scrollToTop += 1 }
         }
         .sheet(isPresented: $reconnecting) {
             NavigationStack { SignInFlow(prefilledEmail: app.needsReconnect, onDone: { reconnecting = false }) }
@@ -420,6 +419,23 @@ struct LibraryView: View, Equatable {
 
     private static let topID = "library.top"
     private static var assistiveTechOn: Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+
+    /// What couldn't be opened or added, in the page until it's closed.
+    @ViewBuilder private var troubleNote: some View {
+        let library = app.library
+        if let words = library.openError ?? library.lastError {
+            OuroBanner(library.openError == nil ? "Couldn't add that" : "Couldn't open that book", description: words,
+                       tone: .warning, dismissLabel: "Close", onDismiss: {
+                withOuroAnimation(.layout, reduceMotion: reduceMotion) {
+                    if library.openError == nil { library.lastError = nil } else { library.openError = nil }
+                }
+            })
+            .accessibilityIdentifier("library.trouble")
+            .padding(.horizontal, metrics.gutter)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+        }
+    }
 
     /// The arrival note, folded away to nothing until books come aboard.
     private var arrivalNote: some View {

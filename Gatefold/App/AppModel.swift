@@ -126,6 +126,7 @@ final class AppModel {
     @discardableResult
     func receive(_ urls: [URL], source: LibraryBook.Source) async -> LibraryStore.ImportResult {
         guard !urls.isEmpty else { return .init() }
+        library.lastError = nil
         if !hasOnboarded { hasOnboarded = true }
         // One book asked for, not a folder (a folder is books for the shelf, even when it holds one). A folder chosen in
         // Files is outside the app's sandbox until its access is started.
