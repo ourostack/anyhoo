@@ -4154,9 +4154,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
-    /// Something stands over the page (a reflow's cover, a jump's veil, the reopen picture), so a move is not seen.
+    /// Something stands over the page (a reflow's cover, a jump's veil, the reopen picture), or the book is only open
+    /// behind the shelf, so a move is not seen.
     fileprivate var pageCovered: Bool {
-        reflowCover != nil || veil != nil || navigator.view.alpha < 0.5 || weakModel?.reopenPicture != nil
+        weakModel?.isWarming == true || reflowCover != nil || veil != nil || navigator.view.alpha < 0.5 || weakModel?.reopenPicture != nil
     }
 
     /// Puts a picture of the page as it is over it; false when one is already up or none could be taken.
@@ -7516,6 +7517,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
               pid > 0 else { return nil }
         return pid
     }
+    /// Tests: a move on the page now would go unseen (`pageCovered`).
+    var pageCoveredForTest: Bool { pageCovered }
     /// Tests: this host counts pages at all (`counterLimit` above 0): its test's `countersInTests`, a UI test's
     /// launch setting or `counters`, as it read them when it was made.
     var countsPagesForTest: Bool { counterLimit > 0 }
