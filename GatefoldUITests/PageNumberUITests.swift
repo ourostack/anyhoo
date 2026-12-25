@@ -94,6 +94,25 @@ final class PageNumberUITests: XCTestCase {
         turnsAndReopen()
     }
 
+    /// A reopen whose page answers no script for its first 900 looks, at least 45 s: past the 40 s this class once gave
+    /// a reopen to settle, when it read an earlier guess and called it a changed number (run 43280151381, #328).
+    func testAStalledReopenKeepsTheNumbers() {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+        app.launch()
+        let shown = settledNumbers(timeout: 300)
+        XCTAssertFalse(shown.isEmpty, "no page number once the book was counted")
+        XCUIDevice.shared.press(.home)
+        if !app.wait(for: .runningBackground, timeout: 3) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+        }
+        sleep(4)
+        app.quit()
+        app.launchArguments = common + ["-GatefoldStallOpenScripts", "900"]
+        app.relaunch()
+        XCTAssertEqual(reopenedNumbers(), shown, "the stalled reopen's numbers")
+    }
+
     private func turnsAndReopen() {
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice",
