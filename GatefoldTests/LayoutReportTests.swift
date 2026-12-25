@@ -170,11 +170,12 @@ final class DriftingPage: ReaderPage {
         func saved() -> Locator? {
             f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
-        // His move: a turn brings his page, and its place is saved.
+        // His move: a swipe brings his page, and its place is saved.
+        f.model.noteInteraction()
         let his = try Self.nextChapter(f)
         f.page.words = Self.nextWords
         f.page.currentLocation = his
-        await f.model.locationDidChange(his, hisMove: true)
+        await f.model.locationDidChange(his)
         for _ in 0..<200 where saved()?.href != his.href { try await Task.sleep(for: .milliseconds(25)) }
         try #require(saved()?.href == his.href, "his turn kept no place")
 
