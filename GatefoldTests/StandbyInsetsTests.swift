@@ -143,5 +143,15 @@ import WebKit
         let deadline = ContinuousClock.now + .seconds(20)
         while host.standbyPage?.locator != clouds, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(host.standbyPage?.locator == clouds, "the Cloud's page never loaded once the recovery let go")
+
+        // Taken while the slot is held, the offer goes by a jump: no page is made for it afterwards.
+        host.dropStandby()
+        host.recoverySlotHeldForTest = true
+        host.prepareStandby(at: clouds)
+        let swapped = await host.promoteStandby(for: clouds, stillWanted: { true })
+        #expect(!swapped, "no page was ready, so none was swapped in")
+        host.recoverySlotHeldForTest = false
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(host.standbyPage == nil, "a page was made for a place he already went to")
     }
 }

@@ -1167,6 +1167,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// `beforeSwap` runs in the same step as the swap, just before it: nothing the swap sets off (the new page's report,
     /// its words) can come before it.
     func promoteStandby(for locator: Locator, stillWanted: @escaping () -> Bool) async -> Bool {
+        // He took the offer: with no page ready he goes there by a jump, and a page made for it later would only compete.
+        if cloudStandbyOwed == locator { cloudStandbyOwed = nil }
         await promoteStandby(for: locator, within: .milliseconds(1500), stillWanted: stillWanted)
     }
 
