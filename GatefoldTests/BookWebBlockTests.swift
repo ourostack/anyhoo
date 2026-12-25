@@ -29,7 +29,7 @@ import WebKit
                     let answer: Bool
                     switch state {
                     case .ready: answer = true
-                    case .failed, .cancelled: answer = false
+                    case .waiting, .failed, .cancelled: answer = false
                     default: return
                     }
                     let first = started.withLock { was in defer { was = true }; return !was }
@@ -47,7 +47,7 @@ import WebKit
         func stop() { listener.cancel() }
     }
 
-    private static let kinds = ["stylesheet", "preconnect", "image", "font", "frame", "socket", "fetch", "script"]
+    private static let kinds = ["stylesheet", "preconnect", "image", "video", "font", "frame", "socket", "fetch", "script"]
 
     private static func servers() async throws -> [String: Server] {
         var servers: [String: Server] = [:]
@@ -62,6 +62,7 @@ import WebKit
         <!DOCTYPE html><html><head><link rel="preconnect" href="\(at("preconnect"))">
         <style>@font-face { font-family: Web; src: url("\(at("font"))"); }</style></head><body><p>Words.</p>
         <img src="\(at("image"))"><iframe src="\(at("frame"))"></iframe>
+        <video src="\(at("video"))" preload="auto" muted></video>
         <script>
         document.fonts.load('16px Web').catch(() => {});
         fetch('\(at("fetch"))', { mode: 'no-cors' }).catch(() => {});
@@ -81,7 +82,9 @@ import WebKit
         // Without the rules each server hears from the page, so a silent one below is the rules' doing.
         let open = try await Self.servers()
         defer { open.values.forEach { $0.stop() } }
+        // Both pages stay up for the whole test: a web view let go stops asking.
         let plain = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        defer { withExtendedLifetime(plain) {} }
         let began = ContinuousClock.now
         plain.loadHTMLString(Self.page(open), baseURL: nil)
         for _ in 0..<600 where !Self.silent(open).isEmpty { try await Task.sleep(for: .milliseconds(50)) }
@@ -95,6 +98,7 @@ import WebKit
         let config = WKWebViewConfiguration()
         BookWebBlock.guardPage(config.userContentController)
         let guarded = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: config)
+        defer { withExtendedLifetime(guarded) {} }
         guarded.loadHTMLString(Self.page(blocked), baseURL: nil)
         // The page's last request has failed, then as long again as the open page took to ask for everything.
         var failed = false
