@@ -3062,13 +3062,7 @@ final class ReaderModel {
 
     func reflowDidBegin() {
         dragsAtReflow = drags
-        // A touch from before it that never travelled was a tap, and a tap moves no page: the layout's report after this
-        // reflow would have been taken for a swipe of his, and his place saved as the page's start (anyhoo#1376).
-        if touchedSinceLocation, dragsSinceLocation == 0 {
-            readerLog.notice("reflow: a touch before it that never travelled is no move of his")
-            touchesSinceLocation = 0
-            touchBeforeReflow = true
-        }
+        letGoOfATap("before it")
         shownUnsettled = nil
         shownNotes += 1
         reflowCount += 1
@@ -3255,7 +3249,22 @@ final class ReaderModel {
         return true
     }
 
+    /// A touch that moved no page is let go of as a reflow begins, and as it ends (he taps, or takes hold of the iPad
+    /// again, as it turns): the layout's own report comes next, and would have been taken for a swipe of his, his place
+    /// saved as the page's start (anyhoo#1376). A tap moves no page, and in curl and fade no drag does either: a turn
+    /// there counts itself (`userTurnedPage`).
+    private func letGoOfATap(_ when: String) {
+        guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
+        readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
+        touchesSinceLocation = 0
+        touchLetGo = true
+    }
+
+    /// A finger's drag moves the page itself (slide and scroll), with no turn of ours to count it.
+    private var dragMovesThePage: Bool { pageTurn == .scroll || pageTurn == .slide }
+
     func reflowDidFinish(visible: VisibleRange?) {
+        letGoOfATap("during it")
         // A restore landed: the open's bare place is never put back after it.
         openedOnBarePlace = nil
         shownUnsettled = nil
@@ -4031,7 +4040,7 @@ final class ReaderModel {
     /// only shows the controls changes no location, so it moves nothing.
     func noteInteraction() {
         touchesSinceLocation += 1
-        touchBeforeReflow = false
+        touchLetGo = false
         if host?.veilIsUp != true { unveiledInputs += 1 }
     }
     /// He opened Contents: a jump still on its way with no veil over it gives way to him (gatefold#254).
@@ -4048,12 +4057,13 @@ final class ReaderModel {
     func noteDrag() {
         drags += 1
         dragsSinceLocation += 1
-        // The finger that was down as the reflow began, travelling only now: his swipe after all.
-        if touchBeforeReflow {
-            touchBeforeReflow = false
+        guard dragMovesThePage else { return }
+        // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
+        if touchLetGo {
+            touchLetGo = false
             touchesSinceLocation += 1
         }
-        guard keeper.reflowing != nil, pageTurn == .scroll || pageTurn == .slide else { return }
+        guard keeper.reflowing != nil else { return }
         reflowTouches += 1
     }
     /// In scroll mode, a scroll of his that Readium hasn't reported yet: still coasting, or stopped less than Readium's
@@ -4090,8 +4100,8 @@ final class ReaderModel {
     }
     /// Drags on the page since the last location report: a touch without one is a tap.
     @ObservationIgnored private var dragsSinceLocation = 0
-    /// A touch was let go of as a reflow began, for it hadn't travelled (`reflowDidBegin`).
-    @ObservationIgnored private var touchBeforeReflow = false
+    /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).
+    @ObservationIgnored private var touchLetGo = false
     /// Drags on the page since the reflow under way began and not yet counted as a move of his
     /// (gatefold#171); a tap that only shows or hides the controls, a turn and a jump clear them.
     @ObservationIgnored private var reflowTouches = 0
