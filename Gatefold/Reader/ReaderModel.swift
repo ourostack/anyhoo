@@ -3543,35 +3543,17 @@ final class ReaderModel {
         return shownLocator(Locator(href: link.url().removingFragment(), mediaType: link.mediaType ?? .xhtml), at: at)
     }
 
-    /// Readium's place is in the file on the screen, but more than a page from it: not the page his drag set off from.
-    private func isPagesFromTheScreen(_ named: Locator) -> Bool {
-        guard pageTurn != .scroll, let screen = page?.screenNow(), let at = named.locations.progression,
-              ScreenPageGeometry.document(screen.path, isChapter: named.href.string) else { return false }
-        return abs(at * screen.scrollWidth - screen.scrollLeft) > screen.viewportWidth * 1.5
+    /// `placeAsShown` while his hand moves the page: the whole page nearest the screen, which is the one he set off from or
+    /// the one beside it. Nil while Readium's place is within a page and a half of the screen: that is the page he set off
+    /// from, and it stands.
+    private func pageUnderHisHand(naming named: Locator) -> Locator? {
+        guard keeper.reflowing == nil, let screen = page?.screenNow(), screen.viewportWidth > 0,
+              let shown = placeAsShown(naming: named) else { return nil }
+        if shown.href == named.href, let at = named.locations.progression,
+           abs(at * screen.scrollWidth - abs(screen.scrollLeft)) < screen.viewportWidth * 1.5 { return nil }
+        let left = (abs(screen.scrollLeft) / screen.viewportWidth).rounded() * screen.viewportWidth
+        return shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
     }
-
-    /// The place of the words just read, when Readium names their chapter's start and they are further on. Words from an
-    /// earlier read (`readSince`: the count before this report's) say nothing of the page now.
-    private func wordsPastTheStart(named: Locator, readSince reads: Int) -> Locator? {
-        guard named.locations.progression == 0, anchorsTaken > reads, let words = anchorLocator, words.text.highlight != nil,
-              words.href == named.href, let at = words.locations.progression, at > 0 else { return nil }
-        return shownLocator(named, at: at)
-    }
-
-    /// Looks for his place again once his hand has left the page, for the move it was asked at: a newer move, a reflow or
-    /// a write meanwhile has its own.
-    private func lookAgainOnceAtRest() {
-        lookAtRest?.cancel()
-        let move = moves, records = placeRecords
-        lookAtRest = Task { [weak self] in
-            // 100 ms looks, for as long as a finger can rest on a page he reads: a minute.
-            for _ in 0..<600 where !Task.isCancelled && self?.page?.isUnderHisHand == true { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !Task.isCancelled, !self.isClosed, self.moves == move, self.placeRecords == records, self.keeper.reflowing == nil,
-                  self.page?.isUnderHisHand != true, let here = self.page?.currentLocation else { return }
-            await self.locationDidChange(here, hisMove: true, asGiven: false)
-        }
-    }
-    @ObservationIgnored private var lookAtRest: Task<Void, Never>?
 
     /// `named`'s file at `progression`: the place of a screen Readium didn't name. Its words and Readium's position are
     /// left out, as they were another page's; its place in the book is worked out again.
@@ -3818,7 +3800,6 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchedSinceLocation
-        let readsBefore = anchorsTaken
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
@@ -3966,14 +3947,6 @@ final class ReaderModel {
         }
         // A place given to be kept (`asGiven`; unless told, a move of his whose page the caller names) stands as it is.
         let asGiven = asGiven ?? hisMove
-        // Under his hand the screen is a page on its way, so it can't say where he is; and Readium's place, pages from it,
-        // isn't the page he set off from either. The place saved stands until the page rests, and is looked for again then.
-        if fresh == nil, !asGiven, !leaving, !placeOnly, page?.isUnderHisHand == true, isPagesFromTheScreen(locator) {
-            if let claim, claimedMove == claim { claimedMove = nil }
-            readerLog.notice("place: Readium names a page far from the one under his hand (\(Self.placeTag(locator), privacy: .public)); looked for again once it rests")
-            lookAgainOnceAtRest()
-            return refreshBookmarkState(await page?.visibleRange())
-        }
         // Kept as of now, before any further wait.
         recordedMoves = moves
         lateLandings = []
@@ -4005,16 +3978,13 @@ final class ReaderModel {
         }
         // Readium can still name another page as this move is kept: a file it has just reloaded, at its start, while the
         // screen shows the page he turned back to, and a touch that moves nothing brings that name again. The page shown
-        // is his place, with the words read on it (gatefold#152, #128). Not under his hand, when the screen is a page on
-        // its way. In Scroll the screen's place down a chapter isn't read so: there the words just read say where he is,
-        // when Readium names the chapter's start.
-        if fresh == nil, !asGiven, !leaving, !placeOnly, moves == judgedMove,
-           let shown = pageTurn == .scroll ? wordsPastTheStart(named: reported, readSince: readsBefore)
-               : page?.isUnderHisHand == true ? nil : placeAsShown(naming: reported) {
+        // is his place, with the words read on it (gatefold#152, #128). Under his hand the screen is a page on its way, so
+        // the whole page nearest it is. Not in Scroll, where the screen's place down a chapter isn't read.
+        let handled = page?.isUnderHisHand == true
+        if fresh == nil, !asGiven, !leaving, !placeOnly, pageTurn != .scroll, moves == judgedMove,
+           let shown = handled ? pageUnderHisHand(naming: reported) : placeAsShown(naming: reported) {
             reported = shown
-            here = anchorLocator.flatMap { a in
-                a.text.highlight != nil && (pageTurn == .scroll || screenShows(a)) ? a : nil
-            } ?? shown
+            here = anchorLocator.flatMap { !handled && $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown
             // The running head, the scrubber and the Cloud's "here" read it too.
             location = here
             readerLog.notice("place: Readium names a page that isn't on the screen (\(Self.placeTag(locator), privacy: .public)); the page shown is kept (\(Self.placeTag(here), privacy: .public))")
@@ -4221,6 +4191,11 @@ final class ReaderModel {
             // (gatefold#534).
             if self.turnLandedUnderReflow == movesAtTurn {
                 readerLog.notice("turn: second look skipped, the turn landed under a reflow that puts its page back")
+                return
+            }
+            // Nor under his next drag, when Readium's name is pages from the screen: the first look kept this turn's page.
+            if let later = page?.currentLocation, page?.isUnderHisHand == true, pageTurn != .scroll, pageUnderHisHand(naming: later) != nil {
+                readerLog.notice("turn: second look skipped, his hand is on the page and Readium names one far from it")
                 return
             }
             if let later = page?.currentLocation, later.href != first.href
@@ -4848,14 +4823,17 @@ final class ReaderModel {
         }
         return went
     }
-    /// Where a contents jump into `href` ended: Readium's place when it is in that file. Readium can still name the page
-    /// he left once the reads run out (gatefold#827); then the page shown, if that is in the file, or the place the jump
-    /// was going to. Once he has taken the page over (`tookOver`), only the page he is on: with Readium naming the file he
+    /// Where a contents jump into `href` ended: the page Readium names there, or the page shown when Readium names another.
+    /// Readium can still name the page he left once the reads run out (gatefold#827); with that page still shown, the place
+    /// the jump was going to. Once he has taken the page over (`tookOver`), only the page he is on: with Readium naming the file he
     /// left and the screen unread, nothing says which that is, and the place saved stands.
     private func placeAtEnd(ofJumpInto href: String, tookOver: Bool) -> Locator? {
         let named = page?.currentLocation
+        // The page shown, with the words read on it, when Readium doesn't name it: its own file's start included.
+        if let shown = placeAsShown(naming: named), tookOver || ContentsIndex.sameResource(shown.href.string, href) {
+            return anchorLocator.flatMap { $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown
+        }
         if let named, ContentsIndex.sameResource(named.href.string, href) { return named }
-        if let shown = placeAsShown(naming: named), tookOver || ContentsIndex.sameResource(shown.href.string, href) { return shown }
         // Named and shown alike, the page he left is the one he took.
         if tookOver { return named.flatMap { screenShows($0) ? $0 : nil } }
         return contentsJumpOnItsWay.flatMap(contentsJumpTarget)

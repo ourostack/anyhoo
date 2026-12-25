@@ -917,9 +917,9 @@ import Testing
         f.model.close()
     }
 
-    /// His finger is on the page as Readium names the reloaded file's start: neither that start nor the point between two
-    /// pages is his place. The place saved stands, and once the page rests it is looked for again (gatefold#152).
-    @Test func aStaleFileStartUnderHisFingerWaitsForThePageToRest() async throws {
+    /// His finger is on the page as Readium names the reloaded file's start: his place is the whole page nearest the
+    /// screen, neither that start nor the point between two pages (gatefold#152).
+    @Test func aStaleFileStartUnderHisFingerKeepsThePageHeIsOn() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
         f.model.setPreferences { $0.pageTurn = .slide }
         await f.model.load()
@@ -944,36 +944,12 @@ import Testing
         f.page.currentLocation = at(0)
         f.model.noteInteraction()
         await f.model.locationDidChange(at(0))
-        #expect(saved(f) == his, "a place was written under his finger")
-
-        // He turns the page after all, and it rests there, Readium still at the start.
-        f.page.anchorReadsAt = at(0.95)
-        f.page.screen = f.page.screenShowing(at(0.95))
-        f.page.isUnderHisHand = false
-        for _ in 0..<600 where saved(f) == his { try await Task.sleep(for: .milliseconds(50)) }
+        await waitWhile { saved(f) == his }
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) })
-        #expect(kept.locations.progression == 0.95, "the page he came to rest on wasn't kept, but \(kept.locations.progression ?? -1)")
-        f.model.close()
-    }
-
-    /// In Scroll the words just read say where he is when Readium names the chapter's start (gatefold#152).
-    @Test func aStaleFileStartInScrollGivesWayToTheWordsJustRead() async throws {
-        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
-        f.model.setPreferences { $0.pageTurn = .scroll }
-        await f.model.load()
-        let opened = try #require(f.page.currentLocation)
-        await f.model.locationDidChange(opened)
-        let start = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
-        f.page.anchorReadsAt = start.copy(locations: { $0.progression = 0.8 })
-        f.page.anchorText = "stand-in words down the chapter"
-        f.page.namesAnchorWords = true
-        f.page.currentLocation = start
-        let before = saved(f)
-        f.model.noteInteraction()
-        await f.model.locationDidChange(start)
-        await waitWhile { saved(f) == before }
-        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
-        #expect(kept.locations.progression == 0.8, "the place kept is \(kept.locations.progression ?? -1) in the chapter, not his words'")
+        let page = ScriptedPage.viewport / (f.page.screen?.scrollWidth ?? 1)
+        let off = abs((kept.locations.progression ?? 0) - 0.9)
+        #expect(off <= page, "kept at \(kept.locations.progression ?? -1), more than a page from the one under his finger")
+        #expect(kept.text.highlight == nil, "words read between two pages were kept as his page's")
         f.model.close()
     }
 
