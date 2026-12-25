@@ -177,7 +177,7 @@ final class NothingAnimatesUnseenUITests: XCTestCase {
         }
         XCTAssertEqual(spans.count, 1, "the book keeps its width while light crosses its cover (\(spans.sorted()))")
         // Tapped near its right edge, where the next book's light begins.
-        let at = CGVector(dx: 215, dy: cover.frame.midY)
+        let at = CGVector(dx: 185, dy: cover.frame.midY)
         print("LOSTTAP spans \(spans.sorted()) tap at \(at)")
         app.coordinate(withNormalizedOffset: .zero).withOffset(at).tap()
         let up = el("reader.page").waitForExistence(timeout: 40)
