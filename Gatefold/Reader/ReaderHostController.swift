@@ -1169,7 +1169,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func promoteStandby(for locator: Locator, stillWanted: @escaping () -> Bool) async -> Bool {
         // He took the offer: with no page ready he goes there by a jump, and a page made for it later would only compete.
         if cloudStandbyOwed == locator { cloudStandbyOwed = nil }
-        await promoteStandby(for: locator, within: .milliseconds(1500), stillWanted: stillWanted)
+        return await promoteStandby(for: locator, within: .milliseconds(1500), stillWanted: stillWanted)
     }
 
     func promoteStandby(for locator: Locator, within limit: Duration = .milliseconds(1500),
