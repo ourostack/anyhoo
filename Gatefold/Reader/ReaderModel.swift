@@ -836,7 +836,7 @@ final class ReaderModel {
         let kept = ContentsCleaner.clean(raw, bookTitle: fullTitle)
         toc = kept.enumerated().map { i, k in
             let e = entries[k.index]
-            return TOCEntry(id: i, title: k.title, level: e.level, link: e.link, progression: e.progression, placedInFile: e.placedInFile)
+            return TOCEntry(id: i, title: k.title, level: k.level, link: e.link, progression: e.progression, placedInFile: e.placedInFile)
         }
         if toc.isEmpty { toc = entries }
         if let count = LaunchOptions.syntheticContents { toc = Self.synthetic(toc, count: count) }

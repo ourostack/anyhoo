@@ -74,6 +74,38 @@ struct ContentsCleanerTests {
         #expect(ContentsCleaner.clean(entries, bookTitle: "A Book").map(\.title) == ["The Boy Who Lived", "The Vanishing Glass"])
     }
 
+    /// Project Gutenberg 72890's own table of contents: the title page and the last story have one name (#1223).
+    @Test func theStoryACollectionIsNamedForStays() {
+        let entries: [E] = [
+            .init(title: "THE ETERNAL MOMENT", href: "h-0.xhtml", fragment: "pgepubid00000", level: 0),
+            .init(title: "CONTENTS", href: "h-0.xhtml", fragment: "pgepubid00001", level: 0),
+            .init(title: "THE MACHINE STOPS", href: "h-0.xhtml", fragment: "THE_MACHINE_STOPS", level: 1),
+            .init(title: "THE POINT OF IT", href: "h-0.xhtml", fragment: "THE_POINT_OF_IT", level: 1),
+            .init(title: "MR. ANDREWS", href: "h-0.xhtml", fragment: "MR_ANDREWS", level: 1),
+            .init(title: "CO-ORDINATION", href: "h-0.xhtml", fragment: "CO-ORDINATION", level: 1),
+            .init(title: "THE STORY OF THE SIREN", href: "h-1.xhtml", fragment: "THE_STORY_OF_THE_SIREN", level: 1),
+            .init(title: "THE ETERNAL MOMENT", href: "h-1.xhtml", fragment: "THE_ETERNAL_MOMENT", level: 1),
+            .init(title: "THE FULL PROJECT GUTENBERG™ LICENSE", href: "h-2.xhtml", fragment: "pg-footer-heading", level: 0),
+        ]
+        let kept = ContentsCleaner.clean(entries, bookTitle: "The eternal moment, and other stories")
+        #expect(kept.map(\.index) == Array(2 ... 7))
+        // Their heading is gone, so the stories are the book's chapters (the scrubber's ticks and the names it shows).
+        #expect(kept.allSatisfy { $0.level == 0 })
+        // Also when it opens the collection, straight after the contents page.
+        let first = [entries[0], entries[1], entries[7], entries[2]]
+        #expect(ContentsCleaner.clean(first, bookTitle: "The eternal moment, and other stories").map(\.index) == [2, 3])
+    }
+
+    @Test func aShortTitleTakesNoChapterWithIt() {
+        let entries: [E] = [
+            .init(title: "She", href: "h-0.xhtml", fragment: nil, level: 0),
+            .init(title: "The Sheik", href: "h-1.xhtml", fragment: nil, level: 0),
+            .init(title: "The Visitor", href: "h-2.xhtml", fragment: nil, level: 0),
+        ]
+        #expect(ContentsCleaner.clean(entries, bookTitle: "She").map(\.title) == ["The Sheik", "The Visitor"])
+        #expect(ContentsCleaner.clean(entries, bookTitle: "1984").map(\.index) == [0, 1, 2])
+    }
+
     @Test func aPrologueIsTheStart() {
         let entries: [E] = [
             .init(title: "Copyright", href: "a.xhtml", fragment: nil, level: 0),

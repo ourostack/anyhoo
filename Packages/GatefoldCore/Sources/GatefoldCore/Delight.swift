@@ -62,26 +62,40 @@ public enum ContentsCleaner {
         /// Index into the entries given.
         public var index: Int
         public var title: String
+        /// How deep it sits among the entries kept: the stories under a "Contents" heading left out are the chapters.
+        public var level: Int
     }
 
     public static func clean(_ entries: [ContentsIndex.Entry], bookTitle: String) -> [Kept] {
-        let titleLetters = letters(bookTitle)
+        let book = letters(bookTitle)
+        // A short title ("It", "She") is in too many chapters' names to count as a piece of one.
+        func namesBook(_ title: String) -> Bool {
+            let l = letters(title)
+            return !l.isEmpty && (l == book || min(l.count, book.count) >= 4 && (book.contains(l) || l.contains(book)))
+        }
         var candidates: [Kept] = []
+        var pastTitlePage = false
         for (i, entry) in entries.enumerated() {
             let raw = Headings.normalize(entry.title)
             if raw.isEmpty || raw.range(of: #"^\{[^}]*\}$"#, options: .regularExpression) != nil { continue }
             if BookEnd.isBackMatter(raw) { continue }
             let bare = raw.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
-            if ["contents", "table of contents", "content"].contains(bare) { continue }
+            if ["contents", "table of contents", "content"].contains(bare) {
+                pastTitlePage = true
+                continue
+            }
             let title = Headings.tidy(chapterHeading(raw))
-            // The book's own title, or a piece of it ("Frankenstein;", "D R A C U L A").
-            let l = letters(title)
-            if l.count >= 4, titleLetters.contains(l) || l.contains(titleLetters) { continue }
-            candidates.append(Kept(index: i, title: title))
+            // The title page: the book's own title, or a piece of it ("Frankenstein;", "D R A C U L A"). After the
+            // contents page or a chapter, it's the story the collection is named for (#1223).
+            if !pastTitlePage, namesBook(title) { continue }
+            pastTitlePage = true
+            candidates.append(Kept(index: i, title: title, level: entry.level))
         }
-        if let first = candidates.firstIndex(where: { isChapterLike($0.title) }) {
+        if let first = candidates.firstIndex(where: { isChapterLike($0.title) && !namesBook($0.title) }) {
             candidates.removeFirst(first)
         }
+        let top = candidates.map(\.level).min() ?? 0
+        for i in candidates.indices { candidates[i].level -= top }
         return candidates
     }
 

@@ -7,6 +7,7 @@ What to Test, in the order they merged. Nothing here writes prose: the same comm
 
     python3 -I scripts/changelog.py check --base <sha> --head <sha> [--labels a,b] [--pr <n>]   # a pull request's fragment
                                        # --pr reads its labels now from the API ($GH_REPO), --labels if that fails
+    python3 -I scripts/changelog.py app --base <ref> --head <sha>                    # the app's files that changed
     python3 -I scripts/changelog.py lint                                             # every fragment on disk
     python3 -I scripts/changelog.py assemble --head <sha> [--since <ref>] [--out f]  # What to Test
     python3 -I scripts/changelog.py --selftest
@@ -33,8 +34,9 @@ TITLE_MAX, TRY_MAX, BODY_MAX = 70, 240, 700
 # For the App Store's What's New later (Guideline 2.3.12: features first, specific). TestFlight keeps merge order.
 KINDS = ("feature", "fix", "polish")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{2,79}\.md$")
-# What builds into the app a tester holds. Tests, CI, scripts, docs and the website are not in it.
-APP = re.compile(r"^(Gatefold/|Packages/[^/]+/(Sources/|Package\.(swift|resolved)$)|project\.yml$|distribution/)")
+# What builds into the app a tester holds: these ask for a fragment, and TestFlight publishes only when one changed
+# (testflight.yml's Decide). Tests, CI, scripts, docs, the website and the store listing are not in it.
+APP = re.compile(r"^(Gatefold/|Packages/[^/]+/(Sources/|Package\.(swift|resolved)$)|project\.yml$|actions/generated/OuroActions\.swift$)")
 
 OPENERS = [
     "Gather close, testers. What follows is true, and some of it still keeps us up at night.",
@@ -102,6 +104,10 @@ def parse(text, name="fragment"):
     if any(markup.search(fields.get(k, "")) for k in ("title", "try", "body")):
         errors.append(f"{name}: What to Test is plain text; drop Markdown links, headings and HTML")
     return fields, errors
+
+
+def app_files(base, head, cwd=None):
+    return [p for p in git("diff", "-z", "--name-only", "--no-renames", base, head, cwd=cwd).split("\0") if APP.match(p)]
 
 
 def check(base, head, labels, cwd=None):
@@ -291,6 +297,14 @@ def selftest():
         ok, m = check(c1, c2, [], cwd=d); assert not ok and "adds no fragment" in m[0], m
         ok, _ = check(c1, c2, [SKIP_LABEL], cwd=d); assert ok, "the label lets it through"
         ok, m = check(c2, c3, [], cwd=d); assert ok and "No app change" in m[0], m
+        # Builds 133, 134 and 136 changed only files like these, and each told testers the app had changed (#1317).
+        site = commit({"docs/ouro/ouro-plain.css": "a", ".github/ouro-hx-installed.json": "{}", "CONTRIBUTING.md": "x",
+                       "distribution/app-store/listing.json": "{}", "actions/generated/web.ts": "1",
+                       "Packages/GatefoldCore/Tests/T.swift": "1", f"{DIR}/ouro-ui-1-3-1354.md": frag("Parts", "New.")}, "site")
+        assert app_files(c4, site, cwd=d) == [], app_files(c4, site, cwd=d)
+        built = commit({"project.yml": "x", "actions/generated/OuroActions.swift": "1", "Packages/GatefoldCore/Sources/S.swift": "1"}, "app")
+        assert len(app_files(site, built, cwd=d)) == 3 and len(app_files(c0, built, cwd=d)) == 6, app_files(c0, built, cwd=d)
+        c4 = built
         bad = commit({"Gatefold/D.swift": "5", f"{DIR}/Bad_Name.md": "no front matter"}, "bad")
         ok, m = check(c4, bad, [], cwd=d); assert not ok and any("lowercase" in x for x in m) and any("'---'" in x for x in m), m
         long_one = commit({f"{DIR}/too-long.md": frag("T" * 80, "x" * 800)}, "long")
@@ -342,6 +356,8 @@ def selftest():
         path, text = path.replace(key, value), text.replace(key, value)
     assert is_fragment(path) and SLUG.match(pathlib.PurePosixPath(path).name), path
     assert parse(text, path)[1] == [], parse(text, path)[1]
+    # It adds one only when it changes the app.
+    assert all(APP.match(p + "x" if p.endswith("/") else p) for p in rules["changelog"]["paths"]), rules["changelog"]["paths"]
     print("changelog selftest: ok")
 
 
@@ -361,6 +377,9 @@ def main(argv):
             info = m.startswith(("No app change", "No fragment, and", "Fragment ok"))
             print(m if info else "::error::" + m)
         return 0 if ok else 1
+    if cmd == "app":
+        print("\n".join(app_files(arg(argv, "--base"), arg(argv, "--head", "HEAD"))))
+        return 0
     if cmd == "lint":
         errs = lint()
         for e in errs:
