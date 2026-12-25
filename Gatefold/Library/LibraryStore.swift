@@ -593,8 +593,17 @@ final class LibraryStore {
             owned = !FileManager.default.fileExists(atPath: target.path)
             let kind = try await Self.take(url, to: target)
             guard kind == .epub || kind == .epubFolder else { return .refused(kind) }
-            let found = try await Self.fingerprint(of: target)
-            switch ShelfMatch.match(found, on: shelfCandidates) {
+            var found = try await Self.fingerprint(of: target)
+            var match = ShelfMatch.match(found, on: shelfCandidates)
+            var read: BookOpener.Metadata?
+            if match == .new {
+                // Its title can still say which Cloud book it is, when the Cloud gave no real checksum (gatefold#368).
+                let meta = try await BookOpener.shared.metadata(of: target)
+                found.title = Self.folded(meta.title)
+                match = ShelfMatch.match(found, on: shelfCandidates)
+                read = meta
+            }
+            switch match {
             case let .alreadyHere(existing):
                 if owned { try? FileManager.default.removeItem(at: target) }
                 return book(existing).map { .alreadyHere($0) } ?? .cancelled
@@ -612,7 +621,7 @@ final class LibraryStore {
                 downloads[cloudID] = nil
                 return book(cloudID).map { .linked($0) } ?? .cancelled
             case .new:
-                let meta = try await BookOpener.shared.metadata(of: target)
+                guard let meta = read else { return .cancelled }
                 let book = LibraryBook(id: id, title: meta.title, author: meta.author, origin: .imported, source: source,
                                        digest: found.sha256, fileName: name, added: Date())
                 // Its cover first: on the shelf without one, an imported book shows its typeset cover a moment.
@@ -670,7 +679,8 @@ final class LibraryStore {
     private var shelfCandidates: [ShelfMatch.Candidate] {
         books.map { book in
             ShelfMatch.Candidate(id: book.id, sha256: book.isOnDevice ? book.digest : nil, cloudMD5: book.cloud?.verifiableMD5,
-                                 cloudBytes: book.cloud.map(\.bytes), isOnDevice: book.isOnDevice)
+                                 cloudBytes: book.cloud.map(\.bytes), cloudTitle: book.cloud.map { Self.folded($0.title) },
+                                 isOnDevice: book.isOnDevice)
         }
     }
 
