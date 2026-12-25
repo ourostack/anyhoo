@@ -172,7 +172,7 @@ struct LibraryView: View, Equatable {
                         .padding(.top, 48)
                         .transition(.opacity)
                 case let .unreachable(problem):
-                    UnreachableShelf(problem: problem, onRetry: { Task { await app.refresh() } }, onImport: { importing = true })
+                    UnreachableShelf(problem: problem, onSignIn: { reconnecting = true }, onRetry: { Task { await app.refresh() } }, onImport: { importing = true })
                         .padding(.top, 48)
                         .transition(.opacity)
                 }
@@ -1070,9 +1070,11 @@ private struct EmptyShelf: View {
     }
 }
 
-/// Signed in, nothing cached, and the Cloud can't be reached: say so plainly, with a way to try again.
+/// Signed in, nothing cached, and the Cloud can't be reached: say so plainly, with a way to try again. A sign-in that
+/// ended can't be tried again, so there the way on is to sign in.
 private struct UnreachableShelf: View {
     let problem: LibraryStore.SyncProblem
+    var onSignIn: () -> Void
     var onRetry: () -> Void
     var onImport: () -> Void
 
@@ -1083,7 +1085,12 @@ private struct UnreachableShelf: View {
             description: detail
         ) {
             VStack(spacing: 8) {
-                OuroButton("Try Again", systemImage: "arrow.clockwise", size: .lg, action: onRetry)
+                if problem == .signInExpired {
+                    OuroButton("Sign In", systemImage: "key", size: .lg, action: onSignIn)
+                        .accessibilityIdentifier("library.unreachable.signIn")
+                } else {
+                    OuroButton("Try Again", systemImage: "arrow.clockwise", size: .lg, action: onRetry)
+                }
                 OuroButton("Add Books from Files", variant: .plain, action: onImport)
             }
         }
