@@ -195,7 +195,8 @@ else echo "FAIL wait: slow quieting: exit $code"; echo "$out" | grep -E "quiet" 
 # hold nearly all the memory (probe 46210758525). With 4 side by side, the first 4 asked are the file's first 4.
 first=$(grep -vE '^[[:space:]]*(#|$)' "$labels" | head -4 | sort | tr '\n' ' ')
 asked=$(grep -o 'launchctl remove .*' "$qd/fake/simctl" | head -4 | cut -d' ' -f3 | sort | tr '\n' ' ')
-if [ "$first" = "$asked" ] && grep -vE '^[[:space:]]*(#|$)' "$labels" | head -4 | grep -qx com.apple.chronod; then
+# No pipe into `grep -q` here: with pipefail, a stage cut off by it fails the check on two equal lists (gatefold#1215).
+if [ "$first" = "$asked" ] && [[ " $first" == *" com.apple.chronod "* ]]; then
   echo "ok   wait: the first removals are the file's first labels, chronod's widgets among them"
 else echo "FAIL wait: first removals were '$asked', not '$first'"; fails=$((fails + 1)); fi
 # One removal fails and one hangs past its own bound: the rest are removed, and the log names both and says why.
