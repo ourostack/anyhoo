@@ -110,7 +110,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // The same rule as every place taken from the screen (`ReaderModel.placeAsShown`), measured by the caller: the
         // scroll view at an open's lift, the page's script at a restore's.
         guard let at = ScreenPageGeometry.placeAsShown(named: named.locations.progression, inShownFile: sameFile,
-                                                      scrollWidth: shown.w, scrollLeft: shown.l, viewportWidth: shown.v) else { return }
+                                                      scrollWidth: shown.w, scrollLeft: shown.l, viewportWidth: shown.v,
+                                                      runsDown: !pagesRunAcross) else { return }
         readerLog.notice("place: Readium names \(Self.fileName(named.href.string), privacy: .public) @\(named.locations.progression ?? -1, privacy: .public)\(sameFile ? "" : " (another file)", privacy: .public), off the page at \(at, privacy: .public); the page as shown stands in, and Readium is asked again")
         askedAgainAt = ContinuousClock.now
         if LaunchOptions.isUITest { askedAgainProbe = "asked after the lift" }
@@ -4644,7 +4645,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if let g = read?.g, g.w > 0, g.v > 0, found != nil {
             let sameFile = g.doc.map { ScreenPageGeometry.document($0, isChapter: location.href.string) } ?? true
             if sameFile, let at = ScreenPageGeometry.placeAsShown(named: location.locations.progression, inShownFile: true,
-                                                                  scrollWidth: g.w, scrollLeft: g.l, viewportWidth: g.v) {
+                                                                  scrollWidth: g.w, scrollLeft: g.l, viewportWidth: g.v,
+                                                                  runsDown: !pagesRunAcross) {
                 readerLog.notice("anchor: Readium names @\(location.locations.progression ?? -1, privacy: .public), off the spread the words were read on at \(at, privacy: .public); the read's place is theirs")
                 place = weakModel?.shownLocator(location, at: at)
                     ?? location.copy(locations: { $0.progression = at; $0.position = nil })
