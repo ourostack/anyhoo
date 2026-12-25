@@ -885,10 +885,9 @@ jobs:
             cold: true
             lane: 6
           - shard: ipad-rotate-midturn
-            # Rotation: 182 + 160, then on main the rotate-then-leave repro, 545, after the mid-turn tests as #167 runs
-            # it. On today's main the repro passes with #176's fix taken out in every order tried (#193), so never give
-            # it a shard of its own until #193 is fixed. On a pull request only the mid-turn tests run, unless it
-            # touches the reader's place code.
+            # Rotation: 182 + 160, then on main the ordinary rotate-then-leave, 545. Its order doesn't matter: #133 showed
+            # in it only when a slow runner stalled the rotation's restore, which ipad-rotate-restore's tests do
+            # themselves (#193). On a pull request only the mid-turn tests run, unless it touches the reader's place code.
             tests: >-
               RotationMidTransitionUITests RotationRepro/testRotateThenLeaveWithoutTurning
             skip: >-
