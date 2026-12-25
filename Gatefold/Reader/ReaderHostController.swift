@@ -832,14 +832,32 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Starts loading `locator`'s page in a second navigator behind this one. A new chapter needs a
     /// new web view, and a new web view took two to three seconds to load; loaded while the slip is
     /// up, the catch-up tap only has to swap it in.
+    /// The Cloud's place. While a recovery of the page holds the slot, its page stays, and this one waits for it: taken from
+    /// it, the reload he was waiting on found its page gone and fell to the last resort (gatefold#829).
     func prepareStandby(at locator: Locator) {
+        guard !slotTaken else {
+            cloudStandbyOwed = locator
+            readerLog.notice("standby: the Cloud place's page waits for the recovery holding the slot")
+            return
+        }
+        cloudStandbyOwed = nil
+        makeStandby(at: locator)
+    }
+
+    /// The Cloud's place whose page waits for a recovery to let go of the slot.
+    private var cloudStandbyOwed: Locator?
+    /// A recovery's page, or a page being built again, has the slot.
+    private var slotTaken: Bool { recoverySlotHeld || rebuildingAt != nil }
+
+    /// Starts loading `locator`'s page in the slot, in place of whatever has it.
+    private func makeStandby(at locator: Locator) {
         prepareStandby(at: locator, rested: false, launch: nil)
     }
 
     /// `rested`: its wait for rest is over, holding `launch` (`untilRest`).
     private func prepareStandby(at locator: Locator, rested: Bool, launch held: Int?) {
         if let standby, standby.locator == locator { launchSettled(held); return }
-        dropStandby()
+        dropStandbyPage()
         let takesKept = EPUBNavigatorViewController.hasWarmWebView
         // After his tap on a warm book, a standby that launches a page process waits for rest, as the count's counters do.
         if !rested, !takesKept, launchMustWait {
@@ -1035,7 +1053,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         endSettleWaits(.closed)
         loadingSign.stopAnimating()
         loadingSign.removeFromSuperview()
-        dropStandby()
+        dropStandbyPage()
         if let trace = marginTrace { trace.view?.removeGestureRecognizer(trace); marginTrace = nil }
         if let view = viewIfLoaded, view.window != nil, let page = navigator.viewIfLoaded,
            let picture = closeSnapshot(of: page) {
@@ -1107,7 +1125,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The launch the standby page holds after his tap, until its page process asks for its first page.
     private var standbyLaunch: Int?
 
+    /// The Cloud's place is wanted no more: its page goes, and never a recovery's.
     func dropStandby() {
+        cloudStandbyOwed = nil
+        guard !slotTaken else { return }
+        dropStandbyPage()
+    }
+
+    private func dropStandbyPage() {
         // One still waiting for rest is never made.
         standbyAtRest = nil
         standbyWait?.cancel()
@@ -1185,11 +1210,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return .notInSlot
             }
             readerLog.notice("standby: not loaded within \(String(describing: limit), privacy: .public); dropped, and the caller goes its own way")
-            dropStandby()
+            dropStandbyPage()
             return .notLoaded
         }
         guard standby?.navigator === next.navigator else { return .notInSlot }
-        guard stillWanted() else { dropStandby(); return .unwanted }
+        guard stillWanted() else { dropStandbyPage(); return .unwanted }
         beforeSwap()
         swapIn(next)
         return .swapped
@@ -1201,7 +1226,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func swapInUnloadedStandby(for locator: Locator) -> Bool {
         guard let next = standby, next.locator == locator else { return false }
         guard let page = next.navigator.viewIfLoaded, Self.hasFile(of: locator, in: page) else {
-            dropStandby()
+            dropStandbyPage()
             return false
         }
         readerLog.notice("standby: swapped in unloaded, its page to be shown as it stands")
@@ -2475,7 +2500,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 try? await Task.sleep(for: .seconds(seconds))
                 guard let self, let here = self.navigator.currentLocation else { return }
                 readerLog.notice("UI test: a standby page \(seconds, privacy: .public) s after the open")
-                self.prepareStandby(at: here)
+                self.makeStandby(at: here)
             }
         }
     }
@@ -2759,7 +2784,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         self.columns = columns
         self.preferences = preferences
         // A page laid out in the old type would be the wrong page, and its counts the wrong counts.
-        dropStandby()
+        dropStandbyPage()
         stopCounting()
         if reflow { beginReflow(model.consumeReflowReason() ?? .typography) }
         if LaunchOptions.lateColumns, reflow, newColumns {
@@ -2832,7 +2857,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             settlePicture = nil
             if reflowCover == nil { reflowCover = picture } else { picture.removeFromSuperview() }
         }
-        dropStandby()
+        dropStandbyPage()
         stopCounting()
         // A turn of his that has let go and not landed counts as made: its landing is that turn, and the restore
         // puts back its page, never the one before it (gatefold#534).
@@ -3236,10 +3261,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A recovery may have let go of the standby slot: a rebuild it held is followed up once the step that let go has
     /// run its course (its swap, or its drop).
     private func slotMayBeFree() {
-        guard rebuildSlot.isHolding, !recoverySlotHeld else { return }
+        guard rebuildSlot.isHolding || cloudStandbyOwed != nil, !recoverySlotHeld else { return }
         Task { @MainActor [weak self] in
             guard let self, !self.closed, !self.recoverySlotHeld else { return }
-            self.follow(self.rebuildSlot.freed(front: self.frontPage))
+            if self.rebuildSlot.isHolding { self.follow(self.rebuildSlot.freed(front: self.frontPage)) }
+            // The Cloud's page after a page to be built again, which needs the slot more.
+            if let owed = self.cloudStandbyOwed, !self.slotTaken { self.prepareStandby(at: owed) }
         }
     }
 
@@ -3289,7 +3316,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         replies.cancel()
         let old = navigator, page = frontPage
-        prepareStandby(at: place)
+        makeStandby(at: place)
         guard standby?.locator == place else {
             readerLog.notice("page: couldn't be built again (\(cause.rawValue, privacy: .public)): no page could be made")
             return
@@ -3321,7 +3348,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     self.follow(lost.next)
                     return
                 }
-                if self.standby?.locator == place { self.dropStandby() }
+                if self.standby?.locator == place { self.dropStandbyPage() }
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
@@ -6494,14 +6521,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard let self else { return false }
             defer { if self.placementGeneration == generation { self.placementWatching = false; self.reloadJumping = false } }
             let wanted = { [weak self] in self.map { !$0.closed && Self.sameJump($0.newestJump, target) && $0.navigator === watched } ?? false }
-            self.prepareStandby(at: target)
+            self.makeStandby(at: target)
             let made = self.standby?.locator == target
             let limit = self.reloadLimit
             let promotion = await self.promote(for: target, within: limit, stillWanted: wanted, keepsUnloaded: true)
             guard promotion == .swapped else {
                 guard wanted() else {
                     readerLog.notice("place: the reload for the jump to \(file, privacy: .public) was dropped: a newer jump of his took over")
-                    if self.standby?.locator == target { self.dropStandby() }
+                    if self.standby?.locator == target { self.dropStandbyPage() }
                     return false
                 }
                 let miss = LastResort.ReloadMiss(made: made, stillInSlot: promotion == .notLoaded)
@@ -6617,7 +6644,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         markForTest("reader.neverPlaced", "reloading \(file)")
         let watched = navigator
         let wanted = { [weak self] in self.map { !$0.closed && Self.sameJump($0.newestJump, target) && $0.navigator === watched } ?? false }
-        if !reloadFailsForTest { prepareStandby(at: target) }
+        if !reloadFailsForTest { makeStandby(at: target) }
         let made = standby?.locator == target
         if holdReloadForTest, !reloadHolding { await holdReload(for: target) }
         // Its arrival says it was reloaded before the swap can show the reload's words: set after, a report sent as the
@@ -6628,7 +6655,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard promotion == .swapped else {
             guard wanted() else {
                 readerLog.notice("place: the reload of a chapter that never placed was dropped: a newer jump of his took over")
-                if standby?.locator == target { dropStandby() }
+                if standby?.locator == target { dropStandbyPage() }
                 return
             }
             let miss = LastResort.ReloadMiss(made: made, stillInSlot: promotion == .notLoaded)
@@ -7271,7 +7298,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     let deadlines = DeadlineClock()
     /// The place the page is being built again at, while it is (`rebuildPage`): a page that stopped answering, or whose
     /// web content process ended.
-    private(set) var rebuildingAt: Locator?
+    private(set) var rebuildingAt: Locator? { didSet { if rebuildingAt == nil { slotMayBeFree() } } }
     /// The times the page has been built again (`rebuildPage`).
     private(set) var pageRebuilds = 0
     /// Tests: a recovery holds the standby slot (as a jump's reload, a chapter that never placed, Try again or a stalled
@@ -8346,7 +8373,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 jumpEnded()
                 return
             }
-            self.prepareStandby(at: target)
+            self.makeStandby(at: target)
             guard self.standby?.locator == target else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page couldn't be made")
                 jumpEnded()
@@ -8402,7 +8429,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func dropStallStandby(for id: Int) {
         guard let stall = stallStandby, stall.id == id else { return }
         stallStandby = nil
-        if standby?.locator == stall.target { dropStandby() }
+        if standby?.locator == stall.target { dropStandbyPage() }
     }
 
     /// A picture of the page in front, laid over it for a swap, so the swap shows him no change until the new page has
@@ -8552,7 +8579,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 self.showLoadMessageIfDue()
                 return
             }
-            self.prepareStandby(at: target)
+            self.makeStandby(at: target)
             let still = { [weak self] in self.map { !$0.closed && $0.navigator === watched } ?? false }
             guard await self.promoteStandby(for: target, within: .seconds(30), stillWanted: still) else {
                 readerLog.notice("chapter load: Try again's page didn't load in 30 s; the page says it didn't load (gatefold#858)")
