@@ -605,8 +605,9 @@ struct GatefoldPlaceTelemetryTests {
         #expect(json["event"] as? String == "gatefold_sheet_open")
         let props = try #require(json["properties"] as? [String: Any])
         let common: Set<String> = ["app", "app_version", "app_build", "os_version", "device_class",
-                                   "$process_person_profile", "$geoip_disable"]
+                                   "$process_person_profile", "$geoip_disable", "$ip"]
         #expect(Set(props.keys) == common.union(["sheet", "longest_hold", "first_of_sheet", "first_sheet"]))
+        #expect(props["$ip"] as? String == "0.0.0.0", "PostHog would store the sender's own address")
         #expect(props["sheet"] as? String == "contents")
         #expect(props["longest_hold"] as? String == "lt50")
     }
