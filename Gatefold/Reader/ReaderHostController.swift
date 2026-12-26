@@ -4989,6 +4989,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Readium made a spread: the reader's page-start scripts (`ReaderJS.pageStartScripts`), then its test scripts.
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
+        BookWebBlock.guardPage(userContentController)
         guard navigator === self.navigator else { return }
         for source in ReaderJS.pageStartScripts {
             userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -10914,13 +10915,16 @@ final class LeafWatch: NSObject {
     }
 }
 
-/// A counter's only delegate: it lays the chapter out in the page's bands and answers nothing else, so
-/// its moves never reach the reader (`ReaderHostController.countPages`).
+/// A counter's only delegate: it lays the chapter out in the page's bands, keeps it off the web and answers nothing
+/// else, so its moves never reach the reader (`ReaderHostController.countPages`).
 @MainActor
 private final class CountingInsets: NSObject, EPUBNavigatorDelegate {
     private let inset: () -> UIEdgeInsets?
     init(_ inset: @escaping () -> UIEdgeInsets?) { self.inset = inset }
     func navigatorContentInset(_ navigator: VisualNavigator) -> UIEdgeInsets? { inset() }
+    func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
+        BookWebBlock.guardPage(userContentController)
+    }
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {}
     func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
 }
