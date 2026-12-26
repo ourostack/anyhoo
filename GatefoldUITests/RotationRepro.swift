@@ -151,7 +151,8 @@ final class RotationRepro: XCTestCase {
     /// leave noted Readium's location, one boundary before his kept place (CI 43075159905); the leave now
     /// keeps the middle of the page on screen (gatefold#276).
     func testRotateThenLeaveWhileTheRestoreWaitsOnItsPageWithoutItsWords() throws {
-        try rotateThenLeave(extra: Self.slowRestore + ["-GatefoldShownPageWithoutWords", "YES"], countBeforeJump: false)
+        try rotateThenLeave(extra: Self.slowRestore + ["-GatefoldShownPageWithoutWords", "YES"],
+                            reopenExtra: ["-GatefoldStallOpenScripts", "400"], countBeforeJump: false)
     }
 
     /// The same, noted at the place his turn kept, as when Readium reports nothing new under the stall

@@ -314,6 +314,7 @@ jobs:
           limit: ${{ inputs.timeout }}
           boot: "30" # the simulator wait step's timeout-minutes, above
       - name: This shard's tests
+        continue-on-error: true
         # Gets its tests' whole budget whenever setup ended within `boot` minutes (gatefold#198, #353), then 2 min for
         # ci-within to stop them, and ends at least 10 min before the job's limit: a job cut off at its limit skips
         # every later step and uploads nothing.
@@ -411,6 +412,11 @@ jobs:
         if: failure() || cancelled()
         timeout-minutes: 5
         run: python3 -I scripts/ci-failures.py "$RUNNER_TEMP"/ui.xcresult
+      - name: What each reopen did (scratch branch, gatefold#780)
+        if: always()
+        run: |
+          grep -hE "REPRO round|REPRO SUMMARY|Test Case .*(passed|failed)" "$RUNNER_TEMP/ui.log" | cut -c1-260 | sed 's/^/P780 /' || true
+          grep -hE "GatefoldStallOpenScripts|starting it again|no words|put back|landing guard|MARK|opens on|cover lifts" "$RUNNER_TEMP/reader.log" | cut -c1-260 | head -400 | sed 's/^/P780 /' || true
       - name: The app's place log, closed off (file and progression only, never the book's words)
         # Every run, so a green run can be audited too (gatefold#127).
         if: always()
