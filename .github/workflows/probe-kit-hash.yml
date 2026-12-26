@@ -1,0 +1,22 @@
+name: "Probe: the hash of the kit's build (#1436)"
+on:
+  push:
+    branches: [probe/kit-hash]
+permissions:
+  contents: read
+jobs:
+  hash:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ref: [8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29, bbc9e83cae78eb16f6e34314de8a03944e7ee51b]
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: ourostack/apple-distribution-kit, ref: "${{ matrix.ref }}", persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.17.1 }
+      - run: |
+          npm ci --loglevel=error && npm run build
+          for l in C en_US.UTF-8; do
+            echo "HASH $l $(find dist -type f -print0 | LC_ALL=$l sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+          done
