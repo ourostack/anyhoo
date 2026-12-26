@@ -17,7 +17,7 @@ LiveSyncUITests	Runs against the real PocketBook Cloud on a test account; off un
 PageCountCostUITests	Measures what counting a book's pages costs; a measurement for comparing builds, not a check.
 PanelCaptureUITests	Takes the review panel's screenshots; not a check. panel.yml runs it on demand.
 ReopenTimingUITests	Measures how long the reopen picture stays; a measurement for comparing builds, not a check.
-ReopenUITests/testTapsThePictureAsSoonAsItIsUp	For filming the reopen picture: skips itself unless the film's script sets GATEFOLD_TAP_GO.
+ReopenUITests/testTapsThePictureAsSoonAsItIsUp	For filming the reopen picture: skips itself unless GATEFOLD_TAP_GO is set, and no workflow sets it.
 SpreadTurnSettleUITests/testDefaultSpreadPicture	Takes a picture for a person to look at, and skips itself in CI; not a check.
 LeafReadyUITests/testALatePictureTenTimes	A repeat for a probe's dispatch (only_tests), about 15 minutes; testALatePictureIsInTheNextTurnsLeaf runs once in ipad-undo-rest.
 MetalCurlUITests/testThePairedWorstFrameAB	The paired A/B of the curl's longest frame and the app's footprint, Metal against SwiftUI (gatefold#1048): a measurement for comparing builds, about 10 minutes; a probe's dispatch runs it (only_tests).

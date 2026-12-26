@@ -1065,7 +1065,7 @@ jobs:
             cold: false
             lane: 4
           - shard: ipad-landing-more
-            # Main only: a reopen lands on his page across a chapter opening, on a spread and at its end (gatefold#197). Its tests are in scripts/ci-shards/
+            # Main only: a reopen lands on his page across a chapter opening, on a spread after two turns and on a spread whose left page opens a chapter (gatefold#197). Its tests are in scripts/ci-shards/
             tests: >-
               ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening
             skip: ""

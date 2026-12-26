@@ -86,8 +86,12 @@ final class ReopenLandingUITests: XCTestCase {
                     text = settledText(timeout: 15, quiet: 0.8)
                 }
             }
-            RunLoop.current.run(until: Date().addingTimeInterval(max(0, pause())))
+            // A quick leave's screenshot is taken within its pause, so it leaves no later.
+            let leaves = Date().addingTimeInterval(max(0, pause()))
+            let quick = freshOpen ? XCUIScreen.main.screenshot() : nil
+            RunLoop.current.run(until: leaves)
             let left = freshOpen ? visibleText : settledText(timeout: 15, quiet: 1.5)
+            let read = quick ?? XCUIScreen.main.screenshot()
             let leftPage = app.descendants(matching: .any)["reader.page"].firstMatch.frame
             _ = text
             // He leaves, and iOS ends Gatefold.
@@ -120,12 +124,12 @@ final class ReopenLandingUITests: XCTestCase {
             }
             let head = String(left.prefix(40))
             let settled = XCUIScreen.main.screenshot()
-            // Judged against his page's own ink, in its picture or once settled, whichever has more (a page that stays
-            // blank settles with none): a chapter's last page can hold two lines at its top and almost no ink in the
-            // band (Alice's chapter VII, gatefold#197).
+            // Judged against his page's own ink: as he read it, in its picture or once settled, whichever has the most, so
+            // a page that stays blank under a blank picture still fails. A chapter's last page can hold two lines at its
+            // top and almost no ink in the band (Alice's chapter VII, gatefold#197).
             let pages = leftPage.width > leftPage.height ? 2 : 1
             let atLift = Self.inkShares(bare.image, pages: pages)
-            let own = [pictured, settled].compactMap { $0 }.map { Self.inkShares($0.image, pages: pages) }
+            let own = [read, pictured, settled].compactMap { $0 }.map { Self.inkShares($0.image, pages: pages) }
             for (side, share) in atLift.enumerated() where pictured != nil {
                 let whole = own.compactMap { $0.indices.contains(side) ? $0[side] : nil }.max() ?? 0
                 guard share < min(0.004, whole / 2) else { continue }
