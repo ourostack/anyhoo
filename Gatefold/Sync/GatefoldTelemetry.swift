@@ -570,6 +570,8 @@ final class GatefoldTelemetry: @unchecked Sendable {
         props["device_class"] = .string(deviceClass.rawValue)
         props["$process_person_profile"] = .bool(false)
         props["$geoip_disable"] = .bool(true)
+        // PostHog stores the sender's address with any report that names none; empty or null counts as none.
+        props["$ip"] = .string("0.0.0.0")
         let payload = Payload(api_key: configuration.apiKey, event: event, distinct_id: Self.sharedClientID,
                               properties: props, timestamp: ISO8601DateFormatter().string(from: Date()))
         guard let body = try? JSONEncoder().encode(payload) else { return }
