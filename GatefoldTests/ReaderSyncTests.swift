@@ -183,7 +183,10 @@ final class ScriptedPage: ReaderPage {
     }
     func dropStandby() { standby = nil }
 
+    /// Runs as a landing asks for the page loaded behind this one, so a test can act while it waits.
+    var onPromote: (() -> Void)?
     func promoteStandby(for locator: Locator) async -> Bool {
+        onPromote?()
         guard standby == locator else { return false }
         standby = nil
         promoted.append(locator)

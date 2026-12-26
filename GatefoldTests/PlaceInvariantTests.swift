@@ -99,7 +99,10 @@ import Testing
     @Test func aPlaceOfferedOverTheOpeningCoverIsLandedOnOnceTheBooksCoverShows() async throws {
         let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
         f.page.wordless = true
+        f.model.holdsRevealForTest = true
         await f.model.load()
+        #expect(!f.model.pageReady && f.model.suggestion != nil, "the place is offered over the opening cover")
+        f.model.forceReady()
         for _ in 0..<200 where f.page.jumps.isEmpty || f.model.suggestion != nil { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string, "the book stayed on its cover")
         #expect(f.model.suggestion == nil)
@@ -165,17 +168,33 @@ import Testing
     @Test func aCheckDuringALateLandingOffersNothing() async throws {
         let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
         f.page.wordless = true
+        f.model.holdsRevealForTest = true
         var again: Task<Void, Never>?
         f.page.onWordless = { [weak model = f.model] in
             guard again == nil else { return }
             again = Task { await model?.checkRemote() }
         }
         await f.model.load()
+        #expect(!f.model.pageReady && f.model.suggestion != nil && again == nil, "the place is offered over the opening cover")
+        f.model.forceReady()
         for _ in 0..<200 where f.page.jumps.isEmpty || again == nil { try await Task.sleep(for: .milliseconds(25)) }
         await again?.value
         try await Task.sleep(for: .milliseconds(300))
-        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string)
+        #expect(f.page.jumps.map(\.href.string) == [f.publication.readingOrder[12].url().string], "one landing, once")
         #expect(f.model.suggestion == nil, "the place he was taken to is offered again")
+        f.model.close()
+    }
+
+    /// He turns the page while the landing waits for the place's page to load: his turn wins, and the place is offered.
+    @Test func aTurnThatStopsALateLandingLeavesTheOffer() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        f.page.onPromote = { [weak model = f.model] in model?.userTurnedPage() }
+        await f.model.checkRemote()
+        #expect(f.page.jumps.isEmpty, "the page went to the place after he had turned")
+        #expect(f.model.suggestion != nil, "the place was lost with his turn")
         f.model.close()
     }
 
