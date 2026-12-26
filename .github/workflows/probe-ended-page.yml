@@ -37,7 +37,8 @@ jobs:
           build fixed || exit 0
           python3 -I scripts/ci-simulator.py start gatefold-ipad "iPad Pro 13-inch"
           python3 -I scripts/ci-simulator.py wait gatefold-ipad "iPad Pro 13-inch"
-          set -a; . "$GITHUB_ENV"; set +a
+          DESTINATION=$(sed -n 's/^DESTINATION=//p' "$GITHUB_ENV" | tail -1); UDID=$(sed -n 's/^UDID=//p' "$GITHUB_ENV" | tail -1)
+          [ -n "$DESTINATION" ] || { echo "== no simulator" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
           run fixed; run fixed-again
           sed -i '' 's/pageEnded: pageEnded)/pageEnded: false)/' "$F"; git --no-pager diff --stat
           build unfixed && run unfixed
