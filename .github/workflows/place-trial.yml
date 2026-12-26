@@ -1,0 +1,90 @@
+name: Place trial (scratch, never merged)
+# Tries anyhoo#1377, #1387 and #1396 on TestFlight build 143's commit beside build 142's, on a simulator. Always ends green;
+# the verdict is in the step summary and the artifact.
+on:
+  push:
+    branches: [probe/place-trial-143]
+permissions:
+  contents: read
+concurrency:
+  group: place-trial-143
+  cancel-in-progress: true
+jobs:
+  trial:
+    name: Build ${{ matrix.build }}
+    runs-on: xcode-27
+    timeout-minutes: 150
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 142, sha: 9e84e9bfe9ca28883948dd5ff6acbda6db6169a0 }
+          - { build: 143, sha: 4208d2351ad5aa775b7a861c1878d5f6622284ac }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: actions/checkout@v4
+        with: { path: .trial, sparse-checkout: trial }
+      - name: Add the trial's hooks and test, the same on both
+        run: |
+          python3 -I .trial/trial/patch.py
+          cp .trial/trial/TrialUITests.swift GatefoldUITests/
+          git diff --stat; git diff > "$RUNNER_TEMP/patch.diff"
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40; exit 1; }
+          grep -A30 "Resolved source packages" "$RUNNER_TEMP/build.log" | head -32
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
+      - run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
+      - name: Boot a new iPad simulator
+        timeout-minutes: 35
+        env: { CI_SIMULATOR_BUDGET: "1740" }
+        run: |
+          python3 -I scripts/ci-simulator.py start trial-ipad "iPad Pro 13-inch"
+          python3 -I scripts/ci-simulator.py wait trial-ipad "iPad Pro 13-inch" 1200
+      - name: Try it
+        timeout-minutes: 95
+        env:
+          TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
+          TEST_RUNNER_GATEFOLD_PROOF_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 60
+          nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
+          go() { # minutes, name, more flags
+            m=$1; t=$2; shift 2
+            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + m * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+              "-only-testing:GatefoldUITests/$t" "$@" -resultBundlePath "$RUNNER_TEMP/r-${t//\//-}.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+              | grep --line-buffered -E "TRIAL|REOPENTURN|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+          }
+          go 20 TrialUITests/test1CrashWhileTheChapterIsSlow
+          go 10 TrialUITests/test2CrashWithAnOrdinaryChapter
+          go 16 TrialUITests/test5AFailedChapterWithAnotherDevicesPlace
+          go 8 TrialUITests/test6AFailedChapterAlone
+          go 20 TrialUITests/test3CloseMidChapterAndReopen
+          go 12 ReopenPictureTurnUITests/testTheReopenPictureKeepsItsShapeWhenTheIPadTurns -test-iterations 2
+          go 18 TrialUITests/test4ReopenDeepAgainAndAgain
+      - name: What it saw
+        if: always()
+        run: |
+          sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
+          { echo "## Build ${{ matrix.build }}, ${{ matrix.sha }} (simulator)"; echo '```'; grep -hE "^(TRIAL|REOPENTURN)" "$RUNNER_TEMP/logs/ui.log"; echo '```'; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.build }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/verdict.md
+            ${{ runner.temp }}/patch.diff
+            ${{ runner.temp }}/build.log
