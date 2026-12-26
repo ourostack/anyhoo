@@ -16,11 +16,12 @@ import Testing
     /// Waits while `waiting` holds, for a place write or a step of the page the test expects. A write passes through
     /// real awaits (its own wait, the mapper's position), so how many yields it takes depends on the machine: one
     /// took 49 to 166 on a Mac, and a bare 200 failed 4 runs in 50 there, as on CI's Duo (merge_group run
-    /// 44152627391: "no place kept"). Yields first, as before, then 5 ms beats, up to 600 looks in all.
+    /// 44152627391: "no place kept"). Yields first, as before, then 5 ms beats until it
+    /// comes: no count of looks is enough on every machine (gatefold#308), so the guard only ends a hang.
     private func waitWhile(_ waiting: () -> Bool) async {
-        for look in 0..<600 where waiting() {
-            if look < 200 { await Task.yield() } else { try? await Task.sleep(for: .milliseconds(5)) }
-        }
+        for _ in 0..<200 where waiting() { await Task.yield() }
+        let guarded = HangGuard()
+        while waiting(), !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// A contents entry inside its file, once the open has placed it there. The open places its chapters in a
@@ -28,9 +29,7 @@ import Testing
     /// to an entry not yet placed keeps nothing on leaving, by design (gatefold#254), and the test failed
     /// for that, not for the code it checks (CI run 43835558803).
     private func placedEntry(_ f: S.Fixture) async throws -> TOCEntry {
-        for _ in 0..<500 where !f.model.toc.contains(where: { $0.placedInFile }) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await waitWhile { !f.model.toc.contains(where: { $0.placedInFile }) }
         return try #require(f.model.toc.last(where: { $0.placedInFile && $0.progression > 0.3 && $0.link.url().fragment != nil }),
                             "the open placed no chapter inside its file")
     }
@@ -244,7 +243,7 @@ import Testing
         // Readium placed the fragment as the file loaded: its page is on screen, but its report is the file's start.
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let shown = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = shown
@@ -298,7 +297,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let shown = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = shown
@@ -343,7 +342,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let pageStart = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = pageStart
@@ -387,7 +386,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let pageStart = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = pageStart

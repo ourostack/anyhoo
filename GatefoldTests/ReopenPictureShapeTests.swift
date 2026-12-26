@@ -8,7 +8,7 @@ import UIKit
 /// size showed stretched while that frame moved: 1.279 times as wide to tall in main run 47424842351, until the
 /// drawing at the new size landed. Held as the layer's own image, fitted to whatever frame the layer has, it can't be.
 @MainActor
-struct ReopenPictureShapeTests {
+@Suite(.serialized, .oneHostAtATime) struct ReopenPictureShapeTests {
     /// A layer whose own image is `image`, if any, under `view`.
     private func layer(showing image: CGImage, in view: UIView) -> CALayer? {
         func find(_ layer: CALayer) -> CALayer? {

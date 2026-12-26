@@ -9,7 +9,7 @@ import WebKit
 /// 47177731474, 4 of 4 launches), and that mousedown cleared the word and took its menu (verify runs 47133262800 and
 /// 47158880860). Only a dropped press's own click is kept off, and only at the press's point.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct RecoveredWordTests {
     private static let page = """
     <!doctype html><html><head><meta name="viewport" content="width=300, height=200, initial-scale=1">

@@ -7,7 +7,7 @@ import UIKit
 /// chapter beside his page 600 ms after the tap: a web view, and so a page process launched, in the zoom that brings the
 /// page up (1.29 to 1.81 s on CI's iPad, probe run 47985940163). It is asked for once the zoom is over: here the reader's
 /// appearance (`viewDidAppear`), told 1.5 s after the tap. The book's pages are counted before, as a first read leaves them.
-@MainActor @Suite(.serialized) struct TapChapterAtRestTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct TapChapterAtRestTests {
     @Test(.timeLimit(.minutes(8))) func aTappedBookWithNoCountAsksForTheChapterBesideItOnlyOnceTheZoomIsOver() async throws {
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
