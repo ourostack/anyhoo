@@ -654,6 +654,9 @@ jobs:
           ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun
           # The merge queue's build only proves it compiles: no shard or unit test downloads it (`unit`'s `if`).
           if [ "$TESTS" = true ]; then tar -czf "$RUNNER_TEMP/products.tgz" -C "$RUNNER_TEMP/dd/Build" Products; fi
+      # TestFlight refuses a checkout the build changed (#1436).
+      - name: Building changed no file in git
+        run: git --no-pager diff --exit-code HEAD
       - uses: actions/upload-artifact@v4
         if: (needs.changes.outputs.native != 'false' || github.event_name == 'pull_request' && needs.changes.outputs.compile != 'false')
         with:
