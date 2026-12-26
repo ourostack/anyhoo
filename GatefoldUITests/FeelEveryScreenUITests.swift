@@ -206,5 +206,11 @@ final class FeelEveryScreenUITests: XCTestCase {
             also?(at)
         }
         XCUIDevice.shared.orientation = .portrait
+        // Last, since it scrolls the screen.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        let feel = OuroFeel(app), clock = feel.clockStaysReadable()
+        feel.record(clock, name: "\(screen), upright: \(clock.check)")
+        if !clock.passed { XCTFail("\(screen), upright, \(clock.check):\n\(clock.text)", file: file, line: line) }
+        print("FEEL: \(screen), upright, \(clock.check) \(clock.passed ? "passed" : "FAILED")")
     }
 }
