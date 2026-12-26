@@ -1327,8 +1327,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The screen the web view on screen shows, off its own scroll view, at once and with no script (gatefold#866, #867):
     /// a leave writes in the caller's own turn, where no script can answer. The page's script can sit seconds behind on a
     /// starved runner; the scroll view is the page shown. Not while a chapter loads (the scroll view can still be at 0
-    /// as the page answers its place: App run 46612571034), nor in a right-to-left book, whose native offset counts
-    /// from the left where Readium counts from the right.
+    /// as the page answers its place: App run 46612571034). Counted from the chapter's start, as Readium counts it: from
+    /// the right in a right-to-left book, whose native offset counts from the left (anyhoo#869).
     /// Nil, too, until the scroll view has the length of the document it holds now (`scrollViewHasItsDocumentsSize`): a
     /// reused or handed-on web view's scroll view can keep the page before's size, a one-page cover's, after its new
     /// document has loaded, and a screen read off it then names the wrong place (gatefold#1097).
@@ -1343,13 +1343,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private func screen(sized: Bool) -> ScreenNow? {
-        guard !isLoadingChapter, navigator.settings.readingProgression == .ltr, let page = navigator.viewIfLoaded,
+        guard !isLoadingChapter, !navigator.settings.verticalText, let page = navigator.viewIfLoaded,
               let web = Self.webViewOnScreen(in: page), let path = web.url?.path else { return nil }
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }
         if sized, !scrollViewHasItsDocumentsSize(web) { return nil }
-        return ScreenNow(path: path, scrollLeft: Double(scroll.contentOffset.x), scrollWidth: Double(scroll.contentSize.width),
-                         viewportWidth: Double(scroll.bounds.width))
+        return ScreenNow(path: path, scrollLeft: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
+                         scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width))
+    }
+
+    /// A native offset across as the distance read into the chapter, and such a distance as a native offset: the same
+    /// sum both ways (`ScreenPageGeometry.fromStart`).
+    private func fromChapterStart(_ x: Double, in scroll: UIScrollView) -> Double {
+        ScreenPageGeometry.fromStart(x, scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width),
+                                     rightToLeft: navigator.settings.readingProgression == .rtl)
     }
 
     /// Puts the scroll view on the spread `place` is on and waits on its own offset until it shows it (gatefold#793). A
@@ -1385,7 +1392,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if shows() { return true }
         let width = scroll.bounds.width, content = scroll.contentSize.width
         guard width > 0, content > width else { return false }
-        let x = ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content), viewportWidth: Double(width))
+        let x = fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
+                                                                  viewportWidth: Double(width)), in: scroll)
         var picture: UIView?
         let seen = !pageCovered && settlePicture == nil
         if seen, holdSettlePicture() { picture = settlePicture }
@@ -2381,15 +2389,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The span of `named`'s chapter the screen shows, read from its web view's own scroll position: native,
     /// so it answers while the page's scripts wait on a stalled restore (gatefold#276). Nil unless the web
-    /// view most on screen holds that very chapter, paginated left to right.
+    /// view most on screen holds that very chapter, its pages running across.
     private func spanOnScreen(of named: Locator) -> ClosedRange<Double>? {
         // Each way it goes unread is logged: a leave that keeps Readium's name instead says why (gatefold#346).
         func unread(_ why: String) -> ClosedRange<Double>? {
             readerLog.notice("reflow: the page's span on screen unread: \(why, privacy: .public)")
             return nil
         }
-        guard let host = navigator.view, navigator.settings.readingProgression == .ltr,
-              !navigator.settings.verticalText else { return unread("not a left-to-right paginated page") }
+        guard let host = navigator.view, !navigator.settings.verticalText else { return unread("not a page across") }
         guard let web = Self.webViewOnScreen(in: host) else { return unread("no web view on screen") }
         guard let file = web.url?.lastPathComponent, !file.isEmpty,
               (named.href.string.components(separatedBy: "#").first ?? "").removingPercentEncoding?
@@ -2401,7 +2408,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         let scroll = web.scrollView
         let total = scroll.contentSize.width, view = scroll.bounds.width
-        let offset = scroll.contentOffset.x + scroll.adjustedContentInset.left
+        let offset = CGFloat(fromChapterStart(Double(scroll.contentOffset.x + scroll.adjustedContentInset.left), in: scroll))
         guard total > 0, view > 0, total >= view else { return unread("not laid out (content \(total) wide, view \(view))") }
         let first = max(0, min(1, offset / total))
         let last = max(first, min(1, (offset + view) / total))
