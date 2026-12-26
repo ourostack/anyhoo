@@ -93,7 +93,7 @@ struct PageReadyScriptTests {
         web.navigationDelegate = loaded
         web.load(URLRequest(url: URL(string: "\(Server.scheme)://book\(path)")!))
         if untilLoaded {
-            await until(5) { loaded.finished }
+            await until { loaded.finished }
             try #require(loaded.finished, "\(path) loaded")
         }
         return (web, window, loaded)
@@ -111,9 +111,11 @@ struct PageReadyScriptTests {
         return asked
     }
 
-    private func until(_ seconds: Double, _ done: () -> Bool) async {
-        let end = Date().addingTimeInterval(seconds)
-        while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    /// Until it is done, however long a busy runner takes: 3 s was too short with three tests at a time. The guard only ends
+    /// a hang (gatefold#308).
+    private func until(_ done: () -> Bool) async {
+        let guarded = HangGuard()
+        while !done(), !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     @Test func aPageWhoseFontIsStillLoadingIsNotReadyUntilItLoads() async throws {
@@ -127,13 +129,13 @@ struct PageReadyScriptTests {
         server.held = ["/held.woff"]
         let (web, window, loaded) = try await show("/a.html", server: server, untilLoaded: false)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
-        await until(2) { server.fontAsked }
+        await until { server.fontAsked }
         try #require(server.fontAsked, "the page asked for its font")
         let asked = ask(web)
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the page's font is still loading")
         server.release()
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer once the font's load ended")
         #expect(answer.href == "\(Server.scheme)://book/a.html")
         #expect(answer.settled)
@@ -150,7 +152,7 @@ struct PageReadyScriptTests {
         let (web, window, loaded) = try await show("/b.html", server: server)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         let asked = ask(web)
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(!answer.settled, "still resizing at the cap")
         #expect(answer.frames == 20)
@@ -165,7 +167,7 @@ struct PageReadyScriptTests {
         let (web, window, loaded) = try await show("/c.html", server: server)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         let asked = ask(web)
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(answer.settled)
         #expect(answer.frames == 3, "the first report's frame, then two quiet ones")
@@ -180,7 +182,7 @@ struct PageReadyScriptTests {
         let (web, _, loaded) = try await show("/d.html", server: server, onScreen: false)
         defer { withExtendedLifetime(loaded) {} }
         let asked = ask(web)
-        await until(8) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer from a page that gets no frames")
         #expect(!answer.settled)
         #expect(answer.frames < 2)
@@ -203,7 +205,7 @@ struct PageReadyScriptTests {
             #expect(Date().timeIntervalSince(started) < 2, "the deadline ends the wait")
         }
         defer { withExtendedLifetime(loaded) {} }
-        await until(10) { gone == nil }
+        await until { gone == nil }
         #expect(gone == nil, "the asked web view is freed once nothing else holds it")
     }
 
@@ -216,7 +218,7 @@ struct PageReadyScriptTests {
         server.held = ["/f.html"]
         let (web, window, loaded) = try await show("/f.html", server: server, untilLoaded: false)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
-        await until(2) { server.asked.contains("/f.html") }
+        await until { server.asked.contains("/f.html") }
         try #require(web.isLoading, "the document is still loading")
         final class Result { var ask: ReaderHostController.ReadyAsk? }
         let result = Result()
@@ -226,7 +228,7 @@ struct PageReadyScriptTests {
         try? await Task.sleep(for: .milliseconds(500))
         #expect(result.ask == nil, "no answer while the document is still loading")
         server.release()
-        await until(6) { result.ask != nil }
+        await until { result.ask != nil }
         let ask = try #require(result.ask)
         #expect(ask.loaded)
         #expect(!ask.timedOut)
@@ -259,7 +261,7 @@ struct PageReadyScriptTests {
         result.committed = true
         try? await Task.sleep(for: .milliseconds(300))
         web.scrollView.alpha = 1
-        await until(5) { result.ask != nil }
+        await until { result.ask != nil }
         let ask = try #require(result.ask)
         #expect(ask.loaded)
         #expect(ask.loadMs >= 2400, "the load counted until it committed: \(ask.loadMs) ms")
@@ -286,7 +288,7 @@ struct PageReadyScriptTests {
         try? await Task.sleep(for: .milliseconds(500))
         #expect(result.ask == nil, "no answer while Readium keeps the page hidden")
         web.scrollView.alpha = 1
-        await until(4) { result.ask != nil }
+        await until { result.ask != nil }
         let ask = try #require(result.ask)
         #expect(!ask.timedOut)
         #expect(ask.answers.first??.settled == true)
@@ -308,7 +310,7 @@ struct PageReadyScriptTests {
         }
         try? await Task.sleep(for: .milliseconds(1000))
         web.scrollView.alpha = 1
-        await until(4) { result.ask != nil }
+        await until { result.ask != nil }
         let ask = try #require(result.ask)
         #expect(ask.shown, "shown after 1 s, inside the show's own share")
         #expect(!ask.timedOut, "answered: the 0.8 s to answer starts once the page is shown")
@@ -384,13 +386,13 @@ struct PageReadyScriptTests {
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         _ = try await web.evaluateJavaScript(
             "document.getElementById('cover').setAttributeNS('http://www.w3.org/1999/xlink', 'href', 'held.png'); 1")
-        await until(2) { server.asked.contains("/held.png") }
+        await until { server.asked.contains("/held.png") }
         try #require(server.asked.contains("/held.png"), "the page asked for its picture")
         let asked = ask(web)
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the cover's picture is still coming")
         server.release()
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer once the picture came")
         #expect(answer.settled)
     }
@@ -409,7 +411,7 @@ struct PageReadyScriptTests {
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         let started = Date()
         let asked = ask(web)
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer though the picture failed")
         #expect(answer.settled)
         #expect(Date().timeIntervalSince(started) < 1.5, "answered without waiting for its deadline")
@@ -487,7 +489,7 @@ struct PageReadyScriptTests {
         let (web, window, loaded) = try await show("/cover.html", server: server, readersScripts: true)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         let asked = ask(web)
-        await until(4) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "the page answered")
         #expect(answer.settled)
         // What the screen shows at the answer: the web view's own snapshot, from the layers WebKit has handed the app.

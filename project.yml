@@ -6,6 +6,11 @@ options:
   createIntermediateGroups: true
   developmentLanguage: en
   groupSortPosition: top
+  # The project gets its own package list, starting from GatefoldCloud's pins. Without one, Xcode writes the app's list
+  # into GatefoldCloud's, which is in git, and TestFlight refuses the changed checkout (#1436).
+  postGenCommand: >-
+    mkdir -p Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm &&
+    cp Packages/GatefoldCloud/Package.resolved Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -76,8 +81,9 @@ packages:
   # the UI tests' Ouro Feel checks are its OuroFeel (Feel's reader checks shipped in 0.11.0,
   # ourostack/ouro-ui-apple#200).
   OuroUIApple:
+    # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
-    minorVersion: 1.21.0
+    exactVersion: 1.21.0
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:
