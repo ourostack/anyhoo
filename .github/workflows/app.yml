@@ -191,6 +191,8 @@ jobs:
       tree: ${{ steps.tree.outputs.tree }}
       proven: ${{ steps.proof.outputs.proven }}
       proof: ${{ steps.proof.outputs.proof }}
+      # A pull request that moves to another Ouro UI for Apple (`kit-feel`).
+      kit: ${{ steps.kit.outputs.kit }}
       # A CI pull request's full suite runs after its canary (`staged`, job `canary`): the shards the canary ran in full
       # report instead of running twice (`canaried`, as `passed`, ui-tests.yml).
       shards: ${{ steps.shards.outputs.shards || steps.verify.outputs.skip || steps.canary.outputs.canaried }}
@@ -260,6 +262,16 @@ jobs:
           python3 -I scripts/ci-proof.py --shards --tree "$TREE" --run "$GITHUB_RUN_ID" --workflow app.yml \
             > shards.txt 2>&1 || echo "Not read: every shard runs." >> shards.txt
           cat shards.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: kit
+        name: Does this pull request move to another Ouro UI for Apple?
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pin() { git show "$1:project.yml" | sed -n '/^  OuroUIApple:/,/^  [A-Za-z]/p' | grep -v '^ *#'; }
+          was="$(pin "$(git merge-base "$BASE" "$HEAD")")"; now="$(pin "$HEAD")"
+          if [ "$was" != "$now" ]; then echo "kit=true" >> "$GITHUB_OUTPUT"; printf 'Ouro Feel runs on the new version:\n%s\n' "$now"; fi
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -2617,6 +2629,25 @@ jobs:
       actions: write
     steps: *unit-steps
 
+  kit-feel:
+    # A new Ouro UI for Apple brings new checks and new layouts, and no line of Anyhoo changes. 1.21.0 merged green, then
+    # Ouro Feel refused every TestFlight build after it (#1444). So its own pull request walks every screen on a shut
+    # iPhone Duo, as testflight.yml does before a build goes out, and `app` is red unless that passed.
+    name: Ouro Feel with the new Ouro UI for Apple
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.kit == 'true' }}
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
   app:
     # The required check for the app's Release build and unit tests: green when both passed, or when only Markdown
     # changed (gatefold#42). Always runs, so the check reports on every pull request; a failed or cancelled job turns
@@ -2624,7 +2655,7 @@ jobs:
     # tests passed, and in the merge queue when the build compiled, or when nothing changed that the build reads
     # (`compile`). Run against real runs' job results in `ci-retry.py --selftest` (#733's run 46262271049 first).
     name: Build and unit-test the app
-    needs: [changes, build, release, unit, unit-retry]
+    needs: [changes, build, release, unit, unit-retry, kit-feel]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -2635,6 +2666,8 @@ jobs:
           RELEASE: ${{ needs.release.result }}
           # The unit tests passed on their first try, or on their one retry after a launch the machine failed.
           UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}
+          KIT: ${{ needs.changes.outputs.kit }}
+          KIT_FEEL: ${{ needs.kit-feel.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           COMPILE: ${{ needs.changes.outputs.compile }}
           PROVEN: ${{ needs.changes.outputs.proven }}
@@ -2645,6 +2678,9 @@ jobs:
           RUN_UNIT: ${{ needs.changes.outputs.unit }}
         run: |
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to build."; exit 0; fi
+          if [ "$KIT" = true ] && [ "$KIT_FEEL" != success ]; then
+            echo "::error title=Ouro Feel::Ouro Feel didn't pass with this Ouro UI for Apple ($KIT_FEEL), so no build could go out after it: see the job \"Ouro Feel with the new Ouro UI for Apple\"."; exit 1
+          fi
           # A verify run judges only the jobs it was given; one it wasn't given skipped and says nothing.
           if [ "$SUBSET" = true ]; then
             [ "$RUN_RELEASE" = true ] || RELEASE=success
