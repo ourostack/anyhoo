@@ -1,0 +1,19 @@
+name: "Probe: Books from Apple Books under the clock"
+on:
+  push:
+    branches: [probe/guide-clock]
+permissions: { contents: read }
+jobs:
+  feel:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@probe/anyhoo-guide-clock
+    with:
+      name: Anyhoo guide
+      app-ref: ${{ github.sha }}
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
