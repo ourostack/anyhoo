@@ -335,6 +335,16 @@ jobs:
           cat "$notes"
           echo "GATEFOLD_WHATS_NEW_FILE=$notes" >> "$GITHUB_ENV"
 
+      # A project with no package list of its own makes Xcode write the app's into Packages/GatefoldCloud's, which is in
+      # git (#1436).
+      - name: Give the generated project its own package list
+        if: env.GATEFOLD_FRESH == 'true'
+        run: |
+          xcodegen generate
+          own=Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "$own"
+          cp Packages/GatefoldCloud/Package.resolved "$own/"
+
       # The kit sends only the commit Ouro Feel ran on, so a changed file is refused here, before the archive (#1436).
       - name: No file in git has changed
         if: env.GATEFOLD_FRESH == 'true'
