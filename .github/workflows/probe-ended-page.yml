@@ -1,0 +1,43 @@
+name: "Probe: a tap on a page whose process ended, without the fix and with it (#1441)"
+on:
+  push:
+    branches: [probe/ended-page-tap]
+permissions:
+  contents: read
+jobs:
+  tap:
+    runs-on: macos-26
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build and run it both ways
+        run: |
+          F=Gatefold/Reader/ReaderHostController.swift
+          build() {
+            xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+              -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build-$1.log" 2>&1 \
+              || { grep -E "error:" "$RUNNER_TEMP/build-$1.log" | head -20; echo "== $1: DID NOT BUILD" | tee -a "$GITHUB_STEP_SUMMARY"; return 1; }
+          }
+          run() {
+            local since; since=$(date '+%Y-%m-%d %H:%M:%S')
+            xcodebuild test-without-building -disablePackageRepositoryCache -xctestrun "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun -destination "$DESTINATION" \
+              -only-testing:GatefoldUITests/EndedPageTapUITests -resultBundlePath "$RUNNER_TEMP/$1.xcresult" > "$RUNNER_TEMP/test-$1.log" 2>&1 || true
+            echo "== $1"; grep -E "Test Case .*(passed|failed)|error:|ENDEDPAGE" "$RUNNER_TEMP/test-$1.log" | cut -c1-260
+            echo "== $1: $(grep -E "Test Case .*(passed|failed)" "$RUNNER_TEMP/test-$1.log" | tail -1)" >> "$GITHUB_STEP_SUMMARY"
+            xcrun simctl spawn "$UDID" log show --start "$since" --info --predicate 'subsystem == "bot.ouro.gatefold" OR eventMessage CONTAINS "processDidTerminate"' --style compact 2>/dev/null \
+              | grep -E "tap:|controls:|page: |page processes|touch: |processDidTerminate" | cut -c1-260 | tail -40
+          }
+          build fixed || exit 0
+          python3 -I scripts/ci-simulator.py start gatefold-ipad "iPad Pro 13-inch"
+          python3 -I scripts/ci-simulator.py wait gatefold-ipad "iPad Pro 13-inch"
+          set -a; . "$GITHUB_ENV"; set +a
+          run fixed; run fixed-again
+          sed -i '' 's/pageEnded: pageEnded)/pageEnded: false)/' "$F"; git --no-pager diff --stat
+          build unfixed && run unfixed

@@ -552,6 +552,15 @@ enum LaunchOptions {
         false
         #endif
     }
+    /// UI tests: the first tap that brings the controls up ends the page's web content process, and the page built again
+    /// waits until the controls are down (gatefold#1441).
+    static var endPageProcess: Bool {
+        #if DEBUG
+        isUITest && defaults.bool(forKey: "GatefoldEndPageProcess")
+        #else
+        false
+        #endif
+    }
     /// UI tests: a Contents jump never comes back, a chapter load that never ends (gatefold#173).
     static var hangLinkJumps: Bool {
         #if DEBUG
