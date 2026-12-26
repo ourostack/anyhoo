@@ -116,7 +116,8 @@ final class FeelReaderUITests: XCTestCase {
     /// A tap on the page, then waits (in reads) until the controls are up, or away; fails if they never
     /// get there, so the checks after it never judge the wrong screen.
     private func controls(up: Bool, _ at: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        app.coordinate(withNormalizedOffset: CGVector(dx: Self.onThePage.x, dy: Self.onThePage.y)).tap()
+        // Aimed at the window, not the app: on the open Duo a tap aimed at the app never reached it (anyhoo#418).
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: Self.onThePage.x, dy: Self.onThePage.y)).tap()
         let close = el("reader.close")
         let guardUntil = Date().addingTimeInterval(HangGuard.seconds(reads: 40))
         var came = false
@@ -135,14 +136,7 @@ final class FeelReaderUITests: XCTestCase {
     /// Reds the app still has, each with its issue: `what` and where (`at`) to the issue and whether a pass must fail
     /// (strict). A strict mark fails once the check passes, so the fix removes it here; a mark seen only once is not
     /// strict, so a lucky pass doesn't turn main red. Never a skip.
-    private static let known: [String: (issue: String, strict: Bool)] = {
-        let noControls = (issue: "https://github.com/ourostack/anyhoo/issues/418", strict: true)
-        var marks: [String: (issue: String, strict: Bool)] = [:]
-        for posture in ["open, portrait", "open, on its side"] {
-            for mode in ["scroll", "paged"] { marks["the controls come up|\(posture), \(mode)"] = noControls }
-        }
-        return marks
-    }()
+    private static let known: [String: (issue: String, strict: Bool)] = [:]
 
     /// Fails the test on a red, unless it is a known red (``known``), which is expected and named with its issue.
     private func judge(_ passed: Bool, _ what: String, _ at: String, _ detail: String, file: StaticString, line: UInt) {
