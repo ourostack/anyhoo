@@ -4664,6 +4664,7 @@ final class ReaderModel {
         // Where he is going, should he leave before it lands (gatefold#259): the Contents entry's place,
         // then the chapter's own once the file has named it.
         contentsJumpOnItsWay = ContentsJumpOnItsWay(move: move, link: link, href: href, placed: placed, inFile: nil, inputsAtStart: inputsAtStart)
+        if placed == nil { placeChosenEntry(link, fragment: fragment, move: move) }
         // Every exit spends the leave's gate, also one with no page to write (gatefold#259 review).
         defer {
             if contentsJumpOnItsWay?.move == move { contentsJumpOnItsWay = nil }
@@ -4823,7 +4824,7 @@ final class ReaderModel {
         let move: Int
         let link: ReadiumShared.Link
         let href: String
-        let placed: Double?
+        var placed: Double?
         var inFile: Double?
         let inputsAtStart: Int
     }
@@ -4835,10 +4836,29 @@ final class ReaderModel {
     /// Tests only: runs as a landing left on its way starts its write, so another report can come during it.
     @ObservationIgnored var beforeLandingWrite: (@MainActor () -> Void)?
 
+    /// An entry he picked before the open had placed it (`placeFragments` reads every file in turn) is placed by itself,
+    /// from its own file: leaving while its chapter loads then keeps the chapter he chose, not the page before
+    /// (gatefold#296). The file is read from the book, with no page to wait for.
+    private func placeChosenEntry(_ link: ReadiumShared.Link, fragment: String, move: Int) {
+        chosenEntryRead = Task { [weak self] in
+            guard let self, let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, link.url().removingFragment().string) }),
+                  i < resourceStarts.count else { return }
+            let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
+            let file = link.url().removingFragment()
+            guard end > start,
+                  let data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }),
+                  let fraction = FragmentPlace.fraction(of: fragment, in: data), contentsJumpOnItsWay?.move == move else { return }
+            contentsJumpOnItsWay?.placed = FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
+            readerLog.notice("contents: the chapter he chose placed inside its file as the jump goes")
+        }
+    }
+    /// The latest such read, for tests to wait on.
+    @ObservationIgnored private(set) var chosenEntryRead: Task<Void, Never>?
+
     /// The place a contents jump on its way is going to, as a place with no words: the chapter's own place
     /// in its file if it is known, otherwise the entry's placed total progression. None for an entry not
-    /// yet placed inside its file (its place would be the file's first page, which he never chose;
-    /// gatefold#259's follow-up owes that one to the next open).
+    /// yet placed inside its file (its place would be the file's first page, which he never chose), until
+    /// `placeChosenEntry` has read it.
     static func contentsJumpPlace(_ jump: ContentsJumpOnItsWay, fileStart start: Double, fileEnd end: Double) -> Locator? {
         guard end > start else { return nil }
         let inFile: Double

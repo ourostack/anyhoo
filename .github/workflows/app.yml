@@ -180,6 +180,8 @@ jobs:
       reader: ${{ steps.reader.outputs.reader }}
       # false in a person's verify run whose verify_jobs name none of Real unfold's jobs: no place starts (`verify`).
       unfold: ${{ steps.verify.outputs.unfold }}
+      # The places a person's verify_jobs name, space-separated; empty is every place (scripts/ci-verify-jobs.py).
+      places: ${{ steps.verify.outputs.places }}
       compile: ${{ steps.diff.outputs.compile }}
       ci-only: ${{ steps.diff.outputs.ci-only }}
       full: ${{ steps.diff.outputs.full }}
@@ -508,6 +510,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && (inputs.verify_jobs != '' || inputs.only_tests != '' || inputs.iterations != '' || inputs.until_failure)
         env:
           VERIFY_JOBS: ${{ inputs.verify_jobs }}
+          # Set when red-main dispatches on main: Real unfold then keeps every place.
+          SHA: ${{ inputs.sha }}
           # A probe's tests (input only_tests): the named shards run only these, and the check lets them run in no shard.
           ONLY_TESTS: ${{ inputs.only_tests }}
           # Its repeats (inputs iterations, until_failure): refused here, before any Mac starts, when they're out of
@@ -2082,6 +2086,7 @@ jobs:
       timeout: ${{ matrix.timeout }}
       lane: ${{ matrix.lane }}
       main_lane: ${{ matrix.main_lane }}
+      places: ${{ needs.changes.outputs.places }}
 
   # A place GitHub cancelled from outside (during the simulator's first boot; gatefold#404, as the shards) unfolds again
   # in this run, on a fresh runner, as soon as every place has ended. The gate reads `retry-verdict-unfold`: green when
@@ -2172,6 +2177,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           READER: ${{ needs.changes.outputs.reader }}
           VERIFY_UNFOLD: ${{ needs.changes.outputs.unfold }}
+          VERIFY_PLACES: ${{ needs.changes.outputs.places }}
           BUILD: ${{ needs.build.result }}
           UNFOLD: ${{ needs.unfold.result }}
           RETRIED: ${{ needs.retry-verdict-unfold.outputs.unfold }}
@@ -2179,7 +2185,8 @@ jobs:
           if [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ]; then echo "The unfolds run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$VERIFY_UNFOLD" = false ]; then echo "Not in this verify run: its verify_jobs name none of Real unfold's jobs, so no place unfolds."; exit 0; fi
           if [ "$READER" = false ]; then echo "This change doesn't touch the reader, so the unfolds have nothing to judge."; exit 0; fi
-          echo "Build: $BUILD; unfolds at every place: $UNFOLD; after retrying the cancelled ones: ${RETRIED:-not judged}"
+          if [ -n "$VERIFY_PLACES" ]; then echo "This verify run unfolded only at $VERIFY_PLACES, the places its verify_jobs name."; fi
+          echo "Build: $BUILD; unfolds at every place that ran: $UNFOLD; after retrying the cancelled ones: ${RETRIED:-not judged}"
           # A place GitHub cancelled and `retry-unfold` unfolded again counts as passed; a failed place never does.
           [ "$BUILD" = success ] || exit 1
           [ "$UNFOLD" = success ] || { [ "$RETRIED" = ok ] && [ "$UNFOLD" != skipped ]; }
@@ -2525,8 +2532,9 @@ jobs:
         # launch or the app gone; a slow open that keeps running passes. #1141 crashed every open and merged (main run
         # 47858750721). After the unit tests, whatever they did: their host is this app, already installed, and an
         # install of its own took 70 to 81 s (runs 47891750754, 47882793065). It installs only when the app is missing.
+        # Not after a setup that overran (`left_unit`): that job is run again as the runner's fault, which would hide a crash here.
         id: launchcheck
-        if: ${{ !cancelled() && steps.booted.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.booted.outcome == 'success' && steps.left_unit.outcome == 'success' }}
         timeout-minutes: 4
         run: sh scripts/ci-launch-check.sh "$UDID" "$(ls -d "$RUNNER_TEMP"/dd/Build/Products/*-iphonesimulator/Gatefold.app | head -1)" "$RUNNER_TEMP/launch-check" 150
       # The test runner never started, for a reason in the machine (scripts/ci-bootstrap.py; gatefold#135): main's App

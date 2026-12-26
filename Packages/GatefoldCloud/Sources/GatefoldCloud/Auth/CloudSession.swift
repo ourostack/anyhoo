@@ -398,12 +398,22 @@ public actor CloudSession {
         case 401: throw CloudError.authenticationRequired
         case 404: throw CloudError.notFound
         case 429:
-            throw CloudError.rateLimited(retryAfter: response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+            let header = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+            throw CloudError.rateLimited(retryAfter: header ?? retryAfter(inBody: data))
         case 500..<600: throw CloudError.server(status: response.statusCode)
         default:
             let message = (try? WireDecoder.loose(data))?["error_msg"]?.string
             throw CloudError.http(status: response.statusCode, message: message)
         }
+    }
+
+    /// The seconds to wait when the answer's body gives them, as PocketBook's web app reads them: the number
+    /// `retry_after` at its top (its code of 2026-12-25, gatefold#1380; not yet seen live). Anything else, zero or
+    /// less, or more than a day is no wait.
+    static func retryAfter(inBody data: Data) -> TimeInterval? {
+        guard case let .number(seconds)? = (try? WireDecoder.loose(data))?["retry_after"],
+              seconds > 0, seconds <= 24 * 60 * 60 else { return nil }
+        return seconds
     }
 
     static func httpDate(_ s: String) -> Date? {

@@ -182,6 +182,8 @@ struct ReaderScreen: View {
                         .zIndex(4)
                     // Low over the page (or the spread), inside the safe area, the top of the page in view.
                     SettingsPanel(model: model, width: proxy.size.width) { showAppearance = false }
+                        // VoiceOver's scrub puts it away, as it does a sheet: nothing beside the panel is there to tap.
+                        .accessibilityAction(.escape) { showAppearance = false }
                         .frame(maxWidth: 560)
                         // A height cap takes all the room it's offered, so its own alignment decides
                         // where the panel sits in it: the foot (build 14 centred it, mid-screen on the

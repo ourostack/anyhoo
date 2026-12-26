@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Anyhoo Privacy</title>
-<meta name="description" content="What Anyhoo does with your data: your books stay between you and PocketBook Cloud, and a few anonymous counts tell us when a download or sync fails or a page is slow.">
+<meta name="description" content="What Anyhoo does with your data: your books stay between you and PocketBook Cloud, and a few counts tell us when a download or sync fails or a page is slow.">
 <link rel="icon" href="/anyhoo/mark.png" type="image/png">
 <link rel="stylesheet" href="/anyhoo/ouro/ouro-base.css">
 <link rel="stylesheet" href="/anyhoo/ouro/ouro-theme.css">
@@ -16,12 +16,13 @@
 <header class="ouro-page ouro-site-head"><a class="mark" href="/anyhoo/"><img src="/anyhoo/mark.png" alt=""><span>Anyhoo</span></a></header>
 <main class="ouro-page">
 <h1>Privacy, in one breath.</h1>
-<p class="ouro-lede">Your books, your place in them and your notes travel only between your device and your own PocketBook Cloud account. The one thing Anyhoo sends us is a few anonymous counts about how downloads, syncs and page loads went, so we can fix what goes wrong.</p>
-<p class="quiet">Last updated 19 December 2026. Applies to Anyhoo for iPhone and iPad.</p>
+<p class="ouro-lede">Your books, your place in them and your notes travel only between your device and your own PocketBook Cloud account. The one thing Anyhoo sends us is a few counts about how downloads, syncs and page loads went, so we can fix what goes wrong.</p>
+<p class="quiet">Last updated 25 December 2026. Applies to Anyhoo for iPhone and iPad.</p>
 
 <h2>Who Anyhoo talks to</h2>
 <p>PocketBook Cloud (<code>cloud.pocketbook.digital</code>), on your behalf: to sign you in, list your books, download the ones you open, fetch their covers from the links PocketBook Cloud provides, and sync your reading position, highlights, notes and bookmarks. There is no Anyhoo server. We never see your books, your account, your email or what you read.</p>
-<p>PostHog (<code>us.i.posthog.com</code>), for the diagnostic counts below. Nothing else.</p>
+<p>PostHog (<code>us.i.posthog.com</code>), for the diagnostic counts below.</p>
+<p>Book catalogs, only when you open one: Project Gutenberg (<code>www.gutenberg.org</code>), Standard Ebooks (<code>standardebooks.org</code>) and any catalog you add yourself. A catalog, and any other server it links to for a cover or a book, sees the internet address you ask from and what you open, search for and download there, as when you visit a website. We never see any of it, and Anyhoo never fetches from a catalog in the background.</p>
 
 <h2>The diagnostic counts</h2>
 <p>The app sends a short report at these moments:</p>
@@ -47,17 +48,21 @@
 <li>When the note about books you added goes away: whether it timed out, you closed it, you tapped Read, or a newer note replaced it, and whether it offered Read.</li>
 <li>When you hand Anyhoo one book from Files, another app or a drag: whether it opened straight away or showed the note instead.</li>
 <li>When a catalog page loads: how many of its books there are and how many came with a cover picture.</li>
+<li>When the app starts, also: roughly how long its first picture and your covers took, roughly how much of that was Anyhoo's own work, whether it opened to your shelf or a book, and whether iOS had started it ahead of you.</li>
+<li>With the counts of page turns, also: how the turning page was drawn, and whether the app had to fall back to a simpler way.</li>
+<li>When something unusual goes wrong with a page: that it didn't move to your place at once, didn't show in time, or stopped answering, and whether the app put it right.</li>
 </ul>
 <p>Each report also says which version of Anyhoo and of iOS sent it, whether it came from a phone, an iPad or a foldable (never which model), and the time. Times are rounded into wide steps, such as "under 5 seconds" or "under 2 minutes".</p>
 <ul>
 <li>Never a title, author, file name, link, highlight, note, email, password or error message.</li>
 <li>Every copy of Anyhoo sends the same fixed name in place of an ID. Nothing in a report names your device or your PocketBook account.</li>
-<li>Like any website, PostHog sees the internet address a report comes from. Anyhoo tells it not to work out where you are from that address and not to build a profile.</li>
+<li>PostHog receives the internet address each report comes from and stores it with the report. We don't use it. Anyhoo tells PostHog not to work out where you are from it and not to build a profile.</li>
 </ul>
-<p>This is what App Store Connect lists under App Privacy as diagnostics, product interaction and performance data, all "not linked to you" and none used for tracking. The full list is in <a href="https://github.com/ourostack/anyhoo/blob/main/Gatefold/Sync/GatefoldTelemetry.swift">GatefoldTelemetry.swift</a>.</p>
+<p>This is what App Store Connect lists under App Privacy as diagnostics, product interaction and performance data, all "not linked to you" and none used for tracking. Every report goes out through <a href="https://github.com/ourostack/anyhoo/blob/main/Gatefold/Sync/GatefoldTelemetry.swift">GatefoldTelemetry.swift</a>.</p>
 
 <h2>Your sign-in</h2>
 <p>When you sign in, your email and password go straight to PocketBook Cloud, which hands back a session token. Anyhoo keeps that token, and your password so it can sign you back in when the token runs out, in your device's Keychain, on this device only (neither is synced to iCloud). Neither ever leaves the device except to PocketBook Cloud. Signing out removes them and the cached shelf.</p>
+<p>If a catalog you add has a user name and password, Anyhoo keeps the password in your device's Keychain, on this device only, and sends it to that catalog alone. Removing the catalog removes it.</p>
 <p>One small Keychain note stays behind on purpose: for each book, the last reading position Anyhoo sent to PocketBook Cloud, so Anyhoo can recognise its own bookmark when the Cloud hands it back, even after a reinstall.</p>
 
 <h2>What stays on your device</h2>

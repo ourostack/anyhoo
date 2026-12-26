@@ -15,7 +15,7 @@ The rules an agent follows are in [AGENTS.md](AGENTS.md) ("CI"). This page expla
   - A UI test class it edits also runs in the smoke shard of each device `main` runs it on; an edited UI test helper (a file with no test class) runs the full lists. A pull request that only edits UI tests runs none of them: they run on `main`.
   - A change to the UI shard lists alone is a test change: `CI scripts, offline` checks the lists, and the test runs in its shard on `main` (gatefold#639: such pull requests once ran every shard, 9,928 macOS min in one day).
 - **A push to `main` runs every UI list** in a run of its own, never cancelled or replaced by a later merge, so every main commit gets a verdict. Each of its macOS jobs waits in a main lane of its own, so a lone run starts them all at once and overlapping runs line up job by job, holding one run's worth of Macs (gatefold#246). Every `main` commit is tested in a complete run that includes it, though not necessarily its own: a red run's `Merges this run covers` job lists the merges since the last green `main`. A red run on `main` is the red-main alarm; the central auto-revert in ourostack/.github reverts the pull request behind a `main` red for an hour.
-- **Concurrency.** A newer push to a pull request cancels its older run. A run on `main` is never cancelled or replaced: each main commit has a group of its own (`main-<sha>`). TestFlight is its own workflow, outside those groups.
+- **Concurrency.** A newer push to a pull request cancels its older run. On `main`, one run goes and one waits: a run in progress is never cancelled, and a newer push replaces the waiting one, which then shows as cancelled. TestFlight is its own workflow, outside those groups.
 
 ## Build once, test in shards
 
