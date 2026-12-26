@@ -10,6 +10,10 @@ import Testing
 final class ScriptedPage: ReaderPage {
     var currentLocation: Locator?
     weak var model: ReaderModel?
+    /// The page on screen is a picture with no words, a book's cover; `onWordless` runs as it is asked.
+    var wordless = false
+    var onWordless: (() -> Void)?
+    func pageIsWordless() async -> Bool { onWordless?(); return wordless }
     /// Every jump asked of the page, in order.
     private(set) var jumps: [Locator] = []
     /// How far before a locator's progression its page starts.
@@ -179,7 +183,10 @@ final class ScriptedPage: ReaderPage {
     }
     func dropStandby() { standby = nil }
 
+    /// Runs as a landing asks for the page loaded behind this one, so a test can act while it waits.
+    var onPromote: (() -> Void)?
     func promoteStandby(for locator: Locator) async -> Bool {
+        onPromote?()
         guard standby == locator else { return false }
         standby = nil
         promoted.append(locator)

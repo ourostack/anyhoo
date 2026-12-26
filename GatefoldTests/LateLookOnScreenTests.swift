@@ -114,17 +114,18 @@ final class LateLookPage: ReaderPage {
         model.close()
     }
 
-    @Test func aLateLookThatNeverFindsHisWordsLetsTheCoverLiftAtTheCapAndSaysWhy() async throws {
+    @Test(.timeLimit(.minutes(2))) func aLateLookThatNeverFindsHisWordsLetsTheCoverLiftAtTheCapAndSaysWhy() async throws {
         let (model, page, anchor) = try await Self.open()
         model.wordsOnScreenCap = .milliseconds(600)
         page.lookLeaves = Self.beforeWords
         page.screenLeaves = [Self.beforeWords]
-        let began = ContinuousClock.now
+        // His words never come, so the cap is the look's only way out, and the asks say which cap: one at the start, then
+        // one at least 250 ms after each look, none begun past 0.6 s. A busy runner only makes them fewer. A fixed 3 s
+        // bar on how soon raced one.
         let finished = await Self.rotate(model, page: page)
-        let took = ContinuousClock.now - began
         #expect(finished, "the restore didn't finish")
         #expect(page.screenAsks >= 2, "his words were put on screen only \(page.screenAsks) times before the cap")
-        #expect(took < .seconds(3), "the cover waited \(took), past its 0.6 s cap")
+        #expect(page.screenAsks <= 4, "his words were put on screen \(page.screenAsks) times: the look outlasted its 0.6 s cap")
         #expect(!model.wordsOnScreenGaveUp.isEmpty, "the cover lifted without his words and said nothing")
         #expect(model.keeper.anchor == anchor, "the spread before his became his place")
         model.close()

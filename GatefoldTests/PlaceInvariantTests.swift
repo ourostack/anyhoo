@@ -16,11 +16,12 @@ import Testing
     /// Waits while `waiting` holds, for a place write or a step of the page the test expects. A write passes through
     /// real awaits (its own wait, the mapper's position), so how many yields it takes depends on the machine: one
     /// took 49 to 166 on a Mac, and a bare 200 failed 4 runs in 50 there, as on CI's Duo (merge_group run
-    /// 44152627391: "no place kept"). Yields first, as before, then 5 ms beats, up to 600 looks in all.
+    /// 44152627391: "no place kept"). Yields first, as before, then 5 ms beats until it
+    /// comes: no count of looks is enough on every machine (gatefold#308), so the guard only ends a hang.
     private func waitWhile(_ waiting: () -> Bool) async {
-        for look in 0..<600 where waiting() {
-            if look < 200 { await Task.yield() } else { try? await Task.sleep(for: .milliseconds(5)) }
-        }
+        for _ in 0..<200 where waiting() { await Task.yield() }
+        let guarded = HangGuard()
+        while waiting(), !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// A contents entry inside its file, once the open has placed it there. The open places its chapters in a
@@ -28,9 +29,7 @@ import Testing
     /// to an entry not yet placed keeps nothing on leaving, by design (gatefold#254), and the test failed
     /// for that, not for the code it checks (CI run 43835558803).
     private func placedEntry(_ f: S.Fixture) async throws -> TOCEntry {
-        for _ in 0..<500 where !f.model.toc.contains(where: { $0.placedInFile }) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await waitWhile { !f.model.toc.contains(where: { $0.placedInFile }) }
         return try #require(f.model.toc.last(where: { $0.placedInFile && $0.progression > 0.3 && $0.link.url().fragment != nil }),
                             "the open placed no chapter inside its file")
     }
@@ -75,6 +74,134 @@ import Testing
         #expect(f.page.currentLocation?.href == reading.href)
         #expect(saved(f) == nil, "the place was saved without a move of his")
         #expect(f.model.suggestion != nil, "the InkPad's place is offered instead")
+        f.model.close()
+    }
+
+    /// gatefold#99: the page showing is the book's cover, a picture with no words, and nobody has touched it. A place
+    /// from the InkPad that comes only now is gone to by itself, with the way back up and nothing offered.
+    @Test func aLatePlaceOverTheUntouchedCoverIsLandedOn() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        #expect(f.model.pageReady)
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        let landed = try #require(f.page.jumps.last, "the book stayed on its cover")
+        #expect(landed.href.string == f.publication.readingOrder[12].url().string)
+        #expect(f.model.suggestion == nil, "his place is still offered after the page went to it")
+        #expect(f.model.backLocator != nil && f.model.showJumpBack, "no way back to the cover")
+        f.model.close()
+    }
+
+    /// The same, for a place offered while the first page still loads: once the page shows and is the cover, he is
+    /// taken there and the offer goes.
+    @Test func aPlaceOfferedOverTheOpeningCoverIsLandedOnOnceTheBooksCoverShows() async throws {
+        let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
+        f.page.wordless = true
+        f.model.holdsRevealForTest = true
+        await f.model.load()
+        #expect(!f.model.pageReady && f.model.suggestion != nil, "the place is offered over the opening cover")
+        f.model.forceReady()
+        // Swapped in from the page loaded behind this one, or gone to.
+        for _ in 0..<200 where (f.page.jumps + f.page.promoted).isEmpty || f.model.suggestion != nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect((f.page.jumps + f.page.promoted).map(\.href.string) == [f.publication.readingOrder[12].url().string], "the book stayed on its cover")
+        #expect(f.model.suggestion == nil)
+        f.model.close()
+    }
+
+    enum Reading: String, CaseIterable { case touched, touchedAsItIsAsked, controlsShown, blank, pastTheStart, percentOnly }
+
+    /// Anything that could mean he is reading, or that the place is a guess, and the page stays: the place is offered.
+    @Test(arguments: Reading.allCases) func aLatePlaceIsOnlyOfferedWhenHeMayBeReading(_ reading: Reading) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: reading == .pastTheStart ? 0.02 : 0)
+        f.page.wordless = reading != .blank
+        await f.model.load()
+        switch reading {
+        case .touched: f.model.noteInteraction()
+        case .touchedAsItIsAsked: f.page.onWordless = { [weak model = f.model] in model?.noteInteraction() }
+        case .controlsShown:
+            f.model.controlsTapped(visible: true)
+            f.model.controlsTapped(visible: false)
+        case .blank, .pastTheStart, .percentOnly: break
+        }
+        await f.sync.setRemote(reading == .percentOnly
+            ? ReadingPosition(cfi: nil, totalProgression: 0.40, updated: Date(), source: .pocketBookNative)
+            : try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.jumps.isEmpty, "\(reading): the page moved by itself")
+        #expect(f.model.suggestion != nil, "\(reading): his place isn't offered")
+        f.model.close()
+    }
+
+    /// He said no to the offer: the next look at the Cloud (the app coming forward) leaves him on the cover he kept.
+    @Test func aPlaceHeTurnedDownNeverMovesTheCover() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        await f.model.load()
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        #expect(f.model.suggestion != nil)
+        f.model.stayHere()
+        f.page.wordless = true
+        await f.model.checkRemote()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.jumps.isEmpty, "the page moved after he chose to stay")
+        f.model.close()
+    }
+
+    /// A percent offered first, then the exact place: the page goes to it, and the older offer goes too.
+    @Test func landingOnALatePlaceTakesAnOlderOfferWithIt() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        await f.sync.setRemote(ReadingPosition(cfi: nil, totalProgression: 0.20, updated: Date().addingTimeInterval(-60), source: .pocketBookNative))
+        await f.model.checkRemote()
+        #expect(f.model.suggestion != nil)
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string, "the book stayed on its cover")
+        #expect(f.model.suggestion == nil, "the older offer is still up")
+        f.model.close()
+    }
+
+    /// The app comes forward while the place offered over the opening cover is being landed on: one landing, no offer.
+    @Test func aCheckDuringALateLandingOffersNothing() async throws {
+        let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
+        f.page.wordless = true
+        f.model.holdsRevealForTest = true
+        // The landing is held open: a jump that doesn't come back until let go.
+        f.page.onWordless = { [weak page = f.page] in
+            page?.dropStandby()
+            page?.holdsJumps = true
+        }
+        await f.model.load()
+        #expect(!f.model.pageReady && f.model.suggestion != nil, "the place is offered over the opening cover")
+        f.model.forceReady()
+        for _ in 0..<200 where f.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(f.page.heldJumps == 1, "the landing is on its way")
+        let again = Task { await f.model.checkRemote() }
+        // Long enough for the second check to have read the place and be deciding.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(f.model.suggestion == nil, "the place he is being taken to is offered")
+        f.page.holdsJumps = false
+        f.page.releaseJumps()
+        await again.value
+        #expect(f.page.jumps.map(\.href.string) == [f.publication.readingOrder[12].url().string], "one landing, once")
+        #expect(f.model.suggestion == nil, "the place he was taken to is offered again")
+        f.model.close()
+    }
+
+    /// He turns the page while the landing waits for the place's page to load: his turn wins, and the place is offered.
+    @Test func aTurnThatStopsALateLandingLeavesTheOffer() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        f.page.onPromote = { [weak model = f.model] in model?.userTurnedPage() }
+        await f.model.checkRemote()
+        #expect(f.page.jumps.isEmpty, "the page went to the place after he had turned")
+        #expect(f.model.suggestion != nil, "the place was lost with his turn")
+        #expect(!f.model.backOnItsWay, "room is kept for a way back that never comes")
         f.model.close()
     }
 
@@ -244,7 +371,7 @@ import Testing
         // Readium placed the fragment as the file loaded: its page is on screen, but its report is the file's start.
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let shown = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = shown
@@ -298,7 +425,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let shown = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = shown
@@ -343,7 +470,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let pageStart = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = pageStart
@@ -387,7 +514,7 @@ import Testing
         f.page.readiumStaysPut = true
         f.page.holdsLinkJumps = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<2000 where f.page.heldJumps == 0 { await Task.yield() }
+        await waitWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the Contents jump never went to its file")
         let pageStart = fileStart.copy(locations: { $0.progression = 0.6 })
         f.page.shownLocation = pageStart

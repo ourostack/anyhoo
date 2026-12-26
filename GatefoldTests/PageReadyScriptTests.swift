@@ -8,7 +8,7 @@ import WebKit
 /// The page says itself when it is ready to be shown (`ReaderJS.pageReady`), so the open's reveal no longer takes
 /// pictures to judge it: 101 pictures and 10.3 s of main on ipad-place-rest (verify run 47050233026, gatefold#850).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct PageReadyScriptTests {
     /// Serves the test's pages, holding back the answer to each path in `held` until `release()`. A font is always
     /// answered as one that fails to load, which ends its load as surely.
@@ -316,18 +316,27 @@ struct PageReadyScriptTests {
     }
 
     /// A page Readium never shows still falls back: the show's share is capped, and nothing is asked.
-    @Test func aPageNeverShownFallsBackAtTheShowsCap() async throws {
+    @Test(.timeLimit(.minutes(2))) func aPageNeverShownFallsBackAtTheShowsCap() async throws {
         let server = Server()
         server.pages["/n.html"] = "<!doctype html><html><body><p>Never shown.</p></body></html>"
         let (web, window, loaded) = try await show("/n.html", server: server)
         defer { window?.isHidden = true; withExtendedLifetime(loaded) {} }
         web.scrollView.alpha = 0
-        let started = Date()
+        // Never shown, the show's cap is its only way out. Asked beside it, first, with a longer share for the show: still
+        // waiting when this one falls back, so this one fell back at the cap. A fixed 4 s bar raced a busy runner.
+        final class Result { var ask: ReaderHostController.ReadyAsk? }
+        let longer = Result()
+        let held = Task { @MainActor in
+            longer.ask = await ReaderHostController.askReadyOnceLoaded([web], loadLimit: .seconds(5), showLimit: .seconds(60),
+                                                                       deadline: .seconds(2))
+        }
+        await Task.yield()
         let ask = await ReaderHostController.askReadyOnceLoaded([web], loadLimit: .seconds(5), deadline: .seconds(2))
-        let took = Date().timeIntervalSince(started)
+        #expect(longer.ask == nil, "the show's cap was no shorter than a 60 s one")
+        web.scrollView.alpha = 1
+        await held.value
         #expect(!ask.shown)
         #expect(ask.timedOut)
-        #expect(took < 4, "falls back by the show's cap, \(took) s")
     }
 
     /// A page of only a picture (a book's cover) never shows words: the restore takes it as laid out at once, not after
