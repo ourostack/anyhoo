@@ -103,8 +103,9 @@ import Testing
         await f.model.load()
         #expect(!f.model.pageReady && f.model.suggestion != nil, "the place is offered over the opening cover")
         f.model.forceReady()
-        for _ in 0..<200 where f.page.jumps.isEmpty || f.model.suggestion != nil { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string, "the book stayed on its cover")
+        // Swapped in from the page loaded behind this one, or gone to.
+        for _ in 0..<200 where (f.page.jumps + f.page.promoted).isEmpty || f.model.suggestion != nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect((f.page.jumps + f.page.promoted).map(\.href.string) == [f.publication.readingOrder[12].url().string], "the book stayed on its cover")
         #expect(f.model.suggestion == nil)
         f.model.close()
     }
@@ -169,17 +170,23 @@ import Testing
         let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
         f.page.wordless = true
         f.model.holdsRevealForTest = true
-        var again: Task<Void, Never>?
-        f.page.onWordless = { [weak model = f.model] in
-            guard again == nil else { return }
-            again = Task { await model?.checkRemote() }
+        // The landing is held open: a jump that doesn't come back until let go.
+        f.page.onWordless = { [weak page = f.page] in
+            page?.dropStandby()
+            page?.holdsJumps = true
         }
         await f.model.load()
-        #expect(!f.model.pageReady && f.model.suggestion != nil && again == nil, "the place is offered over the opening cover")
+        #expect(!f.model.pageReady && f.model.suggestion != nil, "the place is offered over the opening cover")
         f.model.forceReady()
-        for _ in 0..<200 where f.page.jumps.isEmpty || again == nil { try await Task.sleep(for: .milliseconds(25)) }
-        await again?.value
-        try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<200 where f.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(f.page.heldJumps == 1, "the landing is on its way")
+        let again = Task { await f.model.checkRemote() }
+        // Long enough for the second check to have read the place and be deciding.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(f.model.suggestion == nil, "the place he is being taken to is offered")
+        f.page.holdsJumps = false
+        f.page.releaseJumps()
+        await again.value
         #expect(f.page.jumps.map(\.href.string) == [f.publication.readingOrder[12].url().string], "one landing, once")
         #expect(f.model.suggestion == nil, "the place he was taken to is offered again")
         f.model.close()
@@ -195,6 +202,7 @@ import Testing
         await f.model.checkRemote()
         #expect(f.page.jumps.isEmpty, "the page went to the place after he had turned")
         #expect(f.model.suggestion != nil, "the place was lost with his turn")
+        #expect(!f.model.backOnItsWay, "room is kept for a way back that never comes")
         f.model.close()
     }
 

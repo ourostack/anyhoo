@@ -1618,7 +1618,11 @@ final class ReaderModel {
                 self.suggestionCloud = nil
             }
         }
-        guard went else { return false }
+        guard went else {
+            // His turn stopped it: the way back it had taken note of goes too, and with it the room kept for the pill.
+            if let back, pendingBack?.jump == back { pendingBack = nil }
+            return false
+        }
         if endedQuietly(jump, back: back) { return true }
         guard !isClosed else { return true }
         publishBack(back)
