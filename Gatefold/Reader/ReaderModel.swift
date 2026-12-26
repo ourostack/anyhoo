@@ -110,6 +110,8 @@ final class ReaderModel {
     let openedAt = Date()
     /// When the reader asked for the book: the tap, for a book opened ahead of it behind the shelf.
     var askedAt = Date()
+    /// When this open finished each step it reports (`GatefoldTelemetry.OpenStep`, gatefold#1063).
+    @ObservationIgnored private var openSteps: [GatefoldTelemetry.OpenStep: Date] = [:]
     /// An open from the shelf or a launch: when its book was parsed, and when the reader came up over the shelf.
     @ObservationIgnored var parsedAt: Date?
     @ObservationIgnored var shownAt: Date? {
@@ -877,6 +879,7 @@ final class ReaderModel {
             await settle(on: initialLocator, move: moves, offerOnceInView: true)
         }
         openSettling = false
+        openSteps[.settled] = Date()
         readerLog.notice("open: settled after \(Date().timeIntervalSince(self.openedAt), privacy: .public) s")
         // A test's launch jump shows its page once, after the jump, not the book's start first.
         if launchGoTo == nil { markReady() }
@@ -982,6 +985,7 @@ final class ReaderModel {
             checked = true
             // Landed (or there was nowhere to land): show the page.
             awaitingLanding = false
+            openSteps[.settled] = Date()
             markReady()
         }
         await untilActive()
@@ -1019,6 +1023,7 @@ final class ReaderModel {
             // Waited out in looks, however long the chapter takes: the cover gave up after 8 s and
             // showed a blank page and a spinner on a slow device (#38).
             await host?.waitWhileLoading()
+            if openSteps[.loaded] == nil { openSteps[.loaded] = Date() }
             readerLog.notice("open: Readium's loading held \(Date().timeIntervalSince(held), privacy: .public) s (asked \(Date().timeIntervalSince(self.askedAt), privacy: .public) s ago)")
             guard !pageReady, !isClosed else { revealing = false; return }
             Task { [weak self] in await self?.host?.logTypography() }
@@ -1039,12 +1044,22 @@ final class ReaderModel {
             readerLog.notice("first page ready after \(Date().timeIntervalSince(self.isWarming ? self.openedAt : self.askedAt), privacy: .public) s\(self.isWarming ? " (behind the shelf)" : "", privacy: .public); its web view \(self.host?.firstSpreadWarmth ?? "unknown", privacy: .public)")
             host?.markWarmthForTest()
             GatefoldTelemetry.shared.capture("gatefold_open", properties: GatefoldTelemetry.openProperties(
-                msToFirstPage: Int(Date().timeIntervalSince(self.isWarming ? self.openedAt : self.askedAt) * 1000),
-                behindShelf: self.isWarming, forced: false, webView: webView))
+                msToFirstPage: Int(Date().timeIntervalSince(openStart) * 1000),
+                behindShelf: self.isWarming, forced: false, webView: webView,
+                steps: openStepTimes(from: openStart)))
             showPage()
         }
     }
     private var revealing = false
+    /// What an open's times count from: his tap, or, still behind the shelf, the open itself.
+    private var openStart: Date { isWarming ? openedAt : askedAt }
+    /// The reader named the open's first place (`GatefoldTelemetry.OpenStep.location`).
+    func openNamedAPlace() { if openSteps[.location] == nil { openSteps[.location] = Date() } }
+    private func openStepTimes(from start: Date) -> [GatefoldTelemetry.OpenStep: Int] {
+        var at = openSteps
+        at[.book] = openedAt
+        return GatefoldTelemetry.OpenStep.times(at, from: start)
+    }
     /// The Cloud place's page, to load behind this one once the first page has shown (`showPage`).
     @ObservationIgnored private var standbyOwed: Locator?
     /// Loads the page an offer would land on behind this one, so the tap only swaps it in. Never while the opening
@@ -1371,6 +1386,7 @@ final class ReaderModel {
                 }
                 await host?.waitWhileLoading()
             } while openSettleGoing && looks < Self.revealLooks && !isClosed
+            if openSteps[.loaded] == nil { openSteps[.loaded] = Date() }
             // A test's launch jump shows its page once, after the jump, like the open's settle above: forced
             // mid-jump, the page showed where Readium first put it and moved to the jump's place 12 s later,
             // under a test reading its words (gatefold#262: iPad on its side, shown at 0.3003, landed 0.3099).
@@ -1395,8 +1411,8 @@ final class ReaderModel {
             readerLog.notice("first page forced ready after \(Date().timeIntervalSince(self.openedAt), privacy: .public) s; its web view \(self.host?.firstSpreadWarmth ?? "unknown", privacy: .public)")
             host?.markWarmthForTest()
             GatefoldTelemetry.shared.capture("gatefold_open", properties: GatefoldTelemetry.openProperties(
-                msToFirstPage: Int(Date().timeIntervalSince(self.openedAt) * 1000), behindShelf: self.isWarming, forced: true,
-                webView: webView))
+                msToFirstPage: Int(Date().timeIntervalSince(openStart) * 1000), behindShelf: self.isWarming, forced: true,
+                webView: webView, steps: openStepTimes(from: openStart)))
             showPage(forced: true)
         }
     }

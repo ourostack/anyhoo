@@ -4822,6 +4822,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("UI test: Readium's report of \(ReaderModel.placeTag(locator), privacy: .public) lost as the leaf lays back")
             return
         }
+        if navigator === self.navigator { model.openNamedAPlace() }
         if model.location == nil { readerLog.notice("open: navigator reports a place after \(Date().timeIntervalSince(model.openedAt), privacy: .public) s") }
         takeReport()
         Task { await model.locationDidChange(locator, duringTurn: isTurning) }
