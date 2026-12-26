@@ -3979,7 +3979,20 @@ final class ReaderModel {
                 readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public), the leave's, held for good (test)")
                 while true { try? await Task.sleep(for: .seconds(3600)) }
             }
+            // Mapping the place reads its chapter, which a slow or stalled load can hold for as long as it lasts: past a
+            // moment his place is kept without the exact position, which goes over it once it comes (anyhoo#240). An app
+            // ended meanwhile, or a swipe that no leave covers, had lost his page.
+            let keptUnmapped = Task { [weak self, unmappedPlaceWait] in
+                try? await Task.sleep(for: unmappedPlaceWait)
+                guard let self, !Task.isCancelled, self.newestWrittenMove == keeping, self.placeWrites == write,
+                      self.placeRecords == recordsBefore else { return }
+                readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public) kept before its position is mapped: its chapter is slow to read")
+                self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
+                                             progression: reported.locations.progression ?? 0, at: now)
+            }
+            await mappingWait()
             let exact = await mapper?.position(for: BookLocation(here), at: now)
+            keptUnmapped.cancel()
             // The jump's target written as he left gives way to the jump's own report, written meanwhile:
             // that one is his page, with its words (gatefold#279).
             if leaving, leaveWriteMove == keeping, placeRecords != recordsBefore {
@@ -5244,6 +5257,11 @@ final class ReaderModel {
     /// Tests: a wait inside a place write, before it maps its position (a busy runner's slow mapper), so
     /// a newer move can be kept while an older one's write is still on its way.
     @ObservationIgnored var placeWriteWait: () async -> Void = {}
+    /// Tests: a chapter slow to be read for a place write's position.
+    @ObservationIgnored var mappingWait: () async -> Void = {}
+    /// How long a place write waits for its position to be mapped before the place is kept without it (anyhoo#240): a
+    /// chapter already read maps well within it, so an ordinary turn is still written once.
+    @ObservationIgnored var unmappedPlaceWait: Duration = .milliseconds(400)
     /// Tests: a wait inside a landing's record, before it maps its position, so a turn of his can come while
     /// the landing's write is still on its way.
     @ObservationIgnored var landingWriteWait: () async -> Void = {}
