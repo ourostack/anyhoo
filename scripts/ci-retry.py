@@ -1679,6 +1679,15 @@ def selftest():
     check(code == 0, f"a pull request whose unit tests passed on their one retry: the gate is green: {out.strip()}")
     code, out, env = app_gate(text, green | {"build": "failure"}, RUN_733_CHANGES, "pull_request")
     check(code != 0, "a pull request that doesn't compile: the gate is red")
+    # A pull request that moves to another Ouro UI for Apple merges only once Ouro Feel passed with it (#1444).
+    kit = {**RUN_733_CHANGES, "kit": "true"}
+    check(job_runs(text, "kit-feel", {}, kit, "pull_request"), "a new Ouro UI for Apple runs Ouro Feel")
+    check(not job_runs(text, "kit-feel", {}, RUN_733_CHANGES, "pull_request"), "...and no other change does")
+    code, out, env = app_gate(text, green | {"kit-feel": "success"}, kit, "pull_request")
+    check(code == 0, f"...and merges once it passed: {out.strip()}")
+    for result in ("failure", "skipped", "cancelled"):
+        code, out, env = app_gate(text, green | {"kit-feel": result}, kit, "pull_request")
+        check(code != 0 and "Ouro Feel" in out, f"...and doesn't merge when it ended {result}: {out.strip()}")
     docs = {"app": "true", "native": "false", "compile": "false", "proven": ""}
     skipped = {"build": "skipped", "release": "skipped", "unit": "skipped", "unit-retry": "skipped"}
     code, out, env = app_gate(text, skipped, docs, "pull_request")
