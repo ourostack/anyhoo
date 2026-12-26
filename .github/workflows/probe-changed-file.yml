@@ -1,0 +1,60 @@
+name: "Probe: which tracked file changes while publishing (#1436)"
+# Throwaway: the publish job's steps on the refused commit, unsigned and with no secrets, asking git after each one.
+on:
+  push:
+    branches: [probe/which-file-changes]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 005ed594da925b8ce47f906ca3f6785380d8f5c3
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: The question asked after each step
+        run: |
+          cat > "$RUNNER_TEMP/ask.sh" <<'SH'
+          echo "== after $1" | tee -a "$GITHUB_STEP_SUMMARY"
+          git status --porcelain --untracked-files=no | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff --stat
+          git diff | head -c 6000
+          SH
+          bash "$RUNNER_TEMP/ask.sh" checkout
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain; bash "$RUNNER_TEMP/ask.sh" "the Metal toolchain"
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen; bash "$RUNNER_TEMP/ask.sh" "XcodeGen's install"
+      - uses: actions/checkout@v4
+        with:
+          repository: ourostack/apple-distribution-kit
+          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
+          path: .ci/apple-distribution-kit
+          persist-credentials: false
+      - run: bash "$RUNNER_TEMP/ask.sh" "the kit's checkout"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17.1
+          cache: npm
+          cache-dependency-path: .ci/apple-distribution-kit/package-lock.json
+      - run: |
+          (cd .ci/apple-distribution-kit && npm ci --loglevel=error && npm run build)
+          bash "$RUNNER_TEMP/ask.sh" "the kit's build"
+      - run: |
+          python3 -I scripts/changelog.py assemble --head "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/notes.txt" > /dev/null || true
+          bash "$RUNNER_TEMP/ask.sh" "the notes"
+      - run: xcodegen generate; bash "$RUNNER_TEMP/ask.sh" "xcodegen generate"
+      - name: Archive
+        run: |
+          status=0
+          xcodebuild archive -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Gatefold.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=143 MARKETING_VERSION=1.1.1 > "$RUNNER_TEMP/archive.log" 2>&1 || status=$?
+          echo "archive exit $status" | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -5 "$RUNNER_TEMP/archive.log"
+          bash "$RUNNER_TEMP/ask.sh" "the archive"
