@@ -419,7 +419,7 @@ struct SignInFlow: View {
                 }
             } catch {
                 // Called off (the sheet closed): nothing to say.
-                guard let message = FriendlyError.message(for: error) else { return }
+                guard let message = FriendlyError.signInMessage(for: error) else { return }
                 failures += 1
                 self.error = message
             }

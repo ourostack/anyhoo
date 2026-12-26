@@ -492,6 +492,47 @@ struct SessionTests {
         #expect(await store.load()?.token.accessToken == "b1")
     }
 
+    /// gatefold#1380: a 429 with no readable header says its wait in the body, where PocketBook's web app reads it.
+    /// The header still comes first, and an odd value is no wait.
+    @Test(arguments: [
+        (#"{"error_code":1209,"retry_after":840}"#, [:], 840),
+        (#"{"error_code":1209,"retry_after":840}"#, ["Retry-After": "120"], 120),
+        (#"{"error_code":1209,"retry_after":840}"#, ["Retry-After": "soon"], 840),
+        (#"{"error_code":1209}"#, [:], nil),
+        (#"{"retry_after":"840"}"#, [:], nil),
+        (#"{"retry_after":null}"#, [:], nil),
+        (#"{"retry_after":0}"#, [:], nil),
+        (#"{"retry_after":-5}"#, [:], nil),
+        (#"{"retry_after":86401}"#, [:], nil),
+        ("Too many login attempts", [:], nil),
+    ] as [(String, [String: String], TimeInterval?)])
+    func aRateLimitReadsItsWaitFromTheHeaderThenTheBody(body: String, headers: [String: String], wait: TimeInterval?) async throws {
+        let t = ScriptedTransport()
+        await t.on("POST", "/auth/login/pocketbook_de", .json(body, status: 429, headers: headers))
+        await #expect(throws: CloudError.rateLimited(retryAfter: wait)) {
+            _ = try await makeSession(t).signIn(email: "reader@example.com", password: "pw", store: testStore())
+        }
+    }
+
+    /// The re-sign-in he never sees keeps to that wait too, instead of its own first minute.
+    @Test func aReSignInWaitsAsLongAsTheBodySays() async throws {
+        let t = ScriptedTransport()
+        let clock = TestClock()
+        let session = try await signedIn(t, clock: clock)
+        clock.advance(8000)
+        await t.on("POST", "/auth/renew-token", .json(#"{"error_code":223,"error_msg":"Unknown token"}"#, status: 403))
+        await t.on("POST", "/auth/login/pocketbook_de", .json(#"{"error_code":1209,"retry_after":840}"#, status: 429))
+        await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
+        clock.advance(830)
+        await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
+        let during = await t.requests("POST", "/auth/login/pocketbook_de").count
+        #expect(during == 2, "no password sent during the wait")
+        clock.advance(20)
+        await #expect(throws: CloudError.rateLimited(retryAfter: 840)) { _ = try await session.send(.get("/books")) }
+        let after = await t.requests("POST", "/auth/login/pocketbook_de").count
+        #expect(after == 3, "tried again once the wait is over")
+    }
+
     @Test func pausesBetweenReSignInsGrowWhenTheCloudKeepsFailing() async throws {
         let t = ScriptedTransport()
         let clock = TestClock()
