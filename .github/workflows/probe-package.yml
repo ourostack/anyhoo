@@ -1,0 +1,26 @@
+name: "Probe: does resolving the cloud package alone shorten the app's list (#1436)"
+on:
+  push:
+    branches: [probe/package-alone]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-26] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: |
+          swift --version
+          try() { # <what> <commit>
+            git checkout -q --detach "$2"; code=0
+            swift package --package-path Packages/GatefoldCloud resolve > r.log 2>&1 || { code=$?; tail -5 r.log; }
+            echo "== $1 (exit $code): $(git diff --quiet HEAD && echo unchanged || echo CHANGED)" | tee -a "$GITHUB_STEP_SUMMARY"
+            git --no-pager diff HEAD | head -c 3000; git checkout -q -f "$2"
+          }
+          try "the app's list" "$GITHUB_SHA"
+          try "main's shorter list" "$GITHUB_SHA^"
