@@ -1,0 +1,42 @@
+name: Read a crash report (#1434)
+# A probe: prints the crash report from an earlier run's artifacts, so nobody has to download them. It builds nothing.
+on:
+  push:
+    branches: [probe/read-crash-1434]
+permissions:
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - run: |
+          for id in 17890435071 17890176253 17897959023; do
+            mkdir -p "a/$id"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$id.zip" && unzip -q -o "$id.zip" -d "a/$id"
+          done
+          find a -type f | head -80
+          python3 - <<'PY'
+          import glob, json
+          for path in sorted(glob.glob("a/**/*.ips", recursive=True)):
+              text = open(path, errors="replace").read()
+              print("=====", path, len(text))
+              try:
+                  report = json.loads(text.split("\n", 1)[1])
+              except Exception as problem:
+                  print("not JSON:", problem); print(text[:6000]); continue
+              for key in ("captureTime", "procLaunch", "exception", "termination", "asi", "lastExceptionBacktrace", "faultingThread"):
+                  if key != "lastExceptionBacktrace": print(key, json.dumps(report.get(key)))
+              images = report.get("usedImages", [])
+              def show(frames):
+                  for n, f in enumerate(frames or []):
+                      image = images[f["imageIndex"]].get("name", "?") if f.get("imageIndex", -1) < len(images) else "?"
+                      print(f"{n:3} {image:32} {f.get('symbol', hex(f.get('imageOffset', 0)))} + {f.get('symbolLocation', '')} {f.get('sourceFile', '')}:{f.get('sourceLine', '')}")
+              print("-- last exception"); show(report.get("lastExceptionBacktrace"))
+              for n, thread in enumerate(report.get("threads", [])):
+                  if thread.get("triggered") or n == 0:
+                      print("-- thread", n, thread.get("name", ""), thread.get("queue", ""), "CRASHED" if thread.get("triggered") else ""); show(thread.get("frames"))
+          PY
+          grep -rlE "Fatal error|SIGABRT|Abort trap|terminating due to|Assertion" a | head
+          grep -rhoE ".{0,160}(Fatal error|terminating due to|Assertion failure|Precondition failed).{0,300}" a | sort -u | head -20
