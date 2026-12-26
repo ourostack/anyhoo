@@ -249,10 +249,13 @@ final class GatefoldTelemetry: @unchecked Sendable {
     static func ownMsBucket(_ ms: Int) -> Int { ownMsBuckets.first { ms < $0 } ?? 2000 }
 
     /// A jump to a far page (scrubber, search, contents) as he saw it: how long from his tap until the new page
-    /// had arrived beneath the veil, and until the veil lifted. Bucketed milliseconds and the kind of veil; nothing
-    /// about the book or the place.
-    static func jumpProperties(riffled: Bool, msToArrive: Int, msToLift: Int) -> [String: Value] {
-        ["veil": .string(riffled ? "riffle" : "dim"),
+    /// had arrived beneath the veil, and until the veil lifted. Bucketed milliseconds, the kind of veil (`none`: a jump
+    /// inside the chapter on screen, which only scrolls) and what he used to jump, so a slow kind can be told from the
+    /// rest (gatefold#651); nothing about the book or the place.
+    enum JumpVeil: String { case dim, riffle, none }
+    static func jumpProperties(veil: JumpVeil, from: ChapterArrival.From, msToArrive: Int, msToLift: Int) -> [String: Value] {
+        ["veil": .string(veil.rawValue),
+         "jump_from": .string(from.rawValue),
          "ms_to_arrive": .int(msBucket(msToArrive)),
          "ms_to_lift": .int(msBucket(msToLift))]
     }
@@ -260,7 +263,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// A turn or jump into another chapter as he saw it: how long from his ask until its words showed, in the buckets
     /// `ChapterArrival.bucket(ms:)` names, and whether its web view was made new or reused (gatefold#94). Nothing about
     /// the book, the chapter or the place.
-    /// A jump also says where he tapped for it (a Contents entry, a link in the book, or neither), and each arrival
+    /// A jump also says what he used to jump (`ChapterArrival.From`), and each arrival
     /// whether it was the first since launch: CI's 5 to 12 s jump waits look made by the test rig, so devices' numbers,
     /// first or not, are the answer.
     /// A chapter that never placed and was brought after all says how (`recovered`: its reload, or the last resort,

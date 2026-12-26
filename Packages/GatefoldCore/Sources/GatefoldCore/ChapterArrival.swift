@@ -11,8 +11,21 @@ public struct ChapterArrival: Sendable {
     public enum Via: String, Sendable { case turn, jump }
     /// `kept`: the web view that held the chapter ready beside his before he asked (gatefold#1142).
     public enum WebView: String, Sendable { case new, reused, kept, unknown }
-    /// Where he tapped for a jump.
-    public enum From: String, Sendable { case contents, link, other }
+    /// What he used to jump. `offer`: his place from another device, taken. `other`: a jump the app made by itself.
+    public enum From: String, CaseIterable, Sendable {
+        case contents, link, scrubber, search, highlight, bookmark, back, offer, other
+        public init(_ path: RefusedJumpCounts.Path) {
+            self = switch path {
+            case .scrubber: .scrubber
+            case .contents: .contents
+            case .search: .search
+            case .highlight: .highlight
+            case .bookmark: .bookmark
+            case .link: .link
+            case .turn: .other
+            }
+        }
+    }
     /// How a jump's chapter that never placed was brought after all: by its reload, or by the last resort (gatefold#821);
     /// or how a chapter whose load stood still after its document was answered was: replaced by a fresh page for the same
     /// place, loaded behind it (gatefold#858, #880).

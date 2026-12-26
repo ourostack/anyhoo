@@ -8657,7 +8657,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
             }
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: false, msToArrive: arrivedMs, msToLift: arrivedMs))
+                veil: .none, from: from, msToArrive: arrivedMs, msToLift: arrivedMs))
             return
         }
         guard veil == nil, !jumpStarting, !isTurning, view.window != nil else { return await body() }
@@ -8768,7 +8768,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             await travel.value
             readerLog.notice("veil: jump \(jump, privacy: .public) lifted \(ReaderModel.ms(since: jumpTapped), privacy: .public) ms after it began")
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: true, msToArrive: arrivedMs ?? ReaderModel.ms(since: jumpTapped), msToLift: ReaderModel.ms(since: jumpTapped)))
+                veil: .riffle, from: from, msToArrive: arrivedMs ?? ReaderModel.ms(since: jumpTapped), msToLift: ReaderModel.ms(since: jumpTapped)))
             cover.removeFromSuperview()
             if veil === cover { veil = nil; veilJump = nil }
             return
@@ -8791,7 +8791,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func letGo(_ when: String) {
             readerLog.notice("veil: jump \(jump, privacy: .public) back past its let-go veil (\(when, privacy: .public)); nothing to picture")
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: false, msToArrive: arrivedMs, msToLift: arrivedMs))
+                veil: .dim, from: from, msToArrive: arrivedMs, msToLift: arrivedMs))
             Task { @MainActor [weak self] in await self?.waitWhileLoading() }
         }
         guard veil === cover else { return letGo("let go on its way") }
@@ -8817,7 +8817,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         cover.removeFromSuperview()
         readerLog.notice("veil: jump \(jump, privacy: .public) lifted \(ReaderModel.ms(since: jumpTapped), privacy: .public) ms after it began")
         GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-            riffled: false, msToArrive: arrivedMs, msToLift: ReaderModel.ms(since: jumpTapped)))
+            veil: .dim, from: from, msToArrive: arrivedMs, msToLift: ReaderModel.ms(since: jumpTapped)))
         // Its own cover only: one abandoned meanwhile (`abandonVeil`) may have made way for a newer one.
         if veil === cover { veil = nil; veilJump = nil }
     }
