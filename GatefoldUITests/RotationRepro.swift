@@ -124,6 +124,10 @@ final class RotationRepro: XCTestCase {
         }.ok
     }
 
+    /// The ordinary path, on whatever machine it gets, so no guard for gatefold#133. In every red log still kept (runs
+    /// 42861501662, 42937215650 and 42936738091 among them) the rotation's restore outlasted the 12 s watchdog and he
+    /// left before it settled, and no order of tests tried brings that about reliably (gatefold#193). The guard is
+    /// `testRotateThenLeaveWhileTheRestoreWaitsOnItsPage`, which holds the restore itself.
     func testRotateThenLeaveWithoutTurning() throws {
         try rotateThenLeave()
     }
