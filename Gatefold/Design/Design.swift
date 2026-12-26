@@ -697,6 +697,13 @@ enum LaunchOptions {
     /// Tests: every book turns its pages this way.
     static var pageTurn: PageTurnStyle? { defaults.string(forKey: "GatefoldPageTurn").flatMap(PageTurnStyle.init(rawValue:)) }
     static var showChrome: Bool { defaults.bool(forKey: "GatefoldShowChrome") }
+    /// UI tests: the fake Cloud answers for Pride and Prejudice with this exact place (a CFI), and only
+    /// `GatefoldLatePlaceSeconds` after it is asked (25 unless told).
+    static var latePlace: FakeSyncService.LatePlace? {
+        guard isUITest, let cfi = defaults.string(forKey: "GatefoldLatePlace") else { return nil }
+        let seconds = defaults.double(forKey: "GatefoldLatePlaceSeconds")
+        return .init(cfi: cfi, after: .seconds(seconds > 0 ? seconds : 25))
+    }
     static var noLatency: Bool { defaults.bool(forKey: "GatefoldNoLatency") }
     static var downloadAll: Bool { defaults.bool(forKey: "GatefoldDownloadAll") }
     /// UI tests: sample books (resource names, comma-separated) arrive once the app has started, as if chosen in
