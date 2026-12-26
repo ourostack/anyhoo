@@ -1,0 +1,24 @@
+name: "Probe: the Apple Books sheet under the clock"
+on:
+  push:
+    branches: [probe/read-uneven-sheets-4]
+permissions: { contents: read, actions: read }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download 51952639938 -R ourostack/anyhoo -n "feel-Anyhoo-iPhone-Duo" -D out
+          L=$(find out -name 'test.log' | head -1)
+          echo "#### log"
+          sed -n '/testShelfAndAddingBooks\]. started/,/testShelfAndAddingBooks\]. failed/p' "$L" | grep -avE "^ *t = .*(Find|Checking|Synth|Wait|Get|Requesting|Collecting)" | cut -c1-330 | head -120
+          echo "#### shots"
+          python3 - <<'P'
+          import json,glob
+          for m in glob.glob("out/**/manifest.json",recursive=True):
+              for t in json.load(open(m)):
+                  if "Shelf" in t.get("testIdentifier",""):
+                      for a in t["attachments"]: print(a.get("suggestedHumanReadableName"),a.get("exportedFileName"))
+          P
