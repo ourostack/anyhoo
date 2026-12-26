@@ -2330,6 +2330,98 @@ import Testing
         f.model.close()
     }
 
+    /// The same with a swipe in the very chapter Back was going to: a page well away from Back's is his, and the late
+    /// Back leaves him on it (gatefold#63: the whole chapter was taken for the trip's landing).
+    @Test func aBackThatLandsLateLeavesASwipeInItsOwnChapter() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        await f.model.load()
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        let target = try #require(f.page.currentLocation)
+        let from = try #require(target.locations.totalProgression)
+        // Its chapter's page furthest from Back's, and the one he swipes to beside it.
+        var far: Double?
+        for step in -40...40 {
+            let total = from + Double(step) * 0.001
+            guard total > 0, let l = await S.locate(f.publication, total), l.href == target.href, (l.locations.progression ?? 0) > 0.05 else { continue }
+            if abs(total - from) > abs((far ?? from) - from) { far = total }
+        }
+        let away = try #require(far)
+        let nextFound = await S.locate(f.publication, away + (away > from ? -0.003 : 0.003))
+        let next = try #require(nextFound)
+        let his = try #require(next.locations.totalProgression)
+        try #require(next.href == target.href && abs(his - from) > 0.01, "the chapter is too short for a swipe well away from Back's page")
+        await f.model.go(toProgression: away, rememberBack: true)
+        try #require(f.model.backLocator?.href == target.href, "Back isn't bound for his chapter")
+        f.model.backBeat = { await Task.yield() }
+        f.page.holdsJumps = true
+        let hung = Task { await f.model.goBack() }
+        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
+        try #require(!f.model.isGoingBack, "the hung Back was never freed")
+        f.page.currentLocation = next
+        f.model.noteInteraction()
+        await f.model.locationDidChange(next)
+        f.page.holdsJumps = false
+        f.page.pageStartsBefore = 0
+        f.page.releaseJumps()
+        await hung.value
+        await Self.settle { abs((f.page.currentLocation?.locations.totalProgression ?? -1) - his) < 0.00001 }
+        #expect(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - his) < 0.00001, "the late Back moved the page off his swipe")
+        #expect(abs((Self.kept(f) ?? -1) - his) < 0.001, "the place kept isn't his swipe")
+    }
+
+    /// A late Back names its chapter's start before its page, while he is further into that chapter. That start is the
+    /// trip's, never his: after only a tap of his Back ends on its own page, and after a turn of his the page is the one
+    /// he turned to.
+    @Test(arguments: ["tap", "turn"]) func aLateBacksChapterStartIsNoMoveOfHis(his move: String) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        await f.model.load()
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        let target = try #require(f.page.currentLocation)
+        let from = try #require(target.locations.totalProgression)
+        try #require((target.locations.progression ?? 0) > 0, "Back's page is its chapter's start")
+        var far: Locator?
+        for step in 1...60 {
+            guard let l = await S.locate(f.publication, from + Double(step) * 0.001), l.href == target.href else { break }
+            far = l
+        }
+        let away = try #require(far?.locations.totalProgression)
+        await f.model.go(toProgression: away, rememberBack: true)
+        try #require(f.model.backLocator?.href == target.href, "Back isn't bound for his chapter")
+        f.model.backBeat = { await Task.yield() }
+        f.page.holdsJumps = true
+        let hung = Task { await f.model.goBack() }
+        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
+        try #require(!f.model.isGoingBack, "the hung Back was never freed")
+        var ends = from
+        let start = target.copy(locations: { $0.progression = 0; $0.position = nil; $0.totalProgression = from - 0.01 })
+        if move == "turn" {
+            let turnedFound = await S.locate(f.publication, away - 0.003)
+            let turned = try #require(turnedFound)
+            ends = try #require(turned.locations.totalProgression)
+            try #require(turned.href == target.href && abs(ends - from) > 0.01, "the chapter is too short for a turn well away from Back's page")
+            f.page.currentLocation = turned
+            f.model.userTurnedPage()
+            await Self.settle { abs((Self.kept(f) ?? -1) - ends) < 0.001 }
+            f.page.currentLocation = start
+            // Past the turn's second look, 700 ms after it.
+            try await Task.sleep(for: .milliseconds(1000))
+        } else {
+            f.model.noteInteraction()
+            f.page.currentLocation = start
+            await f.model.locationDidChange(start)
+        }
+        f.page.holdsJumps = false
+        f.page.pageStartsBefore = 0
+        f.page.releaseJumps()
+        await hung.value
+        await Self.settle { abs((f.page.currentLocation?.locations.totalProgression ?? -1) - ends) < 0.00001 }
+        #expect(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - ends) < 0.00001, "the chapter's start was taken for a move of his")
+    }
+
     /// A Back freed by its count, then a turn or a swipe of his (no jump of ours), then the hung Back
     /// landing at last: the page ends on the page he turned to, and that is the place kept. Also with
     /// a tap meanwhile that brought no report (swallowed under a veil): the late report is no swipe,
