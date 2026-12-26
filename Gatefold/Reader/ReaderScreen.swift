@@ -1,4 +1,5 @@
 import GatefoldCore
+import OuroHX
 import SwiftUI
 
 /// The reading screen: the page, laid out for the posture, with chrome that stays out of the way.
@@ -368,7 +369,8 @@ struct ReaderScreen: View {
         .sheet(isPresented: $reconnecting) {
             NavigationStack { SignInFlow(prefilledEmail: app.needsReconnect, onDone: { reconnecting = false }) }
         }
-        .sheet(isPresented: $showSearch) {
+        // Half height, below the folded Duo's clock, so its sides are even there (#1444). It has its own Close.
+        .ouroFoldSheet(isPresented: $showSearch, closeLabel: nil) {
             SearchSheet(model: model)
         }
         // A jump still on its way with no veil over the page gives way to him opening Contents (gatefold#254).
