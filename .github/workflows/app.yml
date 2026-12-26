@@ -1596,7 +1596,7 @@ jobs:
       lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   # A shard GitHub cancelled from outside (about 1 in 12, during the simulator's first boot; gatefold#404) runs again in
-  # this run, on a fresh runner, as soon as its own group of shards has ended: each group has its own `retry-plan-*`,
+  # this run, on a fresh runner, as soon as its own group of shards and the build have ended: each group has its own `retry-plan-*`,
   # `retry-*` and `retry-verdict-*`, so a cancelled shard of a fast group no longer waits for the slowest group
   # (gatefold#630). rerun-runner.yml could only rerun it after the whole run ended, an hour later. A run with a
   # cancelled job still ends "cancelled" whatever else passes (probe run 44714274715), so the run's own conclusion says
@@ -1609,7 +1609,8 @@ jobs:
   # try passes them, so on a pull request it runs the pull-request list (ci-retry.py `retry_caller_problems`).
   retry-plan-ipad-place:
     name: Which ipad-place shards to retry
-    needs: [changes, ipad-place]
+    # `build` too, in each shard group's plan: a shard that gave its Mac back to a queued build retries once it's built (#1397).
+    needs: [changes, build, ipad-place]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1697,7 +1698,7 @@ jobs:
 
   retry-plan-ipad-undo:
     name: Which ipad-undo shards to retry
-    needs: [changes, ipad-undo]
+    needs: [changes, build, ipad-undo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1777,7 +1778,7 @@ jobs:
 
   retry-plan-ipad-taps:
     name: Which ipad-taps shards to retry
-    needs: [changes, ipad-taps]
+    needs: [changes, build, ipad-taps]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1857,7 +1858,7 @@ jobs:
 
   retry-plan-ipad-reviewer:
     name: Which ipad-reviewer shards to retry
-    needs: [changes, ipad-reviewer]
+    needs: [changes, build, ipad-reviewer]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1937,7 +1938,7 @@ jobs:
 
   retry-plan-duo:
     name: Which duo shards to retry
-    needs: [changes, duo]
+    needs: [changes, build, duo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).

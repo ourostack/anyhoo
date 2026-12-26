@@ -23,7 +23,7 @@ So a job upstream of a rerun job never runs in that rerun, and nothing in it can
 A hosted macOS runner whose simulator is booting is cancelled from outside about 1 shard in 12 ("The operation was
 canceled", no test ran). A run with a cancelled job ends "cancelled" however the rest goes, and rerun-runner.yml can
 only rerun it after the whole run has ended, so each cancel cost an hour. This runs only the cancelled shards again as
-soon as its own group of shards has ended (`retry-plan-<group>`, `retry-<group>`; a group is one `uses:` job of
+soon as its own group of shards, and the build, have ended (`retry-plan-<group>`, `retry-<group>`; a group is one `uses:` job of
 app.yml), still in the same run, on fresh runners (app.yml's `retry` job); `verdict` then
 reports each shard job's group as ok when every shard passed, or was retried and passed on its retry.
 
@@ -31,7 +31,8 @@ A failed shard is retried too when a starved runner failed it: its job's annotat
 warning (scripts/ci-runner-faults.py's STARVED_TITLE: every failure in its result bundle was #363's "Failed to
 terminate" or an XCUITest query that timed out) and no error but those and the step's exit code (`starved` below).
 Main's App run 46191591093 failed ipad-place-loading that way at load 354 to 406 with the app healthy throughout, and
-nothing ran it again, so TestFlight waited hours. So is a failed shard whose simulator never booted, or whose test
+nothing ran it again, so TestFlight waited hours. So is a failed shard that gave its
+Mac back to a build still queued for one (.github/actions/await-build; #1397), whose simulator never booted, or whose test
 runner never launched or never connected (`no_app_code`): its errors say "No app code ran" and are otherwise only
 exit codes, a step out of time, or the result bundle's record of that runner fault. Main's run 46413958149 failed duo-reviewer-numbers that way (its cache-key step timed out, then
 boot-sim.sh exited 97), nothing retried it, and main went red with no test run. So is a Real unfold place whose first
@@ -93,6 +94,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import textwrap
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -152,6 +155,28 @@ def no_app_code(annotations):
 LAUNCH_HUNG_TITLE = "The app never launched"
 NO_PROCESS = re.compile(r"made no app process in \d+ s|started no test runner or app process in \d+ s")
 CANCELED = re.compile(r"^Testing was canceled$")
+
+
+def await_build(status, limit):
+    """For the selftest: (exit code, its errors as annotations) of the await-build action's own script, its build at
+    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never)."""
+    with open(os.path.join(HERE, "..", ".github", "actions", "await-build", "action.yml"), encoding="utf-8") as f:
+        script = textwrap.dedent(f.read().split("      run: |\n", 1)[1])
+    with tempfile.TemporaryDirectory() as d:
+        stubs = {"gh": f"""#!/bin/sh
+case "$*" in *artifacts*) echo 1; exit;; esac
+echo x >> {d}/looks
+if [ "$(wc -l < {d}/looks)" -le 3 ]; then echo "{status}"; else echo "completed success"; fi
+""", "sleep": "#!/bin/sh\nexec /bin/sleep 1\n"}
+        for name, text in stubs.items():
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            os.chmod(os.path.join(d, name), 0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin", "GATEFOLD_XCODE_ID": "x", "GITHUB_SHA": "s", "GITHUB_REPOSITORY": "o/r",
+               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "QUEUED_LIMIT": limit}
+        ran = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    return ran.returncode, [{"annotation_level": "failure", "title": "", "message": m}
+                            for m in re.findall(r"^::error::(.+)$", ran.stdout, re.M)]
 
 
 def launch_hung(annotations):
@@ -1081,6 +1106,12 @@ def selftest():
     check(not no_app_code(unbooted + [crash]), "an app crash next to the mark: not retried")
     check(not no_app_code(unbooted + [late]), "a job out of time next to the mark: not retried")
     check(not no_app_code(loading + [mark]), "a starved runner's failures are not this (they ran the app)")
+    # ipad-rotate-restore (job 160280078004) held its Mac 36 min for a build that was itself still queued for one, then
+    # failed on "The action has timed out.", which nothing retries (#1397).
+    code, gave_back = await_build("queued null", "1")
+    check(code == 1 and no_app_code(gave_back + [exit65]), "a build still queued at the limit: the job gives its Mac back, to be retried")
+    check(await_build("in_progress null", "1") == (0, []), "a build under way at the limit: the job waits for it")
+    check(await_build("queued null", "0") == (0, []), "no limit (the unit tests' job): it waits for a queued build")
     n = lambda p, name, v: {**t(p, name, "failure"), "no_app_code": v}
     r = classify([n("Duo", "duo-reviewer-numbers", True), t("Duo", "b", "success")], prefixes, "duo")
     check(r == ({**{k: "ok" for k in prefixes}, "duo": "bad"}, ["duo-reviewer-numbers"]),
