@@ -184,9 +184,12 @@ final class FeelReaderUITests: XCTestCase {
     /// `mode`. False, with the test failed, when the book never opened or its page never settled.
     private func launch(_ mode: Mode, also: [String] = []) -> Bool {
         app = XCUIApplication()
+        // Past the fake Cloud's place in this book, 18%, so no offer to read on comes: the page slides down under an
+        // open offer and back as it folds, 10 s after the page shows, by design. From 12% one sometimes came, and its
+        // fold read as a page moving by itself (gatefold#419).
         app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
                                "-GatefoldSignedIn", "YES", "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES",
-                               "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", Self.book, "-GatefoldGoTo", "0.12",
+                               "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", Self.book, "-GatefoldGoTo", "0.27",
                                "-GatefoldPageTurn", mode.rawValue] + also
         app.launch()
         feel = OuroFeel(app)
