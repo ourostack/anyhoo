@@ -1138,10 +1138,11 @@ final class ReaderModel {
             if left > 0 { try? await Task.sleep(for: .seconds(left)) }
         }
         putBackBarePlaceUnderCover()
-        guard openPlaceOwed, app.reopenQueuedTurn == nil else { return }
+        // A turn asked of the reopen picture waits for his place too: it is a turn from his page (gatefold#140).
+        guard openPlaceOwed else { return }
         var looks = 0
-        while openPlaceOwed, app.reopenQueuedTurn == nil, looks < openPlaceBound { looks += 1; try? await Task.sleep(for: .milliseconds(50)) }
-        let why = app.reopenQueuedTurn != nil ? "a turn asked of the picture" : (openPlaceOwed ? "still owed; shown as it is" : "placed")
+        while openPlaceOwed, looks < openPlaceBound { looks += 1; try? await Task.sleep(for: .milliseconds(50)) }
+        let why = openPlaceOwed ? "still owed; shown as it is" : "placed"
         readerLog.notice("open: the cover held \(looks, privacy: .public) looks for the reopen's place (\(why, privacy: .public))")
     }
     /// How long Catch up, taken over the opening cover, waits for the first page to show, in looks: past
@@ -1215,7 +1216,14 @@ final class ReaderModel {
     /// while the running head and footer come up beneath, then goes at once: the two are the same
     /// page, so nothing moves.
     @discardableResult
-    func queueReopenTurn(forward: Bool) -> Bool { app.queueReopenTurn(forward: forward) }
+    func queueReopenTurn(forward: Bool) -> Bool {
+        let kept = app.queueReopenTurn(forward: forward)
+        if kept { movesAtQueuedTurn = hisMoves }
+        return kept
+    }
+    /// His moves when he asked the picture for a turn. One made since, with the controls over the picture, is where he
+    /// went instead, and that turn would move him off it (gatefold#237).
+    @ObservationIgnored private var movesAtQueuedTurn = 0
 
     /// The picture was made for this launch from one in another paper or window: never pixel for
     /// pixel the live page, so it fades.
@@ -1291,17 +1299,26 @@ final class ReaderModel {
             // The picture is his page: it stays while the open settles, so the settle moves the page beneath
             // it, not in view. A starved Duo forced the page at 27 s, lifted the picture onto the page
             // Readium guessed (306, his was 326), then found his words and could only offer them (#46).
-            // Bounded, and a turn he asks of the picture ends the wait.
-            for _ in 0..<Self.pictureSettleLooks where openSettling && app.reopenQueuedTurn == nil && !isClosed {
+            // Bounded. A turn he asks of the picture waits as well: played from the page Readium guessed, it landed him
+            // pages away from his next one (gatefold#140); the leaf he lifted has already answered his finger.
+            for _ in 0..<Self.pictureSettleLooks where openSettling && !isClosed {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             // The picture never lifts onto a page still loading (#38), nor one the open's settle is moving.
             await host?.waitWhileLoading()
             for _ in 0..<Self.revealLooks where openSettleGoing && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
-            let same = !reopenAdapted && (reopenPageFrame.map { abs($0.minY - layout.pageFrame.minY) < 1 && abs($0.height - layout.pageFrame.height) < 1 && abs($0.width - layout.pageFrame.width) < 1 } ?? true)
             // A turn asked of the picture: its lifted leaf lands on the live page beneath, then the
             // picture goes. Without a lifted leaf (no leaf to lift), the turn plays on the live page.
-            let queued = app.reopenQueuedTurn
+            // Asked after a jump still on its way, it is the newer move: it is played where the jump lands.
+            // One asked before the jump is dropped below, and holds nothing.
+            if app.reopenQueuedTurn != nil {
+                for _ in 0..<240 where host?.jumpUnderWay == true && hisMoves == movesAtQueuedTurn && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
+            }
+            // Closed meanwhile: the picture and its turn went with the book.
+            guard !isClosed else { return }
+            let same = !reopenAdapted && (reopenPageFrame.map { abs($0.minY - layout.pageFrame.minY) < 1 && abs($0.height - layout.pageFrame.height) < 1 && abs($0.width - layout.pageFrame.width) < 1 } ?? true)
+            let queued = hisMoves == movesAtQueuedTurn ? app.reopenQueuedTurn : nil
+            if queued == nil, app.reopenQueuedTurn != nil { readerLog.notice("reopen: the turn asked of the picture is dropped: he has gone elsewhere since") }
             app.reopenQueuedTurn = nil
             var landed: Bool?
             if let forward = queued, app.reopenCurl.isActive, let host {

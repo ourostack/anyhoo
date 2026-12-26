@@ -497,7 +497,7 @@ struct RootView: View {
         .overlay {
             if let picture = reopenPicture, reader?.reopenPicture != nil || reader == nil {
                 ReopenPictureView(image: picture.image, leaf: picture.meta.navigatorFrame, isSpread: picture.meta.columns == 2,
-                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl) { app.queueReopenTurn(forward: $0) }
+                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl, onTurn: { app.queueReopenTurn(forward: $0) })
                     .onAppear {
                         readerLog.notice("reopen: his page on screen at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (saved \(picture.meta.savedAt.formatted(.iso8601), privacy: .public))")
                     }
@@ -682,6 +682,9 @@ struct RootView: View {
         // Stop any landing or settle first, so the place sent below is the last one.
         model.close()
         reopenPicture = nil
+        // A turn he asked of its picture goes with it: left, it held the landing guard off in the books after.
+        app.reopenQueuedTurn = nil
+        app.reopenCurl.reset()
         // Told of his place and session now, before the reader goes, so the close lands on the shelf as it is.
         app.library.uncoverShelf()
         reader = nil
@@ -880,6 +883,9 @@ struct RootView: View {
                 // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
                 if book.id == app.reopenBookID { app.reopenBookID = nil }
                 reopenPicture = nil
+                // And a turn asked of it, which the next book would take for its own.
+                app.reopenQueuedTurn = nil
+                app.reopenCurl.reset()
                 BookOpener.forgetTap()
             }
         }
