@@ -497,7 +497,8 @@ struct AheadTab: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressScale())
-        .accessibilityLabel("Your e-reader read on. Show the offer")
+        .accessibilityLabel(label.hasPrefix(SyncSlip.ownPlaceName) ? "\(SyncSlip.ownPlace(pagesAway: nil, passage: nil).title). Show the offer"
+            : "Your e-reader read on. Show the offer")
         .accessibilityIdentifier("banner.tab")
     }
 }

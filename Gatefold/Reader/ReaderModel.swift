@@ -1743,6 +1743,7 @@ final class ReaderModel {
 
     /// The folded tab counts down as the reader catches up, and goes once they're there.
     private func refreshAheadTab() {
+        if let own = ownPlaceAim { return refreshOwnPlaceTab(own) }
         guard let aim = aheadTarget, slipKind == .ahead, slip != nil, let pages = pagesBetween(totalProgression, aim.progression) else { return }
         if pages <= 0 {
             aheadTarget = nil
@@ -1750,6 +1751,23 @@ final class ReaderModel {
             return
         }
         let label = SyncSlip.tab(device: aim.device, pagesAhead: pages)
+        if label != aheadTab { aheadTab = label }
+    }
+
+    /// His own place's tab does the same, whichever way it lies. Only once he has moved: until then the reader's
+    /// progression can still be the saved place itself, not the page he was shown. Nor while a way back is offered: he
+    /// followed a link past it, and comes back to it with Back. Until the screens are counted, Readium's positions are
+    /// too coarse to say he is there (several screens of large type share one), so only passing it does.
+    private func refreshOwnPlaceTab(_ own: (progression: Double, ahead: Bool, steps: Int)) {
+        guard slipKind == .ahead, slip != nil, hisSteps != own.steps, pendingBack == nil, !showJumpBack else { return }
+        let there = countedPagesBetween(totalProgression, own.progression).map { own.ahead ? $0 <= 0 : $0 >= 0 }
+            ?? (own.ahead ? totalProgression >= own.progression : totalProgression <= own.progression)
+        guard !there else {
+            readerLog.notice("his place on offer: reached by reading, so the offer goes")
+            return dismissSuggestion()
+        }
+        guard let pages = pagesBetween(totalProgression, own.progression), pages != 0 else { return }
+        let label = SyncSlip.ownPlaceTab(pagesOn: pages)
         if label != aheadTab { aheadTab = label }
     }
 
@@ -1882,15 +1900,24 @@ final class ReaderModel {
             suggestion = .ownPlace(at: total, page: chapterMap.positionCount > 1 ? chapterMap.page(at: total) : nil)
         }
         prepareStandbyOnceShown(suggestionLocator ?? locator)
-        aheadTab = SyncSlip.ownPlaceTab
+        aheadTab = SyncSlip.ownPlaceTab(pagesOn: pages)
         aheadTarget = nil
+        ownPlaceAim = (total, (shown ?? totalProgression) <= total, hisSteps)
         aheadSlipParts = nil
         aheadPagesCounted = false
         slipFolded = false
         showSlip(.ownPlace(pagesAway: pages, passage: locator.text.highlight), kind: .ahead)
     }
     /// The slip up is his own place, offered after a forced reveal (not another device's).
-    @ObservationIgnored private var offersHisPlace = false
+    @ObservationIgnored private var offersHisPlace = false { didSet { if !offersHisPlace { ownPlaceAim = nil } } }
+    /// Where his own place on offer is, whether it lies ahead of the page he was shown, and his steps as it was offered.
+    @ObservationIgnored private var ownPlaceAim: (progression: Double, ahead: Bool, steps: Int)?
+
+    /// A jump of his own went: he has chosen where to read, and the offer of where he stopped is behind him (anyhoo#66).
+    /// Another device's offer stays, counting down, until he passes it (`refreshAheadTab`).
+    private func hisJumpWent() {
+        if offersHisPlace { dismissSuggestion() }
+    }
     /// The open's settle is moving the page: a forced reveal waits for the move to finish.
     @ObservationIgnored private var openSettleGoing = false
 
@@ -2702,6 +2729,9 @@ final class ReaderModel {
             let found = Self.ms(since: t0)
             guard current() else { return }
             if offerOnceInView, pageReady, reopenPicture == nil {
+                // A reflow under way puts his saved words back itself, and would move the page under the offer: the
+                // look below is made of the page it ends on (anyhoo#66).
+                for _ in 0..<Self.revealLooks where keeper.reflowing != nil && current() { try? await Task.sleep(for: .milliseconds(50)) }
                 // The read can take seconds on a starved host: look again, he may be on his words by now.
                 let now = await page?.visibleRange()?.text.map(ReaderJS.normalize) ?? ""
                 guard current(), !now.contains(probe) else { return }
@@ -4727,7 +4757,10 @@ final class ReaderModel {
                 })
                 return true
             }
-            if his { placeCheckedForMove = move }
+            if his {
+                hisJumpWent()
+                placeCheckedForMove = move
+            }
             await keepPlaceNeverReported()
             await captureAnchor()
             // Behind the cover nothing hides a chapter still loading, so keep the cover up until the
@@ -4777,6 +4810,7 @@ final class ReaderModel {
             if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
             guard outcome.went else { return jumpDidNotGo(outcome, path: .contents, back: back) { [weak self] in await self?.go(to: entry) } }
         }
+        hisJumpWent()
         if moves == move, hisSteps == his { tappedTOCEntryID = entry.id }
         await captureAnchor()
     }
@@ -5113,6 +5147,7 @@ final class ReaderModel {
                 await self?.go(to: locator, rememberBack: rememberBack, markingTheMatch: markingTheMatch)
             }
         }
+        hisJumpWent()
         if markingTheMatch { host?.searchJumpDone() }
         // Its veil let go before its page was pictured (his tap, or its limit: every search on CI's Duo took 5.4 to 12 s
         // to arrive), the look for a match that slipped off its page is still owed. On the folded Duo the page moves on
