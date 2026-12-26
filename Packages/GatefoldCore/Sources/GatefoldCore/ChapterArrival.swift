@@ -11,7 +11,7 @@ public struct ChapterArrival: Sendable {
     public enum Via: String, Sendable { case turn, jump }
     /// `kept`: the web view that held the chapter ready beside his before he asked (gatefold#1142).
     public enum WebView: String, Sendable { case new, reused, kept, unknown }
-    /// What he used to jump. `offer`: his place from another device, taken. `other`: a jump the app made by itself.
+    /// What he used to jump. `offer`: a place offered to him, taken: another device's, or his own saved one. `other`: a jump the app made by itself.
     public enum From: String, CaseIterable, Sendable {
         case contents, link, scrubber, search, highlight, bookmark, back, offer, other
         public init(_ path: RefusedJumpCounts.Path) {
