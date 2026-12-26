@@ -124,6 +124,10 @@ final class RotationRepro: XCTestCase {
         }.ok
     }
 
+    /// The ordinary path, on whatever machine it gets, so no guard for gatefold#133. In every red log still kept (runs
+    /// 42861501662, 42937215650 and 42936738091 among them) the rotation's restore outlasted the 12 s watchdog and he
+    /// left before it settled, and no order of tests tried brings that about reliably (gatefold#193). The guard is
+    /// `testRotateThenLeaveWhileTheRestoreWaitsOnItsPage`, which holds the restore itself.
     func testRotateThenLeaveWithoutTurning() throws {
         try rotateThenLeave()
     }
@@ -191,6 +195,38 @@ final class RotationRepro: XCTestCase {
     /// The same stale, unread note with the ordinary reopen, as in the restore tests: the page he saw.
     func testRotateThenLeaveWhileTheRestoreWaitsWithItsSpanReadLate() throws {
         try rotateThenLeave(extra: Self.slowRestore + Self.spanLate, countBeforeJump: false)
+    }
+
+    /// He leaves in portrait and the iPad is on its side when he comes back: the spread opens on his page's words, and
+    /// so does the reopen after it. In build 46 it opened two thirds of the way down his page, and the next reopen kept
+    /// that later place (anyhoo#534).
+    func testTurnedWhileAwayReopensOnHisPage() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a spread on rotation is an iPad path")
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = base + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                      "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+        app.launch()
+        _ = settle()
+        turnForward()
+        turnForward()
+        let his = settle(quiet: 4, hangGuard: 20)
+        let saved = (el("reader.savedWords").value as? String) ?? ""
+        XCTAssertFalse(his.isEmpty || saved.isEmpty, "his page and the words kept for it were read")
+        for (round, orientation) in [(1, UIDeviceOrientation.landscapeLeft), (2, .landscapeLeft), (3, .portrait)] {
+            leave("round \(round)")
+            XCUIDevice.shared.orientation = orientation
+            app.launchArguments = base
+            app.relaunch()
+            XCUIDevice.shared.orientation = orientation
+            let back = settle(quiet: Self.longQuiet, hangGuard: 120, "away round \(round)")
+            let flat = back.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let words = head(saved.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            let at = flat.range(of: words).map { flat.distance(from: flat.startIndex, to: $0.lowerBound) } ?? -1
+            note("away round \(round) hisWordsAt=\(at) savedHead=\(hash(words)) backHead=\(hash(head(back)))")
+            // A restore leaves words already within two lines of a page's top where they are (`pinToTop`).
+            XCTAssertTrue((0...160).contains(at), "round \(round): his page's words open the page he comes back to (at \(at))")
+        }
+        app.quit()
     }
 
     private static let spanLate = ["-GatefoldShownPageWithoutWords", "YES", "-GatefoldShownSpanLate", "YES"]

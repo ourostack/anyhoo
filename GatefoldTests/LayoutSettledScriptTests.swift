@@ -9,7 +9,7 @@ import WebKit
 /// A page measured before its stylesheets came was laid out again once they did, and his anchor moved two pages on
 /// after the last resort's check (run 47676665399).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct LayoutSettledScriptTests {
     /// Serves the test's pages, holding back the answer to each path in `held` until `release()`. A font is always
     /// answered as one that fails to load, which ends its load as surely.
@@ -51,7 +51,7 @@ struct LayoutSettledScriptTests {
     }
 
     /// A web view showing `path`, on screen unless `onScreen` is false (a page off screen gets no frames). Returns once
-    /// the page has asked for `asks` (its parse has reached them), at most 5 s.
+    /// the page has asked for `asks` (its parse has reached them).
     private func show(_ path: String, server: Server, onScreen: Bool = true, asks: Set<String> = []) async throws -> (WKWebView, UIWindow?) {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), configuration: {
             let config = WKWebViewConfiguration()
@@ -68,10 +68,10 @@ struct LayoutSettledScriptTests {
         }
         web.load(URLRequest(url: URL(string: "\(Server.scheme)://book\(path)")!))
         let wanted = asks.union([path])
-        await until(5) { wanted.isSubset(of: server.asked) }
+        await until { wanted.isSubset(of: server.asked) }
         try #require(wanted.isSubset(of: server.asked), "the page asked for \(wanted.subtracting(server.asked))")
         // The page's scripts answer once its document has begun.
-        await until(5) { (try? await web.evaluateJavaScript("1")) != nil }
+        await until { (try? await web.evaluateJavaScript("1")) != nil }
         return (web, window)
     }
 
@@ -87,9 +87,11 @@ struct LayoutSettledScriptTests {
         return asked
     }
 
-    private func until(_ seconds: Double, _ done: () async -> Bool) async {
-        let end = Date().addingTimeInterval(seconds)
-        while await !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    /// Until it is done, however long a busy runner takes: 3 s was too short with three tests at a time. The guard only ends
+    /// a hang (gatefold#308).
+    private func until(_ done: () async -> Bool) async {
+        let guarded = HangGuard()
+        while await !done(), !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// A page whose words are laid out from a stylesheet: each paragraph a page tall once it has come.
@@ -109,7 +111,7 @@ struct LayoutSettledScriptTests {
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the page's stylesheet is still loading")
         server.release()
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer once the stylesheet came")
         #expect(answer.settled, "\(answer)")
         #expect(answer.waiting.isEmpty)
@@ -128,7 +130,7 @@ struct LayoutSettledScriptTests {
         let asked = ask(web, ms: 5_000)
         try? await Task.sleep(for: .milliseconds(300))
         server.release()
-        await until(4) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer from a page that gets no frames")
         #expect(answer.settled, "\(answer)")
         #expect(answer.ms < 4_000, "settled on the stylesheet's load, not at the limit: \(answer)")
@@ -142,7 +144,7 @@ struct LayoutSettledScriptTests {
         let (web, window) = try await show("/c.html", server: server, asks: ["/late.css"])
         defer { window?.isHidden = true; server.release() }
         let asked = ask(web, ms: 400)
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(answer.ended == "limit")
         #expect(answer.ms >= 400)
@@ -156,9 +158,9 @@ struct LayoutSettledScriptTests {
         server.files = ["/d.html": Self.styled, "/late.css": Self.late]
         let (web, window) = try await show("/d.html", server: server, asks: ["/late.css"])
         defer { window?.isHidden = true }
-        await until(5) { (try? await web.evaluateJavaScript("document.readyState")) as? String == "complete" }
+        await until { (try? await web.evaluateJavaScript("document.readyState")) as? String == "complete" }
         let asked = ask(web, ms: 5_000)
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(answer.settled)
         #expect(answer.ms < 200, "\(answer)")
@@ -177,7 +179,7 @@ struct LayoutSettledScriptTests {
         let asked = ask(web, ms: 5_000)
         try? await Task.sleep(for: .milliseconds(200))
         server.release()
-        await until(4) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(answer.settled, "\(answer)")
     }
@@ -198,7 +200,7 @@ struct LayoutSettledScriptTests {
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the page's font is still loading")
         server.release()
-        await until(3) { asked.came }
+        await until { asked.came }
         let answer = try #require(asked.answer, "an answer once the font's load ended")
         #expect(answer.settled, "\(answer)")
     }
@@ -232,7 +234,7 @@ struct LayoutSettledScriptTests {
         }
         try? await Task.sleep(for: .milliseconds(300))
         server.release()
-        await until(4) { seen.came }
+        await until { seen.came }
         let answer = try #require(seen.answer, "an answer once the stylesheet came")
         #expect(answer == ["settled", "done"], "the wait ended before the load handler's task ran: \(answer)")
     }

@@ -18,9 +18,15 @@ final class SheetFirstOpenUITests: XCTestCase {
     private var app: XCUIApplication!
     private let clock = FrameClock()
 
-    /// How much longer than the slowest repeat the first open may hold the screen. Search's repeats in one launch
-    /// differed by at most 49 ms, Contents' by up to 176 ms (probe run 47688605866).
-    static let overRepeatsMs = 150.0
+    /// How much longer than the slowest repeat the first open may hold the screen, in the launch that does best.
+    /// Building Search's field and list the first time took 24 to 197 ms more in ten launches on CI's iPad and 326 ms
+    /// in an eleventh (gatefold#1122); the slowness this test was written for took about 500 ms more (622 ms against
+    /// 127 and 113, run 47693402722).
+    static let overRepeatsMs = 200.0
+    /// The first launch after an install costs more (232 and 461 ms over in two of three rounds, run 51852990441), so
+    /// one slow launch says little: a launch within the margin ends the test. A Search grown slow is over it in every
+    /// one: built its old slow way, it was 292 to 580 ms over in all nine launches (run 51858948141).
+    private static let launches = 3
     /// The longest any open may hold the screen, on any runner.
     static let ceilingMs = 1000.0
     private static let opens = 3
@@ -70,6 +76,21 @@ final class SheetFirstOpenUITests: XCTestCase {
     }
 
     func testSearchOpensAsFastTheFirstTime() {
+        var gaps: [Double] = []
+        for launch in 1...Self.launches {
+            // Nil when a launch could not be measured: that has failed the test already.
+            guard let gap = firstOpensGap() else { return }
+            print(String(format: "FIRSTOPEN search | launch %d | gap %.0f ms over the slowest repeat, allowed %.0f", launch, gap,
+                         Self.overRepeatsMs))
+            if gap <= Self.overRepeatsMs { return }
+            gaps.append(gap)
+            app.terminate()
+        }
+        XCTFail("in each of \(gaps.count) launches Search's first open held the screen longer than its slowest repeat by over \(Int(Self.overRepeatsMs)) ms: \(gaps.map { Int($0) }) ms")
+    }
+
+    /// One launch: how much longer Search's first open held the screen than its slowest repeat, in ms.
+    private func firstOpensGap() -> Double? {
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.52"]
         app.launchEnvironment = clock.environment()
@@ -88,7 +109,7 @@ final class SheetFirstOpenUITests: XCTestCase {
         for open in 1...Self.opens {
             guard openControls() else {
                 XCTFail("open \(open): the controls came up")
-                return
+                return nil
             }
             // Quiet before each open, so the controls' own rise is not timed, and longest before the first.
             RunLoop.current.run(until: Date().addingTimeInterval(open == 1 ? Self.quiet : 1))
@@ -97,7 +118,7 @@ final class SheetFirstOpenUITests: XCTestCase {
             let times = clock.frames(tail: Self.tail) { clock.open("search") }
             guard let times else {
                 XCTFail("open \(open): the app's frame log did not answer")
-                return
+                return nil
             }
             let hitches = FrameHitches.analyze(times: times)
             print(String(format: "FIRSTOPEN search | open %d | longest %.0f ms at %.2f s | hitch %.0f ms in %.1f s | frames %d",
@@ -114,18 +135,7 @@ final class SheetFirstOpenUITests: XCTestCase {
             let gone = readsUntil(reads: 30) { !close.exists }
             XCTAssertTrue(gone.ok, "open \(open): Search closed")
         }
-        guard held.count == Self.opens, let first = held.first, let slowest = held.dropFirst().max() else { return }
-        print(String(format: "FIRSTOPEN search | gap %.0f ms over the slowest repeat, allowed %.0f", first - slowest,
-                     Self.overRepeatsMs))
-        // Quarantined until gatefold#1122 is fixed: Search's first open still builds its field and its list, 24 to 197
-        // ms over its slowest repeat in ten runs, two of them over the margin. Only this check; the fix removes the
-        // wrapper and passes strictly.
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        options.issueMatcher = { $0.compactDescription.contains("the first open held the screen") }
-        XCTExpectFailure("Search's first open builds its field and list (gatefold#1122)", options: options) {
-            XCTAssertLessThanOrEqual(first, slowest + Self.overRepeatsMs,
-                                     "the first open held the screen \(Int(first)) ms, the repeats at most \(Int(slowest)) ms")
-        }
+        guard held.count == Self.opens, let first = held.first, let slowest = held.dropFirst().max() else { return nil }
+        return first - slowest
     }
 }

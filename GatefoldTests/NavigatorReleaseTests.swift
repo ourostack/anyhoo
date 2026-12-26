@@ -10,7 +10,7 @@ import WebKit
 /// #109: a navigator taken out of the reader lets go of its web views, and with them their web content
 /// processes. Every typography reflow retires the page counters (6 then, 3 now); when their web views stayed alive, one
 /// Fine-Tune test left 187 web content processes (4.8 GB) on a 7 GB runner, and its UI queries timed out (#28).
-@MainActor @Suite(.serialized) struct NavigatorReleaseTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct NavigatorReleaseTests {
     /// When this test began (Swift Testing makes the suite anew for each test): a failure that gave up on WebKit
     /// says whether the log since then shows the machine starving it.
     private let began = Date()

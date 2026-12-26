@@ -334,7 +334,8 @@ final class AppModel {
                 signedIn: LaunchOptions.signedIn,
                 scenario: LaunchOptions.fakeScenario,
                 latency: LaunchOptions.noLatency || LaunchOptions.isUITest ? .zero : .milliseconds(450),
-                downloadTime: LaunchOptions.downloadSeconds.map { .seconds($0) }
+                downloadTime: LaunchOptions.downloadSeconds.map { .seconds($0) },
+                latePlace: LaunchOptions.latePlace
             )
         }
         let storage = URL.applicationSupportDirectory.appending(path: "GatefoldCloud", directoryHint: .isDirectory)

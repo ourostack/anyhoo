@@ -111,12 +111,13 @@ struct ReaderScreen: View {
             // The page steps back while a slip is up, so nothing sits on its text. Never for the controls: they stand
             // in the bands beside it, over a page that holds still (gatefold build 53).
             let lifted = model.slip != nil && !model.slipFolded && push == 0
-            // The opening cover is up or fading (no reopen picture over it): the controls sit above it.
-            let controlsOverCover = !model.coverLifted && model.reopenPicture == nil
+            // The opening cover or the reopen picture is up, or the cover is fading: the controls sit above it, so a tap
+            // brings them up and Close works however long the load takes (#104, gatefold#107).
+            let controlsOverCover = !model.coverLifted || model.reopenPicture != nil
             // The Cloud's offer sits above the opening cover with the controls, so his tap on it is never
             // taken for the cover's. Not above the reopen picture: a landing taken there would jump under a
             // picture whose lift doesn't wait for it, and the picture covers the offer whole meanwhile.
-            let slipOverCover = controlsOverCover
+            let slipOverCover = !model.coverLifted && model.reopenPicture == nil
             ZStack(alignment: .topLeading) {
                 model.theme.background
 
@@ -182,6 +183,8 @@ struct ReaderScreen: View {
                         .zIndex(4)
                     // Low over the page (or the spread), inside the safe area, the top of the page in view.
                     SettingsPanel(model: model, width: proxy.size.width) { showAppearance = false }
+                        // VoiceOver's scrub puts it away, as it does a sheet: nothing beside the panel is there to tap.
+                        .accessibilityAction(.escape) { showAppearance = false }
                         .frame(maxWidth: 560)
                         // A height cap takes all the room it's offered, so its own alignment decides
                         // where the panel sits in it: the foot (build 14 centred it, mid-screen on the
@@ -212,7 +215,7 @@ struct ReaderScreen: View {
                     SyncSlipView(slip: slip, kind: kind, theme: model.theme) {
                         Task { await model.acceptSuggestion() }
                     } onStay: {
-                        model.dismissSuggestion()
+                        model.stayHere()
                     }
                     .frame(width: width)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { slipHeight = $0 }
@@ -253,7 +256,9 @@ struct ReaderScreen: View {
                 if let picture = model.reopenPicture {
                     // Reopened at launch: his page as he left it, until the live one is laid out beneath.
                     ReopenPictureView(image: picture, leaf: model.reopenLeaf, isSpread: model.reopenSpread, theme: model.theme,
-                                      curl: model.reopenCurl) { model.queueReopenTurn(forward: $0) }
+                                      curl: model.reopenCurl, onTurn: { model.queueReopenTurn(forward: $0) },
+                                      onMiddleTap: { model.controlsTapped(visible: !model.chromeVisible) },
+                                      controlsUp: model.chromeVisible)
                         .transition(model.reopenFades ? .opacity : .identity)
                         .zIndex(3)
                 } else if !model.pageReady {
@@ -902,7 +907,9 @@ struct ReaderScreen: View {
     /// The room beside the camera's band for the running head (`CameraBand.room`), clear of the folded "read on" tab,
     /// which hangs at the page's leading edge in this band. Nil when there is none.
     private func headRoom(layout: ReaderLayout, camera: CGRect) -> ClosedRange<CGFloat>? {
-        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + 112 : 0
+        // "Your place +12" is wider than a device's "InkPad +12".
+        let width: CGFloat = model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true ? 140 : 112
+        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + width : 0
         return CameraBand.room(pageFrame: layout.pageFrame, camera: camera, leadingClear: tab)
     }
 

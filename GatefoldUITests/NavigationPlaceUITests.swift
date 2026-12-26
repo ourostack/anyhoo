@@ -396,6 +396,38 @@ final class NavigationPlaceUITests: XCTestCase {
                        "the words come once the cover has lifted")
     }
 
+    /// The Cloud's exact place comes only once the book's cover, a picture with no words, has been on screen a while and
+    /// nobody has touched it: the book goes to it by itself, offers nothing, and Back returns to the cover (gatefold#99).
+    func testAPlaceThatComesLateIsGoneToFromTheUntouchedCover() {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldNoLatency", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldCoverCap", "3",
+                                        // Chapter XXIX: "Elizabeth asked questions in vain".
+                                        "-GatefoldLatePlace", "epubcfi(/6/18!/4/6/1:0)", "-GatefoldLatePlaceSeconds", "60",
+                                        "-GatefoldOfferFoldSeconds", "600"]
+        app.launch()
+        let ready = app.descendants(matching: .any)["reader.pageReady"]
+        let offer = app.descendants(matching: .any)["banner.jump"].firstMatch, tab = app.descendants(matching: .any)["banner.tab"].firstMatch
+        var looks = 0
+        while looks < 400, (ready.value as? String) != "1" { looks += 1; RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        let cover = visibleText
+        print("LATEPLACE the page showed after \(looks) looks, words \(!cover.isEmpty)")
+        XCTAssertTrue(cover.isEmpty, "the book opened on its cover, before the place came")
+        // Only looked at, never touched.
+        var offered = false
+        looks = 0
+        while looks < 600, visibleText.isEmpty {
+            looks += 1
+            offered = offered || offer.exists || tab.exists
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let words = waitForWords()
+        print("LATEPLACE words after \(looks) looks, offered \(offered)")
+        XCTAssertTrue(flat(words).contains("asked questions in vain"), "the book went to the place that came late")
+        XCTAssertFalse(offered || offer.exists || tab.exists, "the place was offered though the book went to it")
+        let back = app.descendants(matching: .any)["reader.jumpBack"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 20), "the way back to the cover is up")
+    }
+
     /// The Cloud's offer, shown while the first page is still loading behind the opening cover, takes
     /// his tap: Catch up was drawn beneath the cover, which took the tap as a call for the controls, so
     /// the offer was never taken and the book stayed on its wordless cover (#46 at c8d3084, CI's iPad:

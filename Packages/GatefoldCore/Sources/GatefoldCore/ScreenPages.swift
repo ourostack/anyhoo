@@ -178,6 +178,12 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         return x >= scrollLeft - 1 && x < scrollLeft + viewportWidth - 1
     }
 
+    /// A scroll view's native offset across, which counts from the left, as the distance from the chapter's start: the
+    /// right in a right-to-left chapter (anyhoo#869). The same sum turns such a distance back into an offset.
+    public static func fromStart(_ x: Double, scrollWidth: Double, viewportWidth: Double, rightToLeft: Bool) -> Double {
+        rightToLeft ? max(0, scrollWidth - viewportWidth) - x : x
+    }
+
     /// The scroll view's offset for the screen that holds a point in the chapter (`holds`), never past the last screen.
     public static func screenHolding(progression: Double, scrollWidth: Double, viewportWidth: Double) -> Double {
         guard viewportWidth > 0, scrollWidth > viewportWidth else { return 0 }
@@ -191,9 +197,9 @@ public struct ScreenPageGeometry: Equatable, Sendable {
     /// held every bookmark earlier in the chapter: the ribbon showed his page marked, and a tap removed them. Nil when
     /// the screen shows another file. Readium's range when the screen isn't laid out.
     public static func rangeShown(named progression: Double, end: Double, inShownFile: Bool, scrollWidth: Double,
-                                  scrollLeft: Double, viewportWidth: Double) -> ClosedRange<Double>? {
+                                  scrollLeft: Double, viewportWidth: Double, runsDown: Bool = false) -> ClosedRange<Double>? {
         guard let at = placeAsShown(named: progression, inShownFile: inShownFile, scrollWidth: scrollWidth,
-                                    scrollLeft: scrollLeft, viewportWidth: viewportWidth) else {
+                                    scrollLeft: scrollLeft, viewportWidth: viewportWidth, runsDown: runsDown) else {
             return progression ... max(progression, end)
         }
         guard inShownFile else { return nil }
@@ -203,9 +209,12 @@ public struct ScreenPageGeometry: Equatable, Sendable {
     /// The place to save or remember for the screen the web view shows (gatefold#866, #867): Readium's named place
     /// stands when it is in the shown file and on the screen (`shows`), and nil is returned; otherwise the screen's own
     /// place, its left edge over the chapter's width. Nil too when the screen isn't laid out, so Readium's place stands.
+    /// So does it in the shown file when its pages run down (`runsDown`, Scroll): nothing moves sideways to tell a place
+    /// by, and read by its width any place past the chapter's middle gave the chapter's start (gatefold#1361).
     public static func placeAsShown(named progression: Double?, inShownFile: Bool, scrollWidth: Double, scrollLeft: Double,
-                                    viewportWidth: Double) -> Double? {
+                                    viewportWidth: Double, runsDown: Bool = false) -> Double? {
         guard scrollWidth > 0, viewportWidth > 0 else { return nil }
+        if runsDown, inShownFile, progression != nil { return nil }
         if inShownFile, let progression,
            shows(progression: progression, scrollWidth: scrollWidth, scrollLeft: scrollLeft, viewportWidth: viewportWidth) {
             return nil

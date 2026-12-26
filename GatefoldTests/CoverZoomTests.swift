@@ -8,7 +8,7 @@ import UIKit
 /// Open Book does), so then it comes up without the zoom. The shelf learns what it shows from each cover's own
 /// visibility events, never by reading layout on a timer.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct CoverZoomTests {
     /// Where each cover was last laid out, in the window, as the shelf's own test probe reports it.
     @MainActor

@@ -172,7 +172,7 @@ struct LibraryView: View, Equatable {
                         .padding(.top, 48)
                         .transition(.opacity)
                 case let .unreachable(problem):
-                    UnreachableShelf(problem: problem, onRetry: { Task { await app.refresh() } }, onImport: { importing = true })
+                    UnreachableShelf(problem: problem, onSignIn: { reconnecting = true }, onRetry: { Task { await app.refresh() } }, onImport: { importing = true })
                         .padding(.top, 48)
                         .transition(.opacity)
                 }
@@ -195,6 +195,7 @@ struct LibraryView: View, Equatable {
         .contentMargins(.leading, room.leading, for: .scrollIndicators)
         .contentMargins(.trailing, room.trailing, for: .scrollIndicators)
         .ignoresSafeArea(.container, edges: .horizontal)
+        .movesTheShelf()
         .background(Color.paper)
         #if DEBUG
         // UI tests: the side insets the shelf keeps clear of, as it measured them (verbatim, so an
@@ -557,6 +558,7 @@ struct LibraryView: View, Equatable {
                     .scrollClipDisabled()
                     .modifier(SafeEdgeFade(active: trailingReserved))
                     .scrollTargetBehavior(.viewAligned)
+                    .movesTheShelf()
                     .accessibilityIdentifier("library.readingNow")
                 }
             }
@@ -590,6 +592,7 @@ struct LibraryView: View, Equatable {
                     }
                     .scrollClipDisabled()
                     .modifier(SafeEdgeFade(active: trailingReserved))
+                    .movesTheShelf()
                     .accessibilityIdentifier("library.finished")
                     }
                 }
@@ -809,6 +812,9 @@ struct CoverView: View {
         }
         .animation(.easeOut(duration: 0.35), value: image == nil)
         .clipShape(Self.shape)
+        // A clip hides what falls outside the cover but still lets it take touches: the light crossing a cover on its
+        // way lay over the book before it and took its taps (anyhoo#1354).
+        .contentShape([.interaction, .accessibility], .rect)
         // Content and clip composite as one group, so a jacket that arrives while its cover is still dropping in gets
         // the same corner curve as one that arrives after (gatefold#316). A compositing group, not a drawing group: as
         // the iPad turned under a reopened book, SwiftUI redrew every drawing group on the shelf beneath on main, though
@@ -1070,9 +1076,11 @@ private struct EmptyShelf: View {
     }
 }
 
-/// Signed in, nothing cached, and the Cloud can't be reached: say so plainly, with a way to try again.
+/// Signed in, nothing cached, and the Cloud can't be reached: say so plainly, with a way to try again. A sign-in that
+/// ended can't be tried again, so there the way on is to sign in.
 private struct UnreachableShelf: View {
     let problem: LibraryStore.SyncProblem
+    var onSignIn: () -> Void
     var onRetry: () -> Void
     var onImport: () -> Void
 
@@ -1083,7 +1091,12 @@ private struct UnreachableShelf: View {
             description: detail
         ) {
             VStack(spacing: 8) {
-                OuroButton("Try Again", systemImage: "arrow.clockwise", size: .lg, action: onRetry)
+                if problem == .signInExpired {
+                    OuroButton("Sign In", systemImage: "key", size: .lg, action: onSignIn)
+                        .accessibilityIdentifier("library.unreachable.signIn")
+                } else {
+                    OuroButton("Try Again", systemImage: "arrow.clockwise", size: .lg, action: onRetry)
+                }
                 OuroButton("Add Books from Files", variant: .plain, action: onImport)
             }
         }

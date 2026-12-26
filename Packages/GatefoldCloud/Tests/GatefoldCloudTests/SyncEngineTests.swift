@@ -258,6 +258,21 @@ struct FileTests {
         #expect(await h.transport.requests("PUT", "/files/").isEmpty)
     }
 
+    /// The Cloud lists its fast_hash where the checksum was (gatefold#368): the same name and size are the same book.
+    @Test(arguments: [(5000, false), (5001, true)]) func aCloudBookWithNoRealChecksumIsToldByNameAndSize(bytes: Int, uploads: Bool) async throws {
+        let h = Harness()
+        let file = h.directory.appendingPathComponent("ee.epub")
+        try Data(repeating: 4, count: bytes).write(to: file)
+        let listing = page([book("ee", md5: Data(repeating: 7, count: 32).base64EncodedString())])
+        await h.transport.on("GET", "/books", .json(listing), .json(listing))
+        await h.transport.on("GET", "/fileops/info", .json(#"{"fast_hash":"ff","name":"x"}"#))
+        await h.transport.on("PUT", "/api/v1.1/files/", .json(#"{"id":7,"name":"ee.epub","bytes":"5001","fast_hash":"ff","mtime":"2026-10-31 21:56:29"}"#))
+        let result = try await h.cloud().upload(fileAt: file)
+        #expect(result.fastHash == (uploads ? "ff" : "ee"))
+        let puts = await h.transport.requests("PUT", "/files/").count
+        #expect(puts == (uploads ? 1 : 0))
+    }
+
     @Test func deletesAndConfirmsTheBookIsGone() async throws {
         let h = Harness()
         await h.transport.on("POST", "/fileops/delete/", .ok)

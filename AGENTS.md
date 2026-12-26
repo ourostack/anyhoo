@@ -33,7 +33,7 @@ How CI works (what a pull request, the merge queue and `main` each run, the shar
 - **Keep the pull-request lists (`pr_tests`) small.** They run only on a pull request that changes what App's macOS jobs run, and each smoke shard's is the canary before the full suite; a test earns a place only when it catches a break `main` would otherwise find an hour later.
 - **Simulator jobs test the one build.** Never add `xcodebuild test` from source to a simulator job: it downloads `Build for testing` and runs `test-without-building`.
 - **Every required check reports on every pull request.** A check that doesn't apply skips with a job-level `if:`, which reports success. A sharded check (`iPad (...)`, `Duo (the reviewers' checks)`, `Build and unit-test the app`) is a gate job with `if: always()` that is green only when every shard passed, or when only Markdown changed. Never gate a required check with a workflow-level `paths` or `paths-ignore` (gatefold#42). When a required check is added to the branch protection, add it to `.github/required-checks.txt`.
-- **Never cancel or replace a run on `main`.** Each main commit has a concurrency group of its own (`main-<sha>`), so every commit gets a verdict and TestFlight can publish it.
+- **Never cancel a run in progress on `main`.** One runs, one waits, and a newer push replaces the waiting one, which shows as cancelled.
 
 ## Ouro Feel
 

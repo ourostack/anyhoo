@@ -13,7 +13,7 @@ import WebKit
 /// words' spread by the scroll view's measure, 6657 of 48501 pt; once the scroll view took the page's 39942 pt, 6657 was
 /// the spread after his (5706), and the reflow's check lost his words. A spread worked out from the scroll view's width
 /// is the page's spread only once that width is the page's.
-@MainActor @Suite(.serialized) struct ScreenTakesThePagesWidthTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct ScreenTakesThePagesWidthTests {
     private static func webViews(in view: UIView) -> [WKWebView] {
         if let web = view as? WKWebView { return [web] }
         return view.subviews.flatMap(webViews)

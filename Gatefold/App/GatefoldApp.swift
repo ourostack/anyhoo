@@ -497,7 +497,7 @@ struct RootView: View {
         .overlay {
             if let picture = reopenPicture, reader?.reopenPicture != nil || reader == nil {
                 ReopenPictureView(image: picture.image, leaf: picture.meta.navigatorFrame, isSpread: picture.meta.columns == 2,
-                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl) { app.queueReopenTurn(forward: $0) }
+                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl, onTurn: { app.queueReopenTurn(forward: $0) })
                     .onAppear {
                         readerLog.notice("reopen: his page on screen at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (saved \(picture.meta.savedAt.formatted(.iso8601), privacy: .public))")
                     }
@@ -682,6 +682,9 @@ struct RootView: View {
         // Stop any landing or settle first, so the place sent below is the last one.
         model.close()
         reopenPicture = nil
+        // A turn he asked of its picture goes with it: left, it held the landing guard off in the books after.
+        app.reopenQueuedTurn = nil
+        app.reopenCurl.reset()
         // Told of his place and session now, before the reader goes, so the close lands on the shelf as it is.
         app.library.uncoverShelf()
         reader = nil
@@ -741,7 +744,8 @@ struct RootView: View {
         // loading at once made each take three times as long, and the first tap waited on all three).
         // A warm page isn't forced into view, so the wait has a bound: a minute, since a slow host took
         // 14 to 67 s for one page and the 8 s this was before let three web views load at once (gatefold#113).
-        var previous: ReaderModel?
+        // A book already open behind the shelf counts as the one before: the shelf's books changing starts this again.
+        var previous = warm.last
         for id in keys where !warm.contains(where: { $0.bookID == id }) {
             if let previous {
                 var waited = 0
@@ -750,6 +754,9 @@ struct RootView: View {
                     waited += 1
                 }
                 try? await Task.sleep(for: .milliseconds(300))
+                // Not under his finger: a page process launching beside a scroll takes the CPU from it. The first book
+                // doesn't wait, since his tap is likeliest there.
+                await ShelfMotion.shared.untilStill()
             }
             guard !Task.isCancelled, warmKeys == keys, let book = app.library.book(id), let url = app.library.fileURL(of: book),
                   let publication = try? await BookOpener.shared.open(url), !Task.isCancelled, warmKeys == keys else { return }
@@ -876,6 +883,9 @@ struct RootView: View {
                 // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
                 if book.id == app.reopenBookID { app.reopenBookID = nil }
                 reopenPicture = nil
+                // And a turn asked of it, which the next book would take for its own.
+                app.reopenQueuedTurn = nil
+                app.reopenCurl.reset()
                 BookOpener.forgetTap()
             }
         }

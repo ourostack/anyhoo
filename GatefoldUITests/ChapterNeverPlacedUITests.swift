@@ -99,9 +99,10 @@ final class ChapterNeverPlacedUITests: XCTestCase {
         let up = readsUntil(reads: 60) { rows.firstMatch.exists }
         XCTAssertTrue(up.ok, "Contents opened\(up.hung ? " (hang guard)" : "")")
         let window = app.windows.firstMatch.frame
-        // Chapters XXXVII to XL, in h-9 after the tail of XXXVI: each heading well inside its file, so a landing at the
+        // Chapters XXXVIII to XL, in h-9, the file kept ready. Row 40 is XLI, in h-10: run 51839030235's iPad jumped to it
+        // and never met the broken chapter. Each heading well inside its file, so a landing at the
         // file's head is a miss (main run 46568767335 showed h-9's head for XXXVII). Another file than his, at 0.52.
-        let midFile = (37...40).map { rows.matching(identifier: "contents.entry.\($0)").firstMatch }
+        let midFile = (37...39).map { rows.matching(identifier: "contents.entry.\($0)").firstMatch }
         var inView: [XCUIElement] = []
         for _ in 0..<4 {
             inView = midFile.filter { $0.exists && window.insetBy(dx: 0, dy: 120).contains($0.frame) }
@@ -113,7 +114,7 @@ final class ChapterNeverPlacedUITests: XCTestCase {
             from.press(forDuration: 0.05, thenDragTo: w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.35 : 0.7)))
             _ = readsUntil(reads: 5) { false }
         }
-        guard let row = inView.last else { XCTFail("Chapters XXXVII to XL in view (contents.entry.37 to 40)"); return }
+        guard let row = inView.last else { XCTFail("Chapters XXXVIII to XL in view (contents.entry.37 to 39)"); return }
         print("NEVERPLACED jumping to \(row.identifier)")
         row.tap()
         let tapped = Date()
