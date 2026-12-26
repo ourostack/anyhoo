@@ -233,7 +233,7 @@ jobs:
         with:
           repository: ourostack/apple-distribution-kit
           # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
-          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
+          ref: bbc9e83cae78eb16f6e34314de8a03944e7ee51b
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -248,7 +248,7 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
+          EXPECTED_DIST_SHA256: c2d76ba1f677a3d29dbc6eca9fe35a9a001df12c0e7ce7d6b9e054bbf1decfee
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -335,6 +335,11 @@ jobs:
           cat "$notes"
           echo "GATEFOLD_WHATS_NEW_FILE=$notes" >> "$GITHUB_ENV"
 
+      # The kit sends only the commit Ouro Feel ran on, so a changed file is refused here, before the archive (#1436).
+      - name: No file in git has changed
+        if: env.GATEFOLD_FRESH == 'true'
+        run: git diff --stat --exit-code HEAD
+
       - name: Archive, upload and publish to Gatefold Internal
         if: env.GATEFOLD_FRESH == 'true'
         id: publish
@@ -345,6 +350,10 @@ jobs:
           GATEFOLD_TESTFLIGHT_TESTER: ${{ secrets.GATEFOLD_TESTFLIGHT_TESTER }}
           GATEFOLD_ARTIFACT_DIR: ${{ runner.temp }}/ci-testflight
         run: scripts/ci-publish-testflight.sh
+
+      - name: Which files in git changed
+        if: failure() && steps.publish.outcome == 'failure'
+        run: git --no-pager diff --stat HEAD
 
       # Safety net: a normal run creates no certificate, so this logs "Nothing to revoke".
       - name: Revoke API-created development certificates (safety net)
