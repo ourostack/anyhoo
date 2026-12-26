@@ -9566,6 +9566,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         heldLoadMarker = marker
     }
 
+    var showsLoadingSign: Bool { heldSends > 0 || heldLoadLooks > 0 || readiumSpinner != nil }
+
     /// Readium's own loading spinner is showing: the page in view hasn't loaded yet.
     var isLoadingPage: Bool {
         if heldSends > 0 || heldUntilCatchUp { return true }
