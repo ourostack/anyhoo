@@ -147,7 +147,12 @@ struct ChapterArrivalTests {
         #expect(!a.isWatching)
     }
 
-    /// A jump says where he tapped for it: a Contents entry or a link in the book (or neither: a search, the scrubber).
+    /// A jump named by its path says the same name; a turn sent as a jump is none he chose (gatefold#651).
+    @Test(arguments: RefusedJumpCounts.Path.allCases) func aJumpIsNamedAfterItsPath(_ path: RefusedJumpCounts.Path) {
+        #expect(ChapterArrival.From(path).rawValue == (path == .turn ? "other" : path.rawValue))
+    }
+
+    /// A jump says what he used for it.
     @Test func aJumpSaysWhereHeTappedForIt() {
         var a = ChapterArrival()
         _ = a.ask(.jump, from: .contents, look: look(0, old, oldDocument, documents: 1, words: true))

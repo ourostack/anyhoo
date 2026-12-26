@@ -93,12 +93,12 @@ TELEMETRY_EVENTS = {
     # A catalog page's books and how many of them the catalog gave a picture: counts only.
     "gatefold_catalog_covers": {"NSPrivacyCollectedDataTypeOtherDiagnosticData"},
     "gatefold_open": {"NSPrivacyCollectedDataTypePerformanceData"},
-    "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData"},
+    "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData", "NSPrivacyCollectedDataTypeProductInteraction"},
     # A turn or jump into another chapter: turn or jump, how long its words took to show (in buckets), whether its web
-    # view was new or reused (#788), for a jump whether it came from Contents or a link, whether it was the first
+    # view was new or reused (#788), for a jump what he used for it (Contents, a link, a search), whether it was the first
     # since launch (#813), for a chapter that never placed whether its reload or the last resort brought it, and whether
     # its words showed, it was still waiting when sent as slow, or he left first (#821).
-    "gatefold_chapter_arrival": {"NSPrivacyCollectedDataTypePerformanceData"},
+    "gatefold_chapter_arrival": {"NSPrivacyCollectedDataTypePerformanceData", "NSPrivacyCollectedDataTypeProductInteraction"},
     # The launch's longest gap between frames in the 5 s after the first (in buckets), whether it was cold or warm
     # (#813), its time from the process starting to the first frame (in buckets) and whether iOS prewarmed it (#1070),
     # whether it opened to the shelf or into a book, and its time to the shelf's covers drawn (in buckets) (#1131).

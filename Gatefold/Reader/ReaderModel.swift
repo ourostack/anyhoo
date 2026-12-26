@@ -1789,7 +1789,7 @@ final class ReaderModel {
         guard !isClosed, hisSteps == hisAtTap else { return }
         // The pages riffle past on the way, the way a thumb finds a place in a real book.
         var back: Int?
-        let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression) {
+        let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression, from: .offer) {
             back = await self.land(on: locator, progression: s.targetProgression, target: aim, cloud: cloud,
                                    rememberBack: !own, publishes: false, hisAtTap: hisAtTap)
         }
@@ -4540,7 +4540,7 @@ final class ReaderModel {
             if his { jumpOnItsWay = (locator, move, lastReported ?? page?.currentLocation) }
             isJumpingToPlace = his
             var outcome = RefusedJumps.Outcome.taken
-            let jump = await veiled(toward: locator.href) {
+            let jump = await veiled(toward: locator.href, from: his ? .init(path) : .other) {
                 // A newer move began while the veil pictured the page he left: its go went first, and this one stays.
                 guard self.moves == move else {
                     if his { self.host?.probeEnded(path, "overtaken") }
@@ -4882,7 +4882,7 @@ final class ReaderModel {
         let unveiled = !JumpLanding.veils(from: shown, to: locator.href.string)
         let path: RefusedJumpCounts.Path = markingTheMatch ? .search : .highlight
         var outcome = RefusedJumps.Outcome.taken
-        let jump = await veiled(toward: locator.href, recheck: recheck, unveiled: unveiled) {
+        let jump = await veiled(toward: locator.href, from: .init(path), recheck: recheck, unveiled: unveiled) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken
             // A jump that never went has no match on its page to settle on.
@@ -5079,7 +5079,7 @@ final class ReaderModel {
         // start). Never once he has moved on or the trip was given up.
         // A swipe under the veil (slide mode) is a step of his, not a move: that also ends the re-sends.
         var sends = 0, backLanded = false, backByScreen = false
-        await veiled(step: jump, keepsItsOwnWatch: true) {
+        await veiled(step: jump, from: .back, keepsItsOwnWatch: true) {
             guard let inFile = back.locations.progression, inFile > 0 else {
                 // Not over a move of his made while the old page was pictured.
                 guard self.goingBack == trip, self.moves == move, self.steps == jump, !self.isClosed else { return }
