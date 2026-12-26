@@ -1481,6 +1481,9 @@ final class ReaderModel {
             ProgressSnapshot(totalProgression: $0, updated: openedAt, device: "")
         } : nil
         let jumpIsNewer = owedJump.map { remote.updated <= $0.updated } ?? false
+        let landed = ours
+            ? SyncSlip.resumed(updated: remote.updated, now: Date())
+            : SyncSlip.landed(device: remote.deviceName, updated: remote.updated, now: Date())
         if Self.landsAtOpen(neverOpenedHere: openedSnapshot == nil,
                             exact: target.locator != nil, coverUp: awaitingLanding && !pageReady, moved: hasMoved || jumpIsNewer) {
             readerLog.notice("first open: landing on the Cloud place \(remote.pointer ?? "no pointer", privacy: .public)")
@@ -1488,9 +1491,6 @@ final class ReaderModel {
             guard !isClosed else { return }
             awaitingLanding = false
             markReady()
-            let landed = ours
-                ? SyncSlip.resumed(updated: remote.updated, now: Date())
-                : SyncSlip.landed(device: remote.deviceName, updated: remote.updated, now: Date())
             if isWarming {
                 pendingLanded = (landed, target.locator)
             } else {
@@ -1498,6 +1498,11 @@ final class ReaderModel {
             }
             return
         }
+        // Come late, onto the book's cover: a picture with no words is no page he is reading (`landsOnItsCover`).
+        let late = openedSnapshot == nil && owedJump == nil
+            ? target.locator.map { LatePlace(locator: $0, progression: target.totalProgression, aim: aim, cloud: remote.totalProgression, slip: landed) } : nil
+        if let late, pageReady, await landsOnItsCover(late) { return }
+        guard !isClosed else { return }
         // Ours on a fresh install, not landed (a percent, or the cover already gone): offered like the
         // InkPad's, never dropped.
         let made = JumpSuggestion.make(
@@ -1513,6 +1518,18 @@ final class ReaderModel {
         suggestionRemote = aim
         suggestionCloud = remote.totalProgression
         withAnimation(Motion.banner) { suggestion = made }
+        if let late, !pageReady {
+            // Offered over the opening cover, while the first page loads: if that page turns out to be the book's
+            // cover, he is taken there after all, unless he has answered the offer or it has folded.
+            Task { [weak self] in
+                for _ in 0..<Self.catchUpReadyLooks {
+                    guard let self, !self.isClosed, self.suggestion == made else { return }
+                    if self.pageReady { break }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                _ = await self?.landsOnItsCover(late, offered: made)
+            }
+        }
         let percent = ReadingPercent.whole(target.totalProgression) - ReadingPercent.whole(totalProgression)
         // A place the Cloud only has as a percent still gets its words: the sentence starting there.
         var passage = target.locator?.text.highlight
@@ -1521,7 +1538,8 @@ final class ReaderModel {
             // The words give the jump an exact place to land and a line to underline.
             if suggestionLocator == nil { suggestionLocator = found.locator }
         }
-        guard !isClosed else { return }
+        // Taken, or landed on over the book's cover, while the words were read: no slip for it now.
+        guard !isClosed, suggestion == made else { return }
         // The tap should land at once: load the Cloud place's page behind this one, once this one has shown.
         if let locator = suggestionLocator { prepareStandbyOnceShown(locator) }
         // Counted after the awaits above, so a count that finished during them is the one shown.
@@ -1541,6 +1559,61 @@ final class ReaderModel {
             now: Date(),
             passage: passage
         ), kind: .ahead)
+    }
+
+    /// Another device's exact place, come after a book never opened here had begun to show.
+    private struct LatePlace {
+        let locator: Locator
+        let progression: Double
+        let aim: ReadingPosition?
+        let cloud: Double
+        let slip: SyncSlip
+    }
+
+    /// Takes him to a place that came late, with Back to undo, when the page showing is the book's own cover: a picture
+    /// with no words, at the book's start, that nobody has touched since the book opened (gatefold#99). False, with
+    /// nothing moved, when he may be reading: a page with words, a page still blank, or any touch, even one that only
+    /// brought up the controls, so the place is offered as before. Asked again once the veil has pictured the cover,
+    /// right before the page moves. `offered`: the place is up as an offer, which must still stand and goes with the move.
+    private func landsOnItsCover(_ late: LatePlace, offered: JumpSuggestion? = nil) async -> Bool {
+        let his = hisSteps
+        let untouched = { [weak self] () -> Bool in
+            guard let self, !self.isClosed, self.pageReady, !self.isWarming, !self.touchedSinceOpen, !self.hasMoved,
+                  self.hisMoves == 0, self.hisSteps == his, !self.chromeVisible, self.keeper.reflowing == nil,
+                  // Its swipes read the page without a touch we see.
+                  !UIAccessibility.isVoiceOverRunning, self.publication.metadata.layout != .fixed,
+                  self.page?.currentLocation.map({ self.isBooksStart($0) }) == true else { return false }
+            return offered == nil || (self.suggestion == offered && !self.slipFolded)
+        }
+        guard untouched(), await page?.pageIsWordless() == true, untouched() else { return false }
+        var went = false
+        var back: Int?
+        let jump = await veiled(toward: late.locator.href) {
+            guard untouched() else { return }
+            went = true
+            if offered != nil {
+                withAnimation(Motion.banner) { self.suggestion = nil }
+                self.hideSlip()
+                self.suggestionLocator = nil
+                self.suggestionRemote = nil
+                self.suggestionCloud = nil
+            }
+            readerLog.notice("first open: on the book's cover, untouched; landing on the Cloud place that came late")
+            back = await self.land(on: late.locator, progression: late.progression, target: late.aim, cloud: late.cloud,
+                                   rememberBack: true, publishes: false, hisAtTap: his)
+        }
+        guard went else { return false }
+        if endedQuietly(jump, back: back) { return true }
+        guard !isClosed else { return true }
+        publishBack(back)
+        showLanded(late.slip, underline: late.locator)
+        return true
+    }
+
+    /// The first page of the book's first file.
+    private func isBooksStart(_ here: Locator) -> Bool {
+        guard let first = publication.readingOrder.first else { return false }
+        return here.href.string == first.url().removingFragment().string && (here.locations.progression ?? 0) == 0
     }
 
     /// Whether a Cloud place is landed on rather than offered: a book never opened here, on the Cloud's
@@ -4025,8 +4098,11 @@ final class ReaderModel {
     /// only shows the controls changes no location, so it moves nothing.
     func noteInteraction() {
         touchesSinceLocation += 1
+        touchedSinceOpen = true
         if host?.veilIsUp != true { unveiledInputs += 1 }
     }
+    /// He has touched the page or brought up the controls since the book opened (`landsOnItsCover`); never cleared.
+    @ObservationIgnored private var touchedSinceOpen = false
     /// He opened Contents: a jump still on its way with no veil over it gives way to him (gatefold#254).
     func contentsOpened() {
         if host?.veilIsUp != true { unveiledInputs += 1 }
@@ -4487,6 +4563,7 @@ final class ReaderModel {
     // MARK: Chrome
 
     func setChrome(_ visible: Bool) {
+        if visible { touchedSinceOpen = true }
         withAnimation(Motion.chrome) { chromeVisible = visible }
     }
 

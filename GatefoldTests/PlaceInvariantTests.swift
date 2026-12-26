@@ -78,6 +78,59 @@ import Testing
         f.model.close()
     }
 
+    /// gatefold#99: the page showing is the book's cover, a picture with no words, and nobody has touched it. A place
+    /// from the InkPad that comes only now is gone to by itself, with the way back up and nothing offered.
+    @Test func aLatePlaceOverTheUntouchedCoverIsLandedOn() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        #expect(f.model.pageReady)
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        let landed = try #require(f.page.jumps.last, "the book stayed on its cover")
+        #expect(landed.href.string == f.publication.readingOrder[12].url().string)
+        #expect(f.model.suggestion == nil, "his place is still offered after the page went to it")
+        #expect(f.model.backLocator != nil && f.model.showJumpBack, "no way back to the cover")
+        f.model.close()
+    }
+
+    /// The same, for a place offered while the first page still loads: once the page shows and is the cover, he is
+    /// taken there and the offer goes.
+    @Test func aPlaceOfferedOverTheOpeningCoverIsLandedOnOnceTheBooksCoverShows() async throws {
+        let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
+        f.page.wordless = true
+        await f.model.load()
+        for _ in 0..<200 where f.page.jumps.isEmpty || f.model.suggestion != nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string, "the book stayed on its cover")
+        #expect(f.model.suggestion == nil)
+        f.model.close()
+    }
+
+    enum Reading: String, CaseIterable { case touched, touchedAsItIsAsked, controlsShown, blank, pastTheStart, percentOnly }
+
+    /// Anything that could mean he is reading, or that the place is a guess, and the page stays: the place is offered.
+    @Test(arguments: Reading.allCases) func aLatePlaceIsOnlyOfferedWhenHeMayBeReading(_ reading: Reading) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: reading == .pastTheStart ? 0.02 : 0)
+        f.page.wordless = reading != .blank
+        await f.model.load()
+        switch reading {
+        case .touched: f.model.noteInteraction()
+        case .touchedAsItIsAsked: f.page.onWordless = { [weak model = f.model] in model?.noteInteraction() }
+        case .controlsShown:
+            f.model.controlsTapped(visible: true)
+            f.model.controlsTapped(visible: false)
+        case .blank, .pastTheStart, .percentOnly: break
+        }
+        await f.sync.setRemote(reading == .percentOnly
+            ? ReadingPosition(cfi: nil, totalProgression: 0.40, updated: Date(), source: .pocketBookNative)
+            : try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.jumps.isEmpty, "\(reading): the page moved by itself")
+        #expect(f.model.suggestion != nil, "\(reading): his place isn't offered")
+        f.model.close()
+    }
+
     /// A first open whose shelf still holds an older listing (no Cloud place ahead on the record): the
     /// cover isn't held for a landing, and the InkPad's place, found only by the reader's own fetch, is
     /// offered, never jumped to (integrator ruling on #46: the slip is the fallback here).
