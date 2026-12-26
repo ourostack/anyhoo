@@ -1,0 +1,31 @@
+name: "Probe: does the committed package list stay as it is (#1436)"
+on:
+  push:
+    branches: [probe/lock-stays]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env: { F: Packages/GatefoldCloud/Package.resolved }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: ./.github/actions/select-xcode
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: |
+          resolve() { # <what> <folder>
+            (cd "$2"; xcodegen generate > /dev/null
+             xcodebuild -resolvePackageDependencies -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold > "$RUNNER_TEMP/r.log" 2>&1 || { tail -5 "$RUNNER_TEMP/r.log"; }
+             echo "== $1: $(git diff --quiet HEAD -- "$F" && echo unchanged || echo CHANGED)" | tee -a "$GITHUB_STEP_SUMMARY"
+             git --no-pager diff HEAD -- "$F" | head -c 3000)
+          }
+          copy() { git clone -q . "$RUNNER_TEMP/$1"; (cd "$RUNNER_TEMP/$1"; git checkout -q --detach "$2"); }
+          resolve "the new list" .
+          copy elsewhere HEAD; resolve "the new list, in another folder" "$RUNNER_TEMP/elsewhere"
+          copy before HEAD^; resolve "main's list, which should change" "$RUNNER_TEMP/before"
+          copy oldhash HEAD
+          (cd "$RUNNER_TEMP/oldhash"; sed -i '' 's/fe192bce4a198c1915f1fd08fbfe8f724b8f2d4f8d1f817ff6e2185bfa56da0e/e534ff1bd9f4e77d6521672fd098e1feb90dced61e10805dbc71eb987cdad955/' "$F"
+           git -c user.name=p -c user.email=p@example.com commit -qam "the hash of 23 December")
+          resolve "the new list with 23 December's hash" "$RUNNER_TEMP/oldhash"
