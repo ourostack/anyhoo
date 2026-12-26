@@ -103,4 +103,55 @@ import WebKit
         await ready.value
         #expect(host.standbyLoadsTold == 0, "a dropped standby page said it loaded")
     }
+
+    /// The Cloud's place comes, and goes, while a recovery's page has the slot: that page stays, and the Cloud's loads
+    /// once the recovery lets go. It took the slot, so the reload found its page gone (gatefold#829).
+    @Test(.timeLimit(.minutes(2)), .noPageCount) func theCloudsPageWaitsForARecoveryHoldingTheSlot() async throws {
+        let publication = try await HighlightTests.publication()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 1180, height: 820)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "standby-\(UUID().uuidString)"))
+        let cloud = CloudBook(fastHash: "standby-held", name: "pride-and-prejudice.epub", title: "Pride and Prejudice")
+        await app.library.merge([cloud])
+        let entry = try #require(app.library.book("standby-held"))
+        let model = ReaderModel(book: entry, publication: publication, app: app)
+        defer { model.close() }
+        let host = try #require(model.hostController)
+        root.addChild(host)
+        host.view.frame = root.view.bounds
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+
+        nonisolated(unsafe) let book = publication
+        let here = await book.locate(progression: 0.5), there = await book.locate(progression: 0.8)
+        let reloads = try #require(here), clouds = try #require(there)
+        host.prepareStandby(at: reloads)
+        try #require(host.standbyPage?.locator == reloads, "no page took the slot")
+        host.recoverySlotHeldForTest = true
+        host.prepareStandby(at: clouds)
+        #expect(host.standbyPage?.locator == reloads, "the Cloud's page took the slot from a recovery")
+        host.dropStandby()
+        #expect(host.standbyPage?.locator == reloads, "the Cloud's offer going took the recovery's page with it")
+
+        host.prepareStandby(at: clouds)
+        host.recoverySlotHeldForTest = false
+        let deadline = ContinuousClock.now + .seconds(20)
+        while host.standbyPage?.locator != clouds, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(host.standbyPage?.locator == clouds, "the Cloud's page never loaded once the recovery let go")
+
+        // Taken while the slot is held, the offer goes by a jump: no page is made for it afterwards.
+        host.dropStandby()
+        host.recoverySlotHeldForTest = true
+        host.prepareStandby(at: clouds)
+        let swapped = await host.promoteStandby(for: clouds, stillWanted: { true })
+        #expect(!swapped, "no page was ready, so none was swapped in")
+        host.recoverySlotHeldForTest = false
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(host.standbyPage == nil, "a page was made for a place he already went to")
+    }
 }
