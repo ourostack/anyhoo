@@ -782,7 +782,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
         // A tap while a reflow hides the page: the page waits it out at alpha 0, which UIKit's hit-testing passes over,
         // under a cover that takes no touch, so the tap reached nothing and had no answer (main's App run 46568767335).
-        // Caught here, on the reader's own view, and answered as a tap on the page.
+        // Caught here, on the reader's own view, and answered as a tap on the page. So is a tap on a page whose process
+        // has ended, still on screen while it is built again (gatefold#1441).
         let hiddenTap = UITapGestureRecognizer(target: self, action: #selector(hiddenPageTapped(_:)))
         hiddenTap.delegate = self
         hiddenTap.cancelsTouchesInView = false
@@ -3336,6 +3337,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.notice("page: built again (\(cause.rawValue, privacy: .public)) at \(Self.fileName(place.href.string), privacy: .public) @\(place.locations.progression ?? -1, privacy: .public)")
         Task { @MainActor [weak self] in
             guard let self else { return }
+            #if DEBUG
+            await self.holdRebuildForTest()
+            #endif
             // Still wanted while the old page is the one in front: a page that answered after all and settled its reflow
             // meanwhile is kept, but a page whose process ended never comes back.
             let wanted = { [weak self] in
@@ -3362,6 +3366,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
+            if cause == .processEnded { self.markForTest("reader.pageProcess", "built again") }
             // The model ends its reflow, and the page's with it; with no reflow under way there is only the page's to end.
             if self.weakModel?.pageRebuiltDuringReflow() != true { self.endReflowForSwap() }
         }
@@ -5020,25 +5025,45 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         _ = handleTap(at: point)
     }
 
-    /// Catches a tap while a reflow hides the page (`PageTap.hostCatches`).
+    /// Catches a tap the page can't hear: a reflow hides it, or its process has ended (`PageTap.hostCatches`).
     private weak var hiddenPageTaps: UITapGestureRecognizer?
+
+    /// The page whose web content process ended, by its number (`frontPage`): it hears no tap until it is replaced.
+    private var endedPage: Int?
+    private var pageEnded: Bool { endedPage == frontPage }
 
     /// A tap that reached no page because a reflow hides it: answered as a tap on the page, at the same point in the
     /// page's coordinates. A tap at the edge turns, as a key does mid-reflow, and the restore gives way to that move.
+    /// On a page whose process has ended only the controls answer: there is no page to turn.
     @objc private func hiddenPageTapped(_ tap: UITapGestureRecognizer) {
         guard tap.state == .ended else { return }
+        if pageEnded {
+            let point = tap.location(in: navigator.view)
+            let needsPage = tapAnswer(in: tapZone(at: point)).needsPage
+            readerLog.notice("tap: on a page whose process ended; \(needsPage ? "no page to turn" : "answered as the page's", privacy: .public)")
+            if !needsPage { _ = handleTap(at: point) }
+            return
+        }
         readerLog.notice("tap: on the reader while a reflow hides the page; answered as the page's")
         weakModel?.noteInteraction() // as a touch on the page counts (`TouchNoticer`)
         _ = handleTap(at: tap.location(in: navigator.view))
     }
 
+    private func tapZone(at point: CGPoint) -> TapZones.Zone {
+        TapZones.zone(x: point.x, viewWidth: navigator.view.bounds.width, spread: model.layout.columns == .two)
+    }
+
+    /// While a jump's veil is up the page beneath is on its way somewhere: a tap then would turn from wherever the jump
+    /// has got to, and the place he chose is lost.
+    private func tapAnswer(in zone: TapZones.Zone) -> PageTap.Answer {
+        PageTap.answer(zone: zone, controlsUp: model.chromeVisible, scroll: model.pageTurn == .scroll,
+                       veiled: veil != nil || jumpStarting)
+    }
+
     private func handleTap(at point: CGPoint) -> Bool {
         let width = navigator.view.bounds.width
-        let zone = TapZones.zone(x: point.x, viewWidth: width, spread: model.layout.columns == .two)
-        // While a jump's veil is up the page beneath is on its way somewhere: a tap then would turn
-        // from wherever the jump has got to, and the place he chose is lost.
-        let answer = PageTap.answer(zone: zone, controlsUp: model.chromeVisible, scroll: model.pageTurn == .scroll,
-                                    veiled: veil != nil || jumpStarting)
+        let zone = tapZone(at: point)
+        let answer = tapAnswer(in: zone)
         guard answer != .veil else {
             // Logged, so a tap that does nothing still leaves a trace (gatefold#304's swallowed taps).
             // A veil he taps lets go onto words or Readium's spinner: the page and his taps are his again, and the jump
@@ -5062,9 +5087,37 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // Timed from a tap on the middle of a paged book, for the log's "up N ms".
             if up, model.pageTurn != .scroll { controlsUpAt = Date() }
             model.controlsTapped(visible: up)
+            #if DEBUG
+            if up { endPageProcessForTest() }
+            #endif
         }
         return true
     }
+
+    #if DEBUG
+    private var pageProcessEndedForTest = false
+
+    /// UI tests (`LaunchOptions.endPageProcess`): the first tap that brings the controls up ends the page's web content
+    /// process, as a crash does. WebKit tells the reader itself.
+    private func endPageProcessForTest() {
+        guard LaunchOptions.endPageProcess, !pageProcessEndedForTest else { return }
+        pageProcessEndedForTest = true
+        let key = "_webProcessIdentifier"
+        let processes = Set(Self.webViewsOnScreen(in: navigator.view).compactMap { web in
+            web.responds(to: NSSelectorFromString(key)) ? (web.value(forKey: key) as? NSNumber)?.int32Value : nil
+        }).filter { $0 > 0 }
+        let ended = processes.filter { kill($0, SIGKILL) == 0 }
+        readerLog.notice("UI test: ended \(ended.count, privacy: .public) of \(processes.count, privacy: .public) page processes (GatefoldEndPageProcess)")
+    }
+
+    /// UI tests: the page built again waits until the controls are down, so the test's tap always meets the ended page
+    /// however long XCTest takes to deliver it; 120 s is a hang guard.
+    private func holdRebuildForTest() async {
+        guard pageProcessEndedForTest else { return }
+        let guardEnds = ContinuousClock.now + .seconds(120)
+        while weakModel?.chromeVisible == true, ContinuousClock.now < guardEnds { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+    #endif
 
     // MARK: Turning
 
@@ -5666,9 +5719,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // Only a touch that landed on no page while a reflow hides it: any other is the page's own, or the controls'.
+        // Only a touch the page can't hear (`PageTap.hostCatches`): any other is the page's own, or the controls'.
         if gestureRecognizer === hiddenPageTaps, let page = navigator.viewIfLoaded {
-            return PageTap.hostCatches(landedOnPage: touch.view?.isDescendant(of: page) == true, pageHidden: page.alpha < 0.01)
+            return PageTap.hostCatches(landedOnPage: touch.view?.isDescendant(of: page) == true, pageHidden: page.alpha < 0.01,
+                                       pageEnded: pageEnded)
         }
         // The page's own swipe: note where each finger goes down, for how far a swipe has travelled when it lifts.
         if gestureRecognizer === pagePan, gestureRecognizer.numberOfTouches == 0 {
@@ -8243,7 +8297,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // WebKit ended the page's web content process: it answers nothing more, so it is built again at once.
         // Readium doesn't load it again too (`reloadsSpreadsOnProcessEnd`, off for the page in front): it loads once. Always,
         // whatever the missed replies' allowance (`silentRebuilds`): the end is a fact, not a timeout.
-        case .terminated: if let place = hisPlace() { rebuildPage(.processEnded, at: place) }
+        case .terminated:
+            // The chapter in view can't hear his taps any more; one beside it leaves the page he sees alive.
+            if spreadInView?.id == load.id {
+                endedPage = frontPage
+                markForTest("reader.pageProcess", "ended")
+            }
+            if let place = hisPlace() { rebuildPage(.processEnded, at: place) }
         // The wait begins once the request is at the server: one the server never answers stands still too (run
         // 46790996619). An answer to a request already waited on keeps that wait.
         case .requested:
