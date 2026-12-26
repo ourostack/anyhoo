@@ -1,0 +1,16 @@
+name: "Probe: why Feel refused 1043587d on the folded Duo"
+on:
+  push:
+    branches: [probe/read-uneven-sheets]
+permissions: { contents: read, actions: read }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download 51952639938 -R ourostack/anyhoo -n "feel-Anyhoo-iPhone-Duo" -D out
+          find out -type f | grep -v '\.mp4\|\.png\|\.jpg' | head -20
+          L=$(find out -name 'test.log' | head -1)
+          grep -aA14 -E "error: .*(sits even|clear of the chrome):" "$L" | grep -avE "^ *t = " | cut -c1-420 | awk '!s[$0]++' | head -150
