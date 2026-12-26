@@ -1,5 +1,6 @@
 import GatefoldCore
 import Observation
+import OuroHX
 import ReadiumNavigator
 import ReadiumShared
 import SwiftUI
@@ -534,7 +535,7 @@ private struct HighlightLayer: ViewModifier {
             .sheet(item: $store.active) { item in
                 HighlightCard(model: model, item: item)
             }
-            .sheet(item: $store.draft) { draft in
+            .ouroFoldSheet(item: $store.draft, closeLabel: nil) { draft in
                 NoteEditor(model: model, draft: draft)
             }
             // Each card's and note's open, timed for counts-only telemetry (gatefold#1122).
