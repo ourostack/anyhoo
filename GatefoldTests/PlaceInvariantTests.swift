@@ -131,6 +131,54 @@ import Testing
         f.model.close()
     }
 
+    /// He said no to the offer: the next look at the Cloud (the app coming forward) leaves him on the cover he kept.
+    @Test func aPlaceHeTurnedDownNeverMovesTheCover() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        await f.model.load()
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        #expect(f.model.suggestion != nil)
+        f.model.stayHere()
+        f.page.wordless = true
+        await f.model.checkRemote()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.jumps.isEmpty, "the page moved after he chose to stay")
+        f.model.close()
+    }
+
+    /// A percent offered first, then the exact place: the page goes to it, and the older offer goes too.
+    @Test func landingOnALatePlaceTakesAnOlderOfferWithIt() async throws {
+        let f = try await S.make(remote: { _, _ in nil })
+        f.page.wordless = true
+        await f.model.load()
+        await f.sync.setRemote(ReadingPosition(cfi: nil, totalProgression: 0.20, updated: Date().addingTimeInterval(-60), source: .pocketBookNative))
+        await f.model.checkRemote()
+        #expect(f.model.suggestion != nil)
+        await f.sync.setRemote(try await S.inkPadPlace(f.publication, f.mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string, "the book stayed on its cover")
+        #expect(f.model.suggestion == nil, "the older offer is still up")
+        f.model.close()
+    }
+
+    /// The app comes forward while the place offered over the opening cover is being landed on: one landing, no offer.
+    @Test func aCheckDuringALateLandingOffersNothing() async throws {
+        let f = try await S.make(remote: { pub, mapper in try await S.inkPadPlace(pub, mapper, index: 12, percent: 40) }, listed: false)
+        f.page.wordless = true
+        var again: Task<Void, Never>?
+        f.page.onWordless = { [weak model = f.model] in
+            guard again == nil else { return }
+            again = Task { await model?.checkRemote() }
+        }
+        await f.model.load()
+        for _ in 0..<200 where f.page.jumps.isEmpty || again == nil { try await Task.sleep(for: .milliseconds(25)) }
+        await again?.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.jumps.last?.href.string == f.publication.readingOrder[12].url().string)
+        #expect(f.model.suggestion == nil, "the place he was taken to is offered again")
+        f.model.close()
+    }
+
     /// A first open whose shelf still holds an older listing (no Cloud place ahead on the record): the
     /// cover isn't held for a landing, and the InkPad's place, found only by the reader's own fetch, is
     /// offered, never jumped to (integrator ruling on #46: the slip is the fallback here).

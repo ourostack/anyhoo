@@ -212,7 +212,7 @@ struct ReaderScreen: View {
                     SyncSlipView(slip: slip, kind: kind, theme: model.theme) {
                         Task { await model.acceptSuggestion() }
                     } onStay: {
-                        model.dismissSuggestion()
+                        model.stayHere()
                     }
                     .frame(width: width)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { slipHeight = $0 }

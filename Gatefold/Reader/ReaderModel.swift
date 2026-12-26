@@ -1498,6 +1498,9 @@ final class ReaderModel {
             }
             return
         }
+        // An earlier offer's place being landed on now settles first: what follows is judged from where it ends.
+        for _ in 0..<Self.catchUpReadyLooks where landingLate { try? await Task.sleep(for: .milliseconds(50)) }
+        guard !isClosed else { return }
         // Come late, onto the book's cover: a picture with no words is no page he is reading (`landsOnItsCover`).
         let late = openedSnapshot == nil && owedJump == nil
             ? target.locator.map { LatePlace(locator: $0, progression: target.totalProgression, aim: aim, cloud: remote.totalProgression, slip: landed) } : nil
@@ -1576,6 +1579,9 @@ final class ReaderModel {
     /// brought up the controls, so the place is offered as before. Asked again once the veil has pictured the cover,
     /// right before the page moves. `offered`: the place is up as an offer, which must still stand and goes with the move.
     private func landsOnItsCover(_ late: LatePlace, offered: JumpSuggestion? = nil) async -> Bool {
+        guard !landingLate else { return false }
+        landingLate = true
+        defer { landingLate = false }
         let his = hisSteps
         let untouched = { [weak self] () -> Bool in
             guard let self, !self.isClosed, self.pageReady, !self.isWarming, !self.touchedSinceOpen, !self.hasMoved,
@@ -1583,7 +1589,8 @@ final class ReaderModel {
                   // Its swipes read the page without a touch we see.
                   !UIAccessibility.isVoiceOverRunning, self.publication.metadata.layout != .fixed,
                   self.page?.currentLocation.map({ self.isBooksStart($0) }) == true else { return false }
-            return offered == nil || (self.suggestion == offered && !self.slipFolded)
+            // An offer that folded was up a while and not taken: he may be looking at the cover.
+            return (offered == nil || self.suggestion == offered) && !(self.suggestion != nil && self.slipFolded)
         }
         guard untouched(), await page?.pageIsWordless() == true, untouched() else { return false }
         var went = false
@@ -1591,7 +1598,9 @@ final class ReaderModel {
         let jump = await veiled(toward: late.locator.href) {
             guard untouched() else { return }
             went = true
-            if offered != nil {
+            // Any offer still up goes with the move, an older one too.
+            if self.suggestion != nil {
+                self.offersHisPlace = false
                 withAnimation(Motion.banner) { self.suggestion = nil }
                 self.hideSlip()
                 self.suggestionLocator = nil
@@ -1609,6 +1618,9 @@ final class ReaderModel {
         showLanded(late.slip, underline: late.locator)
         return true
     }
+
+    /// A place that came late is being weighed or landed on (`landsOnItsCover`): one at a time.
+    @ObservationIgnored private var landingLate = false
 
     /// The first page of the book's first file.
     private func isBooksStart(_ here: Locator) -> Bool {
@@ -1708,6 +1720,7 @@ final class ReaderModel {
     /// The tab, tapped: the slip opens again with its offer.
     func unfoldSlip() {
         guard slipFolded else { return }
+        touchedSinceOpen = true
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.2)) { slipFolded = false }
         foldSlipLater()
     }
@@ -2948,6 +2961,12 @@ final class ReaderModel {
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: position mapped for the page left unsettled, at \(here.locations.totalProgression ?? -1, privacy: .public), cfi \(exact?.cfi != nil, privacy: .public)")
     }
 
+    /// He chose to stay on this page: the offer goes, and no place that comes later moves it.
+    func stayHere() {
+        touchedSinceOpen = true
+        dismissSuggestion()
+    }
+
     func dismissSuggestion() {
         offersHisPlace = false
         standbyOwed = nil
@@ -4101,7 +4120,7 @@ final class ReaderModel {
         touchedSinceOpen = true
         if host?.veilIsUp != true { unveiledInputs += 1 }
     }
-    /// He has touched the page or brought up the controls since the book opened (`landsOnItsCover`); never cleared.
+    /// He has touched the page, answered or unfolded an offer, or brought up the controls since the book opened (`landsOnItsCover`); never cleared.
     @ObservationIgnored private var touchedSinceOpen = false
     /// He opened Contents: a jump still on its way with no veil over it gives way to him (gatefold#254).
     func contentsOpened() {

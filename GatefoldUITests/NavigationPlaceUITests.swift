@@ -402,7 +402,7 @@ final class NavigationPlaceUITests: XCTestCase {
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldNoLatency", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldCoverCap", "3",
                                         // Chapter XXIX: "Elizabeth asked questions in vain".
-                                        "-GatefoldLatePlace", "epubcfi(/6/18!/4/6/1:0)", "-GatefoldLatePlaceSeconds", "40",
+                                        "-GatefoldLatePlace", "epubcfi(/6/18!/4/6/1:0)", "-GatefoldLatePlaceSeconds", "60",
                                         "-GatefoldOfferFoldSeconds", "600"]
         app.launch()
         let ready = app.descendants(matching: .any)["reader.pageReady"]
