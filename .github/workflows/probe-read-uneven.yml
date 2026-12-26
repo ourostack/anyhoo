@@ -1,0 +1,19 @@
+name: "Probe: why Feel refused 1043587d on the folded Duo"
+on:
+  push:
+    branches: [probe/read-uneven-sheets]
+permissions: { contents: read, actions: read }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download 51952639938 -R ourostack/anyhoo -n "feel-Anyhoo-iPhone-Duo" -D out
+          L=$(find out -name 'test.log' | head -1)
+          for n in "Your Page, upright" "Your Page, on its side" "Fine-Tune, upright" "The end of a book, upright" "The end of a book, on its side" "Books from Apple Books, upright" "Books from Apple Books, on its side" "Search, on its side"; do
+            echo "#### $n"
+            grep -aA30 -F "$n, " "$L" | grep -aE "pt on its left|status area|judged|reaches up|under the" | cut -c1-300 | head -6
+          done
+          grep -acE "^ *(Window|Application|Sheet|Other), 0x" "$L" || true
