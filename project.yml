@@ -83,7 +83,7 @@ packages:
   OuroUIApple:
     # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
-    exactVersion: 1.21.0
+    revision: 7e265df093841b3e569288853daea772f8038362
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:
