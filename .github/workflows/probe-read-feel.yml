@@ -12,7 +12,6 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh run download 51910092179 -R ourostack/anyhoo -n feel-Anyhoo-iPhone-18-Pro-Max-iPhone-17-Pro-Max -D out
-          find out -maxdepth 3 | grep -v '/Data/' | head -40
           L=$(find out -name 'test.log' | head -1)
-          echo "== device"; grep -am3 -E "on simulator|platform:iOS Simulator, id" "$L" | cut -c1-300
-          echo "== finding"; grep -an -A25 "the clock stays readable:" "$L" | cut -c1-600 | head -80
+          grep -anE "^\[ouro-feel\] FAIL" -A12 "$L" | cut -c1-700 | head -60
+          echo "== the failure"; grep -an -A14 "Catalogs, upright, the clock stays readable:" "$L" | cut -c1-700 | head -40
