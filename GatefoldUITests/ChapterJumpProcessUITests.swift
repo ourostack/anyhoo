@@ -46,8 +46,9 @@ final class ChapterJumpProcessUITests: XCTestCase {
     }
 
     /// How long a jump's chapter request, and the request of the chapter then kept beside it, may take to reach the
-    /// server, in ms. The goal is 150, which 34 of 36 met in nine main runs (24 and 25 December, the last 51799462145);
-    /// the other two took 166 and 260 (gatefold#1155). Before gatefold#94 they took 591 ms and more.
+    /// server, in ms. The goal is 150, which 49 of 52 met in 13 main runs (24 and 25 December, the last 51799462145);
+    /// the slowest took 260 (gatefold#1155). Before gatefold#94 they took 591 ms and more. On 7 December, with its fix,
+    /// a busy runner still took up to 745 ms (run 47891351044): if this goes red, look at the runner's load.log first.
     private static let requestBar = 400
 
     func testAJumpToAnotherChapterKeepsItsWebView() {
