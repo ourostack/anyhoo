@@ -1057,7 +1057,7 @@ jobs:
             cold: false
             lane: 7
           - shard: ipad-landing
-            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
+            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn, and plays a turn tapped on its picture (gatefold#197). Its tests are in scripts/ci-shards/
             tests: >-
               ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
             skip: ""
