@@ -65,11 +65,13 @@ packages:
     # neighbour waiting beneath the page, drawn, and a page let go laying out nothing (ourostack/swift-toolkit#52,
     # gatefold#1173, gatefold#1156), and a spread shown with no fade adding no animation (ourostack/swift-toolkit#53,
     # gatefold#1254), and a load run replaced loading nothing more (ourostack/swift-toolkit#54, gatefold#1274), and a
-    # page's width coming from its layout, not from a window that may be zoomed out (ourostack/swift-toolkit#55, #1347).
+    # page's width coming from its layout, not from a window that may be zoomed out (ourostack/swift-toolkit#55, #1347),
+    # and a page's first scroll waiting for its scroll view (ourostack/swift-toolkit#57, #1348), and a place held
+    # during a jump told as the jump ends (ourostack/swift-toolkit#58, #1179).
     # Keep Packages/GatefoldCloud/Package.swift on the same revision: both are the package
     # `swift-toolkit`.
     url: https://github.com/ourostack/swift-toolkit
-    revision: 01d28d8f0cc6282ba60688a65fc2a7966db56f01
+    revision: 9493ab0edd7433b01139bcf42ceddc48aa8a39d4
   # Ouro UI for Apple: the shelf's empty states, the sync banner, Fine-Tune's rows and their buttons are its OuroHX;
   # the UI tests' Ouro Feel checks are its OuroFeel (Feel's reader checks shipped in 0.11.0,
   # ourostack/ouro-ui-apple#200).
