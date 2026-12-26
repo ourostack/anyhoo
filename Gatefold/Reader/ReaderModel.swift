@@ -1023,7 +1023,7 @@ final class ReaderModel {
             // Waited out in looks, however long the chapter takes: the cover gave up after 8 s and
             // showed a blank page and a spinner on a slow device (#38).
             await host?.waitWhileLoading()
-            openSteps[.loaded] = Date()
+            if openSteps[.loaded] == nil { openSteps[.loaded] = Date() }
             readerLog.notice("open: Readium's loading held \(Date().timeIntervalSince(held), privacy: .public) s (asked \(Date().timeIntervalSince(self.askedAt), privacy: .public) s ago)")
             guard !pageReady, !isClosed else { revealing = false; return }
             Task { [weak self] in await self?.host?.logTypography() }
@@ -1369,7 +1369,7 @@ final class ReaderModel {
                 }
                 await host?.waitWhileLoading()
             } while openSettleGoing && looks < Self.revealLooks && !isClosed
-            openSteps[.loaded] = Date()
+            if openSteps[.loaded] == nil { openSteps[.loaded] = Date() }
             // A test's launch jump shows its page once, after the jump, like the open's settle above: forced
             // mid-jump, the page showed where Readium first put it and moved to the jump's place 12 s later,
             // under a test reading its words (gatefold#262: iPad on its side, shown at 0.3003, landed 0.3099).
