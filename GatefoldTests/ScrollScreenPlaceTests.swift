@@ -1,0 +1,93 @@
+import GatefoldCloud
+import GatefoldCore
+import ReadiumNavigator
+import ReadiumShared
+import Testing
+import UIKit
+import WebKit
+@testable import Gatefold
+
+/// gatefold#152 on a real page: in Scroll the reader reads where the screen is down a chapter off the scroll view, and it
+/// agrees with the page's own scroll. A place Readium names elsewhere in the chapter gives way to it.
+@MainActor @Suite(.serialized, .oneHostAtATime) struct ScrollScreenPlaceTests {
+    private static func webViews(in view: UIView) -> [WKWebView] {
+        if let web = view as? WKWebView { return [web] }
+        return view.subviews.flatMap(webViews)
+    }
+
+    private static func number(_ web: WKWebView, _ script: String) async -> Double? {
+        ((try? await web.evaluateJavaScript(script)) as? NSNumber)?.doubleValue
+    }
+
+    @Test func theScreensPlaceDownAChapterIsThePagesOwn() async throws {
+        let publication = try await HighlightTests.publication()
+        let order = publication.readingOrder
+        try #require(order.count > 12, "the book has long chapters")
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "scroll-place-\(UUID().uuidString)"))
+        await app.library.merge([CloudBook(fastHash: "scroll-place", name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        let entry = try #require(app.library.book("scroll-place"))
+        let model = ReaderModel(book: entry, publication: publication, app: app)
+        model.setPreferences { $0.pageTurn = .scroll }
+        let host = try #require(model.hostController)
+        root.addChild(host)
+        host.view.frame = root.view.bounds
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        defer {
+            model.close()
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        // 2 min is only a hang guard, kept on the clock (gatefold#751).
+        var deadline = ContinuousClock.now + .seconds(120)
+        while !model.pageReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        try #require(model.pageReady, "the reader finished opening its first page")
+        let chapter = order[10]
+        let name = (chapter.href as NSString).lastPathComponent
+        _ = await host.navigator.go(to: chapter, options: .init(animated: false))
+
+        var found: WKWebView?
+        deadline = ContinuousClock.now + .seconds(120)
+        while found == nil, ContinuousClock.now < deadline {
+            if let screen = host.screenNow(), screen.path.hasSuffix(name), screen.down != nil {
+                found = Self.webViews(in: host.navigator.view).first {
+                    $0.window != nil && !$0.isHidden && $0.url?.lastPathComponent == name
+                        && $0.convert($0.bounds, to: host.navigator.view).intersects(host.navigator.view.bounds)
+                }
+            }
+            if found == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let web = try #require(found, "the chapter came up in Scroll with its screen measured")
+        let length = try #require(await Self.number(web, "document.scrollingElement.scrollHeight"))
+        try #require(length >= 5 * Double(web.bounds.height), "the chapter is at least 5 screens long")
+
+        // The page scrolls itself halfway down.
+        _ = try await web.evaluateJavaScript("window.scrollTo(0, \(Int(length / 2))); true")
+        var page = -1.0, down: ScreenPageGeometry.Down?
+        deadline = ContinuousClock.now + .seconds(120)
+        while ContinuousClock.now < deadline {
+            page = await Self.number(web, "window.scrollY") ?? -1
+            down = host.screenNow()?.down
+            if page > length / 4, let down, abs(down.top - page) <= 1 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let screen = try #require(down, "the screen wasn't measured down the chapter")
+        #expect(abs(screen.top - page) <= 1, "the screen is \(screen.top) pt down, the page's own scroll \(page)")
+        #expect(abs(screen.length - length) <= 1, "the chapter is \(screen.length) pt long off the scroll view, \(length) by the page")
+
+        let here = try #require(host.navigator.currentLocation).copy(locations: { $0.progression = 0; $0.position = nil })
+        try #require(here.href.string.hasSuffix(name), "Readium names another chapter")
+        let shown = try #require(model.placeAsShown(naming: here), "the chapter's start was taken as the screen's place")
+        #expect(abs((shown.locations.progression ?? -1) - page / length) < 0.001, "the place is \(shown.locations.progression ?? -1), the page \(page / length)")
+        let there = here.copy(locations: { $0.progression = page / length })
+        #expect(model.placeAsShown(naming: there) == nil, "a place on the screen was taken as off it")
+    }
+}

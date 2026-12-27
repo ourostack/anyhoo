@@ -1285,6 +1285,39 @@ import Testing
         f.model.close()
     }
 
+    /// In Scroll, too, Readium can name a file's start once it has reloaded it, while the screen is well down the chapter:
+    /// a touch, or a scroll with his finger still down, keeps the place on screen (gatefold#152), and Back goes there.
+    @Test(arguments: [false, true]) func aStaleFileStartInScrollIsNeverKeptOverTheScreen(underHisHand: Bool) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let shown = opened.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        let start = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.screen = ScreenNow(path: "/" + opened.href.string, scrollLeft: 0, scrollWidth: 466, viewportWidth: 466,
+                                  down: .init(length: 20_000, top: 10_000, viewport: 800))
+        f.page.anchorReadsAt = shown
+        f.page.anchorText = "stand-in words halfway down the chapter"
+        f.page.namesAnchorWords = true
+        f.page.isUnderHisHand = underHisHand
+        f.page.currentLocation = start
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(start)
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1) in the file, not the screen's")
+        if !underHisHand { #expect(kept.text.highlight == "stand-in words halfway down the chapter", "the place kept has no words") }
+
+        f.page.isUnderHisHand = false
+        await f.model.follow(f.publication.readingOrder[14])
+        let back = try #require(f.model.backLocator, "the jump has no way back")
+        #expect(back.href.string == opened.href.string)
+        #expect(back.locations.progression == 0.5, "Back goes to \(back.locations.progression ?? -1) in the chapter, not the screen he left")
+    }
+
     /// Slide mode: Readium's own swipes never call `userTurnedPage`, so the pill counts his swipes from
     /// the reports they bring. The jump's own landing report and taps that only show or hide the
     /// controls are not reading on.

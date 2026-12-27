@@ -1381,8 +1381,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }
         if sized, !scrollViewHasItsDocumentsSize(web) { return nil }
+        // Down the page, WebKit's own scroll is the scroll view's below its top inset (as `scrollsAgree` reads it), and
+        // the page's last line scrolls clear of its bottom one.
+        let inset = scroll.adjustedContentInset
+        let down = pagesRunAcross ? nil : ScreenPageGeometry.Down(
+            length: Double(scroll.contentSize.height), top: Double(scroll.contentOffset.y + inset.top),
+            viewport: Double(scroll.bounds.height - inset.top - inset.bottom))
         return ScreenNow(path: path, scrollLeft: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
-                         scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width))
+                         scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width), down: down)
     }
 
     /// A native offset across as the distance read into the chapter, and such a distance as a native offset: the same
@@ -4700,9 +4706,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var place = location
         if let g = read?.g, g.w > 0, g.v > 0, found != nil {
             let sameFile = g.doc.map { ScreenPageGeometry.document($0, isChapter: location.href.string) } ?? true
-            if sameFile, let at = ScreenPageGeometry.placeAsShown(named: location.locations.progression, inShownFile: true,
-                                                                  scrollWidth: g.w, scrollLeft: g.l, viewportWidth: g.v,
-                                                                  runsDown: !pagesRunAcross) {
+            let named = location.locations.progression
+            let at: Double?
+            if let screen = screenNow(), let down = screen.down {
+                // Down a chapter (Scroll) the script's width tells no place: the scroll view does.
+                at = ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
+                    ? down.placeAsShown(named: named, inShownFile: true) : nil
+            } else {
+                at = ScreenPageGeometry.placeAsShown(named: named, inShownFile: true, scrollWidth: g.w, scrollLeft: g.l,
+                                                     viewportWidth: g.v, runsDown: !pagesRunAcross)
+            }
+            if sameFile, let at {
                 readerLog.notice("anchor: Readium names @\(location.locations.progression ?? -1, privacy: .public), off the spread the words were read on at \(at, privacy: .public); the read's place is theirs")
                 place = weakModel?.shownLocator(location, at: at)
                     ?? location.copy(locations: { $0.progression = at; $0.position = nil })
