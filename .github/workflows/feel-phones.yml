@@ -78,7 +78,7 @@ jobs:
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
 
-  # Every page of the build that's out, compared with the last build's: pages, buttons, and taps to a book. What grew goes in
+  # Every page of the build that's out, compared with the last ones saved: pages, buttons, and taps to a book. What grew goes in
   # this run's summary (ouro-ui-apple#578). After the walk, whatever it found, so it never takes a third Mac.
   pages:
     name: Save the pages
