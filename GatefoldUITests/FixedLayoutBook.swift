@@ -82,7 +82,7 @@ enum FixedLayoutBook {
             p { position: absolute; left: 40px; top: 580px; width: 520px; margin: 0; color: #fff;
               font: 28px/36px Helvetica, sans-serif; text-align: center; }
             </style></head>
-            <body><div class="plate">\(n)</div><p>\(lines[n - 1])</p></body></html>
+            <body><div class="plate">\(n)</div><p id="words">\(lines[n - 1])</p></body></html>
             """))
         }
         return zip(files)

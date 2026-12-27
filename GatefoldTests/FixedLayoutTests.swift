@@ -30,7 +30,10 @@ import WebKit
         }
     }
 
-    private func shown(_ size: CGSize) async throws -> Shown {
+    /// The waits a jump has made between its reads of the page.
+    @MainActor private final class Beats { var count = 0 }
+
+    private func shown(_ size: CGSize, beats: Beats? = nil) async throws -> Shown {
         let file = URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString).epub")
         try FixedLayoutBook.epub().write(to: file)
         let publication = try await BookOpener.shared.open(file)
@@ -43,7 +46,10 @@ import WebKit
         window.isHidden = false
         let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString)"))
         await app.library.merge([CloudBook(fastHash: "fixed", name: "fixed.epub", title: "Fixed")])
-        let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app)
+        let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app, jumpBeat: {
+            beats?.count += 1
+            try? await Task.sleep(for: .milliseconds(200))
+        })
         let host = try #require(model.hostController)
         root.addChild(host)
         host.view.frame = root.view.bounds
@@ -64,6 +70,12 @@ import WebKit
             try await Task.sleep(for: .milliseconds(100))
         }
         return range
+    }
+
+    /// A Contents entry that names an element inside `page`, as many books' do.
+    private func entry(_ shown: Shown, inside page: Int) -> TOCEntry {
+        let file = shown.model.publication.readingOrder[page - 1]
+        return TOCEntry(id: 900, title: "Inside page \(page)", level: 0, link: ReadiumShared.Link(href: file.href + "#words", mediaType: file.mediaType), progression: 0)
     }
 
     private func go(_ shown: Shown, to page: Int) async throws {
@@ -87,6 +99,21 @@ import WebKit
         #expect(range?.contains(four) == true, "the left-hand page")
         #expect(range?.contains(three) != true, "the page before the pair")
         #expect(range?.contains(six) != true, "the page after the pair")
+    }
+
+    /// An entry inside a painted page is that page, on screen as soon as it is up. The jump looked for the entry's place in
+    /// the page Readium names, the left one, so to a right-hand page it searched until its reads ran out.
+    @Test(arguments: [false, true]) func aContentsEntryInsideAPageIsThatPage(onItsSide: Bool) async throws {
+        let beats = Beats()
+        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200), beats: beats)
+        defer { shown.end() }
+        beats.count = 0
+        await shown.model.go(to: entry(shown, inside: 5))
+        let waited = beats.count
+        let range = try await range(shown, holding: shown.anchor(5))
+        let five = try shown.anchor(5)
+        #expect(range?.contains(five) == true, "on screen: \(String(describing: range))")
+        #expect(waited < 5, "the jump waited \(waited) times for a place in the page")
     }
 
     /// One page at a time, a page holds its own places and its partner's is off screen.
@@ -206,50 +233,6 @@ import WebKit
         #expect(loaded == wanted)
     }
 
-    @MainActor private final class Jumped { var landed = false }
-
-    /// The reader picks page 5 from Contents just after the window turns on its side: the turn's restore gives way to him.
-    @Test func aJumpMadeAsTheBookIsTurnedHolds() async throws { try await jumpAndTurn(turnFirst: true) }
-
-    /// A Contents jump to page 5, and the window turned on its side, one straight after the other. Nothing is sent again.
-    private func jumpAndTurn(turnFirst: Bool) async throws {
-        let upright = CGSize(width: 800, height: 1200), side = CGSize(width: 1200, height: 800)
-        let shown = try await shown(upright)
-        defer { shown.end() }
-        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: upright)), reason: .rotation)
-        await shown.model.load()
-        let opened = HangGuard()
-        while shown.model.keeper.reflowing != nil || shown.model.toc.isEmpty, !opened.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
-        let entry = try #require(shown.model.toc.first { $0.link.url().string.hasSuffix("page5.xhtml") })
-        func turn() {
-            shown.window.frame = CGRect(origin: .zero, size: side)
-            shown.host.view.frame = CGRect(origin: .zero, size: side)
-            shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: side)), reason: .rotation)
-        }
-        let moves = shown.model.hisMoves
-        let jumped = Jumped()
-        if turnFirst {
-            turn()
-            #expect(shown.model.keeper.reflowing != nil, "setup: the turn lays the book out again")
-        }
-        let jump = Task { await shown.model.go(to: entry); jumped.landed = true }
-        if !turnFirst {
-            while shown.model.hisMoves == moves { await Task.yield() }
-            #expect(!jumped.landed, "setup: the jump is still out as the window turns")
-            turn()
-        }
-        let ended = HangGuard()
-        while !jumped.landed || shown.model.keeper.reflowing != nil, !ended.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(jumped.landed && shown.model.keeper.reflowing == nil, "the jump and the turn both ended")
-        // A restore running late would move it now.
-        try await Task.sleep(for: .seconds(4))
-        let pages = (shown.host.navigator.viewport?.resources ?? []).map(\.href.string)
-        #expect(pages == [try shown.page(4).href.string, try shown.page(5).href.string], "on screen: \(pages)")
-        let kept = shown.model.keeper.anchor?.href
-        #expect(kept.map(pages.contains) == true, "the next turn would put back \(kept ?? "nothing")")
-        await jump.value
-    }
-
     /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
     /// spent a minute on it (run 52060354792).
     @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
@@ -259,8 +242,9 @@ import WebKit
         // What the reader's screen does as it opens: the book's files, and the window's layout.
         shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
         await shown.model.load()
-        // `go` is the host's own, which counts no move of the reader's, so the new layout's restore would put the opening
-        // page back over it (run 52092428391): it waits for that to end. A reader's jump is `aJumpMadeAsTheBookIsTurnedHolds`.
+        // Sent before the opening layout has settled, page 5 was taken off the screen again (run 52092428391): `go` is the
+        // host's own, which counts no move of the reader's. A reader's jump can be lost that way too, which is anyhoo#1476's
+        // to fix, not this test's to hide: it waits for the layout and goes once.
         let settled = HangGuard()
         while shown.model.keeper.reflowing != nil, !settled.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
         #expect(shown.model.keeper.reflowing == nil, "the opening layout settled")

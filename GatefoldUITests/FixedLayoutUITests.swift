@@ -14,6 +14,8 @@ final class FixedLayoutUITests: XCTestCase {
     private var hinge: OuroDuoHinge?
     private var turned = false
     private var shots = 0
+    /// Seconds the last `look` took.
+    private var lookTook: TimeInterval = 0
     private let began = Date()
 
     override func setUp() {
@@ -36,11 +38,16 @@ final class FixedLayoutUITests: XCTestCase {
         for _ in 0..<40 where window.frame.width < window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
         // The folded Duo's window stays as it is however it is held.
         guard window.frame.width > window.frame.height else { return say("this window doesn't turn") }
-        expect(FixedLayoutBook.spread(of: 3), "turned on its side")
+        expect(FixedLayoutBook.spread(of: 3), "turned on its side", within: Self.turnLimit)
         XCUIDevice.shared.orientation = .portrait
         for _ in 0..<40 where window.frame.width > window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
-        expect([3], "turned back upright")
+        expect([3], "turned back upright", within: Self.turnLimit)
     }
+
+    /// Seconds from the window's turn to its pages standing on screen, three looks included. A turn that waited for nothing
+    /// took 6.5 to 9.5 s on CI's iPhone and iPad; one held 8 s by the restore took 13.7 to 17.6 s and passed, because
+    /// nothing looked at the time (runs 52092428391 and 52105056318).
+    private static let turnLimit: TimeInterval = 12
 
     /// Two pages at a time: an iPad or an iPhone on its side.
     func testOnItsSide() throws {
@@ -251,11 +258,12 @@ final class FixedLayoutUITests: XCTestCase {
     }
 
     /// Looks until the pages on screen are `pages` on three looks in a row; fails after `looks`, naming what is there.
-    /// Counted in looks, never seconds.
+    /// Counted in looks, never seconds, but for `within`: the seconds a step may take, where a wait is the fault looked for.
     @discardableResult
-    private func expect(_ pages: [Int], _ step: String, file: StaticString = #filePath, line: UInt = #line) -> Seen? {
+    private func expect(_ pages: [Int], _ step: String, within limit: TimeInterval? = nil, file: StaticString = #filePath, line: UInt = #line) -> Seen? {
         let seen = look(step, until: { $0.numbers == pages })
         XCTAssertEqual(seen?.numbers ?? [], pages, "\(step): the pages on screen", file: file, line: line)
+        if let limit { XCTAssertLessThan(lookTook, limit, "\(step): seconds until the pages stood", file: file, line: line) }
         return seen?.numbers == pages ? seen : nil
     }
 
@@ -273,7 +281,8 @@ final class FixedLayoutUITests: XCTestCase {
             if same >= 2 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        say("\(step): \(same >= 2 ? "as it should be" : "NOT") after \(String(format: "%.1f", Date().timeIntervalSince(start))) s, \(path.joined(separator: " ")), "
+        lookTook = Date().timeIntervalSince(start)
+        say("\(step): \(same >= 2 ? "as it should be" : "NOT") after \(String(format: "%.1f", lookTook)) s, \(path.joined(separator: " ")), "
             + "boxes \((last?.pages ?? []).map { "\($0.page) \(Self.text($0.box))" }), plate \(String(format: "%.3f", last?.plate ?? 0)) at \(String(format: "%.2f", last?.plateAcross ?? 0)), "
             + "ready \(value("reader.pageReady")) shown \(value("reader.shownPlace")) saved \(value("reader.savedPlace")) number \(value("reader.number")) head \(el("reader.runningHead").exists)")
         shoot(step)
