@@ -3925,7 +3925,7 @@ final class ReaderModel {
     /// `turnedOrJumped`: a page whose words can't be read (a picture) is his too, as it is at any other time; after a drag
     /// it may not have moved.
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, recheck: Bool) {
-        let movesNow = moves, reflow = reflowCount
+        let movesNow = moves, reflow = reflowCount, reported = lastReported
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
@@ -3939,7 +3939,9 @@ final class ReaderModel {
             guard await self.captureAnchor() != nil, self.moves == movesNow, let words = self.anchorLocator else { return }
             self.location = words
             readerLog.notice("location after reflow; he moved, the words of his new page taken at \(Self.placeTag(words), privacy: .public)")
-            guard !self.touchedSinceLocation, self.keptPage.map({ Self.samePage($0, words) }) != true else { return }
+            // A newer page reported meanwhile, a second swipe's, is saved by its own report.
+            guard !self.touchedSinceLocation, let reported, self.lastReported.map({ Self.samePage($0, reported) }) == true,
+                  self.keptPage.map({ Self.samePage($0, words) }) != true else { return }
             self.hasMoved = true
             self.layoutOnly = false
             await self.locationDidChange(words, hisMove: true, placeOnly: true)
@@ -4095,9 +4097,10 @@ final class ReaderModel {
         // `moves` never sees): the rest of its reports are his too. A tap that only shows the controls
         // brings none, so it never opens the place to a late report from the layout.
         if touchedSinceLocation { layoutOnly = false }
-        // His turn or jump: this is its first report (one the reflow still owes is recorded at its end), or the second look
-        // of a turn made since the reflow settled.
-        let turnedOrJumped = (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && moves != movesAsReflowSettled)
+        // His turn or jump, not saved yet (one the reflow still owes is saved at its end, a landing of ours by the landing), or
+        // the second look of a turn made since the reflow settled.
+        let turnedOrJumped = (hasMoved && !isWarming && moves != recordedMoves && !owedByAReflow)
+            || (hisMove && moves != movesAsReflowSettled)
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time.
         if recordingOwed {

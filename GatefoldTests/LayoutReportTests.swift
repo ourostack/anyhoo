@@ -159,7 +159,7 @@ final class DriftingPage: ReaderPage {
     }
 
     /// How he moves to another page just after a reflow has put his page back.
-    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, jumpsBeforeItSettles, opensFromContents }
+    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, jumpsBeforeItSettles, jumpsBeforeItSettlesAndALateReport, opensFromContents }
 
     /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
     /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
@@ -173,7 +173,7 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         let left = f.page.currentLocation, next = try Self.nextChapter(f)
         // Its landing is reported only once the reflow has settled.
-        if move == .jumpsBeforeItSettles { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        if move == .jumpsBeforeItSettles || move == .jumpsBeforeItSettlesAndALateReport { await f.model.go(toProgression: 0.7, rememberBack: true) }
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         /// Readium names the page he moved to, once it is on screen.
@@ -198,6 +198,13 @@ final class DriftingPage: ReaderPage {
             await f.model.go(toProgression: 0.7, rememberBack: true)
             await shows(f.page.currentLocation)
         case .jumpsBeforeItSettles: await shows(f.page.currentLocation)
+        case .jumpsBeforeItSettlesAndALateReport:
+            // The layout's own late report, of the page still on screen, comes before the landing's.
+            let landing = f.page.currentLocation
+            f.page.currentLocation = left
+            if let left { await f.model.locationDidChange(left) }
+            try await Task.sleep(for: .milliseconds(100))
+            await shows(landing)
         case .opensFromContents:
             await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
             await shows(next)
@@ -247,6 +254,32 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
         #expect(f.page.lookedForWords.isEmpty, "the words of the page he left were put back under his swipe")
+        f.model.close()
+    }
+
+    /// He takes the Cloud's place just after a fold, and the layout then moves the page off its words: that is no move of
+    /// his, and the place saved stays the one he was taken to.
+    @Test func aLayoutReportJustAfterALandingOfOursIsNotSaved() async throws {
+        let f = try await ReaderSyncTests.make(remote: { pub, mapper in
+            try await ReaderSyncTests.inkPadPlace(pub, mapper, index: 12, percent: 40)
+        }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
+        await f.model.load()
+        try #require(f.model.suggestion != nil, "the Cloud's place is offered")
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        await f.model.acceptSuggestion()
+        try await Task.sleep(for: .milliseconds(300))
+        let saved = try #require(f.model.keptPlace, "the landing saved no place")
+        f.page.setWords("words the layout put on the page in the new columns")
+        let here = try #require(f.page.currentLocation)
+        f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.1) })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.model.keptPlace?.href.string == saved.href.string && f.model.keptPlace?.locations.progression == saved.locations.progression,
+                "the layout's page was saved over the place he was taken to")
         f.model.close()
     }
 
