@@ -4719,6 +4719,9 @@ final class ReaderModel {
     /// `hisJump`, unless a later move of his has left it behind.
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
 
+    /// His newest jump is still on its way, and he hasn't been told it didn't go.
+    var hisJumpIsStillOut: Bool { hisNewestJump.map { !$0.isBack } == true && !backGaveUp }
+
     /// He asks for a jump, just counted in `hisSteps`: that count, which names the jump below.
     private func hisJumpBegins(toward: String?) -> Int {
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)

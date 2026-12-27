@@ -3327,10 +3327,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         "\(place.href.string)@\(place.locations.progression ?? -1)"
     }
 
-    /// His place: his anchor's, or the page's own when he has none.
+    /// His place: where his jump goes while it is still on its way (a page built again at the page he left took him back
+    /// there, anyhoo#1502), else his anchor's, or the page's own when he has none.
     private func hisPlace() -> Locator? {
         guard let model = weakModel, !model.isClosed else { return nil }
+        if let target = hisJumpsTarget { return target }
         return model.keeper.anchor.flatMap { model.locator(for: $0) } ?? navigator.currentLocation
+    }
+
+    /// Where his jump goes, once it is sent and until it is back.
+    private var hisJumpsTarget: Locator? {
+        guard let model = weakModel, model.hisJumpIsStillOut, newestJumpStep == model.hisSteps else { return nil }
+        return newestJump
     }
 
     /// Why the page is built again (`rebuildPage`): a reflow's script had no reply in time (`replies`), or WebKit ended
@@ -3359,6 +3367,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         rebuildingAt = place
         pageRebuilds += 1
         let tries = endedTries + 1, steps = weakModel?.hisSteps, moving = isMoving
+        let jumps = hisJumpsTarget != nil
         readerLog.notice("page: built again (\(cause.rawValue, privacy: .public)) at \(Self.fileName(place.href.string), privacy: .public) @\(place.locations.progression ?? -1, privacy: .public)")
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -3420,6 +3429,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
+            // Built where his jump goes: this is its landing, as a reload's swap is. Its own go went to the page replaced.
+            if jumps, self.hisJumpsTarget.map(Self.placeKey) == Self.placeKey(place) {
+                self.weakModel?.landedBySwap(at: place)
+                self.watchPlacement(toward: place, reloads: false)
+            }
             if cause == .processEnded { self.markForTest("reader.pageProcess", "built again") }
             // The model ends its reflow, and the page's with it; with no reflow under way there is only the page's to end.
             if self.weakModel?.pageRebuiltDuringReflow() != true { self.endReflowForSwap() }
@@ -6727,6 +6741,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if let shown = lastResortPage, shown.navigator === navigator { return false }
         }
         newestJump = target
+        newestJumpStep = weakModel?.hisSteps
         // Its own sends again while its reload loads (the Contents trip's) are the same jump.
         if reloadJumping, Self.sameJump(watchedTarget, target) { return true }
         // A resend of the jump being watched leaves its watch be. Rebuilt, its judge would start again at each send and
@@ -6818,6 +6833,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var placementWatch: Task<Void, Never>?
     /// The newest jump: a reload or a last resort for another is his no longer (`sameJump`).
     private var newestJump: Locator?
+    /// His moves (`hisSteps`) as it was sent: another since, and it is not his newest move's.
+    private var newestJumpStep: Int?
     /// The chapter the placement watch is on, and its jump, while it watches (`placementWatching`).
     private var watchedFile: String?
     private var watchedTarget: Locator?
