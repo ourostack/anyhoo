@@ -3357,7 +3357,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 guard cause == .processEnded else { return self.settledGeneration != self.reflowGeneration }
                 return self.weakModel?.hisSteps == steps && (moving || !self.isMoving) && self.hisPlace().map(Self.placeKey) == Self.placeKey(place)
             }
-            let promotion = await self.promote(for: place, within: self.reloadLimit, stillWanted: wanted)
+            var limit = self.reloadLimit
+            #if DEBUG
+            if self.rebuildsToLoseForTest > 0 {
+                self.rebuildsToLoseForTest -= 1
+                self.standby?.ready.cancel()
+                limit = .zero
+                self.standby?.ready = Task { try? await Task.sleep(for: .seconds(5)) }
+            }
+            #endif
+            let promotion = await self.promote(for: place, within: limit, stillWanted: wanted)
             self.rebuildingAt = nil
             #if DEBUG
             self.rebuildOutcomesForTest.append(promotion)
@@ -5189,6 +5198,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var pageProcessEndedForTest = false
     /// Tests: a page built again waits, before its load is waited on, until this is false; and how each rebuild ended.
     var rebuildHeldForTest = false
+    /// Tests: how many of the next rebuilds never load, as one whose wait runs out while he is away doesn't.
+    var rebuildsToLoseForTest = 0
     private(set) var rebuildOutcomesForTest: [StandbyPromotion] = []
 
     /// UI tests (`LaunchOptions.endPageProcess`): the first tap that brings the controls up ends the page's web content

@@ -79,22 +79,22 @@ import WebKit
         rig.window.isHidden = true
     }
 
-    /// The page's process ends, and the page built again never loads. `skip` ends that wait as time away would.
-    private static func endPageAndLoseItsRebuild(_ rig: LastResortHostTests.Rig) async throws {
-        let old = rig.host.navigator
-        let web = try #require(webView(in: old.view), "the page has a web view")
+    /// The page's process ends, and the next `lost` pages built to replace it never load: how a wait that ran out while he
+    /// was away ends.
+    private static func endPageAndLoseItsRebuild(_ rig: LastResortHostTests.Rig, lost: Int = 1) async throws {
+        rig.host.rebuildsToLoseForTest = lost
+        try endPage(rig)
+        let guardEnds = ContinuousClock.now + .seconds(60)
+        while rig.host.rebuildOutcomesForTest.count < lost, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(5)) }
+        let outcomes = rig.host.rebuildOutcomesForTest.prefix(lost)
+        try #require(outcomes.count == lost && outcomes.allSatisfy { $0 == .notLoaded }, "setup: the rebuilds ended \(outcomes)")
+    }
+
+    /// The page's web content process ends, as WebKit tells Readium.
+    private static func endPage(_ rig: LastResortHostTests.Rig) throws {
+        let web = try #require(webView(in: rig.host.navigator.view), "the page has a web view")
         let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
         delegate.webViewWebContentProcessDidTerminate?(web)
-        let guardEnds = ContinuousClock.now + .seconds(60)
-        while rig.host.reloadWaitForTest == nil, ContinuousClock.now < guardEnds { await Task.yield() }
-        try #require(rig.host.reloadWaitForTest != nil, "the page built again is never waited on")
-        // On every look: the wait's sleep starts a moment after the wait, and a skip before it skips nothing.
-        while rig.host.lastReloadWaitForTest == nil, ContinuousClock.now < guardEnds {
-            rig.host.deadlines.skip(LastResort.reloadLimit)
-            await Task.yield()
-        }
-        let wait = try #require(rig.host.lastReloadWaitForTest, "the wait on the page built again never ended")
-        try #require(!wait.loaded, "the page built again loaded, so its loss is not what this tests")
     }
 
     /// Waits for a new page in front, and says whether it is at `place` and turns. 60 s is a hang guard, not a bar.
@@ -148,6 +148,35 @@ import WebKit
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         try await Task.sleep(for: .milliseconds(500))
         #expect(rig.host.rebuildingAt == nil && rig.host.navigator === alive, "a page that is alive was built again")
+        rig.window.isHidden = true
+    }
+
+    /// After three pages that never load the next waits for him, and his turn asks for it: not left dead for good.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func hisTurnAsksForAPageAgainOnceItsTriesRanOut() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-tries")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        try await Self.endPageAndLoseItsRebuild(rig, lost: 3)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.host.rebuildingAt == nil && rig.host.navigator === old, "a fourth try didn't wait for him")
+        _ = rig.host.turn(forward: true)
+        try await Self.expectNewPage(rig, after: old, at: place)
+        rig.window.isHidden = true
+    }
+
+    /// The process ends with his finger dragging the page: the new one is built once he lets go.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageIsBuiltAgainOnceTheTurnUnderWayEnds() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-drag")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        rig.host.beginDragForTest(forward: true)
+        let guardEnds = ContinuousClock.now + .seconds(20)
+        while !rig.host.isTurning, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(rig.host.isTurning, "his drag lifted a leaf")
+        try Self.endPage(rig)
+        #expect(rig.host.rebuildingAt == nil, "a page was built again under his turn")
+        rig.host.liftDragForTest()
+        try await Self.expectNewPage(rig, after: old, at: place)
         rig.window.isHidden = true
     }
 
