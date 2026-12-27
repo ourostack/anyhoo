@@ -4520,6 +4520,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private var isFixedLayout: Bool { publication.metadata.layout == .fixed }
+    /// A fixed-layout page he has pinched larger than it opens. A reflowable page has no zoom.
+    private var isZoomedIn: Bool {
+        guard isFixedLayout, let page = navigator.viewIfLoaded, let scroll = Self.webViewOnScreen(in: page)?.scrollView else { return false }
+        return scroll.zoomScale > scroll.minimumZoomScale * 1.02
+    }
 
     /// A fixed-layout book's screen: each page on it is a whole file, one or a pair. Readium's location names only the
     /// left page of a pair, so a jump to the right one never counted as landed; its viewport names both (gatefold#75).
@@ -5752,6 +5757,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         guard model.pageTurn == .curl || model.pageTurn == .fade, !isTurning,
               TurnGate.dragBegins(holdingHisJump: refusedJumps.isHolding, veiled: veil != nil, jumpStarting: jumpStarting) else { return false }
+        // Zoomed in on a painted page, a drag looks round it: the page's own scroll view has it.
+        guard !isZoomedIn else { return false }
         let v = pan.velocity(in: view)
         return abs(v.x) > abs(v.y) * 1.2
     }
