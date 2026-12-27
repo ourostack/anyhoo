@@ -113,6 +113,11 @@ final class FixedLayoutUITests: XCTestCase {
         // It holds: nothing sends the jump again, or puts another page back, a while later.
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         expect(with(5), "8 s after the jump")
+        // Read for that long, the pages either side are ready: these two turns wait for no page to load.
+        tapEdge(forward: true)
+        expect(with(6), "a tap forward after 8 s on the page")
+        tapEdge(forward: false)
+        expect(with(5), "a tap back to it")
 
         controls(up: true)
         el("reader.close").tap()
