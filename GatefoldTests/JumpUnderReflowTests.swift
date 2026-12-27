@@ -605,7 +605,7 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
-    private struct Marked: Decodable { var at: Int; var words: String; var kind: String }
+    private struct Marked: Decodable { var at: Int; var words: String; var after: String?; var kind: String }
     /// Where a place is as laid out now, the page on screen, and one page's (or spread's) share of the chapter.
     private struct Now: Decodable { var p: Double; var s: Double; var e: Double; var page: Double { e - s } }
 
@@ -625,14 +625,16 @@ private final class HeldJumpPage: ReaderPage {
     """
 
     /// Places to try: `spread` evenly through the chapter, some whose words cross onto the next page, and some whose four
-    /// words are also a page to three pages away.
+    /// words are also a page to three pages away: each once with the text after them, as a highlight or a search result
+    /// has it, and once bare, when nothing tells the two apart.
     private static func marks(spread: Int, crossing: Int, repeated: Int) -> String {
         """
         (function(){ \(letters)
           const page = window.innerWidth / se.scrollWidth, out = [], words = [], re = /\\S+/g; let m;
           while ((m = re.exec(text))) { words.push([m.index, m[0]]); }
           function said(k, n) { return words.slice(k, k + n).map(function (w) { return w[1]; }).join(" "); }
-          function add(k, n, kind) { out.push({ at: words[k][0], words: said(k, n), kind: kind }); }
+          function add(k, n, kind, after) { out.push({ at: words[k][0], words: said(k, n), after: after, kind: kind }); }
+          function following(k) { const end = words[k][0] + words[k][1].length; return text.slice(end, end + 200); }
           const from = Math.floor(words.length * 0.1), to = Math.floor(words.length * 0.9);
           for (let i = 0; i < \(spread); i++) { add(from + Math.floor((to - from) * i / \(spread)), 10, "even"); }
           let left = \(crossing);
@@ -647,7 +649,7 @@ private final class HeldJumpPage: ReaderPage {
             const four = said(k, 4), before = seen.get(four); seen.set(four, k);
             if (before === undefined) { continue; }
             const a = place(words[before][0]), b = place(words[k][0]);
-            if (a > 0 && b > 0 && b - a > page && b - a < 3 * page) { add(k, 4, "repeated"); left -= 1; k += 300; }
+            if (a > 0 && b > 0 && b - a > page && b - a < 3 * page) { add(k, 4, "repeated", following(k + 3)); add(k, 4, "bare"); left -= 1; k += 300; }
           }
           return JSON.stringify(out);
         })()
@@ -656,7 +658,7 @@ private final class HeldJumpPage: ReaderPage {
 
     /// He lands on a place and turns the iPad before the page's words are taken, at places all through a real chapter, from
     /// one page to a spread and back. The page he ends on holds the words he jumped to, and is never further from them than
-    /// the place's old number would have taken him (anyhoo#1503).
+    /// the place's old number would have taken him (anyhoo#1503). Bare words that are also near by keep that number.
     @Test(.timeLimit(.minutes(12)), .noPageCount) func aTurnRightAfterAJumpEndsOnItsWords() async throws {
         let rig = try await LastResortHostTests.rig("jump-words")
         let model = rig.model, host = rig.host
@@ -690,20 +692,20 @@ private final class HeldJumpPage: ReaderPage {
         try await settled()
         let sizes = [Self.upright, CGSize(width: 951, height: 607)]
         let marks = try await ask(Self.marks(spread: 16, crossing: 4, repeated: 4), [Marked].self)
-        try #require(marks.filter { $0.kind == "even" }.count == 16 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" },
+        try #require(marks.filter { $0.kind == "even" }.count == 16 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" } && marks.contains { $0.kind == "bare" },
                      "setup: the chapter gave \(marks.map(\.kind))")
         // How many pages lie between a page and the place, 0 when it is on it.
         func off(_ start: Double, _ now: Now) -> Double {
             if now.p >= start - 0.0005, now.p < start + now.page - 0.0005 { return 0 }
             return max(1, (abs(now.p - start) / now.page).rounded(.down))
         }
-        var missed = 0, byNumber = 0, worse = 0, tried = 0, side = 0
+        var missed = 0, undecided = 0, byNumber = 0, worse = 0, tried = 0, side = 0
         for mark in marks {
             for _ in 0..<2 {
                 let before = try await now(mark)
                 try #require(before.p > 0, "the place is drawn")
                 let file = try #require(host.navigator.currentLocation)
-                let place = Locator(href: file.href, mediaType: file.mediaType, locations: .init(progression: before.p), text: .init(highlight: mark.words))
+                let place = Locator(href: file.href, mediaType: file.mediaType, locations: .init(progression: before.p), text: .init(after: mark.after, highlight: mark.words))
                 var turned = false
                 model.jumpBackForTest = { _ in
                     guard !turned else { return }
@@ -717,13 +719,13 @@ private final class HeldJumpPage: ReaderPage {
                 let after = try await now(mark)
                 let ended = off(after.s, after), number = off((before.p / after.page + 0.0005).rounded(.down) * after.page, after)
                 tried += 1
-                if ended > 0 { missed += 1 }
+                if ended > 0, mark.kind == "bare" { undecided += 1 } else if ended > 0 { missed += 1 }
                 if number > 0 { byNumber += 1 }
                 if ended > number { worse += 1 }
                 print("JUMPWORDS \(mark.kind) to \(Int(sizes[side].width)): was \(before.p), now \(after.p), page \(after.s)..\(after.e): \(ended) pages off, its number alone \(number)")
             }
         }
-        print("JUMPWORDS total: \(missed) of \(tried) ended off his words' page; by its number alone \(byNumber); further than that number \(worse)")
+        print("JUMPWORDS total: \(missed) of \(tried) ended off his words' page, and \(undecided) with bare words also near by; by its number alone \(byNumber); further than that number \(worse)")
         #expect(missed == 0, "\(missed) of \(tried) turns ended off the page with the words he jumped to")
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
     }
