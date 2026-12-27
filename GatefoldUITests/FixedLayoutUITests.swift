@@ -161,6 +161,11 @@ final class FixedLayoutUITests: XCTestCase {
         XCTAssertTrue(Set(dragged?.numbers ?? [0]).isSubset(of: pages), "a drag on a zoomed page turned it: \(dragged?.numbers ?? [])")
         XCTAssertGreaterThan(abs((dragged?.plateAcross ?? 0) - (near?.plateAcross ?? 0)), 0.05, "a drag on a zoomed page moves it")
         window.pinch(withScale: 0.3, velocity: -2)
+        // The simulator can give the page one finger of the two (the open Duo, run 52060351634): asked once more, and said.
+        if let still = look("pinched out", looks: 8, until: { $0.plate < before.plate * 1.1 }), still.plate > before.plate * 1.4 {
+            say("the pinch out didn't reach the page; pinched again")
+            window.pinch(withScale: 0.3, velocity: -2)
+        }
         let far = expect(pages, "zoomed out again")
         XCTAssertEqual(far?.plate ?? 0, before.plate, accuracy: 0.02, "zoomed out, the page is as it was")
     }
