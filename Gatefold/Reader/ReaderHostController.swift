@@ -3261,6 +3261,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("reflow: no reply to its script in \(String(describing: Self.replyLimit), privacy: .public), on a page still loading; the watchdog waits on it")
             return
         }
+        // Missed again by the page a rebuild under way replaces: that rebuild sees to it, and the allowance stays unspent.
+        guard rebuildingAt == nil else { return }
         // A recovery in the standby slot is replacing the page already: the rebuild waits for it, its allowance unspent.
         guard rebuildSlot.due(.noReply, page: frontPage, slotHeld: recoverySlotHeld) else {
             readerLog.notice("reflow: no reply to its script in \(String(describing: Self.replyLimit), privacy: .public); a recovery holds the standby slot, and the page is built again once it lets go, if still needed")
@@ -3340,7 +3342,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         "\(place.href.string)@\(place.locations.progression ?? -1)"
     }
 
-    /// His place: where his jump goes while it is still on its way (a page built again at the page he left took him back
+    /// His place: where his jump goes until the words there are his anchor (a page built again at the page he left took him back
     /// there, anyhoo#1502), else his anchor's, or the page's own when he has none.
     private func hisPlace() -> Locator? {
         guard let model = weakModel, !model.isClosed else { return nil }
@@ -3348,9 +3350,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return model.keeper.anchor.flatMap { model.locator(for: $0) } ?? navigator.currentLocation
     }
 
-    /// Where his jump goes, once it is sent and until it is back.
+    /// Where his jump goes, once it is sent and until the words there are his anchor.
     private var hisJumpsTarget: Locator? {
-        guard let model = weakModel, model.hisJumpIsStillOut, newestJumpStep == model.hisSteps else { return nil }
+        guard let model = weakModel, model.hisJumpStands, newestJumpStep == model.hisSteps else { return nil }
         return newestJump
     }
 
@@ -3395,8 +3397,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 guard let self else { return false }
                 guard !self.closed, self.navigator === old else { return false }
                 guard cause == .processEnded else {
-                    // Built where his jump goes, and it was refused or he has gone elsewhere since: not his place any more.
-                    return self.reflowUnsettled && (!jumps || (self.weakModel?.hisSteps == steps && self.weakModel?.hisJumpStands == true))
+                    guard self.reflowUnsettled else { return false }
+                    let sameStep = self.weakModel?.hisSteps == steps
+                    // Built where his jump goes: not once it was refused, or he has gone elsewhere.
+                    if jumps { return sameStep && self.hisJumpsTarget != nil }
+                    // Built where he was: not once a jump of his has been sent since, or a move has landed. A swipe the
+                    // silent page took no words from leaves his place the same.
+                    return self.hisJumpsTarget == nil && ((sameStep && !moving) || self.hisPlace().map(Self.placeKey) == Self.placeKey(place))
                 }
                 return self.weakModel?.hisSteps == steps && (moving || !self.isMoving) && self.hisPlace().map(Self.placeKey) == Self.placeKey(place)
             }
@@ -3440,8 +3447,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 if cause == .processEnded {
                     let moved = promotion == .unwanted && (self.isMoving || self.weakModel?.hisSteps != steps)
                     self.endedTries = moved ? 0 : self.endedTries + 1
-                } else if jumps, promotion == .unwanted, self.navigator === old, !self.hasEndedSpread {
-                    // Still silent, and his jump is over: built again where he is now.
+                } else if promotion == .unwanted, self.navigator === old, !self.hasEndedSpread {
+                    // Still silent, and his place is another now: built again there.
                     self.silentRebuilds.settled(at: Self.placeKey(place))
                     self.pageStoppedAnswering(generation: self.reflowGeneration)
                     return

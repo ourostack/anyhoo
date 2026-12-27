@@ -4785,9 +4785,6 @@ final class ReaderModel {
     /// `hisJump`, unless a later move of his has left it behind.
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
 
-    /// His newest jump is still on its way, and he hasn't been told it didn't go.
-    var hisJumpIsStillOut: Bool { hisNewestJump.map { !$0.isBack } == true && !backGaveUp }
-
     /// His newest jump is on its way or back, its page's words not yet taken, and he hasn't been told it didn't go.
     var hisJumpStands: Bool { hisNewestJump != nil && !backGaveUp }
 
