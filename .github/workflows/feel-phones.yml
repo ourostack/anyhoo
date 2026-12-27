@@ -17,6 +17,8 @@ on:
     paths:
       - .github/workflows/feel-phones.yml
       - GatefoldUITests/FeelEveryScreenUITests.swift
+      - GatefoldUITests/FixedLayoutBook.swift
+      - GatefoldUITests/FixedLayoutUITests.swift
 
 permissions:
   contents: read
@@ -37,6 +39,25 @@ jobs:
       only-testing: GatefoldUITests/FeelEveryScreenUITests
       runner: xcode-27
       at-once: 2
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
+  # A fixed-layout book on one iPhone, upright and on its side, where the two pages of a pair are shortest (#75). The
+  # iPad and the Duo have it in app.yml's shards.
+  fixed-layout:
+    name: Fixed-layout book
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo fixed layout
+      app-ref: ${{ inputs.ref }}
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: >-
+        GatefoldUITests/FixedLayoutUITests/testUpright
+        GatefoldUITests/FixedLayoutUITests/testOnItsSide
+      phones: '["iPhone 17"]'
+      runner: xcode-27
       prepare: |
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
