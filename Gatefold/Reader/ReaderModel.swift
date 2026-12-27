@@ -4838,7 +4838,8 @@ final class ReaderModel {
         defer { publishBack(back) }
         let toward = AnyURL(url: entry.link.url().removingFragment().url)
         // Scrolled, Readium's own fragment scroll finds the chapter: only columns lose it.
-        if pageTurn != .scroll, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
+        // A fixed-layout page is whole on screen, so an entry inside it is the page: there is no place in it to look for.
+        if pageTurn != .scroll, isReflowable, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
             let step = takeStep()
             var outcome = RefusedJumps.Outcome.taken
             let jump = await veiled(step: step, toward: toward, from: .contents) {
