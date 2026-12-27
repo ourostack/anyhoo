@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # GitHub Pages serves docs/ under this folder, and the pages' addresses start with it.
+      # mendelow.me copies docs/ in and serves it under this folder, and the pages' addresses start with it.
       - run: mkdir -p _site && cp -R docs _site/anyhoo
       - uses: ourostack/ouro-ui/.github/actions/check@v1.3.1352
         with:
