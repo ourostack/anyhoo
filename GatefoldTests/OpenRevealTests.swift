@@ -270,6 +270,33 @@ final class StarvedOpenPage: ReaderPage {
         model.close()
     }
 
+    /// A turn asked of the reopen picture commits while the open's settle is reading the page: the settle moves the page no
+    /// more, though the turn counts as his move only once its leaf lands (gatefold#66).
+    @Test func aSettleGivesWayToATurnWhoseLeafIsStillFalling() async throws {
+        var committed = false
+        let (model, page, _) = try await open(slowMoveLooks: nil, readLooks: 40, picture: true, answered: { model, _ in
+            guard !committed else { return }
+            committed = true
+            model.turnCommitted()
+        })
+        for _ in 0..<300 where model.reopenPicture != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        try #require(committed, "the settle never read the page, so nothing was tested")
+        #expect(!page.showsHisWords, "the settle moved the page after his turn had committed")
+        model.close()
+    }
+
+    /// The picture lifts only once neither the settle nor his jump is moving the page: a settle that begins its move during
+    /// the wait for the jump is waited for too (gatefold#66).
+    @Test func aSettleBegunDuringTheWaitForAJumpIsWaitedForToo() async {
+        var look = 0
+        await ReaderModel.untilNothingMoves(settling: { (3..<8).contains(look) }, jumping: { look < 5 }, beat: { look += 1 })
+        #expect(look == 8, "the wait ended at look \(look), with the settle's move under way until look 8")
+        // Neither one holds the picture for good.
+        look = 0
+        await ReaderModel.untilNothingMoves(settling: { true }, jumping: { true }, settleLooks: 4, jumpLooks: 6, beat: { look += 1 })
+        #expect(look == 6)
+    }
+
     /// His own place on offer, then the InkPad's further place arrives: one offer, the InkPad's, never
     /// two stacked; and Stay leaves no offer of his own behind it.
     @Test func aCloudOfferReplacesHisOwnPlaceRatherThanStackingOnIt() async throws {
