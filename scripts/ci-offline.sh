@@ -2,7 +2,7 @@
 # Runs app.yml's `CI scripts, offline` job here, before you push: every step's `run:` script, as CI runs it (bash -e,
 # pipefail), read from this checkout's app.yml, so it never drifts from the job. Run it before pushing any change to
 # scripts/ or .github/: CI's run of this job takes a pull request's round trip to say what this says in minutes.
-#   bash scripts/ci-offline.sh            # every step; prints ok or FAIL for each, and the failing step's last lines
+#   bash scripts/ci-offline.sh            # every step; prints ok or FAIL for each, and the failing step's FAIL and last lines
 #   bash scripts/ci-offline.sh --list     # the steps and their scripts, without running them
 # Exits 0 only when every step passed. A step's env that is a GitHub expression is left unset, as on a pull request.
 # Needs python3 and bash; no simulator, no network, no GitHub token.
@@ -76,7 +76,8 @@ for f in "$steps"/*.sh; do
   if env -u ONLY_TESTS bash -e -o pipefail "$f" >"$log" 2>&1 </dev/null; then
     echo "ok   $name ($(( $(date +%s) - t0 )) s)"
   else
-    echo "FAIL $name ($(( $(date +%s) - t0 )) s). Its last lines:"
+    echo "FAIL $name ($(( $(date +%s) - t0 )) s). Its FAIL lines, then its last lines:"
+    grep '^FAIL' "$log" | sed 's/^/     /'
     tail -15 "$log" | sed 's/^/     /'
     fail=1
   fi
