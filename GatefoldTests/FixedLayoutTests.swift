@@ -10,7 +10,7 @@ import WebKit
 /// gatefold#75: a fixed-layout book, shown two pages at a time in a window wider than it is tall, on the real reader.
 /// Readium names only the left page of a pair, and the app's own scripts never ran on either.
 @MainActor @Suite(.serialized, .oneHostAtATime) struct FixedLayoutTests {
-    private struct Shown {
+    @MainActor private struct Shown {
         let window: UIWindow
         let model: ReaderModel
         let host: ReaderHostController
