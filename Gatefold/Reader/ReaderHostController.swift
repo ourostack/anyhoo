@@ -3849,7 +3849,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Whether the page was still laid out in other columns than the reader's when the restore judged it. If so,
     /// waits (8 s at most) for the new columns to land and the page to stand still in them, with the reflow still
     /// open. Meanwhile the 12 s watchdog waits too, as it does for a restore placing his words.
-    private func columnsLandedLate(generation: Int) async -> Bool {
+    func columnsLandedLate(generation: Int) async -> Bool {
         func answer() async -> Any? { try? await navigator.answer(ReaderJS.columnsLaidOut) }
         func inColumns(_ answer: Any?) -> Bool? {
             ColumnsLanded.landed(answer, wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))

@@ -128,6 +128,15 @@ import WebKit
         #expect(ContinuousClock.now - began < .seconds(15))
     }
 
+    /// A window turned back upright held its cover 8 s more than the page took (run 52105056318): the restore waited for
+    /// the reader's columns, at the window's width, and a painted page keeps the width it was drawn at.
+    @Test func noTurnWaitsForColumnsThesePagesNeverTake() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        let late = await shown.host.columnsLandedLate(generation: -2)
+        #expect(!late, "the restore takes the page to be on its way to other columns")
+    }
+
     /// The app's own swipe turns the pages, so the page's scroll view has no pan, until he zooms in: then the pan is its
     /// own, and a drag looks round the page (it did nothing, run 52060351634).
     @Test func aZoomedPageHasItsPanUntilHeZoomsOut() async throws {
