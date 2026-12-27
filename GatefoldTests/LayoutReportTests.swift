@@ -158,6 +158,43 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// How he moves to another page just after a reflow has put his page back.
+    enum Move: String, CaseIterable { case turns, swipes, jumps }
+
+    /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
+    /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
+    /// page back (probe run 52061864793: a Duo folded and unfolded in Chapter XVIII came back on the book's cover).
+    @Test(arguments: Move.allCases) func aMoveJustAfterAReflowIsThePageTheNextOneKeeps(_ move: Move) async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = move == .swipes ? .slide : .curl }
+        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "the page he opened on isn't his")
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        let next = move == .jumps ? try #require(await f.publication.locate(progression: 0.7)) : try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        switch move {
+        case .turns:
+            f.page.currentLocation = next
+            f.model.userTurnedPage()
+        case .swipes:
+            f.page.currentLocation = next
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            await f.model.locationDidChange(next)
+        case .jumps: await f.model.go(toProgression: 0.7, rememberBack: true)
+        }
+        for _ in 0..<40 where f.model.keeper.anchor?.href != next.href.string { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
+        // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
+        f.model.keeper.reflowWillBegin(.posture)
+        let visible = try #require(await f.page.visibleRange())
+        #expect(f.model.keeper.reflowDidSettle(visible: visible) == .none, "\(move): the next fold puts back the page he left")
+        f.model.close()
+    }
+
     /// What his finger does round a turn of the iPad, and whether the page after it is his move.
     enum Finger: String, CaseIterable {
         case tapsBefore, tapsDuring, curlsAndSpringsBack, dragsUnderTheLoadingSign, holdsThenSwipes

@@ -4018,6 +4018,7 @@ final class ReaderModel {
         // target too: the rule outside reflows ("a report after a touch is his") errs the same way.
         if keeper.reflowing != nil, !leaving, touchedSinceLocation { owedJumpTarget = nil }
         guard keeper.reflowing == nil || leaving, !duringTurn else { return }
+        let owedByAReflow = placeOwed
         // A reader still open keeps the debt for its reflow's end (`keepOwedPlace`).
         if !leaving || isClosed { placeOwed = false }
         // Only he moves the place: a turn, a jump or a touch since the last report. A report after a
@@ -4061,11 +4062,17 @@ final class ReaderModel {
         // `moves` never sees): the rest of its reports are his too. A tap that only shows the controls
         // brings none, so it never opens the place to a late report from the layout.
         if touchedSinceLocation { layoutOnly = false }
+        // His own move since the last report: a turn or a jump (not one the reflow still owes, which its end records), or a
+        // drag that moved the page.
+        let movedHimself = (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && !placeOnly)
+            || (dragsSinceLocation > 0 && dragMovesThePage && Self.pageMoved(reportedBefore, locator))
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
-        // anchor, or repeated reflows would walk it backward a page at a time.
+        // anchor, or repeated reflows would walk it backward a page at a time. Not when he moved: the words kept were
+        // then those of the page he had left, and the next fold put it back (an open Duo folded and
+        // unfolded on the book's cover, a jump into Chapter XVIII having landed 1.1 s after a rotation).
         if recordingOwed {
             readerLog.notice("location of a move a reflow held; anchor just taken (reported \(Self.placeTag(locator), privacy: .public))")
-        } else if let settled = reflowSettledAt, Date().timeIntervalSince(settled) < reflowReportWindow {
+        } else if !movedHimself, let settled = reflowSettledAt, Date().timeIntervalSince(settled) < reflowReportWindow {
             // A reflow that ended with no words held (it gave up waiting for a book still loading) left nothing to
             // keep: the words on screen are his, or nothing takes any until he moves, and a change of posture then
             // has no place to keep (main's run 46206398808: 3 minutes on, still "no-anchor 1").
@@ -4147,7 +4154,7 @@ final class ReaderModel {
         // A report that isn't his move leaves "where he is" on his words: the running head, the
         // Cloud's "here" and the scrubber read `location`, so it names the page on screen, not
         // Readium's boundary (build 19: the head said the next chapter while his words stayed put).
-        let justReflowed = !recordingOwed && reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
+        let justReflowed = !recordingOwed && !movedHimself && reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
         let notHisMove = layoutReport || !readerMoved || justReflowed
         // Not words read before the page on screen, though (gatefold#143: after a slow launch landing
         // his words were read on the chapter's start and his page came up with no move of his; the head,
