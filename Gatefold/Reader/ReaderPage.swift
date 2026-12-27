@@ -229,4 +229,6 @@ struct ScreenNow: Equatable {
     var scrollLeft: Double
     var scrollWidth: Double
     var viewportWidth: Double
+    /// Where the screen is down the chapter, when its pages run down (Scroll): nothing moves sideways to tell a place by.
+    var down: ScreenPageGeometry.Down?
 }

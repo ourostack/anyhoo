@@ -1184,6 +1184,7 @@ final class ReaderModel {
     private func screenShows(_ place: Locator) -> Bool {
         guard keeper.reflowing == nil, let screen = page?.screenNow(), let progression = place.locations.progression,
               ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        if let down = screen.down { return down.shows(progression) }
         return ScreenPageGeometry.shows(progression: progression, scrollWidth: screen.scrollWidth,
                                         scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth)
     }
@@ -2510,6 +2511,9 @@ final class ReaderModel {
         _ = await page?.screenWhenSized(within: nil)
         guard moves == move, hisSteps == his, !isClosed else { return nil }
         guard let lagging = placeAsShown(naming: named), let page else { return nil }
+        // Down a chapter Readium scrolls the page itself: `bringScreen` puts the screen on a page across.
+        // Readium scrolls under VoiceOver too, whatever the page turn.
+        if pageTurn == .scroll || page.screenNow()?.down != nil, lagging.href == named.href { return nil }
         let started = ContinuousClock.now
         let came = await page.bringScreen(to: named)
         guard moves == move, hisSteps == his, !isClosed else { return nil }
@@ -3760,10 +3764,16 @@ final class ReaderModel {
     private func placeAsShown(on screen: ScreenNow, naming named: Locator?) -> Locator? {
         guard keeper.reflowing == nil else { return nil }
         let inFile = named.map { ScreenPageGeometry.document(screen.path, isChapter: $0.href.string) } ?? false
-        guard let at = ScreenPageGeometry.placeAsShown(named: named?.locations.progression, inShownFile: inFile,
-                                                      scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft,
-                                                      viewportWidth: screen.viewportWidth, runsDown: pageTurn == .scroll)
-        else { return nil }
+        let progression = named?.locations.progression
+        let place: Double?
+        if let down = screen.down {
+            place = down.placeAsShown(named: progression, inShownFile: inFile)
+        } else {
+            place = ScreenPageGeometry.placeAsShown(named: progression, inShownFile: inFile, scrollWidth: screen.scrollWidth,
+                                                    scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth,
+                                                    runsDown: pageTurn == .scroll)
+        }
+        guard let at = place else { return nil }
         if let named, inFile { return shownLocator(named, at: at) }
         guard let link = publication.readingOrder.first(where: {
             ScreenPageGeometry.document(screen.path, isChapter: $0.url().removingFragment().string)
@@ -3779,6 +3789,8 @@ final class ReaderModel {
         if let leaf = page?.leafUp { return leaf.screen.flatMap { placeAsShown(on: $0, naming: named) } }
         guard keeper.reflowing == nil, let screen = page?.screenNow(), screen.viewportWidth > 0,
               let shown = placeAsShown(naming: named) else { return nil }
+        // Down a chapter there are no pages to be between: the screen is his place wherever his hand has it.
+        if screen.down != nil { return shown }
         if shown.href == named.href, let at = named.locations.progression,
            abs(at * screen.scrollWidth - abs(screen.scrollLeft)) < screen.viewportWidth * 1.5 { return nil }
         let left = (abs(screen.scrollLeft) / screen.viewportWidth).rounded() * screen.viewportWidth
@@ -3906,6 +3918,8 @@ final class ReaderModel {
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
         locationReports += 1
         guard !isClosed || leaving else { return }
+        // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
+        let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
         // Readium's own report of the page just reported as it stands, coming in late (`reportedAsItStands`): taken in
         // full, but its landing check is not counted.
         var landingCheckCounts = true
@@ -4210,10 +4224,10 @@ final class ReaderModel {
         // Readium can still name another page as this move is kept: a file it has just reloaded, at its start, while the
         // screen shows the page he turned back to, and a touch that moves nothing brings that name again. The page shown
         // is his place, with the words read on it (gatefold#152, #128). Under his hand the screen is a page on its way, so
-        // the whole page nearest it is. Not in Scroll, where the screen's place down a chapter isn't read, nor just after a
-        // reflow, when the scroll view can still be on the old layout's spread (up to 0.75 s after an unfold).
+        // the whole page nearest it is; down a chapter in Scroll, the screen itself. Not just after a reflow, when the
+        // scroll view can still be on the old layout's spread (up to 0.75 s after an unfold).
         let handled = page?.isUnderHisHand == true
-        if fresh == nil, !asGiven, !leaving, !placeOnly, !justReflowed, pageTurn != .scroll, moves == judgedMove,
+        if fresh == nil, !asGiven, !leaving, !placeOnly, !justReflowed, !shownDownAsReported, moves == judgedMove,
            let shown = handled ? pageUnderHisHand(naming: reported) : placeAsShown(naming: reported) {
             reported = shown
             here = anchorLocator.flatMap { !handled && $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown
@@ -5554,7 +5568,10 @@ final class ReaderModel {
         // Landed by the screen while Readium's report is still the page he left: his page, as he sees it, is kept here.
         else if !freed, backLanded, backByScreen, steps == jump, !isClosed {
             readerLog.notice("back: trip \(trip, privacy: .public) is on the screen at \(Self.placeTag(back), privacy: .public); Readium's report (\(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)) is behind")
-            await locationDidChange(back, hisMove: true)
+            // The words just read on it, when the place he left had none: a place with no words is lost to a new layout.
+            let words = back.text.highlight == nil
+                ? anchorLocator.flatMap { $0.href == back.href && $0.text.highlight != nil && screenShows($0) ? $0.text : nil } : nil
+            await locationDidChange(words.map { text in back.copy(text: { $0 = text }) } ?? back, hisMove: true)
         }
         // Sent more than once: the dropped try's report (the chapter's start) claimed Back's move and was
         // kept, and the landing's own report then read as layout. His page is kept here, once.
@@ -5871,11 +5888,15 @@ final class ReaderModel {
         // page, so his tap removed them, unseen, and marked nothing. The same rule as the stand-in's (`placeAsShown`).
         var onHisPage: ClosedRange<Double>? = visible.start ... max(visible.start, anchor.progression + 0.0001)
         if let screen = page.screenNow() {
-            onHisPage = ScreenPageGeometry.rangeShown(
-                named: visible.start, end: anchor.progression + 0.0001,
-                inShownFile: ScreenPageGeometry.document(screen.path, isChapter: visible.href),
-                scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth,
-                runsDown: pageTurn == .scroll)
+            let inFile = ScreenPageGeometry.document(screen.path, isChapter: visible.href), end = anchor.progression + 0.0001
+            if let down = screen.down {
+                onHisPage = down.rangeShown(named: visible.start, end: end, inShownFile: inFile)
+            } else {
+                onHisPage = ScreenPageGeometry.rangeShown(
+                    named: visible.start, end: end, inShownFile: inFile,
+                    scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth,
+                    runsDown: pageTurn == .scroll)
+            }
         }
         guard let onHisPage else {
             readerLog.notice("bookmark: the screen shows another file than Readium names; nothing marked or removed")
