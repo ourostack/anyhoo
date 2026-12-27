@@ -26,4 +26,23 @@ struct BookOpenerStartTests {
         #expect(agent.hasSuffix(" iOS/\(version.majorVersion).\(version.minorVersion)"), "\(agent)")
         #expect(agent.hasPrefix("Gatefold/"), "\(agent)")
     }
+
+    /// The Try again UI test's hook holds a chapter's picture for its first two asks. On a busy Mac the fresh page was
+    /// given up on before it asked, so Try again's load was the second ask, held for good (run 52121786548).
+    @Test func tryAgainsPictureIsNeverHeldWhenTheFreshPageNeverAsked() async {
+        let picture = FrozenPicture(held: 2)
+        // Asked in a cancelled task, a held ask ends at once.
+        func isHeld() async -> Bool {
+            let before = BookOpener.stallForTest.withLock { $0.held }
+            let ask = Task { _ = await picture.stream(range: nil) { _ in } }
+            ask.cancel()
+            await ask.value
+            return BookOpener.stallForTest.withLock { $0.held } > before
+        }
+        let first = await isHeld()
+        #expect(first, "the chapter's own load is held")
+        FrozenPicture.triedAgain()
+        let second = await isHeld()
+        #expect(!second, "Try again's load is served")
+    }
 }
