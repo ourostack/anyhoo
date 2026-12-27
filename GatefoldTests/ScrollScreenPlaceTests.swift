@@ -102,11 +102,36 @@ import WebKit
         #expect(abs(screen.top - page) <= 1, "the screen is \(screen.top) pt down, the page's own scroll \(page)")
         #expect(abs(screen.length - length) <= 1, "the chapter is \(screen.length) pt long off the scroll view, \(length) by the page")
 
+        // The page and its scroll view agree where it is, asked each way, this far from the chapter's top (gatefold#1478).
+        let agreed = await host.scrollsAgreeForTest(web)
+        #expect(agreed.heardByThePage == true, "the page never reached where its scroll view is")
+        #expect(agreed.heardByTheScrollView == true, "the scroll view never reached where the page is")
+
         let here = try #require(host.navigator.currentLocation).copy(locations: { $0.progression = 0; $0.position = nil })
         try #require(here.href.string.hasSuffix(name), "Readium names another chapter")
         let shown = try #require(model.placeAsShown(naming: here), "the chapter's start was taken as the screen's place")
         #expect(abs((shown.locations.progression ?? -1) - page / length) < 0.001, "the place is \(shown.locations.progression ?? -1), the page \(page / length)")
         let there = here.copy(locations: { $0.progression = page / length })
         #expect(model.placeAsShown(naming: there) == nil, "a place on the screen was taken as off it")
+
+        // Words 10 pt down the screen are on it. Taken 44 pt higher, they were on the screen before.
+        _ = try await web.evaluateJavaScript("""
+        (() => { const top = document.scrollingElement.scrollHeight / 2;
+          const words = [...document.querySelectorAll('p')].find((p) => p.getBoundingClientRect().top + window.scrollY > top);
+          words.id = 'words-for-test'; window.scrollTo(0, Math.round(words.getBoundingClientRect().top + window.scrollY) - 10); return true; })()
+        """)
+        let miss = await host.anchorMissForTest(web, id: "words-for-test", chapter: name)
+        #expect(miss == 0, "words on the screen were found \(miss.map(String.init) ?? "nowhere, in no") pages off")
+
+        // At the chapter's very end, its last line clear of the bottom inset, and at its top, they agree too.
+        let scroll = web.scrollView
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        for (place, offset) in [("end", bottom), ("top", -scroll.adjustedContentInset.top)] {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            let agreed = await host.scrollsAgreeForTest(web)
+            let page = await Self.number(web, "window.scrollY") ?? -1
+            #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true,
+                    "at the chapter's \(place) the scroll view is at \(scroll.contentOffset.y), asked for \(offset), the page at \(page); insets \(scroll.adjustedContentInset)")
+        }
     }
 }

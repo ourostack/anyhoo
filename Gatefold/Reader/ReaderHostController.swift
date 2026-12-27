@@ -7238,12 +7238,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 elementScroll = LastResort.scrollViewOffset(ofPageScroll: at[4], rightToLeft: rtl, contentWidth: Double(scroll.contentSize.width), pageWidth: size)
                 shown = Double(scroll.contentOffset.x)
             } else {
-                // Down the page, WebKit's own scroll is the scroll view's below its top inset.
                 size = Double(scroll.bounds.height)
                 box = at[2]
                 pageScroll = at[3]
                 elementScroll = at[5]
-                shown = Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                shown = Self.pagesOwnScrollDown(scroll)
             }
             let miss = LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
             let pageLength = across ? at[7] : at[8]
@@ -7279,6 +7278,23 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return await withCheckedContinuation { once.wait($0) }
     }
 
+    /// Down a chapter (Scroll), a scroll view's offset as the page's own `window.scrollY` says it: the same at every depth,
+    /// and 0 at the chapter's top, where the offset is minus the top inset. With the inset added the two never agreed
+    /// away from the top, 44 pt apart at every depth measured (gatefold#1478).
+    private static func pagesOwnScrollDown(_ scroll: UIScrollView) -> Double {
+        max(0, Double(scroll.contentOffset.y))
+    }
+
+    /// Tests: whether the page's script and its scroll view agree where the page is, asked each way (`scrollsAgree`).
+    func scrollsAgreeForTest(_ web: WKWebView) async -> (heardByThePage: Bool?, heardByTheScrollView: Bool?) {
+        let page = await scrollsAgree(web, after: .scrollView)
+        return (page, await scrollsAgree(web, after: .page))
+    }
+    /// Tests: how many pages the last resort's look finds element `id` from the screen (`anchorMiss`).
+    func anchorMissForTest(_ web: WKWebView, id: String, chapter: String) async -> Int? {
+        await anchorMiss(web, id: id, chapter: chapter)
+    }
+
     /// Which side of a page last moved it: its scroll view (a native scroll) or its script (Readium's own scroll).
     private enum ScrollMover { case scrollView, page }
 
@@ -7294,7 +7310,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let once = AnswerOnce<Bool>()
         let deadline = Task { @MainActor in
@@ -7325,7 +7341,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let agree: @MainActor () -> Bool = { abs(inPageTerms() - to) <= 0.5 }
         if agree() { return true }
