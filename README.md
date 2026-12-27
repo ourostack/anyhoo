@@ -14,7 +14,7 @@
   <img src="docs/shots/05-midnight.webp" alt="Light by day, ink by night: the true-black Midnight page" width="28%">
 </p>
 
-[Website](https://ouroboros.bot/anyhoo/) · [Privacy](https://ouroboros.bot/anyhoo/privacy/) · [Support](https://ouroboros.bot/anyhoo/support/) · [More from Ouro](https://github.com/ourostack)
+[Website](https://mendelow.me/anyhoo/) · [Privacy](https://mendelow.me/anyhoo/privacy/) · [Support](https://mendelow.me/anyhoo/support/) · [More from Ouro](https://github.com/ourostack)
 
 - **Your place, wherever you read.** Your iPhone and iPad keep it through a folder of your own in iCloud Drive.
 - **Works with PocketBook.** Your place, highlights, notes and bookmarks sync both ways with your e-reader, down to the line.
