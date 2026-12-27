@@ -155,11 +155,13 @@ import Testing
     /// anywhere in it are missed until they are clear of both, and one move brings them there (gatefold#1497).
     @Test func wordsDownAChapterAreOnScreenOnlyClearOfItsInsets() {
         func miss(_ top: Double, at offset: Double) -> Int {
-            LastResort.missDown(top: top, offset: offset, viewport: 678, insetTop: 44, insetBottom: 34)
+            LastResort.missDown(top: top, line: 30, offset: offset, length: 10_000, viewport: 678, insetTop: 44, insetBottom: 34)
         }
         #expect(miss(5010, at: 5000) == -1, "under the status bar")
         #expect(miss(5044, at: 5000) == 0, "just below it")
-        #expect(miss(5643, at: 5000) == 0, "just above the bottom bar")
+        #expect(miss(5614, at: 5000) == 0, "its line just above the bottom bar")
+        #expect(miss(5643, at: 5000) == 1, "its top above the bottom bar, its line under it")
+        #expect(miss(9990, at: 9356) == 0, "the chapter's last words, as high as they go")
         #expect(miss(5650, at: 5000) == 1, "under the bottom bar")
         #expect(miss(0, at: -44) == 0, "the chapter's first words, at its top")
         for top in [0.0, 10, 43, 640, 670, 5000.4, 9300, 9990] {

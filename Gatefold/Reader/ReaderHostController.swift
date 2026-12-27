@@ -7065,7 +7065,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         markForTest("reader.neverPlaced", "shown at its anchor \(file)")
         lastAnchorMiss = miss
         lastAnchorMissChecked = true
-        let missText = miss.map { $0 == 0 ? "on screen" : "missed by \($0) pages" } ?? "unchecked: the page's scripts didn't answer"
+        let missText = miss.map { $0 == 0 ? "on screen" : "missed by \($0) pages" } ?? "unchecked: the page didn't say where it is, or he has none"
         readerLog.notice("place: the last resort's anchor is \(missText, privacy: .public)")
         markForTest("reader.anchorMiss", miss.map(String.init) ?? "unchecked")
         revealedForTest?()
@@ -7166,10 +7166,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if navigator.settings.readingProgression == .rtl { page = max(0, pages - 1 - page) }
             scroll.setContentOffset(CGPoint(x: CGFloat(page) * width, y: scroll.contentOffset.y), animated: false)
         } else {
-            let y = max(0, (scroll.contentSize.height - height) * fraction)
+            // Just below the top inset, as a measured anchor is: at 0 a chapter's first words were under it (gatefold#1497).
+            let length = Double(scroll.contentSize.height)
+            let y = LastResort.offsetDown(toShow: length * fraction, length: length, viewport: Double(height),
+                                          insetTop: Double(scroll.adjustedContentInset.top), insetBottom: Double(scroll.adjustedContentInset.bottom))
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
-        readerLog.notice("place: the page's scripts didn't answer; scrolled natively to \(String(format: "%.3f", fraction), privacy: .public) of its chapter's text")
+        readerLog.notice("place: the page didn't say where his anchor is, or he has none; scrolled natively to \(String(format: "%.3f", fraction), privacy: .public) of its chapter's text")
         return true
     }
 
@@ -7199,14 +7202,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func anchorMiss(_ web: WKWebView, id: String?, chapter: String) async -> Int? {
         guard let id else { return nil }
         // An element that isn't drawn (`display: none`) has no place: its box reads 0 wherever the page is.
-        let rect = "(function(){var e=document.getElementById(\(Self.jsString(id)));if(!e||!e.getClientRects().length)return null;var r=e.getBoundingClientRect();var se=document.scrollingElement||document.documentElement, vv=window.visualViewport;return {n:[r.left, window.scrollX, r.top, window.scrollY, se.scrollLeft, se.scrollTop, vv?vv.pageLeft:-1, se.scrollWidth, se.scrollHeight, performance.now()], doc:document.URL, origin:performance.timeOrigin};})()"
+        let rect = "(function(){var e=document.getElementById(\(Self.jsString(id)));if(!e||!e.getClientRects().length)return null;var r=e.getBoundingClientRect(), cs=getComputedStyle(e);var se=document.scrollingElement||document.documentElement, vv=window.visualViewport;return {n:[r.left, window.scrollX, r.top, window.scrollY, se.scrollLeft, se.scrollTop, vv?vv.pageLeft:-1, se.scrollWidth, se.scrollHeight, performance.now(), parseFloat(cs.lineHeight)||1.2*parseFloat(cs.fontSize)||0], doc:document.URL, origin:performance.timeOrigin};})()"
         // Which document each look read: its URL and `performance.timeOrigin`, which each document gets as its
         // navigation starts, so two looks with the same origin read the same document (the load probe logs its own).
         var docs: [String] = []
         func look() async -> [Double]? {
             guard let json = await ask(web, rect, within: .seconds(1)), let data = json.data(using: .utf8),
                   let got = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let at = got["n"] as? [Double], at.count == 10 else { return nil }
+                  let at = got["n"] as? [Double], at.count == 11 else { return nil }
             let doc = "\((got["doc"] as? String).map { ($0 as NSString).lastPathComponent } ?? "?") from \(String(format: "%.1f", (got["origin"] as? Double) ?? -1))"
             if docs.last != doc { docs.append(doc) }
             return at
@@ -7248,7 +7251,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // Down the page, on screen is between its insets, and a move goes straight to his anchor (`moveToAnchor`).
             anchorDownThePage = across ? nil : box + pageScroll
             let miss = across ? LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
-                : LastResort.missDown(top: box + pageScroll, offset: Double(scroll.contentOffset.y), viewport: size,
+                : LastResort.missDown(top: box + pageScroll, line: at[10], offset: Double(scroll.contentOffset.y),
+                                      length: Double(scroll.contentSize.height), viewport: size,
                                       insetTop: Double(scroll.adjustedContentInset.top), insetBottom: Double(scroll.adjustedContentInset.bottom))
             let pageLength = across ? at[7] : at[8]
             let content = Double(across ? scroll.contentSize.width : scroll.contentSize.height)

@@ -196,10 +196,18 @@ public enum LastResort {
 
     /// Down a chapter (Scroll), how many screens the anchor is from the part of the screen its insets leave clear: 0 is
     /// between them, 1 below, -1 above. Words under the status bar aren't on screen, though the page runs on behind it
-    /// (gatefold#1497). `top`: the anchor's top in the page; `offset`: the scroll view's. Within half a point is there: a
-    /// scroll view rounds an offset to the screen's own pixels.
-    public static func missDown(top: Double, offset: Double, viewport: Double, insetTop: Double, insetBottom: Double) -> Int {
-        miss(anchorLeft: top - (offset + insetTop) + 0.5, pageWidth: viewport - insetTop - insetBottom)
+    /// (gatefold#1497). `top`: the anchor's top in the page, which is `length` long; `offset`: the scroll view's. `line`:
+    /// the height of its line, which must be clear of the bottom inset too; near the chapter's end, where no move brings it
+    /// higher (`offsetDown`), its top is enough. Within half a point is there: a scroll view rounds an offset to the
+    /// screen's own pixels.
+    public static func missDown(top: Double, line: Double, offset: Double, length: Double, viewport: Double,
+                                insetTop: Double, insetBottom: Double) -> Int {
+        let clear = viewport - insetTop - insetBottom
+        let down = top - (offset + insetTop) + 0.5
+        let miss = miss(anchorLeft: down, pageWidth: clear)
+        guard miss == 0, down + min(line, clear / 2) > clear + 1 else { return miss }
+        let best = offsetDown(toShow: top, length: length, viewport: viewport, insetTop: insetTop, insetBottom: insetBottom)
+        return best > offset + 1 ? 1 : 0
     }
 
     /// Down a chapter, the scroll view's offset that puts the anchor just below the top inset, kept between the chapter's

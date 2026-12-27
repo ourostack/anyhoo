@@ -18,7 +18,7 @@ import WebKit
         let host: ReaderHostController
         let window: UIWindow
         /// Chapter XXXVII: about a fifth of the way into its file, h-9, never on its first page.
-        let entry: TOCEntry
+        var entry: TOCEntry
         let publication: Publication
     }
 
@@ -578,6 +578,26 @@ import WebKit
         print("LASTRESORT in Scroll: revealed at \(revealed.y), the heading \(top) pt down a screen of \(height), insets \(insets)")
         #expect(insets.top > 10, "nothing covers the screen's top, so this shows nothing")
         #expect(top >= insets.top - 0.5 && top < height - insets.bottom, "revealed with his anchor \(top) pt down a screen of \(height), insets \(insets)")
+    }
+
+    /// A chapter opened at its start, with no anchor to measure: the estimate lands it, its first words clear of the
+    /// status bar (gatefold#1497).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func inScrollAChapterWithNoAnchorIsShownFromItsTop() async throws {
+        var rig = try await Self.rig("last-resort-scroll-top", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let file = try #require(rig.publication.readingOrder.first { $0.href.contains(Self.chapterFile) }, "the chapter's file")
+        rig.entry = TOCEntry(id: rig.entry.id, title: "The file's start", level: 0, link: Link(href: file.href), progression: 0)
+        let host = rig.host
+        host.reloadFailsForTest = true
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil && !host.screenForTest.veil }, skipsBlankLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 90 s and the veil lifted; screen \(host.screenForTest)")
+        #expect(host.lastResortShown?.how == "an estimate")
+        let web = try #require(host.webOnScreenForTest)
+        #expect(web.url?.lastPathComponent == Self.chapterFile)
+        let revealed = try #require(host.lastResortRevealedAtForTest), inset = web.scrollView.adjustedContentInset.top
+        print("LASTRESORT in Scroll, no anchor: revealed at \(revealed.y), top inset \(inset)")
+        #expect(inset > 10, "nothing covers the screen's top, so this shows nothing")
+        #expect(abs(revealed.y + inset) <= 0.5, "revealed at \(revealed.y), its first \(revealed.y + inset) pt under the top inset")
     }
 
     /// With the page's scripts dead too, the native estimate lands within a page of his anchor.

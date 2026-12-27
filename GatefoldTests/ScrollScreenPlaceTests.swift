@@ -152,5 +152,30 @@ import WebKit
             #expect(look.after == 0, "\(which): the look after its move said \(String(describing: look.after))")
             #expect(top >= insets.top - 0.5 && top < height - insets.bottom, "\(which): \(top) pt down a screen of \(height), insets \(insets)")
         }
+
+        // Words whose top is just above the bottom inset, their line under it, are brought up.
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: middle.top - height + insets.bottom + 4), animated: false)
+        let half = await host.bringAnchorForTest(web, id: middle.id, chapter: name)
+        #expect(half.before == 1 && half.after == 0, "a line half under the bottom bar: \(half)")
+
+        // A chapter shorter than the screen: the page and the scroll view agree on its length, so a look answers at once,
+        // and its words are clear where it stands, at its top.
+        _ = try await web.evaluateJavaScript("""
+        (() => { const few = ['A few words.', 'A few more.'].map((words) => { const p = document.createElement('p'); p.textContent = words; return p; });
+          document.body.replaceChildren(...few); few[1].id = 'short-for-test'; return true; })()
+        """)
+        deadline = ContinuousClock.now + .seconds(120)
+        while scroll.contentSize.height > height, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let lengths = (page: await Self.number(web, "document.scrollingElement.scrollHeight") ?? -1, scroll: Double(scroll.contentSize.height))
+        let asked = ContinuousClock.now
+        let short = await host.bringAnchorForTest(web, id: "short-for-test", chapter: name)
+        let took = ContinuousClock.now - asked
+        let boxTop = await Self.number(web, "document.getElementById('short-for-test').getBoundingClientRect().top + window.scrollY") ?? -1
+        let shortTop = boxTop - Double(scroll.contentOffset.y)
+        print("SHORT a chapter \(lengths.page) pt long by the page, \(lengths.scroll) by the scroll view, on a screen of \(height): \(short) in \(took), the scroll view at \(scroll.contentOffset.y), his words \(shortTop) pt down")
+        #expect(lengths.scroll <= Double(height), "the page didn't become a short one")
+        #expect(short.after == 0, "a chapter shorter than the screen: \(short)")
+        #expect(shortTop >= Double(insets.top) - 0.5 && shortTop < Double(height - insets.bottom), "his words are \(shortTop) pt down")
+        #expect(abs(lengths.page - lengths.scroll) <= 1, "the page is \(lengths.page) pt long, the scroll view's \(lengths.scroll): each look waits for them to agree")
     }
 }
