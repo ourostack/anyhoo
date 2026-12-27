@@ -12,7 +12,9 @@ run counts, so a rerun that turned green counts as green.
 States:
   green       every required check concluded success, skipped or neutral
   pending     a required check has not reported or has not finished; a later completion asks again
-  superseded  none failed, but one was cancelled (stopped; before 2026-11-23 also a run a newer push to main replaced)
+  superseded  none failed, but one was cancelled, or the commit's App run was: a newer push to main replaced it while it
+              waited. Such a run has no jobs, so its checks are never reported and nothing asks again (gatefold#1433).
+              carried_by= names the newer commit whose run has its changes, carried_state= how that run stands
   red         a required check failed, timed out or could not start
 It exits 0 for every state; the workflow decides what each one means. It exits 2 when it cannot ask GitHub.
 """
@@ -26,6 +28,8 @@ import urllib.request
 
 PASS = {"success", "skipped", "neutral"}
 CANCELLED = {"cancelled"}
+WAITING = {"queued", "pending", "waiting", "requested"}
+APP = ".github/workflows/app.yml"
 REQUIRED_FILE = pathlib.Path(__file__).resolve().parent.parent / ".github" / "required-checks.txt"
 
 
@@ -72,9 +76,13 @@ def from_push(runs, suites):
     return [r for r in runs if (r.get("check_suite") or {}).get("id") in suites]
 
 
-def push_suites(repo, sha, token):
+def commit_runs(repo, sha, token):
     body = get(f"https://api.github.com/repos/{repo}/actions/runs?head_sha={sha}&event=push&per_page=100", token)
-    return {r["check_suite_id"] for r in body.get("workflow_runs", []) if r.get("head_branch") == "main"}
+    return body.get("workflow_runs", [])
+
+
+def push_suites(repo, sha, token):
+    return {r["check_suite_id"] for r in commit_runs(repo, sha, token) if r.get("head_branch") == "main"}
 
 
 def get(url, token):
@@ -107,6 +115,42 @@ def fetch_runs(repo, sha, token):
         if len(runs) >= body.get("total_count", 0) or not batch:
             return runs
         page += 1
+
+
+def app_run(runs):
+    """The newest of App's own push runs on main among a commit's workflow runs, or None."""
+    mine = [r for r in runs if r.get("path") == APP and r.get("event") == "push" and r.get("head_branch") == "main"]
+    return max(mine, key=lambda r: r["id"], default=None)
+
+
+def dropped(run):
+    """Whether main will never judge this commit: its App run ended cancelled."""
+    return bool(run) and run.get("status") == "completed" and run.get("conclusion") in CANCELLED
+
+
+def carrier(later, green=lambda sha: False):
+    """(commit, how its App run stands) of the newer commit that has a dropped one's changes, from [(sha, its App run or
+    None)], oldest first: the first whose run passed or may yet, or whose required checks are `green` though its run
+    failed (a job no check requires); else the last that ended some other way. A commit with
+    no App run (only Markdown) carries nothing to TestFlight, and one that was dropped too is passed over."""
+    ended = ("", "")
+    for sha, run in later:
+        if run is None or dropped(run):
+            continue
+        if run.get("status") != "completed":
+            return sha, "waiting to start" if run.get("status") in WAITING else "running"
+        if run.get("conclusion") == "success" or green(sha):
+            return sha, "passed"
+        ended = (sha, str(run.get("conclusion")))
+    return ended
+
+
+def carried(sha, repo, token, limit=30):
+    revs = subprocess.run(["git", "rev-list", "--first-parent", "--reverse", f"{sha}..origin/main"],
+                          check=True, capture_output=True, text=True).stdout.split()[:limit]
+    required = required_names()
+    return carrier(((rev, app_run(commit_runs(repo, rev, token))) for rev in revs),
+                   lambda rev: judge(required, main_runs(repo, rev, token))[0] == "green")
 
 
 def newer_green(sha, repo, token, limit=20):
@@ -303,6 +347,22 @@ def selftest():
     assert evaluate("endsWith(format('{0}', github.n), '3') && 'odd' || 'even'", {"github.n": 873}) == "odd"
     assert evaluate("endsWith(format('{0}', github.n), '3') && 'odd' || 'even'", {"github.n": 872}) == "even"
     assert evaluate("startsWith(github.ref, 'refs/PULL') && 'pr' || 'no'", {"github.ref": "refs/pull/7"}) == "pr"
+    # A commit whose waiting App run a newer push replaced: 4461f07's run ended cancelled with no jobs, so no check was
+    # ever reported, and 33 such commits were told a check was still running (gatefold#1433).
+    run = lambda status, conclusion=None, i=1, **over: {"id": i, "path": APP, "event": "push", "head_branch": "main",
+                                                        "status": status, "conclusion": conclusion, **over}
+    cancelled, passed = run("completed", "cancelled"), run("completed", "success")
+    assert dropped(app_run([cancelled, run("completed", "success", 9, path=".github/workflows/ouro.yml")]))
+    assert not dropped(app_run([cancelled, run("in_progress", i=2)])), "a newer run of the commit's own still judges it"
+    assert not dropped(app_run([passed])) and not dropped(app_run([])) and not dropped(run("queued"))
+    assert app_run([run("completed", "cancelled", event="workflow_dispatch"), run("queued", head_branch="x")]) is None
+    assert carrier([("b", cancelled), ("c", None), ("d", run("in_progress")), ("e", passed)]) == ("d", "running")
+    assert carrier([("b", cancelled), ("c", run("pending"))]) == ("c", "waiting to start")
+    assert carrier([("b", run("completed", "failure")), ("c", passed)]) == ("c", "passed")
+    assert carrier([("b", run("completed", "failure")), ("c", cancelled)]) == ("b", "failure")
+    # Main's 217e2497: its App run failed on a job no check requires, its required checks green.
+    assert carrier([("b", run("completed", "failure")), ("c", passed)], lambda sha: sha == "b") == ("b", "passed")
+    assert carrier([("b", cancelled)]) == carrier([]) == ("", "")
     names = required_names()
     assert "Build and unit-test the app" in names and "Real unfold" in names, names
     # The real case (2026-11-29): main's App run 46288899312 passed every App check on 32ca994a, but Real unfold's run
@@ -333,7 +393,7 @@ def selftest():
            "real-unfold.yml": split["real-unfold.yml"].replace("  push:\n    branches: [main]\n", "")}
     assert not one_run_per_commit(one, ["A", "B"]), one_run_per_commit(one, ["A", "B"])
     assert one_run_per_commit({"app.yml": split["app.yml"]}, ["A", "B"]), "a required check no main push reports is caught"
-    print(f"ci-green-gate selftest: {len(cases) + 12} cases pass; {len(names)} required checks listed")
+    print(f"ci-green-gate selftest: {len(cases) + 22} cases pass; {len(names)} required checks listed")
 
 
 def main(argv):
@@ -351,6 +411,20 @@ def main(argv):
         print(f"ci-green-gate: could not read check runs for {sha}: {exc}", file=sys.stderr)
         return 2
     state, lines = judge(required_names(), runs)
+    carried_by = carried_state = ""
+    if state in ("pending", "superseded"):
+        try:
+            run = app_run(commit_runs(repo, sha, token))
+            if run and run.get("status") != "completed":
+                state = "pending"  # run again since: its checks may yet pass
+                lines.append("its App run is running again")
+            elif state == "superseded" or dropped(run):
+                state = "superseded"
+                carried_by, carried_state = carried(sha, repo, token)
+                lines.append(f"its checks were cancelled; {carried_by[:7] or 'no newer commit yet'} carries it {carried_state}".rstrip())
+        except Exception as exc:
+            print(f"ci-green-gate: could not read App's runs for {sha} and after it: {exc}", file=sys.stderr)
+            return 2
     print(f"{sha[:7]} is {state}")
     for line in lines:
         print(f"  {line}")
@@ -366,7 +440,7 @@ def main(argv):
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a") as fh:
-            fh.write(f"state={state}\ncovered_by={covered}\n")
+            fh.write(f"state={state}\ncovered_by={covered}\ncarried_by={carried_by}\ncarried_state={carried_state}\n")
     return 0
 
 
