@@ -2095,8 +2095,8 @@ final class ReaderModel {
             // Landed by a page swapped in at its place: that place stands. Readium's new navigator names its file's start
             // first, and taken for the landing, that start is where an overtaken jump coming back late put the page
             // (gatefold#947).
-            // Nor is Readium's page the landing of a contents jump that judged its own place: an overtaken jump coming back
-            // late would put him back on the page he left (gatefold#827).
+            // Nor is Readium's page the landing of a contents jump that ended off it: an overtaken jump coming back late would
+            // put him back on the page he left. That jump named its own landing (`land(on:inside:)`, gatefold#827).
             if self.landedBySwapStep != jump, self.contentsEndedOffReport != movesAtStart { self.landed(jump, at: here) }
             // The newest jump, back after its veil let go, with no move of his since: its page is his
             // place, whatever a late report of an overtaken jump kept meanwhile (Readium can report a
@@ -2104,7 +2104,7 @@ final class ReaderModel {
             // Not one a swap landed: Readium's report then is the swapped page's file start, not its page (gatefold#947).
             // Nor a contents jump that ended off Readium's page and has judged its own place (`contentsEndedOffReport`).
             if watch.letGo, self.hisSteps == his, self.moves == movesAtStart, self.steps == jump, !self.isClosed,
-               self.landedBySwapStep != jump, self.contentsEndedOffReport != movesAtStart,
+               self.landedBySwapStep != jump, self.contentsEndedOffReport != movesAtStart, self.contentsPlaceUnread != movesAtStart,
                let here, self.recordedMoves < self.moves || self.keptPage.map({ !Self.samePage($0, here) }) == true {
                 readerLog.notice("veil: jump \(jump, privacy: .public) back past its veil; its page is his place")
                 await self.locationDidChange(here, hisMove: true)
@@ -5034,7 +5034,7 @@ final class ReaderModel {
         // move all the same, never "already kept" by that write, and writes over it.
         let leftOnItsWay = contentsLeftMove == move
         if byScreenUnread {
-            contentsEndedOffReport = move
+            contentsPlaceUnread = move
             // A place write carries the screen's words or doesn't write: Readium's report (behind) isn't his page, and
             // the page on screen with no words would reopen as a bare place. His next report or move writes it.
             readerLog.notice("contents: the jump to \(fragment, privacy: .public) is on the screen, but its words couldn't be read there; no place written from it")
@@ -5057,6 +5057,7 @@ final class ReaderModel {
             }
             return went
         }
+        if !named { landed(steps, at: here) }
         layoutOnly = false
         if leftOnItsWay {
             if owedJumpTarget?.1 == move { owedJumpTarget = nil }
@@ -5077,10 +5078,13 @@ final class ReaderModel {
         }
         return went
     }
-    /// The move of a contents jump that ended with Readium still naming another file, or behind a screen whose words couldn't
-    /// be read: the jump judged the place itself, so its veil, let go before the end, never takes Readium's page for its
-    /// landing or writes it over the place kept (gatefold#827).
+    /// The move of a contents jump that ended with Readium still naming another file: the jump judged the place itself, so
+    /// its veil, let go before the end, never takes Readium's page for its landing or writes it over the place kept
+    /// (gatefold#827).
     @ObservationIgnored private var contentsEndedOffReport: Int?
+    /// The move of a contents jump on the screen whose words couldn't be read there: it writes no place, nor does its veil.
+    /// Where it landed is still known (`jumpOnScreen`).
+    @ObservationIgnored private var contentsPlaceUnread: Int?
     /// Where a contents jump into `href` ended: the page Readium names there, or the page shown when Readium names another.
     /// Readium can still name the page he left once the reads run out (gatefold#827); with that page still shown, the place
     /// the jump was going to. Once he has taken the page over (`tookOver`), only the page he is on: with Readium naming the file he
