@@ -293,10 +293,11 @@ final class SlipPage: ReaderPage {
         #expect(o.model.backLocator == nil, "the way back to the page he is on stayed up")
     }
 
-    /// His swipe in slide or scroll mode, a spread on: its touch, the page moving, and Readium's report of it, which
+    /// His swipe in slide or scroll mode, a spread on: its touch, his finger travelling, the page moving, and Readium's report of it, which
     /// clears the touch that brought it (`touchesSinceLocation`).
     private func swipe(_ o: Opened, to progression: Double) async {
         o.model.noteInteraction()
+        o.model.noteDrag()
         o.page.slip(toProgression: progression)
         if let here = o.page.currentLocation { await o.model.locationDidChange(here) }
     }
@@ -323,9 +324,11 @@ final class SlipPage: ReaderPage {
 
     /// The same swipe reported just after a reflow finished (a turn of the iPad inside the guard's looks): its report
     /// is taken as the reflow's, which never sets `hasMoved`. The reflow's window is lengthened so the swipe's report
-    /// is the reflow's on any runner, however slow.
+    /// is the reflow's on any runner, however slow. In slide, where a finger moves the page: in curl, a touch this soon
+    /// after a reflow with no turn of ours is no move of his (anyhoo#1376).
     @Test func aSwipeOfHisJustAfterAReflowIsNeverPulledBack() async throws {
         let o = try await open(at: 0.20968)
+        o.model.setPreferences { $0.pageTurn = .slide }
         o.model.reflowReportWindow = 600
         await o.model.locationDidChange(o.saved)
         o.model.reflowDidBegin()
