@@ -1,0 +1,123 @@
+import Foundation
+import GatefoldCore
+import ReadiumNavigator
+import ReadiumShared
+import Testing
+import UIKit
+import WebKit
+@testable import Gatefold
+
+/// gatefold#75: a fixed-layout book, shown two pages at a time in a window wider than it is tall, on the real reader.
+/// Readium names only the left page of a pair, and the app's own scripts never ran on either.
+@MainActor @Suite(.serialized, .oneHostAtATime) struct FixedLayoutTests {
+    private struct Shown {
+        let window: UIWindow
+        let model: ReaderModel
+        let host: ReaderHostController
+        func page(_ n: Int) throws -> Locator {
+            let link = model.publication.readingOrder[n - 1]
+            return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml, locations: .init(progression: 0))
+        }
+        func anchor(_ n: Int, at progression: Double = 0) throws -> ReadingAnchor {
+            ReadingAnchor(href: try page(n).href.string, progression: progression, text: nil)
+        }
+        func end() {
+            model.close()
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            window.isHidden = true
+        }
+    }
+
+    private func shown(_ size: CGSize) async throws -> Shown {
+        let file = URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString).epub")
+        try FixedLayoutBook.epub().write(to: file)
+        let publication = try await BookOpener.shared.open(file)
+        try #require(publication.metadata.layout == .fixed)
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString)"))
+        await app.library.merge([CloudBook(fastHash: "fixed", name: "fixed.epub", title: "Fixed")])
+        let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app)
+        let host = try #require(model.hostController)
+        root.addChild(host)
+        host.view.frame = root.view.bounds
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        let up = HangGuard()
+        while !model.pageReady, !up.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        try #require(model.pageReady, "the book's first page came up")
+        return Shown(window: window, model: model, host: host)
+    }
+
+    /// The page read until it holds `anchor`, or 40 reads: Readium's report follows its go by a beat.
+    private func range(_ shown: Shown, holding anchor: ReadingAnchor) async throws -> VisibleRange? {
+        var range: VisibleRange?
+        for _ in 0..<40 {
+            range = await shown.host.pageRange()
+            if range?.contains(anchor) == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return range
+    }
+
+    private func go(_ shown: Shown, to page: Int) async throws {
+        let to = try shown.page(page), sent = HangGuard()
+        // Readium refuses a go while its navigator is busy.
+        while await !shown.host.go(to: to), !sent.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    /// A jump to the right-hand page of a pair has landed once the pair is on screen, wherever in the page it was aimed.
+    @Test func aRightHandPageOnScreenHoldsItsPlace() async throws {
+        let shown = try await shown(CGSize(width: 1200, height: 800))
+        defer { shown.end() }
+        try await go(shown, to: 5)
+        let range = try await range(shown, holding: shown.anchor(5))
+        let named = shown.host.currentLocation?.href.string
+        let (three, four, five, six) = (try shown.anchor(3), try shown.anchor(4), try shown.anchor(5), try shown.anchor(6))
+        let inside = try shown.anchor(5, at: 0.6)
+        #expect(named == four.href, "Readium names the left page")
+        #expect(range?.contains(five) == true, "the right-hand page, \(String(describing: range))")
+        #expect(range?.contains(inside) == true, "a place inside the right-hand page")
+        #expect(range?.contains(four) == true, "the left-hand page")
+        #expect(range?.contains(three) != true, "the page before the pair")
+        #expect(range?.contains(six) != true, "the page after the pair")
+    }
+
+    /// One page at a time, a page holds its own places and its partner's is off screen.
+    @Test func aPageOnItsOwnHoldsOnlyItsOwnPlaces() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        try await go(shown, to: 5)
+        let range = try await range(shown, holding: shown.anchor(5))
+        let (partner, inside) = (try shown.anchor(4), try shown.anchor(5, at: 0.6))
+        #expect(range?.contains(inside) == true, "\(String(describing: range))")
+        #expect(range?.contains(partner) != true)
+    }
+
+    /// The app's helpers run on a fixed-layout page: Readium quotes a script inside a JavaScript template there, where
+    /// the `${` in one of them ended every script in a syntax error.
+    @Test func theAppsHelpersRunOnThesePages() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        let went = await shown.host.navigator.evaluateJavaScript(ReaderJS.install)
+        if case let .failure(error) = went { Issue.record("the helpers didn't run: \(error)") }
+        let words = await shown.host.visibleRange()?.text
+        #expect(words?.contains("A red door") == true, "the page's words are read, not \(words ?? "nothing")")
+    }
+
+    /// A page drawn at another scale than its scroll view's points never has the scroll view's width, so a jump doesn't
+    /// wait for it to (2 s and more on every jump and every open, run 52052252859).
+    @Test func noJumpWaitsForAWidthThesePagesNeverTake() async throws {
+        let shown = try await shown(CGSize(width: 1200, height: 800))
+        defer { shown.end() }
+        let began = ContinuousClock.now
+        _ = await shown.host.screenWhenSized(within: .seconds(20))
+        #expect(ContinuousClock.now - began < .seconds(15))
+    }
+}

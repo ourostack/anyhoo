@@ -86,13 +86,14 @@ final class FixedLayoutUITests: XCTestCase {
 
         zoom(from: before, showing: with(2))
 
+        let left = look("before the jump", until: { !$0.numbers.isEmpty })?.numbers ?? []
         jump(to: 5)
         expect(with(5), "Contents to a right-hand page")
         say("landing \(value("reader.jumpLanding")), Back \(el("reader.back").exists)")
         let back = el("reader.back")
         if back.waitForExistence(timeout: 10) {
             back.tap()
-            expect(with(2), "Back after the jump")
+            expect(left, "Back after the jump")
         } else {
             XCTFail("a jump offers Back")
         }
@@ -118,6 +119,12 @@ final class FixedLayoutUITests: XCTestCase {
         let last = expect(with(5), "ended, launched and reopened")
         tapEdge(forward: true)
         expect(with(6), "a tap forward after the reopen")
+        // The bar's slider goes to a place inside a page (0.32 of eight pages is well into the third).
+        controls(up: true)
+        let bar = el("reader.scrubber")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5)))
+        expect(with(3), "the slider to a right-hand page")
         if let first, let last { say("plate \(first.plate) at the open, \(last.plate) at the reopen") }
     }
 
@@ -136,9 +143,11 @@ final class FixedLayoutUITests: XCTestCase {
         say("zoom: plate \(before.plate) to \(near?.plate ?? -1)")
         XCTAssertGreaterThan(near?.plate ?? 0, before.plate * 1.4, "a pinch zooms in")
         // Zoomed in, a drag looks round the page: it turns nothing.
-        let at = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
-        at.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)))
-        look("zoomed in and dragged", until: { _ in true })
+        let at = window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+        at.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.6)))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let dragged = look("zoomed in and dragged", until: { $0.plate > before.plate * 1.4 })
+        XCTAssertTrue(Set(dragged?.numbers ?? [0]).isSubset(of: pages), "a drag on a zoomed page turned it: \(dragged?.numbers ?? [])")
         window.pinch(withScale: 0.3, velocity: -2)
         let far = expect(pages, "zoomed out again")
         XCTAssertEqual(far?.plate ?? 0, before.plate, accuracy: 0.02, "zoomed out, the page is as it was")
@@ -202,7 +211,7 @@ final class FixedLayoutUITests: XCTestCase {
         var same = 0, last: Seen?, path: [String] = []
         for read in 1...looks where Date() < hung {
             if AppGone.ended(app, step, read: read) { return nil }
-            let now = Self.read(app.screenshot().image)
+            let now = Self.read(Self.upright(XCUIScreen.main.screenshot().image))
             let words = "\(now.numbers)"
             if path.last != words { path.append(words) }
             same = done(now) && now.numbers == last?.numbers && abs(now.plate - (last?.plate ?? -1)) < 0.01 ? same + 1 : 0
@@ -219,6 +228,14 @@ final class FixedLayoutUITests: XCTestCase {
 
     private static func text(_ box: CGRect) -> String {
         String(format: "%.2f-%.2f x %.2f-%.2f", box.minX, box.maxX, box.minY, box.maxY)
+    }
+
+    /// The picture as the reader holds the device: a screenshot taken on its side keeps its pixels upright and says so
+    /// beside them, and an app's own is cut to the wrong half (the iPad on its side, run 52052252859).
+    private static func upright(_ image: UIImage) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
     }
 
     /// The pages in `image`, by their papers' colours. A paper counts once it covers 2% of the screen, so the edge of a
@@ -287,6 +304,6 @@ final class FixedLayoutUITests: XCTestCase {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let test = name.filter { $0.isLetter || $0 == " " }.split(separator: " ").last.map(String.init) ?? "test"
         let file = "fixed-\(test)-\(String(format: "%02d", shots))-\(step.replacingOccurrences(of: " ", with: "-")).png"
-        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+        try? Self.upright(XCUIScreen.main.screenshot().image).pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
     }
 }
