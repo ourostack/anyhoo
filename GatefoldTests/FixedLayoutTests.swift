@@ -173,6 +173,30 @@ import WebKit
         #expect(loaded == wanted)
     }
 
+    /// A jump to the page or pair beside, as Contents makes one, is a turn to the navigator, which then keeps only what it
+    /// left: with no turn of the app's to ask again, the pair ahead took 8 to 12 s to come after 8 s on the page
+    /// (run 52092428391). Nothing here asks after the jump.
+    @Test(arguments: [false, true]) func aJumpToTheNextPagesKeepsBothSidesReadyToo(onItsSide: Bool) async throws {
+        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        try await go(shown, to: 4)
+        let before = onItsSide ? [2, 3, 4, 5, 6, 7] : [3, 4, 5]
+        let asked = HangGuard()
+        while await loadedPages(shown) != before, !asked.hasPassed {
+            shown.host.prepareNextChapter()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await go(shown, to: onItsSide ? 6 : 5)
+        let wanted = onItsSide ? [4, 5, 6, 7, 8] : [4, 5, 6]
+        let ready = HangGuard()
+        var loaded = await loadedPages(shown)
+        while loaded != wanted, !ready.hasPassed {
+            try await Task.sleep(for: .milliseconds(100))
+            loaded = await loadedPages(shown)
+        }
+        #expect(loaded == wanted)
+    }
+
     /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
     /// spent a minute on it (run 52060354792).
     @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
@@ -187,10 +211,13 @@ import WebKit
         let wanted: [Int?] = two ? [4, 5] : [onItsSide ? 4 : 5]
         let numbered = HangGuard()
         while shown.model.screenNumbers != wanted, !numbered.hasPassed {
+            // The new layout's reflow can put the book back where it opened, after the go.
+            let there = try await shown.host.pageRange()?.contains(shown.anchor(5)) ?? false
+            if !there { try await go(shown, to: 5) }
             await shown.model.refreshScreenNumbers()
             try await Task.sleep(for: .milliseconds(100))
         }
-        #expect(shown.model.screenNumbers == wanted)
+        #expect(shown.model.screenNumbers == wanted, "at \(String(describing: shown.host.currentLocation?.href.string)), \(shown.host.pagesOnScreen) on screen")
         #expect(shown.model.screenPages?.total == 8)
         #expect(shown.model.pagesLeftLabel == nil)
         #expect(shown.host.countersMadeForTest == 0)

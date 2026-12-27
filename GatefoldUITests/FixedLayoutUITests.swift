@@ -172,7 +172,11 @@ final class FixedLayoutUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let dragged = look("zoomed in and dragged", until: { $0.plate > before.plate * 1.4 })
         XCTAssertTrue(Set(dragged?.numbers ?? [0]).isSubset(of: pages), "a drag on a zoomed page turned it: \(dragged?.numbers ?? [])")
-        XCTAssertGreaterThan(abs((dragged?.plateAcross ?? 0) - (near?.plateAcross ?? 0)), 0.05, "a drag on a zoomed page moves it")
+        // By the plates, or by an edge of a page: a pair's two plates, each cut off by the screen, can balance out.
+        func edges(_ seen: Seen?) -> [Double] { (seen?.pages ?? []).flatMap { [$0.box.minX, $0.box.maxX] } }
+        let moved = abs((dragged?.plateAcross ?? 0) - (near?.plateAcross ?? 0)) > 0.05 || edges(dragged).count != edges(near).count
+            || zip(edges(dragged), edges(near)).contains { abs($0 - $1) > 0.05 }
+        XCTAssertTrue(moved, "a drag on a zoomed page moves it: \(edges(near)) to \(edges(dragged))")
         window.pinch(withScale: 0.3, velocity: -2)
         // The simulator can give the page one finger of the two, which drags it (run 52072055657): asked again on the
         // page itself, which leaves the window's margins out, and said. A plate cut off by the edge reads small, so the
