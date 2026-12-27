@@ -1,7 +1,7 @@
 import OuroFeel
 import XCTest
 
-/// Saves the app's pages, on made-up books, for Ouro Feel's review of a build that's out (feel-phones.yml). It judges nothing.
+/// Saves the app's main pages, on made-up books, for Ouro Feel's review of a build that's out (feel-phones.yml). It judges nothing.
 @MainActor
 final class PagesUITests: XCTestCase {
     private let app = XCUIApplication()
@@ -12,10 +12,11 @@ final class PagesUITests: XCTestCase {
         let feel = OuroFeel(app)
         func save(_ page: String, once id: String) {
             guard el(id).waitForExistence(timeout: 120) else { return XCTFail("\(page) never came up (\(id)), so it was not saved") }
+            if id != "library.grid", el("reader.page").exists, !bookIsReady() { return XCTFail("\(page): the book never settled, so it was not saved") }
             feel.expect(feel.savePage(page))
         }
         let base = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES"]
-        let shelf = base + ["-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES", "-GatefoldDownloadAll", "YES"]
+        let shelf = base + ["-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "curl"]
         let book = "gutenberg-pride-and-prejudice"
 
         // What people open Anyhoo to do, a page at a time, so the review can count the taps.
@@ -31,7 +32,8 @@ final class PagesUITests: XCTestCase {
 
         for (sheet, id, page) in [("contents", "contents.header", "Contents"), ("appearance", "appearance.panel", "Your Page"),
                                   ("customize", "appearance.fonts", "Fine-Tune")] {
-            launch(shelf + ["-GatefoldOpenBook", book, "-GatefoldGoTo", "0.12", "-GatefoldSheet", sheet])
+            // At the book's start, where Contents opens at its top whether or not the book got there first.
+            launch(shelf + ["-GatefoldOpenBook", book, "-GatefoldSheet", sheet])
             save(page, once: id)
         }
         launch(shelf + ["-GatefoldOpenBook", book, "-GatefoldShowEnd", "YES"])
@@ -40,7 +42,18 @@ final class PagesUITests: XCTestCase {
 
     private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
+    private func bookIsReady() -> Bool {
+        let ready = el("reader.pageReady")
+        for read in 0..<240 {
+            if AppGone.ended(app, "the page's settle", read: read) { return false }
+            if ready.exists, ready.value as? String == "1" { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        return false
+    }
+
     private func launch(_ arguments: [String]) {
+        XCUIDevice.shared.orientation = .portrait
         app.terminate()
         app.launchArguments = arguments
         app.launch()
