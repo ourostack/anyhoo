@@ -27,7 +27,8 @@ final class DriftingPage: ReaderPage {
     var rangeOnScreen: VisibleRange?
     func pageRange() async -> VisibleRange? {
         await beforeRange?()
-        return rangeOnScreen ?? (await visibleRange())
+        if let rangeOnScreen { return rangeOnScreen }
+        return await visibleRange()
     }
 
     /// Whether Readium's loading sign is up.
