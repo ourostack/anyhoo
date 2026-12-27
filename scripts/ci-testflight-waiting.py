@@ -6,7 +6,7 @@
 
 Between 25 and 26 December no build went out for 24 hours, and a row of passed TestFlight runs hid it. The issue says since
 when changes have waited and what for, opens once the oldest has waited `LIMIT_HOURS`, is rewritten only when what it says
-changes, and closes when a build carries them. A change counts from its merge, and only when the app is built from it
+changes, and closes once none has waited that long. A change counts from its merge, and only when the app is built from it
 (scripts/changelog.py `app_files`), as testflight.yml's Decide judges it.
 
 Eight hours: over builds 98 to 145 the oldest change waited 3.9 h at the median and 7.5 h at the third quarter, so it marks
