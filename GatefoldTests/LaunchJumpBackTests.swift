@@ -134,6 +134,7 @@ final class ColdLaunchPage: ReaderPage {
         // A page is a twentieth of the file, so the place is at least four pages past the file start.
         let page = ColdLaunchPage(at: opening, span: 0.05, loadsAtRead: 4)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: goTo)
+        model.judgeLaunchJumpByReads()
         page.model = model
 
         await model.load()
