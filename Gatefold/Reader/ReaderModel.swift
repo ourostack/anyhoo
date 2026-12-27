@@ -3924,7 +3924,8 @@ final class ReaderModel {
     /// first swipe; a jump made as the reflow laid out), this page is saved.
     /// `turnedOrJumped`: a page whose words can't be read (a picture) is his too, as it is at any other time; after a drag
     /// it may not have moved.
-    private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, recheck: Bool) {
+    /// `given`: a place given to be kept (`asGiven`) stands as it is, with its own words when it has them.
+    private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, given: Locator?, recheck: Bool) {
         let movesNow = moves, reflow = reflowCount, reported = lastReported
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
@@ -3936,7 +3937,13 @@ final class ReaderModel {
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
                 return
             }
-            guard await self.captureAnchor() != nil, self.moves == movesNow, let words = self.anchorLocator else { return }
+            if let given, let text = given.text.highlight {
+                self.keeper.userSettled(on: ReadingAnchor(href: given.href.string, progression: given.locations.progression ?? 0,
+                                                          text: ReaderJS.normalize(text)))
+                self.anchorLocator = given
+                return
+            }
+            guard await self.captureAnchor() != nil, self.moves == movesNow, given == nil, let words = self.anchorLocator else { return }
             self.location = words
             readerLog.notice("location after reflow; he moved, the words of his new page taken at \(Self.placeTag(words), privacy: .public)")
             // A newer page reported meanwhile, a second swipe's, is saved by its own report.
@@ -4115,7 +4122,8 @@ final class ReaderModel {
                 readerLog.notice("location after reflow; no anchor to keep, \(taken == nil ? "none taken" : "his words taken", privacy: .public) (reported \(Self.placeTag(locator), privacy: .public))")
                 recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn), counts: landingCheckCounts)
             } else if !placeOnly, turnedOrJumped || (pageDragsSinceReflow > 0 && Self.pageMoved(reportedBefore, locator)) {
-                takeWordsOfThePageHeMovedTo(turnedOrJumped: turnedOrJumped, recheck: !touchedAtReport)
+                takeWordsOfThePageHeMovedTo(turnedOrJumped: turnedOrJumped, given: asGiven ?? hisMove ? locator : nil,
+                                            recheck: !touchedAtReport)
             } else {
                 readerLog.notice("location after reflow; anchor kept (reported \(Self.placeTag(locator), privacy: .public))")
                 recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn), counts: landingCheckCounts)
