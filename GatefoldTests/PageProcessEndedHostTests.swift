@@ -220,7 +220,8 @@ import WebKit
         rig.host.rebuildHeldForTest = false
         while rig.host.rebuildOutcomesForTest.isEmpty, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
         let first = try #require(rig.host.rebuildOutcomesForTest.first, "the page built at the place he left never ended")
-        #expect(first == .unwanted, "the page built at the place he left ended \(first), not refused for his move")
+        // Refused for his move, or out of the slot already: a slow load of his new page puts another there first (#1491).
+        #expect(first == .unwanted || first == .notInSlot, "the page built at the place he left ended \(first), not refused")
 
         while rig.host.rebuildingAt != nil || rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string,
               ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
