@@ -71,7 +71,6 @@ final class DriftingPage: ReaderPage {
         let page: DriftingPage
         let app: AppModel
         let publication: Publication
-        let sync: StubSync
     }
 
     static let hisWords = "these are the words at the top of the page he is reading now"
@@ -95,7 +94,7 @@ final class DriftingPage: ReaderPage {
         // Readium's first report: the page the book opened on.
         await model.locationDidChange(start)
         try await Task.sleep(for: .milliseconds(300))
-        return Fixture(model: model, page: page, app: app, publication: publication, sync: sync)
+        return Fixture(model: model, page: page, app: app, publication: publication)
     }
 
     /// Readium's report of the next chapter's first page: a different boundary, a different file.
@@ -501,34 +500,39 @@ final class DriftingPage: ReaderPage {
     /// He takes the Cloud's place just after a fold and drags as it lands: the landing is his place, and the page the layout
     /// names next isn't saved over it.
     @Test func aCloudLandingEndsADragsClaim() async throws {
-        let f = try await Self.open()
+        let f = try await ReaderSyncTests.make(remote: { pub, mapper in
+            try await ReaderSyncTests.inkPadPlace(pub, mapper, index: 12, percent: 40)
+        }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
+        await f.model.load()
         f.model.setPreferences { $0.pageTurn = .slide }
-        let mapper = try #require(await ReaderSyncTests.mapper(f.publication))
-        await f.sync.setRemote(try await ReaderSyncTests.inkPadPlace(f.publication, mapper, index: 12, percent: 40))
-        await f.model.checkRemote()
-        for _ in 0..<200 where f.model.suggestion == nil { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(f.model.suggestion != nil, "the Cloud's place was never offered")
+        try #require(f.model.suggestion != nil, "the Cloud's place is offered")
         f.model.reflowReportWindow = 60
         f.model.keeper.reflowWillBegin(.posture)
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         var dragged = false
-        f.model.landingWriteWait = { [model = f.model] in
+        f.model.landingWriteWait = { [model = f.model, page = f.page] in
             guard !dragged else { return }
             dragged = true
+            page.anchorText = Self.nextWords
+            page.setWords(Self.nextWords)
+            await model.captureAnchor()
             model.noteInteraction()
             model.noteDrag()
         }
-        f.page.words = Self.nextWords
         await f.model.acceptSuggestion()
         try #require(dragged, "the landing was never recorded")
         let landed = try #require(f.page.currentLocation)
         // Readium names the landing's page again, which spends the drag's touch.
         await f.model.locationDidChange(landed)
-        try await Task.sleep(for: .milliseconds(200))
-        let kept = f.model.keptPlace?.locations.progression
-        try await Self.theLayoutMovesThePage(f)
+        try await Task.sleep(for: .milliseconds(300))
+        let kept = try #require(f.model.keptPlace?.locations.progression)
+        f.page.anchorText = "words the layout put on the page in the new columns"
+        f.page.setWords("words the layout put on the page in the new columns")
+        f.page.currentLocation = landed.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
         #expect(f.model.keptPlace?.locations.progression == kept, "the layout's page was saved over the Cloud's place")
         f.model.close()
     }
