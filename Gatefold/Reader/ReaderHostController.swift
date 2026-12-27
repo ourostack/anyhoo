@@ -2425,7 +2425,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return nil
         }
         guard let host = navigator.view, !navigator.settings.verticalText else { return unread("not a page across") }
+        // Down the page the width says nothing of the place: read as if across, a chapter in Scroll was on screen from its
+        // start to its end, and he was put in the middle of it on reopening (gatefold#1477).
+        guard pagesRunAcross else { return unread("its pages run down (Scroll)") }
         guard let web = Self.webViewOnScreen(in: host) else { return unread("no web view on screen") }
+        // Still loading, it has the width of the blank page before the chapter: 980 pt, under a 900 pt view.
+        guard !web.isLoading else { return unread("the chapter is still loading") }
         guard let file = web.url?.lastPathComponent, !file.isEmpty,
               (named.href.string.components(separatedBy: "#").first ?? "").removingPercentEncoding?
                 .split(separator: "/").last.map(String.init) == file else {
