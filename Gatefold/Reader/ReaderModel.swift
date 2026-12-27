@@ -5119,6 +5119,9 @@ final class ReaderModel {
         moves += 1
         let back = rememberPlace()
         defer { publishBack(back) }
+        // The tap that followed the link is no swipe, as a tap for the controls isn't (`controlsTapped`): counted as one,
+        // it made the page still on screen his, and leaving while the file loaded kept nothing (gatefold#284).
+        touchesSinceLocation = 0
         var outcome = RefusedJumps.Outcome.taken
         let move = moves
         noteLinkOnItsWay(link, placed: nil, move: move)
