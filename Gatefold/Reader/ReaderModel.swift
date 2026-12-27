@@ -548,7 +548,8 @@ final class ReaderModel {
         return "\(page) of \(total)"
     }
     var pagesLeftLabel: String? {
-        guard let (href, geometry) = lastGeometry, let left = screenPages?.pagesLeft(href: href, column: geometry.column - (geometry.verso ? 1 : 0)) else { return nil }
+        // A fixed-layout book's file is one page, always the last in its file.
+        guard isReflowable, let (href, geometry) = lastGeometry, let left = screenPages?.pagesLeft(href: href, column: geometry.column - (geometry.verso ? 1 : 0)) else { return nil }
         switch left {
         case 0, 1: return "Last page in chapter"
         default: return "\(left) pages left in chapter"
@@ -684,14 +685,13 @@ final class ReaderModel {
     /// Where this reader keeps the book's screen-page counts; tests give each reader its own.
     @ObservationIgnored var pageStore: ScreenPageStore = ReaderModel.sharedPageStore
 
-    /// What the book's pages are cut by now; nil in scroll, which has no pages, and in a fixed-layout book,
-    /// whose files are its pages: there is nothing to count.
+    /// What the book's pages are cut by now; nil in scroll, which has no pages.
     var screenLayout: ScreenPageLayout? {
         let prefs = preferences
-        guard isReflowable, prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
+        guard prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
         let epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width)
         return ScreenPageLayout(width: layout.pageFrame.width, height: layout.pageFrame.height,
-                                columnsPerScreen: layout.columns == .two ? 2 : 1, fontScale: prefs.fontScale,
+                                columnsPerScreen: layout.columns == .two && isReflowable ? 2 : 1, fontScale: prefs.fontScale,
                                 lineHeight: epub.lineHeight ?? 0, margins: appliedPageMargins ?? epub.pageMargins ?? 1,
                                 font: prefs.font.rawValue, justify: prefs.justify)
     }
@@ -728,6 +728,8 @@ final class ReaderModel {
         }
         if screenPages?.layout != key {
             screenPages = pageStore.load(book: bookID, layout: key, readingOrder: readingOrderHrefs)
+            // A fixed-layout book's files are its pages: numbered at once. Laid out to be counted, a pair never settled.
+            if !isReflowable { readingOrderHrefs.forEach { screenPages?.record(href: $0, columns: 1) } }
             screenNumbers = nil
             lastGeometry = nil
             // A new layout's count owes nothing to the last one's.
@@ -752,12 +754,20 @@ final class ReaderModel {
         }
         guard screenPages?.layout == key else { return }
         lastGeometry = (href, looked)
-        screenNumbers = screenPages?.screen(href: href, geometry: looked)
+        screenNumbers = isReflowable ? screenPages?.screen(href: href, geometry: looked) : fixedNumbers(from: href)
         // A count kept from before, or the chapter in view just counted, can be the last piece the slip needed.
         recountAheadSlip()
         if screenNumbers == nil {
             readerLog.debug("pages: no number yet for \(href, privacy: .public): \(self.screenPages?.uncounted.count ?? -1, privacy: .public) uncounted, clean \(geometry.isClean, privacy: .public), this chapter \(self.screenPages?.pages(of: href).map(String.init) ?? "nil", privacy: .public)")
         }
+    }
+
+    /// A fixed-layout book's numbers: each page on screen its own. A page alone where two fit, such as a cover,
+    /// stands between the two places a number goes, and has none.
+    private func fixedNumbers(from href: String) -> [Int?]? {
+        guard let first = screenPages?.number(href: href, progression: 0) else { return nil }
+        guard layout.columns == .two else { return [first] }
+        return host?.pagesOnScreen == 2 ? [first, first + 1] : [nil, nil]
     }
 
     private func startCounting() {

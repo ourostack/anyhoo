@@ -1676,7 +1676,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     func screenGeometry() async -> (href: String, geometry: ScreenPageGeometry)? {
-        await Self.geometry(of: navigator, columns: columns)
+        if isFixedLayout {
+            return navigator.currentLocation.map { ($0.href.string, ScreenPageGeometry(scrollWidth: 1, scrollLeft: 0, viewportWidth: 1, columnsPerScreen: 1)) }
+        }
+        return await Self.geometry(of: navigator, columns: columns)
     }
 
     func layoutSettled(within limit: Duration) async -> Bool {
@@ -4532,6 +4535,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private var isFixedLayout: Bool { publication.metadata.layout == .fixed }
+    /// How many of a fixed-layout book's pages are on screen: one, or a pair.
+    var pagesOnScreen: Int { navigator.viewport?.resources.count ?? 1 }
     /// A fixed-layout page he has pinched larger than it opens. A reflowable page has no zoom.
     private var isZoomedIn: Bool {
         guard isFixedLayout, let page = navigator.viewIfLoaded, let scroll = Self.webViewOnScreen(in: page)?.scrollView else { return false }

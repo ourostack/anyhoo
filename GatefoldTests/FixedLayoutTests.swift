@@ -155,14 +155,22 @@ import WebKit
         #expect(loaded == wanted)
     }
 
-    /// The count lays a chapter's words out in columns, which these pages have none of: it ran a minute in three hidden
-    /// web views and numbered nothing (run 52060354792). It isn't begun, and no "Counting pages…" waits on it.
-    @Test func noPagesAreCounted() async throws {
-        let shown = try await shown(CGSize(width: 800, height: 1200))
+    /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
+    /// spent a minute on it (run 52060354792).
+    @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
+        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200))
         defer { shown.end() }
-        await shown.model.refreshScreenNumbers(recount: true)
-        #expect(!shown.model.awaitingNumber)
-        #expect(shown.model.screenPages == nil)
+        try await go(shown, to: 5)
+        let two = shown.model.layout.columns == .two
+        let wanted: [Int?] = two ? [4, 5] : [onItsSide ? 4 : 5]
+        let numbered = HangGuard()
+        while shown.model.screenNumbers != wanted, !numbered.hasPassed {
+            await shown.model.refreshScreenNumbers()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(shown.model.screenNumbers == wanted)
+        #expect(shown.model.screenPages?.total == 8)
+        #expect(shown.model.pagesLeftLabel == nil)
         #expect(shown.host.countersMadeForTest == 0)
     }
 }
