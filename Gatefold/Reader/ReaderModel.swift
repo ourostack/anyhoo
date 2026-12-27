@@ -1330,7 +1330,8 @@ final class ReaderModel {
             // Both waited for together: a settle that began its move during the wait for the jump was still moving the page
             // as the picture lifted, or turned the leaf's own turn away (gatefold#66).
             await Self.untilNothingMoves(
-                settling: { self.openSettleGoing && !self.isClosed },
+                // For a turn, Readium's own work too: it refuses a turn while busy, and his swipe was lost (gatefold#1457).
+                settling: { (self.openSettleGoing || self.app.reopenQueuedTurn != nil && self.host?.navigator.isNavigating == true) && !self.isClosed },
                 jumping: { self.app.reopenQueuedTurn != nil && self.host?.jumpUnderWay == true && self.hisMoves == self.movesAtQueuedTurn && !self.isClosed },
                 beat: { try? await Task.sleep(for: .milliseconds(50)) })
             // Closed meanwhile: the picture and its turn went with the book.
