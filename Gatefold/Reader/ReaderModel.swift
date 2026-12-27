@@ -3988,7 +3988,7 @@ final class ReaderModel {
     /// He dragged just after a reflow, and Readium names another page (`locator`) than the last (`before`): his swipe's, or
     /// one the layout named. In a book not moved in yet, or once the layout's own late report has spent the drag's touch,
     /// the report alone saves nothing, and his swipe's page was lost (anyhoo#1498). It is saved here once the page itself
-    /// shows he swiped: the words kept as the report came are off the screen, the page on it holds the place named, his hand
+    /// shows he swiped: the words kept as he dragged are off the screen, the page on it holds the place named, his hand
     /// is off it, and nothing has happened since. Otherwise the drag's page is still to come. One drag, one page.
     private func lookForThePageHisDragBrought(_ locator: Locator, from before: Locator?) {
         guard dragOwesItsPage, !isWarming, !recordingOwed, !placeOwed, let before, Self.pageMoved(before, locator),
@@ -3997,7 +3997,7 @@ final class ReaderModel {
               goingBack == nil, strayBack == nil, strayJump == nil else { return }
         // Its touch still pending in a book moved in: the report saves its page, as at any other time.
         guard !(touchedSinceLocation && hasMoved) else { return dragOwesItsPage = false }
-        let movesNow = moves, reflow = reflowCount, dragsNow = drags, kept = keeper.anchor
+        let movesNow = moves, reflow = reflowCount, dragsNow = drags, kept = wordsAsHeDragged
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), let range = await self.page?.pageRange(),
                   self.dragOwesItsPage, self.moves == movesNow, self.reflowCount == reflow, self.drags == dragsNow, !self.isClosed,
@@ -4016,6 +4016,8 @@ final class ReaderModel {
             self.dragOwesItsPage = false
             self.hasMoved = true
             self.layoutOnly = false
+            // The words of this page are his, whichever were taken on the way to it.
+            self.draggedSinceReflow = true
             // Reading on, and a move of the page, as a swipe reported at any other time is.
             self.readOnAfterJump()
             self.hisSteps += 1
@@ -4463,6 +4465,7 @@ final class ReaderModel {
         dragsSinceLocation += 1
         draggedSinceReflow = true
         dragOwesItsPage = true
+        wordsAsHeDragged = keeper.anchor
         // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
         if touchLetGo {
             touchLetGo = false
@@ -4487,6 +4490,8 @@ final class ReaderModel {
     /// A drag since the last reflow ended and his last move could have moved the page, and no report has named the page it
     /// brought yet (`locationDidChange`).
     @ObservationIgnored private var dragOwesItsPage = false
+    /// The words kept for him as that drag began: a page passed on its way can have its own taken before the last is named.
+    @ObservationIgnored private var wordsAsHeDragged: ReadingAnchor?
 
     /// His scroll's words, read as the device turned before Readium reported it: the place the turn's restore puts
     /// back, as a turn's page is (`takeTurnUnderReflow`), not the place from before the scroll.

@@ -23,9 +23,11 @@ final class DriftingPage: ReaderPage {
     var isUnderHisHand: Bool { underHisHand }
     /// Runs before the page's own range is answered, as a slow page's would be.
     var beforeRange: (() async -> Void)?
+    /// The page really on screen, when it isn't the one Readium names.
+    var rangeOnScreen: VisibleRange?
     func pageRange() async -> VisibleRange? {
         await beforeRange?()
-        return await visibleRange()
+        return rangeOnScreen ?? (await visibleRange())
     }
 
     /// Whether Readium's loading sign is up.
@@ -74,7 +76,7 @@ final class DriftingPage: ReaderPage {
     static let nextWords = "a different page of words that a swipe brought onto the screen"
 
     /// Frankenstein opened fresh in the middle of one chapter, with no place of the Cloud's.
-    static func open() async throws -> Fixture {
+    static func open(words: String = hisWords) async throws -> Fixture {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
@@ -85,7 +87,7 @@ final class DriftingPage: ReaderPage {
         let href = publication.readingOrder[10].url().string
         let start = Locator(href: try #require(AnyURL(string: href)), mediaType: .xhtml,
                             locations: .init(progression: 0.4, totalProgression: 0.30))
-        let page = DriftingPage(at: start, words: hisWords)
+        let page = DriftingPage(at: start, words: words)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page)
         await model.load()
         // Readium's first report: the page the book opened on.
@@ -298,8 +300,8 @@ final class DriftingPage: ReaderPage {
     }
 
     /// A fold settles, then he drags in Slide; its report hasn't come yet.
-    private static func dragsJustAfterAReflow(movedBefore: Bool) async throws -> Fixture {
-        let f = try await open()
+    private static func dragsJustAfterAReflow(movedBefore: Bool, words: String = hisWords) async throws -> Fixture {
+        let f = try await open(words: words)
         f.model.setPreferences { $0.pageTurn = .slide }
         if movedBefore {
             f.page.currentLocation = f.page.currentLocation?.copy(locations: { $0.progression = 0.5; $0.totalProgression = 0.31 })
@@ -428,6 +430,35 @@ final class DriftingPage: ReaderPage {
         try #require(landed, "the landing was never saved")
         try await Self.theLayoutMovesThePage(f)
         #expect(f.model.keptPlace?.locations.progression == next.locations.progression, "the layout's page was saved over the landing")
+        f.model.close()
+    }
+
+    /// A cover has no words to look for: a swipe off it, into the next file, is saved, and a boundary the layout names in the
+    /// cover's own file is not.
+    @Test func aSwipeOffAPageWithNoWordsIsSaved() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false, words: "")
+        let before = f.model.keptPlace?.locations.progression
+        f.page.currentLocation = f.page.currentLocation?.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.01 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.locations.progression == before, "a boundary in the cover's own file was saved as a swipe")
+        let next = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        let saved = try await Self.saves(f, next)
+        #expect(saved, "the page he swiped to from the cover was never saved")
+        f.model.close()
+    }
+
+    /// Readium names one page while another is on the screen: the one named is not saved.
+    @Test func aPageNamedButNotOnTheScreenIsNotSaved() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let saved = f.model.keptPlace?.locations.progression
+        let here = try #require(f.page.currentLocation)
+        f.page.rangeOnScreen = VisibleRange(href: here.href.string, start: 0.8, end: 0.83, text: Self.nextWords)
+        try await Self.theLayoutMovesThePage(f)
+        #expect(f.model.keptPlace?.locations.progression == saved, "a page that isn't on the screen was saved")
         f.model.close()
     }
 
