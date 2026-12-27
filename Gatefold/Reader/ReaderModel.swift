@@ -1327,14 +1327,18 @@ final class ReaderModel {
             }
             // The picture never lifts onto a page still loading (#38), nor one the open's settle is moving.
             await host?.waitWhileLoading()
-            for _ in 0..<Self.revealLooks where openSettleGoing && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
             // A turn asked of the picture: its lifted leaf lands on the live page beneath, then the
             // picture goes. Without a lifted leaf (no leaf to lift), the turn plays on the live page.
             // Asked after a jump still on its way, it is the newer move: it is played where the jump lands.
             // One asked before the jump is dropped below, and holds nothing.
-            if app.reopenQueuedTurn != nil {
-                for _ in 0..<240 where host?.jumpUnderWay == true && hisMoves == movesAtQueuedTurn && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
-            }
+            // Both waited for together: a settle that began its move during the wait for the jump was still moving the page
+            // as the picture lifted, or turned the leaf's own turn away (gatefold#66).
+            await Self.untilNothingMoves(
+                // For a turn, Readium's own work too: it refuses a turn while busy, and his swipe was lost (gatefold#1457).
+                settling: { (self.openSettleGoing || self.app.reopenQueuedTurn != nil && self.hisMoves == self.movesAtQueuedTurn
+                              && self.host?.navigator.isNavigating == true) && !self.isClosed },
+                jumping: { self.app.reopenQueuedTurn != nil && self.host?.jumpUnderWay == true && self.hisMoves == self.movesAtQueuedTurn && !self.isClosed },
+                beat: { try? await Task.sleep(for: .milliseconds(50)) })
             // Closed meanwhile: the picture and its turn went with the book.
             guard !isClosed else { return }
             let same = !reopenAdapted && (reopenPageFrame.map { abs($0.minY - layout.pageFrame.minY) < 1 && abs($0.height - layout.pageFrame.height) < 1 && abs($0.width - layout.pageFrame.width) < 1 } ?? true)
@@ -1365,6 +1369,20 @@ final class ReaderModel {
             pageShownAt = Date()
             if LaunchOptions.isUITest { refreshBookmarkState(await page?.visibleRange()) }
             readerLog.notice("reopen: the live page took the picture's place at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (\(same ? "same layout, swapped" : "laid out differently, faded", privacy: .public))")
+        }
+    }
+
+    /// Waits, in looks, until neither the open's settle nor a jump of his is moving the page, each look asking both. Each
+    /// has its own bound, so a move that never ends can't keep the picture up.
+    static func untilNothingMoves(settling: () -> Bool, jumping: () -> Bool, settleLooks: Int = revealLooks, jumpLooks: Int = 240,
+                                  beat: () async -> Void) async {
+        var settled = 0, jumped = 0
+        while true {
+            let settle = settled < settleLooks && settling(), jump = jumped < jumpLooks && jumping()
+            guard settle || jump else { return }
+            if settle { settled += 1 }
+            if jump { jumped += 1 }
+            await beat()
         }
     }
 
@@ -2445,7 +2463,7 @@ final class ReaderModel {
             let onTop = await page?.settleLanding(anchor) { [weak self] in
                 guard let self else { return false }
                 return self.moves == move && self.hisMoves == his && self.steps == step
-                    && self.keeper.reflowing == nil && !self.isClosed
+                    && self.keeper.reflowing == nil && !self.turnFalling && !self.isClosed
             } ?? false
             if settlingLanding?.move == move { settlingLanding = nil }
             if onTop { wordsOnTop = words }
@@ -2711,7 +2729,8 @@ final class ReaderModel {
 
     private func settle(on locator: Locator, move: Int, his: Int? = nil, loaded: Bool = false, offerOnceInView: Bool = false) async {
         guard let words = locator.text.highlight.map(ReaderJS.normalize), let probe = Self.settleProbe(locator) else { return }
-        func current() -> Bool { moves == move && his.map { hisSteps == $0 } != false && !isClosed }
+        // A turn of his that has committed counts as a move only once its leaf lands (gatefold#66).
+        func current() -> Bool { moves == move && his.map { hisSteps == $0 } != false && !turnFalling && !isClosed }
         let t0 = ContinuousClock.now
         for round in 0..<4 {
             // A page already loaded (the standby) can be read at once.
