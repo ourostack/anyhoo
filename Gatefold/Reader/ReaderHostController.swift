@@ -307,6 +307,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// (ourostack/swift-toolkit's preload).
     /// True when it asked the navigator for the chapter (a web view beside the page, so a page process launched).
     @discardableResult func prepareNextChapter() -> Bool {
+        if isFixedLayout { return preparePagesBeside() }
         let forward = navigator.currentLocation?.locations.progression.map { $0 >= 0.5 } ?? lastTurnForward
         guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming, !isTurning, counter == nil, !countPausedForTurns,
               chapterReadyForward != forward else { return false }
@@ -325,6 +326,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.notice("chapter ready: the one \(forward ? "after" : "before", privacy: .public) loads beside the page; the app's footprint \(MemoryFootprint.text(MemoryFootprint.appBytes()), privacy: .public)")
         return true
     }
+    /// A fixed-layout book's `prepareNextChapter`: each page is a file whose place always reads as its start, so the one
+    /// behind was always the one kept, and every turn on waited 3 to 5 s for its page (gatefold#75). Both sides are kept,
+    /// asked for again at each landing: a turn leaves the navigator keeping only the page it came from.
+    private func preparePagesBeside() -> Bool {
+        guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming,
+              !isTurning else { return false }
+        navigator.preload(previousPositions: 1, nextPositions: 1)
+        defer { pagesBesideAsked = true }
+        return !pagesBesideAsked
+    }
+    private var pagesBesideAsked = false
     /// The launch the chapter kept ready holds after his tap, and its spread once it has begun, until its page process asks for its page.
     private var chapterLaunch: (token: Int, spread: Int?)?
 

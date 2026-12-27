@@ -680,10 +680,11 @@ final class ReaderModel {
     /// Where this reader keeps the book's screen-page counts; tests give each reader its own.
     @ObservationIgnored var pageStore: ScreenPageStore = ReaderModel.sharedPageStore
 
-    /// What the book's pages are cut by now; nil in scroll, which has no pages.
+    /// What the book's pages are cut by now; nil in scroll, which has no pages, and in a fixed-layout book,
+    /// whose files are its pages: there is nothing to count.
     var screenLayout: ScreenPageLayout? {
         let prefs = preferences
-        guard prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
+        guard isReflowable, prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
         let epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width)
         return ScreenPageLayout(width: layout.pageFrame.width, height: layout.pageFrame.height,
                                 columnsPerScreen: layout.columns == .two ? 2 : 1, fontScale: prefs.fontScale,
