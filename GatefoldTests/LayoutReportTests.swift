@@ -159,7 +159,7 @@ final class DriftingPage: ReaderPage {
     }
 
     /// How he moves to another page just after a reflow has put his page back.
-    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, opensFromContents }
+    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, jumpsBeforeItSettles, opensFromContents }
 
     /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
     /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
@@ -171,9 +171,11 @@ final class DriftingPage: ReaderPage {
         f.model.reflowReportWindow = 60
         f.model.keeper.reflowWillBegin(.posture)
         f.model.reflowDidBegin()
+        let left = f.page.currentLocation, next = try Self.nextChapter(f)
+        // Its landing is reported only once the reflow has settled.
+        if move == .jumpsBeforeItSettles { await f.model.go(toProgression: 0.7, rememberBack: true) }
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        let left = f.page.currentLocation, next = try Self.nextChapter(f)
         /// Readium names the page he moved to, once it is on screen.
         func shows(_ page: Locator?) async {
             f.page.words = Self.nextWords
@@ -195,6 +197,7 @@ final class DriftingPage: ReaderPage {
             // The page moves only after the jump has read the words it left, as it did in that run.
             await f.model.go(toProgression: 0.7, rememberBack: true)
             await shows(f.page.currentLocation)
+        case .jumpsBeforeItSettles: await shows(f.page.currentLocation)
         case .opensFromContents:
             await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
             await shows(next)
@@ -230,9 +233,28 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// He swipes just after a fold, and the page's script still answers with the page he left as Readium names the next:
+    /// nobody puts the old words back over the page he is swiping to.
+    @Test func aSwipeJustAfterAReflowIsNotPulledBack() async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.currentLocation = try Self.nextChapter(f)
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.page.lookedForWords.isEmpty, "the words of the page he left were put back under his swipe")
+        f.model.close()
+    }
+
     /// What he did round a fold: a turn just before it, whose second look (700 ms on) comes after the fold's restore, or a
-    /// drag that moved no page, before it or just after.
-    enum Before: String, CaseIterable { case turns, dragsAndMovesNothing, dragsAfterItAndMovesNothing }
+    /// drag that moved no page: before it, just after, or after it under Readium's loading sign.
+    enum Before: String, CaseIterable { case turns, dragsAndMovesNothing, dragsAfterItAndMovesNothing, dragsUnderTheLoadingSign }
 
     /// Nothing he did moved the page after it: the page the new layout names then is not his, and his words stay
     /// kept, or folds one after another would walk his place backward.
@@ -256,12 +278,13 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        // The new layout's page starts earlier than his words, or doesn't hold them yet as a turn's second look comes. After a
-        // drag, Readium even names the next chapter with his words still on screen.
+        // The new layout's page doesn't hold his words yet. After a drag that could have moved it they are still on screen,
+        // though Readium even names the next chapter.
         let here = try #require(f.page.currentLocation)
         f.page.words = "words from a little before his that start the page in the new columns, then "
-            + (before == .turns ? "none of his" : his)
-        if before == .dragsAfterItAndMovesNothing {
+            + (before == .dragsAfterItAndMovesNothing ? his : "none of his")
+        f.page.loadingChapter = before == .dragsUnderTheLoadingSign
+        if before == .dragsAfterItAndMovesNothing || before == .dragsUnderTheLoadingSign {
             f.model.noteInteraction()
             f.model.noteDrag()
         }
