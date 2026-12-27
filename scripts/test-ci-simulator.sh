@@ -35,7 +35,9 @@ case "$*" in
   # $FAKE_BOOTOUT_HANGS it gets no answer and removes nothing.
   # $FAKE_BOOTOUT_SLOW: it takes that many seconds, then works. Its end is logged, so a test can tell what ran during it.
   "simctl spawn "*" launchctl bootout "*)
-    echo "$*" >> "$FAKE/simctl"
+    # `cat`, not `echo`: bash writes a line this long (72 paths) in pieces, and the removal logged meanwhile landed
+    # inside it (run 52065880535; 5 of 300 tries with `echo`, 0 of 300 with `cat`).
+    cat <<<"$*" >> "$FAKE/simctl"
     [ -z "${FAKE_BOOTOUT_HANGS:-}" ] || exec /bin/sleep 5
     [ -z "${FAKE_BOOTOUT_SLOW:-}" ] || /bin/sleep "$FAKE_BOOTOUT_SLOW"
     for path in "${@:6}"; do b="${path##*/}"; echo "${b%.plist}" >> "$FAKE/booted-out"; done
