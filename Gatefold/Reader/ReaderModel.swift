@@ -4328,8 +4328,13 @@ final class ReaderModel {
 
     /// His scroll's words, read as the device turned before Readium reported it: the place the turn's restore puts
     /// back, as a turn's page is (`takeTurnUnderReflow`), not the place from before the scroll.
-    func takeScrollUnderTurn(_ words: Locator) {
+    /// `jumpsBack`: `hisJumpsBack` as the read began. A jump that came back since is newer: the words are the page he left.
+    func takeScrollUnderTurn(_ words: Locator, jumpsBack: Int) {
         guard !isClosed, let text = words.text.highlight else { return }
+        guard jumpsBack == hisJumpsBack else {
+            readerLog.notice("reflow: his jump came back as his scroll was read; the scroll was on the page he left, not his place")
+            return
+        }
         // A scroll since his jump came back is his newer place, though not yet counted as a step of his.
         if hisJump?.isBack == true { hisJump = nil }
         let anchor = ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0,
@@ -4579,36 +4584,36 @@ final class ReaderModel {
 
     /// The place of his jump that a restore puts back (`takeJumpUnderReflow`), measured again in the page as laid out now:
     /// it was measured before the turn, and the same number in a spread can be the spread before (build 146's log: 0.77419
-    /// upright was 0.7778 on its side). Taken once two reads agree, as `land(on:inside:)` takes it. The new place, or nil
-    /// when there is nothing to measure it by or it couldn't be measured: then the place it had stands.
-    func measureJumpAgain(stillWanted: @MainActor () -> Bool) async -> Locator? {
-        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, jump.fragment != nil || jump.words != nil else { return nil }
+    /// upright was 0.7778 on its side). Taken once two reads agree in the columns the page is to have, as
+    /// `land(on:inside:)` takes it. A jump with no element to measure by (a percent, Back) keeps its number, as the same
+    /// jump made after the turn would; so does one that couldn't be measured.
+    func measureJumpAgain(stillWanted: @MainActor () -> Bool) async {
+        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, let fragment = jump.fragment else { return }
         // Another jump, or his words taken since: this place is no longer the one put back.
         func current() -> Bool {
             stillWanted() && !isClosed && hisNewestJump?.count == jump.count && keeper.reflowing != nil && keeper.anchor?.text == nil
                 && keeper.anchor?.href == place.href.string
         }
         var last: Double?
-        for _ in 0..<8 {
-            guard current(), let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, place.href.string) else { return nil }
-            var found: Double?
-            if let fragment = jump.fragment { found = await page?.progression(ofFragment: fragment) }
-            else if let words = jump.words { found = await page?.progression(of: words) }
-            guard current() else { return nil }
-            if let found, found < 0 { return nil }
+        for _ in 0..<Self.columnReads {
+            guard current(), let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, place.href.string) else { return }
+            let found = await page?.inItsColumns() == false ? nil : await page?.progression(ofFragment: fragment)
+            guard current() else { return }
+            if let found, found < 0 { return }
             if let found, let last, abs(found - last) < 0.001 {
                 let again = place.copy(locations: { $0.progression = found; $0.position = nil })
                 hisJump?.place = again
                 keeper.turnUnderReflow(ReadingAnchor(href: place.href.string, progression: found, text: nil))
                 anchorLocator = again
                 readerLog.notice("reflow: his jump's place measured again in this layout, \(found, privacy: .public) (it was \(place.locations.progression ?? -1, privacy: .public))")
-                return again
+                return
             }
             last = found
             try? await Task.sleep(for: .milliseconds(160))
         }
-        return nil
     }
+    /// How many reads, 160 ms apart, a place measured again waits for the page to take its new columns.
+    private static let columnReads = 25
 
     /// His newest jump, from when he asks for it until the words on its page are taken as his anchor.
     private struct HisJump {
@@ -4624,15 +4629,16 @@ final class ReaderModel {
         var isBack = false
         /// Where he sent it, with no words; nil when that isn't known.
         var place: Locator?
-        /// What its place in the file is found by in another layout: a Contents entry's fragment, or the words there.
+        /// The Contents entry's element that place was measured at, to find it by in another layout.
         var fragment: String?
-        var words: String?
         /// A reflow's restore gave way to it while it was out.
         var restoreGaveWay = false
         /// A reflow ended before its place was kept, its own report still to come.
         var reflowEnded = false
     }
     @ObservationIgnored private var hisJump: HisJump?
+    /// How many of his jumps have come back.
+    @ObservationIgnored private(set) var hisJumpsBack = 0
     /// `hisJump`, unless a later move of his has left it behind.
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
 
@@ -4650,13 +4656,14 @@ final class ReaderModel {
         let place = place ?? jumpOnItsWay.flatMap { $0.move == moves ? $0.target : nil }
         guard !jump.isBack || (jump.place?.locations.progression == nil && place?.locations.progression != nil) else { return }
         guard went else { return hisJumpEnds(count) }
+        if !jump.isBack { hisJumpsBack += 1 }
         hisJump?.isBack = true
         hisJump?.place = place?.copy(text: { $0 = Locator.Text() })
         hisJump?.fragment = fragment
-        // Long enough to be found only there (a search's word can be all over the file).
-        hisJump?.words = place?.text.highlight.map(ReaderJS.normalize).flatMap { $0.count >= 24 ? $0 : nil }
         jumpBackForTest?(hisJump?.place)
     }
+    /// Tests only: runs as a Contents jump's place is measured in its file, before the page is sent there.
+    @ObservationIgnored var jumpMeasuredForTest: (@MainActor (Double?) -> Void)?
     /// Tests only: runs as a jump of his comes back, before its words are taken, so the page can turn just then.
     @ObservationIgnored var jumpBackForTest: (@MainActor (Locator?) -> Void)?
 
@@ -5081,90 +5088,104 @@ final class ReaderModel {
         let loading = { [weak self] in self?.page?.isLoadingChapter == true }
         var budget = JumpLanding.Budget(), read = 0, letGo = false
         let limit = veilLimit()
-        while target == nil, !absent, wanted(), budget.take(loading: loading()) {
-            read += 1
-            // Looked at every read, so its look before (`VeilLimit.letGo`) is the read before.
-            let reached = limit.reached(beats: read - 1)
-            if !letGo, budget.waited > 0 || limit.byTap, reached, veilMayLetGo(limit) {
-                letGo = true
-                readerLog.notice("contents: the jump to \(fragment, privacy: .public) still on its way after \(read - 1, privacy: .public) reads (\(limit.heldSeconds, privacy: .public) s\(limit.byTap ? ", his tap" : "", privacy: .public)); the veil lets go, the jump goes on")
-                host?.abandonVeil(jump: jump, after: limit.letGo)
-            }
-            if let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, href) {
-                // -1: laid out, and no such element (a broken anchor): Readium's landing stands. A place is
-                // taken once two reads agree: a layout still settling (its columns not final) can read
-                // another (CI run 42852464361 took 0 for a place 0.79 into its file).
-                if let p = await page?.progression(ofFragment: fragment) {
-                    if p < 0 { absent = true } else if let last = lastRead, abs(last - p) < 0.001 {
-                        target = p
-                        if contentsJumpOnItsWay?.move == move { contentsJumpOnItsWay?.inFile = p }
-                    } else { lastRead = p }
-                } else { lastRead = nil }
-            } else if read % JumpLanding.resendEvery == 0 {
-                // Refused while a web view loaded (the page never reached the file): asked again, unless a newer move
-                // of his overtook it.
-                if moves == move { await page?.go(to: link) } else {
-                    readerLog.notice("go: a Contents resend for move \(move, privacy: .public) dropped, never sent: his move \(self.moves, privacy: .public) overtook it")
-                }
-            }
-            if target == nil, !absent { await jumpBeat() }
-        }
         var landed = false
         // Landed by the screen while Readium's report is behind it: the place kept is the page on screen.
         var byScreen: Locator?
         // Landed by the screen, but its words couldn't be read there: nothing is written from it.
         var byScreenUnread = false
-        if let target, wanted(), let at = page?.currentLocation {
-            let place = ReadingAnchor(href: at.href.string, progression: target, text: nil)
-            let locator = at.copy(locations: { $0.fragments = []; $0.progression = target }, text: { $0 = Locator.Text() })
-            // On its page already, as Readium placed the fragment while the file loaded, once Readium's report names
-            // that page too: the place written is the report, and a report still naming the file's start kept the
-            // file's start under the chapter he saw (main run 46178410452, 2 of 112 such landings in five runs).
-            // A report that never comes is sent for, as a page short of the fragment is.
-            func reportShows(_ shown: VisibleRange) -> Bool {
-                guard let now = page?.currentLocation else { return false }
-                return shown.contains(ReadingAnchor(href: now.href.string, progression: now.locations.progression ?? -1, text: nil))
+        // Turned, folded or resized under it, its place is another in the new layout: it is measured there and gone to again.
+        var layout = reflowSerial, turns = 0, columnWaits = 0
+        repeat {
+            if layout != reflowSerial {
+                readerLog.notice("contents: the page was laid out again under the jump to \(fragment, privacy: .public); its place (\(target ?? -1, privacy: .public)) is measured again")
+                layout = reflowSerial
+                turns += 1
+                (target, lastRead, landed, byScreen, byScreenUnread) = (nil, nil, false, nil, false)
             }
-            var onPage = false
-            if let shown = await page?.pageRange(), shown.contains(place) {
-                if readiumBehindScreen(locator) {
-                    // On its page and on the screen, with Readium's report behind: landed, nothing sent, no wait.
-                    onPage = true
-                    byScreen = await screensWords(locator)
-                    byScreenUnread = byScreen == nil
-                    readerLog.notice("contents: the jump to \(fragment, privacy: .public) was on its page and the screen shows it; Readium's report (\(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)) is behind, so nothing is sent")
+            while target == nil, !absent, wanted(), budget.take(loading: loading()) {
+                read += 1
+                // Looked at every read, so its look before (`VeilLimit.letGo`) is the read before.
+                let reached = limit.reached(beats: read - 1)
+                if !letGo, budget.waited > 0 || limit.byTap, reached, veilMayLetGo(limit) {
+                    letGo = true
+                    readerLog.notice("contents: the jump to \(fragment, privacy: .public) still on its way after \(read - 1, privacy: .public) reads (\(limit.heldSeconds, privacy: .public) s\(limit.byTap ? ", his tap" : "", privacy: .public)); the veil lets go, the jump goes on")
+                    host?.abandonVeil(jump: jump, after: limit.letGo)
+                }
+                if let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, href) {
+                    // -1: laid out, and no such element (a broken anchor): Readium's landing stands. A place is
+                    // taken once two reads agree: a layout still settling (its columns not final) can read
+                    // another (CI run 42852464361 took 0 for a place 0.79 into its file).
+                    // Turned since, it can still be in its old columns.
+                    var laidOut = true
+                    if turns > 0, columnWaits < Self.columnReads, await page?.inItsColumns() == false { laidOut = false; columnWaits += 1 }
+                    if laidOut, let p = await page?.progression(ofFragment: fragment) {
+                        if p < 0 { absent = true } else if let last = lastRead, abs(last - p) < 0.001 {
+                            target = p
+                            if contentsJumpOnItsWay?.move == move { contentsJumpOnItsWay?.inFile = p }
+                            jumpMeasuredForTest?(p)
+                        } else { lastRead = p }
+                    } else { lastRead = nil }
+                } else if read % JumpLanding.resendEvery == 0 {
+                    // Refused while a web view loaded (the page never reached the file): asked again, unless a newer move
+                    // of his overtook it.
+                    if moves == move { await page?.go(to: link) } else {
+                        readerLog.notice("go: a Contents resend for move \(move, privacy: .public) dropped, never sent: his move \(self.moves, privacy: .public) overtook it")
+                    }
+                }
+                if target == nil, !absent { await jumpBeat() }
+            }
+            if let target, wanted(), let at = page?.currentLocation {
+                let place = ReadingAnchor(href: at.href.string, progression: target, text: nil)
+                let locator = at.copy(locations: { $0.fragments = []; $0.progression = target }, text: { $0 = Locator.Text() })
+                // On its page already, as Readium placed the fragment while the file loaded, once Readium's report names
+                // that page too: the place written is the report, and a report still naming the file's start kept the
+                // file's start under the chapter he saw (main run 46178410452, 2 of 112 such landings in five runs).
+                // A report that never comes is sent for, as a page short of the fragment is.
+                func reportShows(_ shown: VisibleRange) -> Bool {
+                    guard let now = page?.currentLocation else { return false }
+                    return shown.contains(ReadingAnchor(href: now.href.string, progression: now.locations.progression ?? -1, text: nil))
+                }
+                var onPage = false
+                if let shown = await page?.pageRange(), shown.contains(place) {
+                    if readiumBehindScreen(locator) {
+                        // On its page and on the screen, with Readium's report behind: landed, nothing sent, no wait.
+                        onPage = true
+                        byScreen = await screensWords(locator)
+                        byScreenUnread = byScreen == nil
+                        readerLog.notice("contents: the jump to \(fragment, privacy: .public) was on its page and the screen shows it; Readium's report (\(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)) is behind, so nothing is sent")
+                    } else {
+                        var reads = 0
+                        while !reportShows(shown), reads < JumpLanding.reportReads, wanted() {
+                            await jumpBeat()
+                            reads += 1
+                        }
+                        onPage = reportShows(shown)
+                        if reads > 0 {
+                            readerLog.notice("contents: the jump to \(fragment, privacy: .public) was on its page; its report \(onPage ? "named it after \(reads) reads" : "never did, so the jump is sent there", privacy: .public)")
+                        }
+                    }
+                }
+                if onPage {
+                    landed = true
                 } else {
-                    var reads = 0
-                    while !reportShows(shown), reads < JumpLanding.reportReads, wanted() {
-                        await jumpBeat()
-                        reads += 1
-                    }
-                    onPage = reportShows(shown)
-                    if reads > 0 {
-                        readerLog.notice("contents: the jump to \(fragment, privacy: .public) was on its page; its report \(onPage ? "named it after \(reads) reads" : "never did, so the jump is sent there", privacy: .public)")
+                    landed = await JumpLanding.land(
+                        target: place,
+                        // This jump's own chapter at its measured place: a correction, not a newer jump of his.
+                        // Asked again here, on the main actor as it sends: a newer jump of his that came in since
+                        // `land`'s own check never gets this one's correction sent to its navigator.
+                        go: { [weak self] in wanted() ? await self?.page?.go(correcting: locator) == true : false },
+                        visible: { [weak self] in await self?.page?.pageRange() },
+                        reported: { [weak self] in self?.reportOrScreen(locator) },
+                        stillWanted: { [weak self] in wanted() && self?.reflowSerial == layout },
+                        loading: loading,
+                        beat: jumpBeat)
+                    if landed, readiumBehindScreen(locator) {
+                        byScreen = await screensWords(locator)
+                        byScreenUnread = byScreen == nil
                     }
                 }
             }
-            if onPage {
-                landed = true
-            } else {
-                landed = await JumpLanding.land(
-                    target: place,
-                    // This jump's own chapter at its measured place: a correction, not a newer jump of his.
-                    // Asked again here, on the main actor as it sends: a newer jump of his that came in since
-                    // `land`'s own check never gets this one's correction sent to its navigator.
-                    go: { [weak self] in wanted() ? await self?.page?.go(correcting: locator) == true : false },
-                    visible: { [weak self] in await self?.page?.pageRange() },
-                    reported: { [weak self] in self?.reportOrScreen(locator) },
-                    stillWanted: wanted,
-                    loading: loading,
-                    beat: jumpBeat)
-                if landed, readiumBehindScreen(locator) {
-                    byScreen = await screensWords(locator)
-                    byScreenUnread = byScreen == nil
-                }
-            }
-        }
+        } while !absent && wanted() && layout != reflowSerial
         if heTookOver(), moves == move {
             readerLog.notice("contents: the jump to \(fragment, privacy: .public) inside its file gave way to his touch or Contents; the page stays at \(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)\(target.map { String(format: " (the chapter was at %.5f)", $0) } ?? "", privacy: .public)")
         } else if moves != move {

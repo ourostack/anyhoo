@@ -261,12 +261,26 @@ private final class HeldJumpPage: ReaderPage {
                                     text: { $0 = Locator.Text(highlight: "the words he scrolled to before he turned it") })
             scrolled = words
             self.beginReflow(model)
-            model.takeScrollUnderTurn(words)
+            model.takeScrollUnderTurn(words, jumpsBack: model.hisJumpsBack)
         }
         page.land()
         await jump.value
         let words = try #require(scrolled)
         #expect(startRestore(model)?.progression == words.locations.progression, "the restore puts back the jump's place, not his scroll")
+    }
+
+    /// The scroll's words were read on the page he was leaving, and the jump landed before the answer came: they are not his place.
+    @Test(.timeLimit(.minutes(1))) func aScrollReadBeforeHisJumpLandedIsNotPutBack() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let old = try #require(page.currentLocation)
+        let (jump, target) = try await jump(model, page)
+        let read = model.hisJumpsBack
+        beginReflow(model)
+        page.land()
+        await jump.value
+        model.takeScrollUnderTurn(old.copy(text: { $0 = Locator.Text(highlight: "the words on the page he was leaving") }), jumpsBack: read)
+        #expect(startRestore(model)?.href == target.href.string, "the restore puts back the page he left")
     }
 
     /// A page swapped in for the jump lands it before its place in the file is known: the place found later is the one put back.
@@ -377,33 +391,52 @@ private final class HeldJumpPage: ReaderPage {
                 "the chapter's heading, at \(at), is off the page on screen (\(shown.start)..\(shown.end))")
     }
 
-    /// The jump has just come back, its place measured in one column, when the page turns to a spread: the same number
-    /// is another spread there, so the restore puts back the chapter's heading, not the number (build 146's log: 0.77419
-    /// upright was 0.7778 on its side, and the number alone opened the spread before).
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)])
-    func aJumpMeasuredInOneColumnIsPutBackOnItsHeadingInTwo(spread: CGSize) async throws {
-        let rig = try await LastResortHostTests.rig("jump-measured-again-\(Int(spread.width))")
+    /// Where in the landing the page turns: once the chapter's place is measured, or once the jump has come back.
+    nonisolated enum Moment: String, CaseIterable { case measured, back }
+    private nonisolated static let upright = CGSize(width: 466, height: 678)
+    private nonisolated static let turns = [
+        [upright, CGSize(width: 951, height: 607)], [upright, CGSize(width: 1180, height: 560)],
+        [CGSize(width: 951, height: 607), upright], [CGSize(width: 1180, height: 560), upright],
+    ]
+
+    /// The page turns with the chapter's place already measured, before or after the landing: the same number is another
+    /// page in the other layout, so he ends on the chapter's heading, not on the number. One page to a spread: build 146's
+    /// log had 0.77419 upright, 0.7778 on its side, and the number alone opened the spread before. A spread to one page:
+    /// Readium still names the old page as the new one shows another, further on.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Moment.allCases, turns)
+    func aPlaceMeasuredBeforeTheTurnIsMeasuredAgain(moment: Moment, sizes: [CGSize]) async throws {
+        let rig = try await LastResortHostTests.rig("jump-measured-\(moment)-\(Int(sizes[0].width))-\(Int(sizes[1].width))")
         let model = rig.model, host = rig.host
         defer { model.close(); rig.window.isHidden = true }
-        _ = await model.captureAnchor()
-        var turned = false
-        model.jumpBackForTest = { place in
-            guard !turned else { return }
-            turned = true
-            print("JUMPREFLOW back at \(place?.locations.progression ?? -1), in one column")
-            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: spread)), reason: .rotation)
-            rig.window.frame = CGRect(origin: .zero, size: spread)
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
             rig.window.rootViewController?.view.frame = rig.window.bounds
             host.view.frame = rig.window.bounds
             rig.window.layoutIfNeeded()
         }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        if sizes[0] != Self.upright { turn(to: sizes[0]); try await settled() }
+        _ = await model.captureAnchor()
+        var turned = false
+        let turnOnce: @MainActor (Double?) -> Void = { at in
+            guard !turned else { return }
+            turned = true
+            print("JUMPREFLOW \(moment) \(Int(sizes[0].width)) to \(Int(sizes[1].width)): turned with the place at \(at ?? -1)")
+            turn(to: sizes[1])
+        }
+        if moment == .measured { model.jumpMeasuredForTest = turnOnce } else { model.jumpBackForTest = { turnOnce($0?.locations.progression) } }
         await model.go(to: rig.entry)
-        try #require(turned, "setup: the page turned as the jump came back")
-        _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
-        try await Task.sleep(for: .seconds(3))
-        _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        try #require(turned, "setup: the page turned during the landing")
+        try await settled()
         try await expectHeadingOnPage(host)
         let saved = try #require(model.keptPlace, "his jump was kept")
         #expect(saved.href.string.hasSuffix("909196632077550380_1342-h-9.htm.html"), "the place kept is in \(saved.href.string)")
+        let kept = try #require(model.keeper.anchor), range = await host.pageRange(), shown = try #require(range)
+        #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 }

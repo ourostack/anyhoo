@@ -59,6 +59,8 @@ protocol ReaderPage: AnyObject {
     /// Where the element `id` starts in the resource on screen, as a progression, once the resource is
     /// laid out; nil when it isn't there or the layout isn't done.
     func progression(ofFragment id: String) async -> Double?
+    /// Whether the page on screen is laid out in the reader's columns, at its width; nil when it doesn't answer.
+    func inItsColumns() async -> Bool?
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)?
     /// The same words, read only: nothing on screen (the running head) takes them up.
@@ -152,6 +154,7 @@ extension ReaderPage {
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
+    func inItsColumns() async -> Bool? { nil }
     func untilSpreadShown(within limit: Duration) async -> Bool { true }
     func countPages(_ hrefs: [String], record: @escaping @MainActor (String, Int) -> Void, finished: @escaping @MainActor () -> Void) {}
     func stopCounting() {}
