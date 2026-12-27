@@ -184,6 +184,12 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = next
             f.model.noteInteraction()
             f.model.noteDrag()
+            // The layout's own late report comes before his swipe's.
+            f.page.words = "words the layout put at the top for a moment"
+            f.page.currentLocation = Locator(href: next.href, mediaType: .xhtml, locations: .init(progression: 0.4, totalProgression: 0.34))
+            await f.model.locationDidChange(f.page.currentLocation!)
+            f.page.words = Self.nextWords
+            f.page.currentLocation = next
             await f.model.locationDidChange(next)
         case .jumps: await f.model.go(toProgression: 0.7, rememberBack: true)
         }
@@ -194,6 +200,45 @@ final class DriftingPage: ReaderPage {
         let shown = await f.page.visibleRange()
         let visible = try #require(shown)
         #expect(f.model.keeper.reflowDidSettle(visible: visible) == .none, "\(move): the next fold puts back the page he left")
+        f.model.close()
+    }
+
+    /// What he did just before a fold: a turn, whose second look (700 ms on) comes after the fold's restore, or a drag that
+    /// moved no page, so that no report came of it.
+    enum Before: String, CaseIterable { case turns, dragsAndMovesNothing }
+
+    /// A move from before a fold is no move after it: the page the new layout names then is not his, and his words stay
+    /// kept, or folds one after another would walk his place backward.
+    @Test(arguments: Before.allCases) func aMoveJustBeforeAReflowLeavesHisWordsKept(_ before: Before) async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = before == .turns ? .curl : .slide }
+        f.model.reflowReportWindow = 60
+        var his = Self.hisWords
+        if before == .turns {
+            his = Self.nextWords
+            f.page.words = his
+            f.page.currentLocation = try Self.nextChapter(f)
+            f.model.userTurnedPage()
+            for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(his) { try await Task.sleep(for: .milliseconds(10)) }
+        } else {
+            f.model.noteInteraction()
+            f.model.noteDrag()
+        }
+        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(his), "the page before the fold isn't his")
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        // The new layout's page starts earlier than his words.
+        let here = try #require(f.page.currentLocation)
+        f.page.words = "words from a little before his that start the page in the new columns"
+        f.page.currentLocation = Locator(href: here.href, mediaType: .xhtml, locations: .init(progression: 0.2, totalProgression: 0.29))
+        if before == .turns {
+            try await Task.sleep(for: .milliseconds(1200))
+        } else {
+            await f.model.locationDidChange(f.page.currentLocation!)
+        }
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(his), "\(before): the layout's page took the place of his words")
         f.model.close()
     }
 

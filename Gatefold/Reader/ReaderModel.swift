@@ -3269,6 +3269,8 @@ final class ReaderModel {
 
     func reflowDidBegin() {
         dragsAtReflow = drags
+        movesAtReflow = moves
+        draggedSinceReflow = false
         letGoOfATap("before it")
         shownUnsettled = nil
         shownNotes += 1
@@ -4063,9 +4065,11 @@ final class ReaderModel {
         // brings none, so it never opens the place to a late report from the layout.
         if touchedSinceLocation { layoutOnly = false }
         // His own move since the last report: a turn or a jump (not one the reflow still owes, which its end records), or a
-        // drag that moved the page.
-        let movedHimself = (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && !placeOnly)
-            || (dragsSinceLocation > 0 && dragMovesThePage && Self.pageMoved(reportedBefore, locator))
+        // drag that moved the page. A turn's second look, and a drag, count only if he made them after the reflow began: one
+        // from before it meets the restore's page here, not his. A drag counts for every report after it, or a late one of
+        // the layout's would use it up before the swipe's own.
+        let movedHimself = (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && !placeOnly && moves > movesAtReflow)
+            || (draggedSinceReflow && dragMovesThePage && Self.pageMoved(reportedBefore, locator))
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time. Not when he moved: the words kept were
         // then those of the page he had left, and the next fold put it back (an open Duo folded and
@@ -4341,6 +4345,7 @@ final class ReaderModel {
         // taken for where his swipe went (gatefold#345).
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         dragsSinceLocation += 1
+        draggedSinceReflow = true
         // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
         if touchLetGo {
             touchLetGo = false
@@ -4359,6 +4364,9 @@ final class ReaderModel {
     /// Every drag on the page, and their count when the last reflow began (`scrollUnreported`).
     @ObservationIgnored private var drags = 0
     @ObservationIgnored private var dragsAtReflow = 0
+    /// His moves when the last reflow began, and whether a drag could have moved the page since (`locationDidChange`).
+    @ObservationIgnored private var movesAtReflow = 0
+    @ObservationIgnored private var draggedSinceReflow = false
 
     /// His scroll's words, read as the device turned before Readium reported it: the place the turn's restore puts
     /// back, as a turn's page is (`takeTurnUnderReflow`), not the place from before the scroll.
