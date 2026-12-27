@@ -19,7 +19,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: internal-testflight
+    # `deployment: false`: the environment only guards the keys here. GitHub otherwise records a successful deployment, on
+    # main's newest commit, for a run that published nothing or judged another commit (gatefold#1433). The true record is
+    # `testflight-builds` (scripts/ci-testflight-builds.py).
+    environment: { name: internal-testflight, deployment: false }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
