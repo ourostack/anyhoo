@@ -809,9 +809,15 @@ import Testing
         f.page.loadingChapter = true
         for _ in 0..<20 { await Task.yield() }
         let before = saved(f)
+        // The veil's watch and the landing share these beats, so every one from the second waits for the chapter's file to be
+        // read. With only the second held, the landing could use up its reads before the file was read and keep the file's
+        // start (run 52080436944).
+        var left = false
         beats.act = { beat in
-            guard beat == 2 else { return }
-            await f.model.chosenEntryRead?.value
+            guard beat >= 2, !left, let read = f.model.chosenEntryRead else { return }
+            await read.value
+            guard !left else { return }
+            left = true
             f.model.close()
         }
         await f.model.go(to: TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: entry.progression))

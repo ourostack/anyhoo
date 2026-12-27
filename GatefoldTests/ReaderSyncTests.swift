@@ -561,6 +561,24 @@ final class ScriptedPage: ReaderPage {
         f.model.close()
     }
 
+    /// The offer he took is a jump of his, and once it has landed its words are his: a layout change after it puts them
+    /// back, and doesn't give way as if the jump were still on its way (anyhoo#1476).
+    @Test func aLayoutChangeAfterAnOfferHasLandedPutsItsPlaceBack() async throws {
+        let f = try await Self.make(remote: { _, _ in
+            ReadingPosition(cfi: nil, totalProgression: 0.42, updated: Date(), source: .pocketBookNative)
+        }, book: { $0.remote = ReadingPosition(cfi: nil, totalProgression: 0.42, updated: Date(), source: .pocketBookNative) })
+        defer { f.model.close() }
+        await f.model.load()
+        try #require(f.model.suggestion != nil, "the percent place is offered")
+        await f.model.acceptSuggestion()
+        let landed = try #require(f.model.keeper.anchor, "the landing took no anchor")
+        f.model.keeper.reflowWillBegin(.rotation, move: f.model.reflowMove())
+        f.model.reflowDidBegin()
+        f.model.takeTurnUnderReflow()
+        #expect(f.model.keeper.restoreMayMove(move: f.model.hisMoves), "the restore gives way to a landing already over")
+        #expect(f.model.keeper.anchor == landed)
+    }
+
     /// A first open with the Cloud ahead: the page the offer would land on loads behind this one, but only once the
     /// first page has shown. Loaded under the cover, it raced the first page for the web views: on CI's iPad every
     /// cold open of a book with the Cloud ahead showed only by the cover's forced reveal (13 to 28 s), and at 55344d8

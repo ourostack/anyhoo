@@ -2637,7 +2637,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         web.scrollView.setContentOffset(web.scrollView.contentOffset, animated: false)
         let href = here.href.string
         let anchors = model.contents.fragments(in: href)
-        let answer = ScriptAnswer()
+        let answer = ScriptAnswer(), jumpsBack = model.hisJumpsBack
         web.evaluateJavaScript(ReaderJS.install) { _, _ in }
         web.evaluateJavaScript("JSON.stringify([\(ReaderJS.anchor(column: 0, contentsAnchors: anchors)), \(ReaderJS.pageRange)])") { value, _ in
             answer.give(value as? String)
@@ -2657,7 +2657,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             model.takeScrollUnderTurn(here.copy(
                 locations: { $0.progression = range.s },
-                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }))
+                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }), jumpsBack: jumpsBack)
         }
     }
 
@@ -3672,8 +3672,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
         guard current() else { return }
+        // A jump's place put back is a number from the layout before (anyhoo#1476).
+        placingGeneration = generation
+        await model.measureJumpAgain(stillWanted: current)
+        if placingGeneration == generation { placingGeneration = -1 }
+        guard current() else { return }
+        // A place with no words is judged by the page's own columns, both ends, as a bare one is below: Readium can still
+        // name the page from before the turn, and a range from there to this page's end held a heading pages back.
+        func ownRange(_ text: String?) async -> VisibleRange? {
+            await pageRange().map { VisibleRange(href: $0.href, start: $0.start, end: $0.end, text: text) }
+        }
         var after = visible
         var action = visible.map { model.keeper.reflowDidSettle(visible: $0) } ?? RestoreAction.none
+        if let visible, let anchor = model.keeper.anchor, anchor.text == nil {
+            let own = await ownRange(visible.text)
+            guard current() else { return }
+            action = own.map { model.keeper.reflowDidSettle(visible: $0) } ?? .jump(anchor)
+            if let own { after = own }
+        }
         // No words held: the open's saved place, if the page settled elsewhere (gatefold#250).
         var reapplied: Locator?
         // Judged by the page's own columns, both ends (gatefold#780): `visible` starts at Readium's named place, and
@@ -3716,7 +3732,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                         }
                     }
                 },
-                read: { await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now)) },
+                read: {
+                    let read = await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now))
+                    guard anchor.text == nil, reapplied == nil else { return read }
+                    return await ownRange(read?.text)
+                },
                 beat: { try? await Task.sleep(for: .milliseconds(160)) },
                 arrived: { $0.contains(anchor) },
                 current: { current() && !Task.isCancelled },
@@ -4683,6 +4703,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             _ = try await navigator.answer(ReaderJS.install)
             return try await navigator.answer(ReaderJS.progressionOf(quote)) as? Double
         }
+    }
+
+    func inItsColumns() async -> Bool? {
+        ColumnsLanded.landed(try? await navigator.answer(ReaderJS.columnsLaidOut), wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))
     }
 
     func progression(ofFragment id: String) async -> Double? {
@@ -7238,12 +7262,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 elementScroll = LastResort.scrollViewOffset(ofPageScroll: at[4], rightToLeft: rtl, contentWidth: Double(scroll.contentSize.width), pageWidth: size)
                 shown = Double(scroll.contentOffset.x)
             } else {
-                // Down the page, WebKit's own scroll is the scroll view's below its top inset.
                 size = Double(scroll.bounds.height)
                 box = at[2]
                 pageScroll = at[3]
                 elementScroll = at[5]
-                shown = Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                shown = Self.pagesOwnScrollDown(scroll)
             }
             let miss = LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
             let pageLength = across ? at[7] : at[8]
@@ -7279,6 +7302,23 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return await withCheckedContinuation { once.wait($0) }
     }
 
+    /// Down a chapter (Scroll), a scroll view's offset as the page's own `window.scrollY` says it: the same at every depth,
+    /// and 0 at the chapter's top, where the offset is minus the top inset. With the inset added the two never agreed
+    /// away from the top, 44 pt apart at every depth measured (gatefold#1478).
+    private static func pagesOwnScrollDown(_ scroll: UIScrollView) -> Double {
+        max(0, Double(scroll.contentOffset.y))
+    }
+
+    /// Tests: whether the page's script and its scroll view agree where the page is, asked each way (`scrollsAgree`).
+    func scrollsAgreeForTest(_ web: WKWebView) async -> (heardByThePage: Bool?, heardByTheScrollView: Bool?) {
+        let page = await scrollsAgree(web, after: .scrollView)
+        return (page, await scrollsAgree(web, after: .page))
+    }
+    /// Tests: how many pages the last resort's look finds element `id` from the screen (`anchorMiss`).
+    func anchorMissForTest(_ web: WKWebView, id: String, chapter: String) async -> Int? {
+        await anchorMiss(web, id: id, chapter: chapter)
+    }
+
     /// Which side of a page last moved it: its scroll view (a native scroll) or its script (Readium's own scroll).
     private enum ScrollMover { case scrollView, page }
 
@@ -7294,7 +7334,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let once = AnswerOnce<Bool>()
         let deadline = Task { @MainActor in
@@ -7325,7 +7365,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let agree: @MainActor () -> Bool = { abs(inPageTerms() - to) <= 0.5 }
         if agree() { return true }
@@ -10965,7 +11005,8 @@ final class FrameWatch: NSObject {
     private var began: CFTimeInterval = 0
     /// When the turn started (`start`), for the UI tests' frame log (`FrameLog.noteTurn`).
     private var turnBegan: CFTimeInterval = 0
-    private var frames = 0, late = 0
+    private(set) var frames = 0
+    private var late = 0
     private var worst: CFTimeInterval = 0
     /// The frames since `markFinish`: the turn's finish, once it let go of its veil.
     private(set) var finish: (frames: Int, late: Int, worstMs: Int)?
