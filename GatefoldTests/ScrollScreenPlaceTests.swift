@@ -33,8 +33,10 @@ import WebKit
         let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "scroll-place-\(UUID().uuidString)"))
         await app.library.merge([CloudBook(fastHash: "scroll-place", name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
         let entry = try #require(app.library.book("scroll-place"))
+        // Before the reader is made: its page is laid out with the settings it opens with, and a change before it is on
+        // screen reaches no page (unit run 52065880535 opened in pages).
+        app.preferences.update(entry.id) { $0.pageTurn = .scroll }
         let model = ReaderModel(book: entry, publication: publication, app: app)
-        model.setPreferences { $0.pageTurn = .scroll }
         let host = try #require(model.hostController)
         root.addChild(host)
         host.view.frame = root.view.bounds

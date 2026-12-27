@@ -1381,12 +1381,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }
         if sized, !scrollViewHasItsDocumentsSize(web) { return nil }
-        // Down the page, WebKit's own scroll is the scroll view's below its top inset (as `scrollsAgree` reads it), and
-        // the page's last line scrolls clear of its bottom one.
-        let inset = scroll.adjustedContentInset
+        // Down the page, the page's own scroll is the scroll view's offset as it is, its top inset never added (measured in
+        // `ScrollScreenPlaceTests`: 14000 pt by both, under a 44 pt inset). At its end the page scrolls on until its last
+        // line is clear of the bottom inset, so that much less of it is what holds its last screen.
         let down = pagesRunAcross ? nil : ScreenPageGeometry.Down(
-            length: Double(scroll.contentSize.height), top: Double(scroll.contentOffset.y + inset.top),
-            viewport: Double(scroll.bounds.height - inset.top - inset.bottom))
+            length: Double(scroll.contentSize.height), top: Double(scroll.contentOffset.y),
+            viewport: Double(scroll.bounds.height - scroll.adjustedContentInset.bottom))
         return ScreenNow(path: path, scrollLeft: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
                          scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width), down: down)
     }
