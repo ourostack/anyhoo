@@ -5587,11 +5587,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// picture, the leaf's underside becomes that page, and the leaf turns away over it. Returns false
     /// (the leaf laid back down) at the start or end of the book.
     func landLiftedTurn(forward: Bool, curl lifted: CurlModel) async -> Bool {
-        // The other turns wait for a busy Readium before they come here (`TurnGate.waitsForReadium`). This one waits too:
-        // the open's own move or a load can still be under way beneath the picture. Bounded, about 3 s.
-        for _ in 0..<60 where navigator.isNavigating && !isTurning && veil == nil && !jumpStarting && !closed {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
         // Nor while a jump is on its way, which it would move him off (gatefold#237): the picture waits for one first.
         guard !isTurning, veil == nil, !jumpStarting else { return false }
         turnInput = .swipe
@@ -7889,19 +7884,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A turn, `go` its move: timed when it moves into another chapter.
     private func arrivalTurn(_ go: () async -> Bool) async -> Bool {
         askArrival(.turn)
-        readiumBusyAtTurn = navigator.isNavigating
+        noEndAtTurn = navigator.isNavigating || isLoadingChapter
         let moved = await go()
         if moved { arrivalMoved() } else { dropArrival() }
         return moved
     }
 
-    /// Readium was busy as the last turn was sent, so it refused it (`arrivalTurn`).
-    private var readiumBusyAtTurn = false
+    /// Readium was busy as the last turn was sent, so it refused it, or the chapter was still loading, with no pages yet to
+    /// turn to (`arrivalTurn`): its false then says nothing of the book's end.
+    private var noEndAtTurn = false
 
     /// A turn Readium answered false to: past the last page, the end leaf. True when it was the end.
     @discardableResult private func turnNotMade(forward: Bool) -> Bool {
-        guard TurnGate.refusalIsTheEnd(forward: forward, readiumBusy: readiumBusyAtTurn) else {
-            if forward { readerLog.notice("turn: Readium was busy and didn't turn; not the book's end") }
+        guard TurnGate.refusalIsTheEnd(forward: forward, busyOrLoading: noEndAtTurn) else {
+            if forward { readerLog.notice("turn: Readium was busy or its chapter loading, and it didn't turn; not the book's end") }
             return false
         }
         weakModel?.reachedEnd()
