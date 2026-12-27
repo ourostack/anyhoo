@@ -85,11 +85,10 @@ class Api:
         return self.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page=100")["workflow_runs"]
 
     def main_runs(self, workflow):
-        """Main's push runs that finished green or red, and those being rerun (red before, so not yet a pass), newest
-        first. A first try still going and a cancelled run say nothing either way."""
+        """Main's push runs that finished green or red, and those being rerun or whose rerun was cancelled (red before,
+        so not a pass), newest first. A first try still going, or cancelled, says nothing either way."""
         runs = self.get(f"actions/workflows/{workflow}/runs?branch=main&event=push&per_page=100")["workflow_runs"]
-        said = [r for r in runs if (r.get("conclusion") in ("success", "failure", "timed_out")
-                                    if r.get("status") == "completed" else (r.get("run_attempt") or 1) > 1)]
+        said = [r for r in runs if r.get("conclusion") in ("success", "failure", "timed_out") or (r.get("run_attempt") or 1) > 1]
         return sorted(said, key=lambda r: r["id"], reverse=True)[:MAIN_LOOK]
 
     def all_group_runs(self, workflow):
@@ -479,7 +478,7 @@ def selftest_same_app(prefix):
             "Packages/GatefoldCloud/Package.resolved", "actions/generated/OuroActions.swift", "scripts/ci-shards/A/testA",
             "scripts/ci-simulator.py", ".github/workflows/app.yml", ".github/workflows/ui-tests.yml",
             ".github/actions/select-xcode/action.yml", ".github/scripts/boot-sim.sh", "Gatefold/Notes.md", "tools/a.mjs",
-            "a-new-folder/a", ".github/a-new-file.json", "ouro-current.json", ".github/required-checks.txt"]
+            "a-new-folder/a", ".github/a-new-file.json", ".github/ouro-current.json", ".github/required-checks.txt"]
     for f in read:
         cases[f"a change to {f} alone"] = ([("a", [app], *green), ("b", [f], *waiting)], None)
     for name, (commits, want) in cases.items():
@@ -516,9 +515,10 @@ def selftest_main_runs():
     api, asked = Api("o/r", ""), []
     api.get = lambda path: asked.append(path) or {"workflow_runs": [
         run(3, "completed", "success"), run(9, "in_progress"), run(8, "queued", None, 2), run(7, "completed", "cancelled"),
-        run(6, "completed", "failure"), run(5, "completed", "timed_out"), run(4, "pending")]}
+        run(6, "completed", "failure"), run(5, "completed", "timed_out"), run(4, "pending"),
+        run(2, "completed", "cancelled", 2)]}
     got = [r["id"] for r in api.main_runs("app.yml")]
-    assert got == [8, 6, 5, 3], f"main's runs that decide, newest first: {got}"
+    assert got == [8, 6, 5, 3, 2], f"main's runs that decide, newest first: {got}"
     assert len(asked) == 1 and "branch=main&event=push" in asked[0], f"only main's own pushes count: {asked}"
     url, line = proven_by(api, run(8, "queued", None, 2), "x")
     assert url is None, f"a run being rerun proves nothing: {line}"
@@ -526,6 +526,8 @@ def selftest_main_runs():
 
 def selftest_git():
     """The real `Git`, in a repository of its own: a file moved out of the app shows there, and ancestry has a direction."""
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        del os.environ[name]  # a git hook's GIT_DIR would send these commits to its own repository
     with tempfile.TemporaryDirectory() as root:
         def git(*args):
             return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",

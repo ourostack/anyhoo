@@ -1758,6 +1758,11 @@ def selftest():
     judge = re.search(r"- name: The CI scripts' offline tests passed.*\n        if: \$\{\{ (.*) \}\}\n", text)
     check(bool(judge) and evaluate(judge.group(1), _ctx({}, same, "push")) is True
           and evaluate(judge.group(1), _ctx({}, proven, "push")) is False, "...whose failure still fails GatefoldCore tests")
+    script = re.search(r"RESULT: \$\{\{ needs\.ci-scripts\.result \}\}\n        run: \|\n          (.*)\n", text)
+    ends = [subprocess.run(["bash", "-c", script.group(1)], env={"PATH": os.environ["PATH"], "RESULT": r}, capture_output=True).returncode
+            for r in ("success", "failure", "cancelled", "skipped")] if script else []
+    check(ends == [0, 1, 1, 1], f"...by its own script, whatever but success they ended: {ends}")
+    check("same-app: ${{ steps.proof.outputs.same-app }}" in text, "`changes` passes on that the app was proven, not the tree")
     proof = "\n".join(_shards().jobs(text)["changes"])
     check(re.search(r'\[ "\$EVENT" = push \] && python3 -I scripts/ci-proof\.py --same-app', proof) is not None
           and proof.count("--same-app") == 1, "only a main push looks for an earlier run of the same app")
