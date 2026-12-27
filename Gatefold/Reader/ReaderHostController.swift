@@ -10943,7 +10943,8 @@ final class FrameWatch: NSObject {
     private var began: CFTimeInterval = 0
     /// When the turn started (`start`), for the UI tests' frame log (`FrameLog.noteTurn`).
     private var turnBegan: CFTimeInterval = 0
-    private var frames = 0, late = 0
+    private(set) var frames = 0
+    private var late = 0
     private var worst: CFTimeInterval = 0
     /// The frames since `markFinish`: the turn's finish, once it let go of its veil.
     private(set) var finish: (frames: Int, late: Int, worstMs: Int)?
