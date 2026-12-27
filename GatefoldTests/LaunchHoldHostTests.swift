@@ -24,6 +24,43 @@ final class LaunchHoldHostTests: XCTestCase {
     /// (47059225658, job 144090742786) read 3 of the 4 names: its trip out was still to come 800 ms after the start.
     private static let slowTripOut: Duration = .milliseconds(1500)
 
+    /// What `whenForward` ran with, and the time it reads.
+    @MainActor private final class Forward {
+        var clock = Date(timeIntervalSince1970: 10)
+        var waited: [Int?] = []
+    }
+
+    /// A launch on screen is watched at once.
+    func testALaunchOnScreenIsWatchedAtOnce() {
+        let seen = Forward()
+        LaunchHoldWatch.whenForward(inBackground: false, center: NotificationCenter()) { seen.waited.append($0) }
+        XCTAssertEqual(seen.waited, [nil])
+    }
+
+    /// A launch whose first frame drew while iOS still counted the app as in the background is watched when it comes
+    /// forward, once. It was dropped (gatefold#1070).
+    func testALaunchStillInTheBackgroundIsWatchedOnceItComesForward() {
+        let center = NotificationCenter()
+        let seen = Forward()
+        LaunchHoldWatch.whenForward(inBackground: true, center: center, now: { seen.clock }) { seen.waited.append($0) }
+        XCTAssertEqual(seen.waited, [], "watched before anyone could see it")
+        seen.clock = Date(timeIntervalSince1970: 10.4)
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertEqual(seen.waited, [400])
+        seen.clock = Date(timeIntervalSince1970: 90)
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(seen.waited, [400], "a later return is no launch")
+    }
+
+    /// The app becoming active ends the wait too, if the notice that it was entering the foreground came too early.
+    func testBecomingActiveAloneEndsTheWait() {
+        let center = NotificationCenter()
+        let seen = Forward()
+        LaunchHoldWatch.whenForward(inBackground: true, center: center, now: { seen.clock }) { seen.waited.append($0) }
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(seen.waited, [0])
+    }
+
     /// Waits for the newest warm-up's trip out of the window to be done: made, or called off. The deadline only bounds
     /// a trip that never ends, and fails the test there.
     private func tripOutIsDone(_ what: String, file: StaticString = #filePath, line: UInt = #line) async {

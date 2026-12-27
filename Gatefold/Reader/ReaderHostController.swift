@@ -5027,6 +5027,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Readium made a spread: the reader's page-start scripts (`ReaderJS.pageStartScripts`), then its test scripts.
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
+        BookWebBlock.guardPage(userContentController)
         guard navigator === self.navigator else { return }
         for source in ReaderJS.pageStartScripts {
             userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -8794,7 +8795,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
             }
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: false, msToArrive: arrivedMs, msToLift: arrivedMs))
+                veil: .none, from: from, msToArrive: arrivedMs, msToLift: arrivedMs))
             return
         }
         guard veil == nil, !jumpStarting, !isTurning, view.window != nil else { return await body() }
@@ -8905,7 +8906,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             await travel.value
             readerLog.notice("veil: jump \(jump, privacy: .public) lifted \(ReaderModel.ms(since: jumpTapped), privacy: .public) ms after it began")
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: true, msToArrive: arrivedMs ?? ReaderModel.ms(since: jumpTapped), msToLift: ReaderModel.ms(since: jumpTapped)))
+                veil: .riffle, from: from, msToArrive: arrivedMs ?? ReaderModel.ms(since: jumpTapped), msToLift: ReaderModel.ms(since: jumpTapped)))
             cover.removeFromSuperview()
             if veil === cover { veil = nil; veilJump = nil }
             return
@@ -8928,7 +8929,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func letGo(_ when: String) {
             readerLog.notice("veil: jump \(jump, privacy: .public) back past its let-go veil (\(when, privacy: .public)); nothing to picture")
             GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-                riffled: false, msToArrive: arrivedMs, msToLift: arrivedMs))
+                veil: .dim, from: from, msToArrive: arrivedMs, msToLift: arrivedMs))
             Task { @MainActor [weak self] in await self?.waitWhileLoading() }
         }
         guard veil === cover else { return letGo("let go on its way") }
@@ -8954,7 +8955,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         cover.removeFromSuperview()
         readerLog.notice("veil: jump \(jump, privacy: .public) lifted \(ReaderModel.ms(since: jumpTapped), privacy: .public) ms after it began")
         GatefoldTelemetry.shared.capture("gatefold_jump", properties: GatefoldTelemetry.jumpProperties(
-            riffled: false, msToArrive: arrivedMs, msToLift: ReaderModel.ms(since: jumpTapped)))
+            veil: .dim, from: from, msToArrive: arrivedMs, msToLift: ReaderModel.ms(since: jumpTapped)))
         // Its own cover only: one abandoned meanwhile (`abandonVeil`) may have made way for a newer one.
         if veil === cover { veil = nil; veilJump = nil }
     }
@@ -11009,13 +11010,16 @@ final class LeafWatch: NSObject {
     }
 }
 
-/// A counter's only delegate: it lays the chapter out in the page's bands and answers nothing else, so
-/// its moves never reach the reader (`ReaderHostController.countPages`).
+/// A counter's only delegate: it lays the chapter out in the page's bands, keeps it off the web and answers nothing
+/// else, so its moves never reach the reader (`ReaderHostController.countPages`).
 @MainActor
 private final class CountingInsets: NSObject, EPUBNavigatorDelegate {
     private let inset: () -> UIEdgeInsets?
     init(_ inset: @escaping () -> UIEdgeInsets?) { self.inset = inset }
     func navigatorContentInset(_ navigator: VisualNavigator) -> UIEdgeInsets? { inset() }
+    func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
+        BookWebBlock.guardPage(userContentController)
+    }
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {}
     func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
 }

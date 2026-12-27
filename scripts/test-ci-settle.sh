@@ -12,7 +12,8 @@ sample() { # sample <log> <HH:MM:SS> <1-minute load> <runnable>: one whole sampl
     "$2" "$3" "$4" >> "$1"
 }
 expect() { # expect <name> <output> <pattern>
-  if printf '%s\n' "$2" | grep -qE "$3"; then echo "ok: $1"; else echo "FAIL: $1: wanted /$3/, got: $2"; fails=$((fails + 1)); fi
+  # No pipe: grep -q leaves at the first match, and printf, still writing the next line, then failed the pipe (pipefail).
+  if grep -qE "$3" <<< "$2"; then echo "ok: $1"; else echo "FAIL: $1: wanted /$3/, got: $2"; fails=$((fails + 1)); fi
 }
 
 # 1. Samples taken before it began never count: two old quiet samples (CI_SETTLE_SEEN), then a busy one and two quiet
@@ -47,7 +48,7 @@ sample "$log" 01:41:00 50.00 4; printf '== 01:41:20 { 50.00 40.00 30.00 }\nmemor
 ( sleep 0.5; printf 'cpu: host 1%%, simulator 1%% of 300%%; threads 9, runnable 3 (simulator 1), blocked 0\n' >> "$log" ) &
 out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20 2>&1)"; wait
 expect "a half-written sample waits for its cpu line" "$out" "^settled after [0-9]+ s: 3 runnable threads.*last sample 01:41:20 3 50.00"
-if printf '%s\n' "$out" | grep -q "expression"; then echo "FAIL: a half-written sample made a shell error: $out"; fails=$((fails + 1)); else echo "ok: a half-written sample makes no shell error"; fi
+if grep -q "expression" <<< "$out"; then echo "FAIL: a half-written sample made a shell error: $out"; fails=$((fails + 1)); else echo "ok: a half-written sample makes no shell error"; fi
 
 # 4. A runner that never settles ends at the cap, with a warning annotation and exit 0.
 # Its busy samples come every 0.3 s until it has ended.
