@@ -78,4 +78,158 @@ import WebKit
         #expect(rig.host.pageRebuilds == 1, "the page was built again \(rig.host.pageRebuilds) times")
         rig.window.isHidden = true
     }
+
+    /// The page's process ends, and the next `lost` pages built to replace it never load: how a wait that ran out while he
+    /// was away ends.
+    private static func endPageAndLoseItsRebuild(_ rig: LastResortHostTests.Rig, lost: Int = 1) async throws {
+        rig.host.rebuildsToLoseForTest = lost
+        try endPage(rig)
+        let guardEnds = ContinuousClock.now + .seconds(60)
+        while rig.host.rebuildOutcomesForTest.count < lost, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(5)) }
+        let outcomes = rig.host.rebuildOutcomesForTest.prefix(lost)
+        try #require(outcomes.count == lost && outcomes.allSatisfy { $0 == .notLoaded }, "setup: the rebuilds ended \(outcomes)")
+    }
+
+    /// The page's web content process ends, as WebKit tells Readium.
+    private static func endPage(_ rig: LastResortHostTests.Rig) throws {
+        let web = try #require(webView(in: rig.host.navigator.view), "the page has a web view")
+        let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
+        delegate.webViewWebContentProcessDidTerminate?(web)
+    }
+
+    /// Waits for a new page in front, and says whether it is at `place` and turns. 60 s is a hang guard, not a bar.
+    private static func expectNewPage(_ rig: LastResortHostTests.Rig, after old: EPUBNavigatorViewController, at place: Locator) async throws {
+        let guardEnds = ContinuousClock.now + .seconds(60)
+        while rig.host.navigator === old, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(rig.host.navigator !== old, "the page whose process ended is still in front: nothing on it can turn")
+        let shown = try #require(rig.host.navigator.currentLocation, "the page in front has a place")
+        #expect(shown.href == place.href, "the page built again shows \(shown.href), not his \(place.href)")
+        #expect(abs((shown.locations.progression ?? -1) - (place.locations.progression ?? -1)) < 0.05,
+                "the page built again is at \(shown.locations.progression ?? -1) of its chapter, not his \(place.locations.progression ?? -1)")
+        // Asked again until it turns: a turn asked while Readium is busy is refused.
+        func at() -> String { rig.host.navigator.currentLocation.map { "\($0.href) \($0.locations.progression ?? -1)" } ?? "none" }
+        let before = at(), turnEnds = ContinuousClock.now + .seconds(60)
+        while at() == before, ContinuousClock.now < turnEnds {
+            _ = rig.host.turn(forward: true)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        #expect(at() != before, "the page built again doesn't turn")
+    }
+
+    /// iOS ends the page while he is away, and the wait on the page built again runs out there too: it is built again as
+    /// he comes back, not left dead (gatefold#1452). Nothing is built while he is away.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageLostWhileHeWasAwayIsBuiltAgainAsHeComesBack() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-away")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try await Self.endPageAndLoseItsRebuild(rig)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.host.rebuildingAt == nil, "a page is being built again while he is away")
+        #expect(rig.host.navigator === old)
+
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try await Self.expectNewPage(rig, after: old, at: place)
+        #expect(rig.host.pageRebuilds >= 2, "the page was built again \(rig.host.pageRebuilds) times")
+        rig.window.isHidden = true
+    }
+
+    /// The same with him still reading: the next try needs nothing of him.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageWhoseRebuildNeverLoadedIsBuiltAgain() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-lost")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        try await Self.endPageAndLoseItsRebuild(rig)
+        try await Self.expectNewPage(rig, after: old, at: place)
+        #expect(rig.host.pageRebuilds >= 2, "the page was built again \(rig.host.pageRebuilds) times")
+        // A page that is alive is left alone as he comes back.
+        let alive = rig.host.navigator
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.host.rebuildingAt == nil && rig.host.navigator === alive, "a page that is alive was built again")
+        rig.window.isHidden = true
+    }
+
+    /// After three pages that never load the next waits for him, and his turn asks for it: not left dead for good.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func hisTurnAsksForAPageAgainOnceItsTriesRanOut() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-tries")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        try await Self.endPageAndLoseItsRebuild(rig, lost: 3)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.host.rebuildingAt == nil && rig.host.navigator === old, "a fourth try didn't wait for him")
+        _ = rig.host.turn(forward: true)
+        try await Self.expectNewPage(rig, after: old, at: place)
+        rig.window.isHidden = true
+    }
+
+    /// The process ends with his finger dragging the page: the new one is built once he lets go.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageIsBuiltAgainOnceTheTurnUnderWayEnds() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-drag")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        rig.host.beginDragForTest(forward: true)
+        let guardEnds = ContinuousClock.now + .seconds(20)
+        while !rig.host.isTurning, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(rig.host.isTurning, "his drag lifted a leaf")
+        try Self.endPage(rig)
+        #expect(rig.host.rebuildingAt == nil, "a page was built again under his turn")
+        rig.host.liftDragForTest()
+        try await Self.expectNewPage(rig, after: old, at: place)
+        rig.window.isHidden = true
+    }
+
+    /// He turns the dead page while it is built again, as people do when a page won't turn: there is nothing to turn, and the
+    /// new page still comes at once, not thrown away for a move he couldn't make.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func turningADeadPageKeepsThePageComingToReplaceIt() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-turned")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        let web = try #require(Self.webView(in: old.view), "the page has a web view")
+        let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
+        rig.host.rebuildHeldForTest = true
+        defer { rig.host.rebuildHeldForTest = false }
+        delegate.webViewWebContentProcessDidTerminate?(web)
+        try #require(rig.host.rebuildingAt != nil, "the page wasn't being built again")
+        #expect(rig.host.turn(forward: true), "his turn was passed on to something else")
+        #expect(!rig.host.isTurning, "a turn began on a page whose process ended")
+        rig.host.rebuildHeldForTest = false
+        try await Self.expectNewPage(rig, after: old, at: place)
+        #expect(rig.host.rebuildOutcomesForTest == [.swapped], "the rebuilds ended \(rig.host.rebuildOutcomesForTest)")
+        rig.window.isHidden = true
+    }
+
+    /// He jumps by Contents while the page is built again at the place he left: it doesn't take him back there.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageBuiltAgainNeverTakesHimBackFromWhereHeWent() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-moved")
+        let old = rig.host.navigator
+        let left = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        let web = try #require(Self.webView(in: old.view), "the page has a web view")
+        let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
+        // Held until his jump has landed, so the page built at the place he left is ready only after it.
+        rig.host.rebuildHeldForTest = true
+        defer { rig.host.rebuildHeldForTest = false }
+        delegate.webViewWebContentProcessDidTerminate?(web)
+        try #require(rig.host.rebuildingAt != nil, "the page wasn't being built again")
+        await rig.model.go(to: rig.entry)
+        let guardEnds = ContinuousClock.now + .seconds(90)
+        while rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string, ContinuousClock.now < guardEnds {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        rig.host.rebuildHeldForTest = false
+        while rig.host.rebuildOutcomesForTest.isEmpty, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        let first = try #require(rig.host.rebuildOutcomesForTest.first, "the page built at the place he left never ended")
+        // Refused for his move; or, on a machine slow enough for the chapter beside the page to stand still, its stall's fresh
+        // page took the slot first (run 52084053182). Either way it never came in front, and the checks below say he stayed.
+        #expect(first == .unwanted || first == .notInSlot, "the page built at the place he left ended \(first), not refused for his move")
+
+        while rig.host.rebuildingAt != nil || rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string,
+              ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
+        let shown = try #require(rig.host.navigator.currentLocation, "the page in front has a place")
+        #expect(shown.href != left.href, "he was taken back to \(left.href) from the chapter he went to")
+        let his = try #require(rig.model.keeper.anchor, "he has a place")
+        #expect(his.href != left.href.string, "his place is the one he left")
+        rig.window.isHidden = true
+    }
 }

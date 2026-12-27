@@ -347,9 +347,11 @@ def sim_lost(annotations):
 
 
 # ci-crashes.sh's line for Apple's accessibility crash (ci-runner-faults.py's MARKS), and what XCTest says of the app it
-# took down: the app crashed, and a query lost its connection to it.
+# took down: the app crashed, a query lost its connection to it or found it not running, and the test's own check
+# (GatefoldUITests/AppGone.swift) found it gone.
 AX_CRASHED = re.compile(r"Apple's accessibility code crashed, not the app")
-APP_LOST = re.compile(r"^bot\.ouro\.gatefold crashed$|Lost connection to the application \(pid \d+\)")
+APP_LOST = re.compile(r"^bot\.ouro\.gatefold crashed$|Lost connection to the application \(pid \d+\)"
+                      r"|^Failed to get matching snapshot: Application bot\.ouro\.gatefold is not running$|^failed - the app died: ")
 
 
 def ax_crashed(annotations):
@@ -1516,6 +1518,16 @@ def selftest():
           exit65]
     check(ax_crashed(ax), "job 145292383707: Apple's accessibility crash, the lost app and exit codes: retried")
     check(not ax_crashed(ax + [not_nil]), "an assertion beside the accessibility crash keeps it red")
+    # Main's job 160325604353, ipad fine-tune: its annotations as they were, with ci-crashes.sh's line as it reads now, and
+    # without the bare assertion the test then made of a dead app's empty page (it stops there now, gatefold#1434).
+    fine = "FineTunePlaceUITests/testAFontChangeKeepsHisPage()"
+    died = [{"annotation_level": "failure", "title": fine, "message": m} for m in (
+        "bot.ouro.gatefold crashed", "Failed to get matching snapshot: Application bot.ouro.gatefold is not running",
+        "failed - the app died: the page opened at 0.47 found it no longer running at read 2. No Gatefold crash report in "
+        "/Users/runner/Library/Logs/DiagnosticReports 10 s on (0 from earlier launches): it ended without crashing, or the "
+        "system ended it.")]
+    check(ax_crashed(died + [exit1, ax[3], exit65]), "job 160325604353: the app found gone beside Apple's crash: retried")
+    check(not ax_crashed(died + [exit1, exit65]), "the app found gone with no accessibility line: red")
     check(not ax_crashed(ax[:2] + [exit65]), "the app crashed with no accessibility line: the app's own, red")
     check(not ax_crashed([exit65]), "an exit code alone: not this")
     # Main's App run 47667449232, duo-sheets (job 146160977811): its annotations as they were.

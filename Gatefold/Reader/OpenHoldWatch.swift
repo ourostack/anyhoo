@@ -23,12 +23,25 @@ final class OpenHoldWatch: NSObject {
 
     /// He asked for a book (a tap on it, or on one opened ahead of the tap behind the shelf).
     static func asked() {
+        asked(inBackground: UIApplication.shared.applicationState == .background) { firstSinceLaunch in
+            let watch = OpenHoldWatch(asked: CACurrentMediaTime(), firstSinceLaunch: firstSinceLaunch)
+            current = watch
+            watch.start()
+        }
+    }
+
+    /// Watches now, or, `inBackground`, once the app comes forward: a launch into the last book asks for it while iOS can
+    /// still count the app as in the background, and those opens were never sent (gatefold#1070). Not one another open
+    /// followed meanwhile, nor one the app came forward for long after, which nobody was waiting for.
+    static func asked(inBackground: Bool, center: NotificationCenter = .default, now: @escaping @MainActor () -> Date = { Date() },
+                      watch: @escaping @MainActor (_ firstSinceLaunch: Bool) -> Void) {
         opensSinceLaunch += 1
+        let open = opensSinceLaunch
         current?.stop(send: false)
-        guard UIApplication.shared.applicationState != .background else { return }
-        let watch = OpenHoldWatch(asked: CACurrentMediaTime(), firstSinceLaunch: opensSinceLaunch == 1)
-        current = watch
-        watch.start()
+        LaunchHoldWatch.whenForward(inBackground: inBackground, center: center, now: now) { waitedMs in
+            guard open == opensSinceLaunch, LaunchHold.isHisLaunch(cameForwardAfterMs: waitedMs ?? 0) else { return }
+            watch(open == 1)
+        }
     }
 
     private func start() {

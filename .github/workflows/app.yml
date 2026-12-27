@@ -135,9 +135,9 @@ concurrency:
 #   - Release build and Unit tests: `gatefold-macos-main-lane-release` and `-unit`, 1 each (`unit-retry` shares `-unit`).
 #   - Real unfold's five places: `-unfold-<main_lane>`, 3 lanes (`unfold` below; real-unfold-place.yml).
 # Pull requests' pool, 25 lanes, shared by every open pull request:
-#   - UI test shards: 19 lanes. `changes` picks each shard's lane from 18 of them when the run begins: the one with the
+#   - UI test shards: 16 lanes. `changes` picks each shard's lane from 15 of them when the run begins: the one with the
 #     fewest minutes of other pull requests' shards ahead of it, longest shard first, and records its picks for the
-#     runs after it. The 19th is for shard retries (`retry-<group>`), so a retry waits behind other retries only, not
+#     runs after it. The 16th is for shard retries (`retry-<group>`), so a retry waits behind other retries only, not
 #     behind every shard queued in its first try's lane since (#632's run 46579994536 waited there from 07:27). A
 #     shard rerun by hand ("Re-run failed jobs", a later attempt than `changes`') waits there too (#932's run
 #     46916889141 waited in lane 15 from 20:52 behind #795's shards from 18:35).
@@ -147,10 +147,12 @@ concurrency:
 #     (scripts/ci-lanes.py); when a new shard trips it, move a shard to the lightest lane. Main had 19 shard lanes and
 #     pull requests 16 until main gave 3 up: pull requests' lanes were full 70% of the time while main ran a mean of
 #     11.4 of its 19 (PICK_LANES in scripts/ci-lanes.py has the numbers).
-#   - Unit tests: 3 lanes, which its one retry (`unit-retry`) shares. A product pull request waits in one of 2 by
-#     whether its number is odd; a CI-only one (`changes` output `ci-only`: every file it changes is one the app's
-#     build never reads) in the third, so its unit tests never queue ahead of a product pull request's (2026-12-02:
-#     CI pull requests #792 and #840 waited ahead of #898 and #896, and only cancelling their runs by hand moved them).
+#   - Unit tests: 6 lanes, which its one retry (`unit-retry`) shares. A product pull request waits in one of 5 by its
+#     number's last digit: a job holds its lane while it waits for a Mac, and with 2 lanes no test was running for about
+#     half of 2026-12-27's busy night (gatefold#1430). Three of the shards' lanes went to them. A CI-only one
+#     (`changes` output `ci-only`: every file it changes is one the app's build never reads) waits in the sixth, so its
+#     unit tests never queue ahead of a product pull request's (2026-12-02: CI pull requests #792 and #840 waited ahead
+#     of #898 and #896, and only cancelling their runs by hand moved them).
 #     Release build: 1 lane.
 #   - Duo tour, the cloud package, and the screenshots' build and shots: 1 lane they share (`misc`).
 #   - Real unfold's five places: 1 lane, unused while no pull request unfolds (real-unfold-place.yml); it had 2 until
@@ -203,7 +205,7 @@ jobs:
       unit: ${{ steps.verify.outputs.unit || steps.diff.outputs.unit }}
       lanes: ${{ steps.lanes.outputs.lanes }}
       # The attempt `changes` ran in: a pull request's shard in a later one ("Re-run failed jobs" reuses these picks)
-      # waits in the retries' lane 19, not behind every shard queued in its first try's lane since (scripts/ci-lanes.py).
+      # waits in the retries' lane 16, not behind every shard queued in its first try's lane since (scripts/ci-lanes.py).
       attempt: ${{ github.run_attempt }}
       timeouts: ${{ steps.timeouts.outputs.timeouts }}
       lists: ${{ steps.lists.outputs.lists }}
@@ -566,12 +568,12 @@ jobs:
         run: |
           echo "::error title=Stopped by its own check::This run cancels itself: verify_jobs names a job it can't map, so nothing runs (the verify_jobs error above, and this run's summary, say which name and list the shards it knows). Nobody else cancelled it."
           gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel"
-      # A pull request's shards share 19 lanes ("macOS lanes" above): pick each one that runs the lane with the fewest
+      # A pull request's shards share 16 lanes ("macOS lanes" above): pick each one that runs the lane with the fewest
       # minutes ahead of it now, from the other pull requests' shards still waiting or running, and record the picks
       # (annotation "Lanes picked") for the runs after this one. A main push lays its shards over main's own 16 lanes,
       # longest first, reading no other run. If it can't, the callers fall back to `matrix.lane`. A CI-only pull
       # request's full suite (`ci-only`) picks from the pool's last 4 lanes only (CI_LANES there), so product pull
-      # requests and canaries, which pick from them all, always have 14 lanes no CI-only full suite waits in.
+      # requests and canaries, which pick from them all, always have 11 lanes no CI-only full suite waits in.
       - id: lanes
         name: Pick each shard's lane from the ones free now
         if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.diff.outputs.native != 'false' && steps.diff.outputs.app != 'false'
@@ -848,7 +850,7 @@ jobs:
       # The pull-request lists, as a canary run's smoke shards
       full: ${{ 'false' }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-canary"
 
   # Which tests a shard runs: its `tests`, `skip` and `pr_tests` below, merged with the tests scripts/ci-shards/ places
@@ -1070,6 +1072,22 @@ jobs:
             pr_tests: none
             cold: false
             lane: 7
+          - shard: ipad-landing
+            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 4
+          - shard: ipad-landing-more
+            # Main only: a reopen lands on his page across a chapter opening, on a spread after two turns and on a spread whose left page opens a chapter (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 7
           - shard: ipad-place-finetune-more
             # Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
             tests: >-
@@ -1097,7 +1115,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-undo:
     name: iPad undo shard (${{ matrix.shard }})
@@ -1163,7 +1181,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-taps:
     name: iPad taps shard (${{ matrix.shard }})
@@ -1285,7 +1303,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-reviewer:
     name: iPad reviewer shard (${{ matrix.shard }})
@@ -1399,7 +1417,7 @@ jobs:
       # On a pull request that runs the PR lists, a smoke shard that also runs the classes it edits gets their slowest
       # passes too (`changes`' step `timeouts`; gatefold#260).
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   duo:
     name: Duo shard (${{ matrix.shard }})
@@ -1608,7 +1626,7 @@ jobs:
       # On a pull request that runs the PR lists, a smoke shard that also runs the classes it edits gets their slowest
       # passes too (`changes`' step `timeouts`; gatefold#260).
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   # A shard GitHub cancelled from outside (about 1 in 12, during the simulator's first boot; gatefold#404) runs again in
   # this run, on a fresh runner, as soon as its own group of shards and the build have ended: each group has its own `retry-plan-*`,
@@ -1683,7 +1701,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-place:
@@ -1763,7 +1781,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-undo:
@@ -1843,7 +1861,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-taps:
@@ -1923,7 +1941,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-reviewer:
@@ -2003,7 +2021,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-duo:
@@ -2455,7 +2473,7 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request'
-        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '5') || endsWith(format('{0}', github.event.pull_request.number), '7') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '1' || '0')
+        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '6')) && '1' || (endsWith(format('{0}', github.event.pull_request.number), '2') || endsWith(format('{0}', github.event.pull_request.number), '7')) && '3' || (endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '8')) && '4' || (endsWith(format('{0}', github.event.pull_request.number), '4') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '5' || '0')
         || github.event_name == 'push' && 'gatefold-macos-main-lane-unit'
         || format('app-unit-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
@@ -2619,7 +2637,7 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request'
-        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '5') || endsWith(format('{0}', github.event.pull_request.number), '7') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '1' || '0')
+        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '6')) && '1' || (endsWith(format('{0}', github.event.pull_request.number), '2') || endsWith(format('{0}', github.event.pull_request.number), '7')) && '3' || (endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '8')) && '4' || (endsWith(format('{0}', github.event.pull_request.number), '4') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '5' || '0')
         || github.event_name == 'push' && 'gatefold-macos-main-lane-unit'
         || format('app-unit-retry-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
@@ -2636,6 +2654,7 @@ jobs:
     name: Ouro Feel with the new Ouro UI for Apple
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.kit == 'true' }}
+    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo

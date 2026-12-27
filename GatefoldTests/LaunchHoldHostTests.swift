@@ -52,6 +52,34 @@ final class LaunchHoldHostTests: XCTestCase {
         XCTAssertEqual(seen.waited, [400], "a later return is no launch")
     }
 
+    /// A book asked for while iOS still counted the app as in the background (a launch into the last book) has its holds
+    /// watched from when the app comes forward. It was dropped (gatefold#1070).
+    func testABookAskedForInTheBackgroundIsWatchedOnceTheAppComesForward() {
+        let center = NotificationCenter()
+        let seen = Forward()
+        var watched = 0
+        OpenHoldWatch.asked(inBackground: true, center: center, now: { seen.clock }) { _ in watched += 1 }
+        XCTAssertEqual(watched, 0, "watched before anyone could see it")
+        seen.clock = Date(timeIntervalSince1970: 10.4)
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(watched, 1)
+    }
+
+    /// Only the newest open is watched, and none the app came forward for long after.
+    func testAnOpenOvertakenOrLeftWaitingInTheBackgroundIsNotWatched() {
+        let center = NotificationCenter()
+        let seen = Forward()
+        var watched: [String] = []
+        OpenHoldWatch.asked(inBackground: true, center: center, now: { seen.clock }) { _ in watched.append("first") }
+        OpenHoldWatch.asked(inBackground: true, center: center, now: { seen.clock }) { _ in watched.append("second") }
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertEqual(watched, ["second"])
+        OpenHoldWatch.asked(inBackground: true, center: center, now: { seen.clock }) { _ in watched.append("late") }
+        seen.clock = Date(timeIntervalSince1970: 3600)
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertEqual(watched, ["second"], "an open nobody was waiting for was watched")
+    }
+
     /// The app becoming active ends the wait too, if the notice that it was entering the foreground came too early.
     func testBecomingActiveAloneEndsTheWait() {
         let center = NotificationCenter()

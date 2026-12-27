@@ -1,3 +1,5 @@
+import Foundation
+
 /// The block of words in a grey picture of the screen: the box around its ink. A page's words keep the block's shape
 /// however large it is drawn, so a picture of his page drawn into a frame of another shape (the iPad turned under it)
 /// shows as a block of another shape, stretched (gatefold#970).
@@ -6,21 +8,80 @@ public enum InkBlock {
     public static let ink: UInt8 = 90
 
     /// The block's width over its height in `gray` (one byte a pixel, `width` a row), from the rows and columns with
-    /// at least two pixels of ink; nil when there is no block (a blank picture).
-    public static func ratio(gray: [UInt8], width: Int, height: Int) -> Double? {
+    /// at least two pixels of ink; nil when there is no block (a blank picture). A page tilted as iOS turns the window
+    /// is measured along its own lines (`tilt`): the box around tilted words is wider, and read as a page stretched
+    /// 1.038 times (main run 51902293818, gatefold#1018).
+    /// `leavingOutBottom` rows along the page's own bottom edge, tilted with it, are no words (`homeIndicator`).
+    public static func ratio(gray: [UInt8], width: Int, height: Int, leavingOutBottom bottom: Int = 0) -> Double? {
         guard width > 0, height > 0, gray.count >= width * height else { return nil }
         let corners = screenCorners(gray: gray, width: width, height: height)
-        var rows = [Int](repeating: 0, count: height), cols = [Int](repeating: 0, count: width)
+        var words: [(x: Double, y: Double)] = []
         for y in 0..<height {
             for x in 0..<width where gray[y * width + x] < ink && !corners.contains(y * width + x) {
-                rows[y] += 1
-                cols[x] += 1
+                words.append((Double(x), Double(y)))
             }
+        }
+        let tilt = tilt(of: words)
+        // Levelled about the picture's middle, as iOS turns the window, with room for the words' box at any angle.
+        let room = width + height, midX = Double(width) / 2, midY = Double(height) / 2
+        let c = cos(tilt * .pi / 180), s = sin(tilt * .pi / 180)
+        var rows = [Int](repeating: 0, count: 2 * room), cols = rows
+        for word in words {
+            let dx = word.x - midX, dy = word.y - midY
+            let x = Int((dx * c + dy * s + midX).rounded()), y = Int((dy * c - dx * s + midY).rounded())
+            guard y < height - bottom else { continue }
+            rows[y + room] += 1
+            cols[x + room] += 1
         }
         guard let top = rows.firstIndex(where: { $0 >= 2 }), let bottom = rows.lastIndex(where: { $0 >= 2 }),
               let left = cols.firstIndex(where: { $0 >= 2 }), let right = cols.lastIndex(where: { $0 >= 2 }),
               bottom > top, right > left else { return nil }
         return Double(right - left + 1) / Double(bottom - top + 1)
+    }
+
+    /// How far the lines of `words` stand from level, in degrees, to a tenth: the angle along which their rows are
+    /// sharpest, lines of ink with paper between. 0 when no angle is clearly sharper than level (a solid block, a level
+    /// page). Up to 40 either way: nearer a quarter turn, the words' columns could pass for lines, so a page 41 to 50
+    /// degrees through its turn still reads as stretched. For pages of mostly level text: slanted strokes in a drawing
+    /// pass for tilted lines, and can hide a stretch.
+    static func tilt(of words: [(x: Double, y: Double)]) -> Double {
+        guard let farX = words.map(\.x).max(), let farY = words.map(\.y).max() else { return 0 }
+        let room = Int(farX + farY) + 2
+        // Scattered, the same ones every time: every nth pixel falls into step with the picture's rows, and reads as lines at
+        // angles of its own.
+        func some(_ count: Int) -> [(x: Double, y: Double)] {
+            guard words.count > count else { return words }
+            var at: UInt64 = 1018
+            return (0..<count).map { _ in
+                at = at &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return words[Int((at >> 33) % UInt64(words.count))]
+            }
+        }
+        func sharpness(_ degrees: Double, _ words: [(x: Double, y: Double)]) -> Int {
+            let c = cos(degrees * .pi / 180), s = sin(degrees * .pi / 180)
+            var rows = [Int](repeating: 0, count: 2 * room)
+            // The sum of each row's count squared, kept as it grows.
+            var sum = 0
+            for word in words {
+                // Shared between the two rows it stands across, in eighths: rounded to one, a solid block's pixels pile up
+                // in some rows at some angles, and read as lines.
+                let eighths = Int((word.y * c - word.x * s) * 8) + room * 8
+                let row = eighths >> 3, below = eighths & 7, above = 8 - below
+                sum += above * (2 * rows[row] + above) + below * (2 * rows[row + 1] + below)
+                rows[row] += above
+                rows[row + 1] += below
+            }
+            return sum
+        }
+        func sharpest(_ angles: StrideThrough<Double>, _ words: [(x: Double, y: Double)]) -> Double {
+            angles.map { ($0, sharpness($0, words)) }.max { $0.1 < $1.1 }?.0 ?? 0
+        }
+        // Few of the pixels find the angle to half a degree, more of them to a tenth: quick enough for a UI test's debug
+        // build between two screenshots.
+        let few = some(2000), more = some(8000)
+        let near = sharpest(stride(from: -40, through: 40, by: 0.5), few)
+        let best = sharpest(stride(from: near - 0.5, through: near + 0.5, by: 0.1), more)
+        return Double(sharpness(best, more)) > 1.1 * Double(sharpness(0, more)) ? best : 0
     }
 
     /// The ink reached from the picture's four corner pixels: the screen's rounded corners, black around the window
@@ -109,8 +170,8 @@ extension InkBlock {
     /// blank (fix-verify run 47333848734).
     public static func ratio(points: CGSize, leavingOutBottom bottom: Double = 0,
                              draw: (CGContext, CGRect) -> Void) -> Double? {
-        guard let (gray, w, h) = gray(points: points, leavingOutBottom: bottom, draw: draw) else { return nil }
-        return ratio(gray: gray, width: w, height: h)
+        guard let (gray, w, h) = gray(points: points, draw: draw) else { return nil }
+        return ratio(gray: gray, width: w, height: h, leavingOutBottom: Int(bottom.rounded()))
     }
 
     /// The words' shape from their lines (`lineShape(gray:)`) in a picture of the screen `points` in size, drawn as
@@ -128,11 +189,9 @@ extension InkBlock {
         return solidColumns(gray: gray, width: w, height: h)
     }
 
-    private static func gray(points: CGSize, leavingOutBottom bottom: Double = 0,
-                             draw: (CGContext, CGRect) -> Void) -> ([UInt8], Int, Int)? {
+    private static func gray(points: CGSize, draw: (CGContext, CGRect) -> Void) -> ([UInt8], Int, Int)? {
         let w = Int(points.width.rounded()), h = Int(points.height.rounded())
-        let kept = h - Int(bottom.rounded())
-        guard w > 0, kept > 0 else { return nil }
+        guard w > 0, h > 0 else { return nil }
         var gray = [UInt8](repeating: 255, count: w * h)
         let drawn: Bool = gray.withUnsafeMutableBytes { raw in
             guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -142,7 +201,7 @@ extension InkBlock {
             draw(ctx, CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
-        return drawn ? (Array(gray[0..<(w * kept)]), w, kept) : nil
+        return drawn ? (gray, w, h) : nil
     }
 }
 #endif
