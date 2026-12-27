@@ -562,11 +562,19 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// He turns the page and asks for a jump before that page is kept; the jump hangs, and a layout change comes, with or
-    /// without a report under it. The page he turned to is kept, and the jump too if it lands after all.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aTurnNotYetKeptOutlivesAHungJumpAndALayoutChange(reportUnderIt: Bool) async throws {
+    /// without a report under it. The page he turned to is kept, and the jump too if it lands after all. The same when he
+    /// turned just after another layout change, whose own reports are still coming.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+    func aTurnNotYetKeptOutlivesAHungJumpAndALayoutChange(reportUnderIt: Bool, justAfterAnother: Bool) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
-        model.reflowReportWindow = 0
+        model.reflowReportWindow = justAfterAnother ? 60 : 0
+        if justAfterAnother {
+            beginReflow(model)
+            try #require(startRestore(model) != nil, "setup: the first layout change puts his words back")
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
         let old = try #require(page.currentLocation)
         let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
         page.holdWords = true
@@ -575,9 +583,11 @@ private final class HeldJumpPage: ReaderPage {
         try await until { !page.wordsHeld.isEmpty }
         try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
         let (jump, target) = try await aHungJumpInHisChapter(model, page)
-        try #require(savedPlace(app)?.locations.progression != next.locations.progression, "setup: the turn's page isn't kept yet")
+        // Just after a layout change its place is saved before its words are read.
+        if !justAfterAnother { try #require(savedPlace(app)?.locations.progression != next.locations.progression, "setup: the turn's page isn't kept yet") }
         page.answerWords()
         try await until { model.keeper.anchor?.progression == next.locations.progression }
+        model.reflowReportWindow = 0
         beginReflow(model)
         if reportUnderIt { await model.locationDidChange(next) }
         #expect(startRestore(model)?.progression == next.locations.progression, "the layout change didn't put back the page he turned to")

@@ -2380,15 +2380,6 @@ final class ReaderModel {
         readerLog.notice("place: his jump landed by a page swapped in at \(Self.placeTag(place), privacy: .public); that is his newest landing")
     }
 
-    /// His jump's chapter is shown at its place by the last resort (`ReaderHostController.showAtAnchor`): its own go may
-    /// never return, and a layout change puts back that place, not the page he left (anyhoo#1504). `fragment`: the element
-    /// the place was measured at.
-    func shownByLastResort(at place: Locator, fragment: String?) {
-        guard !isClosed, let jump = hisNewestJump, !jump.isBack else { return }
-        hisJumpIsBack(jump.count, went: true, at: place, fragment: fragment)
-        readerLog.notice("place: his jump is where the last resort shows it, at \(Self.placeTag(place), privacy: .public)")
-    }
-
     /// Sends the page to `locator` for his move `move`. Once a newer move of his has overtaken it, it is dropped and
     /// never moves the page: an overtaken jump's late steps are not his (gatefold#888).
     @discardableResult
@@ -3992,6 +3983,7 @@ final class ReaderModel {
                 self.keeper.userSettled(on: ReadingAnchor(href: given.href.string, progression: given.locations.progression ?? 0,
                                                           text: ReaderJS.normalize(text)))
                 self.anchorLocator = given
+                self.anchorMove = max(self.anchorMove, movesNow)
             } else {
                 guard await self.captureAnchor() != nil, self.moves == movesNow else { return }
             }
@@ -4875,10 +4867,12 @@ final class ReaderModel {
     private func keepTheWordsAHungJumpLeft() async {
         func hung() -> HisJump? { hisNewestJump.flatMap { $0.hangs && !$0.isBack ? $0 : nil } }
         guard let unkept = hung()?.unkept, !isClosed, !isWarming, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation else { return }
-        if anchorLocator?.locations.progression != keeper.anchor?.progression || anchorLocator?.href.string != keeper.anchor?.href {
+        // Asked straight after the turn, the jump can hang before the turned-to page's words are read.
+        if anchorMove < unkept || anchorLocator?.locations.progression != keeper.anchor?.progression
+            || anchorLocator?.href.string != keeper.anchor?.href {
             await captureAnchor()
         }
-        guard hung()?.unkept == unkept, !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
+        guard hung()?.unkept == unkept, anchorMove >= unkept, !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
         hisJump?.unkept = nil
         let move = moves
         readerLog.notice("place: the page he was on as he asked for a jump that hangs is kept, at \(Self.placeTag(words), privacy: .public)")
@@ -5034,6 +5028,7 @@ final class ReaderModel {
     @discardableResult
     func captureAnchor() async -> ReadingAnchor? {
         guard keeper.reflowing == nil, !deferAnchorWhileBareOwed() else { return nil }
+        let move = moves
         guard let (anchor, anchorLoc) = await page?.currentAnchor(), keeper.reflowing == nil,
               !deferAnchorWhileBareOwed() else { return nil }
         if await readOffThePlaceTheGuardHolds(anchor) { return nil }
@@ -5041,6 +5036,7 @@ final class ReaderModel {
         keeper.userSettled(on: anchor)
         if keeper.anchor == anchor {
             anchorLocator = anchorLoc
+            anchorMove = max(anchorMove, move)
             anchorsTaken += 1
             if hisJump?.isBack == true { hisJump = nil }
         }
@@ -5076,6 +5072,9 @@ final class ReaderModel {
 
     /// Reads taken as `anchorLocator`, so a landing knows its read is its own, not one from before its move.
     @ObservationIgnored private var anchorsTaken = 0
+    /// The newest move whose page his words (`anchorLocator`) were read on: an older one than his last turn means they are
+    /// still the words of the page he turned from.
+    @ObservationIgnored private var anchorMove = 0
 
     /// The cover is putting the open's place with no words back (`putBackBarePlaceUnderCover`) and he hasn't moved:
     /// the page beneath is where Readium first put it, the chapter's start on CI's starved iPad, not his place.
