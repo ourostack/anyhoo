@@ -4578,6 +4578,8 @@ final class ReaderModel {
         let count: Int
         /// `beneathTurns` as he asked: a tap's turn begun since is newer, before it lands and is counted.
         let turns: Int
+        /// The file he asked from.
+        let from: String?
         /// The file it goes to, when known.
         var toward: String?
         /// Its go has returned: the page is the jump's.
@@ -4593,7 +4595,7 @@ final class ReaderModel {
 
     /// He asks for a jump, just counted in `hisSteps`: that count, which names the jump below.
     private func hisJumpBegins(toward: String?) -> Int {
-        hisJump = HisJump(count: hisSteps, turns: beneathTurns, toward: toward)
+        hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
         return hisSteps
     }
 
@@ -4615,11 +4617,11 @@ final class ReaderModel {
         Task { [weak self] in await self?.lookAgainInNewColumns() }
     }
 
-    /// `l` is in another file than the one his jump, still out, goes to: the layout naming the page he is leaving. Kept,
-    /// it took the jump's move, and the jump's own report was then dropped.
+    /// `l` is in the file his jump, still out, goes away from: the layout naming the page he is leaving. Kept, it took
+    /// the jump's move, and the jump's own report was then dropped.
     private func isOfThePageHisJumpLeaves(_ l: Locator) -> Bool {
-        guard let jump = hisNewestJump, !jump.isBack, let toward = jump.toward else { return false }
-        return !ContentsIndex.sameResource(l.href.string, toward)
+        guard let jump = hisNewestJump, !jump.isBack, let from = jump.from, let toward = jump.toward else { return false }
+        return ContentsIndex.sameResource(l.href.string, from) && !ContentsIndex.sameResource(from, toward)
     }
 
     /// Where a place in a chapter is in the book, from the chapters' starts; nil when its chapter isn't listed.
