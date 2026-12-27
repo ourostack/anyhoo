@@ -13,6 +13,7 @@ struct SettingsPanel: View {
     /// The screen's width, for the tile grid: two rows of three on a narrow screen.
     let width: CGFloat
     let onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var customizing = LaunchOptions.sheet == "customize"
     @State private var confirmedDefault = false
     @State private var brightness = Double(Self.screen?.brightness ?? 0.5)
@@ -36,9 +37,9 @@ struct SettingsPanel: View {
             // The two pages pass each other here, outside `ViewThatFits`, which swaps what it holds in one frame.
             ZStack(alignment: .top) {
                 if customizing {
-                    fitted(customize).transition(.move(edge: .trailing).combined(with: .opacity))
+                    fitted(customize).transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 } else {
-                    fitted(main).transition(.move(edge: .leading).combined(with: .opacity))
+                    fitted(main).transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
             }
         }
@@ -48,7 +49,7 @@ struct SettingsPanel: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 34, style: .continuous))
         .foregroundStyle(Color.primary)
         .tint(Color.primary)
-        .animation(Motion.open, value: customizing)
+        .animation(reduceMotion ? Motion.chrome : Motion.open, value: customizing)
         .sensoryFeedback(.selection, trigger: model.preferences)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("appearance.panel")
