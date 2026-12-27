@@ -16,7 +16,8 @@ final class ReopenPictureTurnUITests: XCTestCase {
     private static let attempts = 4
     /// How far the words' block may differ from its upright shape after the turn. Tighter than `InkBlock.tolerance`: a
     /// turned page reads 0.999 times its upright shape, and the stretched first frame of a cold reopen read 1.058
-    /// (verify run 47510323812), inside that tolerance but a page a person sees stretched (gatefold#1018).
+    /// (verify run 47510323812), inside that tolerance but a page a person sees stretched (gatefold#1018). A page iOS is still turning is measured along
+    /// its own lines, so its tilt is no stretch (`InkBlock.ratio`).
     private static let sameShape = 0.02
     /// Screenshots of the screen not yet turned, taken first, that are not judged.
     private static let upright = 3

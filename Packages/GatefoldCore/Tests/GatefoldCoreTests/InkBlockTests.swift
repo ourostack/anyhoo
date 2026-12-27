@@ -137,6 +137,35 @@ struct InkBlockScreenTests {
         #expect(InkBlock.keepsShape(turning, of: upright))
     }
 
+    /// A screenshot taken 1 ms after the turn returned, as iOS still turned the window: the page in its shape, 2.8 degrees
+    /// from level (main run 51902293818, its first reopen). Its box read 1.038 times as wide to tall, a stretch (#1018).
+    @Test func aPageTiltedByTheTurnKeepsItsShape() throws {
+        let upright = try #require(try shot("reopen-upright"))
+        let tilted = try #require(try shot("reopen-turning-tilted"))
+        #expect(abs(tilted / upright - 1) < 0.01, "read \(tilted / upright) times its upright shape")
+    }
+
+    /// Lines of words `wide` times their width, tilted: the shape is theirs, level, so a stretch still shows in the turn.
+    @Test(arguments: [(-30.0, 1.0), (-3, 1.0), (2.7, 1.0), (12, 1.0), (2.7, 1.058), (-12, 1.107)])
+    func tiltedLinesAreMeasuredAlongThemselves(tilt: Double, wide: Double) throws {
+        func ratio(_ tilt: Double, _ wide: Double) -> Double? {
+            InkBlock.ratio(points: CGSize(width: 1376, height: 1032), leavingOutBottom: InkBlock.homeIndicator) { ctx, rect in
+                ctx.setFillColor(gray: 1, alpha: 1)
+                ctx.fill(rect)
+                ctx.translateBy(x: rect.midX, y: rect.midY)
+                ctx.rotate(by: tilt * .pi / 180)
+                // The home indicator, black, turns with the page.
+                ctx.setFillColor(gray: 0, alpha: 1)
+                ctx.fill(CGRect(x: -172, y: 516 - 13, width: 344, height: 5))
+                ctx.scaleBy(x: wide, y: 1)
+                ctx.setFillColor(gray: 0.1, alpha: 1)
+                for y in stride(from: -300, to: 300, by: 24) { ctx.fill(CGRect(x: -230, y: y, width: 460, height: 10)) }
+            }
+        }
+        let level = try #require(ratio(0, 1)), measured = try #require(ratio(tilt, wide))
+        #expect(abs(measured / level - wide) < 0.012, "read \(measured / level), not \(wide)")
+    }
+
     /// A frame the app copied from the screen as the iPad turned (verify run 47346237893, its second reopen), grey.
     func frame(_ name: String) throws -> Double? {
         let url = try #require(Bundle.module.url(forResource: name, withExtension: "jpg", subdirectory: "Fixtures/InkBlock"))
