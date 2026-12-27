@@ -19,6 +19,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 LIMIT_HOURS = 8
@@ -47,23 +48,26 @@ def overdue(waiting, now):
     return bool(waiting) and now - waiting[0][1] >= datetime.timedelta(hours=LIMIT_HOURS)
 
 
-def app_run(runs):
-    """The newest of a commit's App runs, or None."""
-    return max(runs, key=lambda r: r["id"], default=None)
+def sending(job):
+    """Whether this TestFlight job runs only for a commit the gate let through, and hasn't been skipped."""
+    return job["name"].startswith(("Feel before it goes out", "Publish to ")) and job["conclusion"] != "skipped"
 
 
-def waits_for(runs, published, held):
-    """One sentence on what the changes wait for. `runs`: [(sha, App run or None)] of main's commits since the last build,
-    newest first; `published`: the newest finished TestFlight run since then that failed, or None; `held`: the hold is on."""
+def waits_for(runs, publishing, failed, held):
+    """What the changes wait for. `runs`: [(sha, App run or None)] of main's commits since the last build, newest first;
+    `publishing`: a TestFlight run sending a build now; `failed`: the newest that failed since the oldest change was merged."""
+    if publishing:
+        return f"A build is on its way: [TestFlight run {publishing['id']}]({publishing['html_url']}), begun at {said(when(publishing['created_at']))}."
     if held:
         return "Publishing is on hold (the repository variable `TESTFLIGHT_HOLD` is 1)."
-    if published:
-        return f"The last try to publish failed: [TestFlight run {published['id']}]({published['html_url']})."
+    before = f"The last try to publish failed ([TestFlight run {failed['id']}]({failed['html_url']})). " if failed else ""
     real = [(sha, r) for sha, r in runs if r]
     for status, words in (("in_progress", "is running its checks"), ("", "is waiting for its checks to start")):
         for sha, r in real:
             if r["status"] != "completed" and (r["status"] == status or not status):
-                return f"{sha[:7]} {words}: [App run {r['id']}]({r['html_url']}), begun at {said(when(r['created_at']))}."
+                return f"{before}{sha[:7]} {words}: [App run {r['id']}]({r['html_url']}), begun at {said(when(r['created_at']))}."
+    if failed:
+        return before + "Nothing newer is being checked."
     for sha, r in real:
         if r["conclusion"] == "success":
             return f"{sha[:7]} passed its checks, and no TestFlight run has published it: [App run {r['id']}]({r['html_url']})."
@@ -77,7 +81,7 @@ def body(waiting, last, why):
     return (f"**{many} to the app since {last or 'the first build'} {'have' if len(waiting) > 1 else 'has'} not gone out on TestFlight.** "
             f"The oldest, {waiting[0][0][:7]}, was merged at {said(waiting[0][1])}.\n\n"
             f"**What it waits for:** {why}\n\n"
-            "A check looks every hour, rewrites this when the reason changes, and closes it when a build carries the oldest change. "
+            "A check looks every hour, rewrites this when the reason changes, and closes it once no change has waited that long. "
             f"How it decides: `scripts/ci-testflight-waiting.py`.\n\n{MARK}\n")
 
 
@@ -95,9 +99,18 @@ def git(*args):
 
 
 def gh(*args, body=None):
-    out = subprocess.run(["gh", "api", *args] + (["--input", "-"] if body is not None else []), check=True, text=True,
-                         capture_output=True, input=json.dumps(body) if body is not None else None).stdout
-    return json.loads(out) if out.strip() else None
+    """GitHub's answer. A read is tried three times; a write once, since it may have landed."""
+    tries = 3 if body is None else 1
+    for n in range(tries):
+        done = subprocess.run(["gh", "api", *args] + (["--input", "-"] if body is not None else []), text=True,
+                              capture_output=True, input=json.dumps(body) if body is not None else None)
+        if done.returncode == 0:
+            return json.loads(done.stdout) if done.stdout.strip() else None
+        if n + 1 < tries:
+            time.sleep(10 * (n + 1))
+    # The next hour looks again, so GitHub's trouble is no red run here.
+    print(f"::warning::GitHub refused {args[-1]}, so the issue is left as it is: {done.stderr.strip()[:300]}")
+    sys.exit(0)
 
 
 def since_last_build(head="origin/main"):
@@ -108,9 +121,10 @@ def since_last_build(head="origin/main"):
         return "", [], []
     app_files = load("changelog").app_files
     commits = [line.split() for line in git("log", "--first-parent", "--format=%H %cI", f"{last}..{head}").splitlines()]
-    waiting = [(sha, when(at)) for sha, at in reversed(commits) if app_files(f"{sha}^1", sha)]
-    # Changes that undid each other leave nothing to publish, as testflight.yml's Decide has it.
-    return last, [sha for sha, _ in commits], waiting if waiting and app_files(last, head) else []
+    # Only what still differs from the last build waits: a change undone since doesn't, and sets no clock.
+    differs = set(app_files(last, head))
+    waiting = [(sha, when(at)) for sha, at in reversed(commits) if differs & set(app_files(f"{sha}^1", sha))]
+    return last, [sha for sha, _ in commits], waiting
 
 
 def check(act):
@@ -118,12 +132,14 @@ def check(act):
     last, commits, waiting = since_last_build()
     late, text = overdue(waiting, now), ""
     if late:
-        runs = [(sha, app_run(gh(f"repos/{repo}/actions/workflows/app.yml/runs?head_sha={sha}&event=push&branch=main&per_page=5")["workflow_runs"]))
-                for sha in commits[:30]]
-        done = gh(f"repos/{repo}/actions/workflows/testflight.yml/runs?status=completed&branch=main&per_page=30")["workflow_runs"]
-        told = [r for r in done if r["conclusion"] in ("success", "failure") and when(r["created_at"]) >= waiting[0][1]]
-        failed = told[0] if told and told[0]["conclusion"] == "failure" else None
-        text = body(waiting, last, waits_for(runs, failed, os.environ.get("TESTFLIGHT_HOLD") == "1"))
+        at = f"repos/{repo}/actions/workflows"
+        app = gh(f"{at}/app.yml/runs?event=push&branch=main&per_page=100")["workflow_runs"]
+        runs = [(sha, next((r for r in app if r["head_sha"] == sha), None)) for sha in commits]
+        going = gh(f"{at}/testflight.yml/runs?branch=main&status=in_progress&per_page=20")["workflow_runs"]
+        publishing = next((r for r in going if any(sending(j) for j in gh(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100")["jobs"])), None)
+        failed = next((r for r in gh(f"{at}/testflight.yml/runs?branch=main&status=failure&per_page=5")["workflow_runs"]
+                       if when(r["created_at"]) >= waiting[0][1]), None)
+        text = body(waiting, last, waits_for(runs, publishing, failed, os.environ.get("TESTFLIGHT_HOLD") == "1"))
     issues = gh(f"repos/{repo}/issues?state=open&creator={AUTHOR}&per_page=100")
     issue = next((i for i in issues if MARK in (i.get("body") or "")), None)
     do = step(issue, late, text)
@@ -138,8 +154,8 @@ def check(act):
     elif do == "edit":
         gh("-X", "PATCH", f"repos/{repo}/issues/{issue['number']}", body={"body": text})
     else:
-        why = (f"{last} carries the change this was about." if not waiting else
-               f"{last} went out. {len(waiting)} newer changes wait now, none for over {LIMIT_HOURS} hours.")
+        why = f"The last build is {last}. " + (f"Changes waiting for the next one: {len(waiting)}, none for over {LIMIT_HOURS} hours."
+                                             if waiting else "No change to the app is waiting for the next one.")
         gh(f"repos/{repo}/issues/{issue['number']}/comments", body={"body": why})
         gh("-X", "PATCH", f"repos/{repo}/issues/{issue['number']}", body={"state": "closed", "state_reason": "completed"})
 
@@ -152,14 +168,20 @@ def selftest():
                                                 "created_at": "2026-12-26T05:16:00Z"}
     a, b, c = "a" * 40, "b" * 40, "c" * 40
     going = [(c, run("pending", n=3)), (b, run("completed", "cancelled", 2)), (a, run("in_progress", n=1))]
-    assert waits_for(going, None, False) == "aaaaaaa is running its checks: [App run 1](u/1), begun at 05:16 UTC on 26 December."
-    assert waits_for(going[:2], None, False).startswith("ccccccc is waiting for its checks to start")
-    assert "on hold" in waits_for(going, run("completed", "failure", 9), True)
-    assert waits_for(going, run("completed", "failure", 9), False).startswith("The last try to publish failed: [TestFlight run 9]")
-    assert "ended in failure" in waits_for([(b, run("completed", "cancelled")), (a, run("completed", "failure"))], None, False)
-    assert "passed its checks" in waits_for([(c, None), (a, run("completed", "success"))], None, False)
-    assert waits_for([(b, run("completed", "cancelled")), (c, None)], None, False).startswith("No commit since")
-    assert app_run([run("completed", n=1), run("queued", n=2)])["id"] == 2 and app_run([]) is None
+    assert waits_for(going, None, None, False) == "aaaaaaa is running its checks: [App run 1](u/1), begun at 05:16 UTC on 26 December."
+    assert waits_for(going[:2], None, None, False).startswith("ccccccc is waiting for its checks to start")
+    bad = run("completed", "failure", 9)
+    assert "on hold" in waits_for(going, None, bad, True)
+    assert waits_for(going, run("in_progress", n=8), bad, False).startswith("A build is on its way: [TestFlight run 8]")
+    both = waits_for(going, None, bad, False)
+    assert both.startswith("The last try to publish failed ([TestFlight run 9]") and "aaaaaaa is running its checks" in both, "run 51865809705"
+    assert waits_for([], None, bad, False).endswith("Nothing newer is being checked.")
+    assert "ended in failure" in waits_for([(b, run("completed", "cancelled")), (a, run("completed", "failure"))], None, None, False)
+    assert "passed its checks" in waits_for([(c, None), (a, run("completed", "success"))], None, None, False)
+    assert waits_for([(b, run("completed", "cancelled")), (c, None)], None, None, False).startswith("No commit since")
+    job = lambda name, conclusion=None: {"name": name, "conclusion": conclusion}
+    assert sending(job("Feel before it goes out / Anyhoo on iPhone Duo")) and sending(job("Publish to Gatefold Internal"))
+    assert not sending(job("Publish to Gatefold Internal", "skipped")) and not sending(job("Is this commit green? (verdict in summary)"))
     text = body([old, new], "testflight/build-142", "x.")
     assert "**2 changes to the app since testflight/build-142 have not" in text and "aaaaaaa, was merged at 01:59 UTC on 26 December" in text and MARK in text
     assert "One change to the app since testflight/build-142 has not" in body([old], "testflight/build-142", "x.")

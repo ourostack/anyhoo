@@ -1,7 +1,7 @@
 name: Changes waiting for TestFlight
 
 # Every hour: when changes to the app have waited over 8 hours for a TestFlight build, one open issue says since when and
-# what for; it closes once a build carries them (scripts/ci-testflight-waiting.py, gatefold#1433). Linux only.
+# what for; it closes once none has waited that long (scripts/ci-testflight-waiting.py, gatefold#1433). Linux only.
 on:
   schedule:
     - cron: "41 * * * *"
