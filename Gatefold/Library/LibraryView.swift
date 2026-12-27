@@ -197,6 +197,15 @@ struct LibraryView: View, Equatable {
         .ignoresSafeArea(.container, edges: .horizontal)
         .movesTheShelf()
         .background(Color.paper)
+        // The clock and Wi-Fi sit on paper: over a cover scrolling behind them, iOS turned them white and Wi-Fi was lost on
+        // the cover's pale part.
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [Color.paper, Color.paper.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 8)
+                .background(alignment: .top) { Color.paper.ignoresSafeArea(edges: .top).frame(height: 0) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         #if DEBUG
         // UI tests: the side insets the shelf keeps clear of, as it measured them (verbatim, so an
         // iPad's 1032 isn't grouped as "1,032").
