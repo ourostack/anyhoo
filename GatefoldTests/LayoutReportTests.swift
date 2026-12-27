@@ -162,8 +162,9 @@ final class DriftingPage: ReaderPage {
     enum Finger: String, CaseIterable {
         case tapsBefore, tapsDuring, curlsAndSpringsBack, dragsUnderTheLoadingSign, holdsThenSwipes
         /// Once the page has settled: before the page is reported; between that report and one naming the same page
-        /// again (build 146, run 52096461480: 0.3 s after it settled); in slide too; and a swipe, which is his.
-        case tapsAfter, tapsAfterItsReport, tapsAfterInSlide, swipesAfter
+        /// again (build 146, run 52096461480: 0.3 s after it settled); before a report that comes late, the time for the
+        /// reflow's own reports over; in slide too; and a swipe, which is his.
+        case tapsAfter, tapsAfterItsReport, tapsBeforeALateReport, tapsAfterInSlide, swipesAfter
         var moves: Bool { self == .holdsThenSwipes || self == .swipesAfter }
         var turning: PageTurnStyle {
             switch self {
@@ -171,7 +172,7 @@ final class DriftingPage: ReaderPage {
             default: .curl
             }
         }
-        var comesAfter: Bool { [.tapsAfter, .tapsAfterItsReport, .tapsAfterInSlide, .swipesAfter].contains(self) }
+        var comesAfter: Bool { [.tapsAfter, .tapsAfterItsReport, .tapsBeforeALateReport, .tapsAfterInSlide, .swipesAfter].contains(self) }
     }
 
     /// He taps the page, which moves nothing, as the iPad turns: Readium's report of the page it laid out is no move of
@@ -204,7 +205,8 @@ final class DriftingPage: ReaderPage {
         f.model.keeper.reflowWillBegin(.rotation)
         f.model.reflowDidBegin()
         switch finger {
-        case .tapsBefore, .dragsUnderTheLoadingSign, .tapsAfter, .tapsAfterItsReport, .tapsAfterInSlide, .swipesAfter: break
+        case .tapsBefore, .dragsUnderTheLoadingSign, .tapsAfter, .tapsAfterItsReport, .tapsBeforeALateReport, .tapsAfterInSlide,
+             .swipesAfter: break
         case .tapsDuring: f.model.noteInteraction()
         case .curlsAndSpringsBack:
             f.model.noteDrag()
@@ -218,6 +220,7 @@ final class DriftingPage: ReaderPage {
         if finger == .tapsAfterItsReport { await f.model.locationDidChange(after) }
         if finger.comesAfter { f.model.noteInteraction() }
         if finger == .swipesAfter { f.model.noteDrag() }
+        if finger == .tapsBeforeALateReport { f.model.reflowReportWindow = 0 }
         await f.model.locationDidChange(after)
         for _ in 0..<40 where saved()?.locations.progression != after.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
         let kept = saved()?.locations.progression

@@ -3456,10 +3456,10 @@ final class ReaderModel {
         return true
     }
 
-    /// A touch that moved no page is let go of as a reflow begins, as it ends, and at each report just after it (he taps,
-    /// or takes hold of the iPad again, as it turns): the layout's own report comes next, and would have been taken for a swipe of his, his place
-    /// saved as the page's start (anyhoo#1376). A tap moves no page, and in curl and fade no drag does either: a turn
-    /// there counts itself (`userTurnedPage`).
+    /// A touch that moved no page is let go of as a reflow begins, as it ends, and, made just after it, at the next
+    /// report (he taps, or takes hold of the iPad again, as it turns): that report is the layout's own, and would have
+    /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
+    /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
         readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
@@ -3918,9 +3918,8 @@ final class ReaderModel {
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
         locationReports += 1
         guard !isClosed || leaving else { return }
-        // Before anything below asks whether he touched the page: a report this soon after a reflow is the layout's.
-        if !hisMove, !duringTurn, keeper.reflowing == nil, let settled = reflowSettledAt,
-           Date().timeIntervalSince(settled) < reflowReportWindow { letGoOfATap("just after it") }
+        // Before anything below asks whether he touched the page.
+        if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
         // Readium's own report of the page just reported as it stands, coming in late (`reportedAsItStands`): taken in
@@ -4316,6 +4315,7 @@ final class ReaderModel {
         touchesSinceLocation += 1
         touchedSinceOpen = true
         touchLetGo = false
+        touchedAsItSettled = reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
         if host?.veilIsUp != true { unveiledInputs += 1 }
     }
     /// He has touched the page, answered or unfolded an offer, or brought up the controls since the book opened (`landsOnItsCover`); never cleared.
@@ -4381,6 +4381,9 @@ final class ReaderModel {
     @ObservationIgnored private var dragsSinceLocation = 0
     /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).
     @ObservationIgnored private var touchLetGo = false
+    /// His last touch came just after a reflow settled, while its reports still come: judged by when he touched, for the
+    /// report it meets can be later than that (anyhoo#1376).
+    @ObservationIgnored private var touchedAsItSettled = false
     /// Drags on the page since the reflow under way began and not yet counted as a move of his
     /// (gatefold#171); a tap that only shows or hides the controls, a turn and a jump clear them.
     @ObservationIgnored private var reflowTouches = 0
