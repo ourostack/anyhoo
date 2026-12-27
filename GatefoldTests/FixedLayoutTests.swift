@@ -127,4 +127,42 @@ import WebKit
         _ = await shown.host.screenWhenSized(within: .seconds(20))
         #expect(ContinuousClock.now - began < .seconds(15))
     }
+
+    /// The page files loaded now, on screen and beside it, read from the web views themselves.
+    private func loadedPages(_ shown: Shown) async -> [Int] {
+        var pages: [Int] = []
+        for load in shown.host.navigator.spreadLoads where load.isLoaded {
+            let files = try? await load.webView.evaluateJavaScript("Array.from(document.querySelectorAll('iframe')).map(f => f.src).join(' ')") as? String
+            pages += (1...8).filter { files?.contains("page\($0).xhtml") == true }
+        }
+        return pages.sorted()
+    }
+
+    /// Each page is a file, whose place always reads as its start: the page ahead is kept ready all the same, so a turn
+    /// never waits for it to load (3 to 5 s a turn, run 52060354792), and the page behind stays ready beside it.
+    @Test(arguments: [false, true]) func thePagesEitherSideAreKeptReady(onItsSide: Bool) async throws {
+        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        try await go(shown, to: 4)
+        let wanted = onItsSide ? [2, 3, 4, 5, 6, 7] : [3, 4, 5]
+        let ready = HangGuard()
+        var loaded = await loadedPages(shown)
+        while loaded != wanted, !ready.hasPassed {
+            shown.host.prepareNextChapter()
+            try await Task.sleep(for: .milliseconds(100))
+            loaded = await loadedPages(shown)
+        }
+        #expect(loaded == wanted)
+    }
+
+    /// The count lays a chapter's words out in columns, which these pages have none of: it ran a minute in three hidden
+    /// web views and numbered nothing (run 52060354792). It isn't begun, and no "Counting pages…" waits on it.
+    @Test func noPagesAreCounted() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        await shown.model.refreshScreenNumbers(recount: true)
+        #expect(!shown.model.awaitingNumber)
+        #expect(shown.model.screenPages == nil)
+        #expect(shown.host.countersMadeForTest == 0)
+    }
 }
