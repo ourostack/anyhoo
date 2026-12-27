@@ -101,6 +101,17 @@ final class FeelEveryScreenUITests: XCTestCase {
         }
     }
 
+    /// Your mind changed halfway: Fine-Tune sent back as it slides in, and Your Page put away as it opens.
+    func testChangingYourMindAboutThePage() {
+        for (sheet, sign, moves, back, door) in [("appearance", "appearance.customize", "appearance.fonts", "appearance.back", "appearance.customize"),
+                                                 ("", "reader.appearance", "appearance.panel", "appearance.close", "reader.appearance")] {
+            guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowChrome", "YES"] + (sheet.isEmpty ? [] : ["-GatefoldSheet", sheet])),
+                  shown(sign, door) else { continue }
+            let feel = OuroFeel(app)
+            feel.expect(feel.keepsMoving(moves, whenPressing: back) { self.el(door).tap() })
+        }
+    }
+
     func testTheEndOfABook() {
         guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowEnd", "YES"]), shown("endLeaf", "the end of the book") else { return }
         check("The end of a book")
@@ -162,6 +173,7 @@ final class FeelEveryScreenUITests: XCTestCase {
         app?.terminate()
         app = XCUIApplication()
         app.launchArguments = arguments
+        app.launchEnvironment = OuroFeel.injectedRecorderEnvironment ?? [:]
         app.launch()
     }
 

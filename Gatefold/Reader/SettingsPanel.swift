@@ -33,16 +33,18 @@ struct SettingsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
-            // Compact when it fits; on a short screen (landscape, the cover screen) the body scrolls
-            // and Close stays in reach above it.
-            ViewThatFits(in: .vertical) {
-                content
-                ScrollView(.vertical) { content }
-                    .scrollBounceBehavior(.basedOnSize)
+            // The two pages pass each other here, outside `ViewThatFits`, which swaps what it holds in one frame.
+            ZStack(alignment: .top) {
+                if customizing {
+                    fitted(customize).transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    fitted(main).transition(.move(edge: .leading).combined(with: .opacity))
+                }
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity)
+        .clipShape(.rect(cornerRadius: 34, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 34, style: .continuous))
         .foregroundStyle(Color.primary)
         .tint(Color.primary)
@@ -52,13 +54,13 @@ struct SettingsPanel: View {
         .accessibilityIdentifier("appearance.panel")
     }
 
-    @ViewBuilder private var content: some View {
-        if customizing {
-            customize
-                .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)).combined(with: .opacity))
-        } else {
-            main
-                .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)).combined(with: .opacity))
+    /// Compact when it fits; on a short screen (landscape, the cover screen) the body scrolls and Close stays in reach
+    /// above it.
+    private func fitted(_ page: some View) -> some View {
+        ViewThatFits(in: .vertical) {
+            page
+            ScrollView(.vertical) { page }
+                .scrollBounceBehavior(.basedOnSize)
         }
     }
 
