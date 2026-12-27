@@ -47,6 +47,11 @@ def overdue(waiting, now):
     return bool(waiting) and now - waiting[0][1] >= datetime.timedelta(hours=LIMIT_HOURS)
 
 
+def app_run(runs):
+    """The newest of a commit's App runs, or None."""
+    return max(runs, key=lambda r: r["id"], default=None)
+
+
 def waits_for(runs, published, held):
     """One sentence on what the changes wait for. `runs`: [(sha, App run or None)] of main's commits since the last build,
     newest first; `published`: the newest finished TestFlight run since then that failed, or None; `held`: the hold is on."""
@@ -113,8 +118,8 @@ def check(act):
     last, commits, waiting = since_last_build()
     late, text = overdue(waiting, now), ""
     if late:
-        gate = load("ci-green-gate")
-        runs = [(sha, gate.app_run(gh(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100")["workflow_runs"])) for sha in commits[:30]]
+        runs = [(sha, app_run(gh(f"repos/{repo}/actions/workflows/app.yml/runs?head_sha={sha}&event=push&branch=main&per_page=5")["workflow_runs"]))
+                for sha in commits[:30]]
         done = gh(f"repos/{repo}/actions/workflows/testflight.yml/runs?status=completed&branch=main&per_page=30")["workflow_runs"]
         told = [r for r in done if r["conclusion"] in ("success", "failure") and when(r["created_at"]) >= waiting[0][1]]
         failed = told[0] if told and told[0]["conclusion"] == "failure" else None
@@ -154,6 +159,7 @@ def selftest():
     assert "ended in failure" in waits_for([(b, run("completed", "cancelled")), (a, run("completed", "failure"))], None, False)
     assert "passed its checks" in waits_for([(c, None), (a, run("completed", "success"))], None, False)
     assert waits_for([(b, run("completed", "cancelled")), (c, None)], None, False).startswith("No commit since")
+    assert app_run([run("completed", n=1), run("queued", n=2)])["id"] == 2 and app_run([]) is None
     text = body([old, new], "testflight/build-142", "x.")
     assert "**2 changes to the app since testflight/build-142 have not" in text and "aaaaaaa, was merged at 01:59 UTC on 26 December" in text and MARK in text
     assert "One change to the app since testflight/build-142 has not" in body([old], "testflight/build-142", "x.")
