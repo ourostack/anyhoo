@@ -81,7 +81,7 @@ jobs:
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
           say() { echo "::notice::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           if [[ "$EVENT" == workflow_run ]]; then
-            # Most TestFlight runs publish nothing (the commit isn't green yet). Render only after one that tagged a
+            # A TestFlight run that published nothing ends cancelled, unless GitHub wouldn't cancel it. Render only after one that tagged a
             # build; otherwise a failed render of the last build retries on every App run on main.
             tagged="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TF_RUN/jobs" --jq '[.jobs[] | select(.name | startswith("Record the published build testflight/build-N")) | select(.conclusion == "success")] | length')"
             if [[ "$tagged" == 0 ]]; then

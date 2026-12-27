@@ -4,6 +4,7 @@
     python3 -I scripts/ci-testflight-builds.py record   # BUILD, SHA, GH_TOKEN, GITHUB_REPOSITORY set; by testflight.yml
     python3 -I scripts/ci-testflight-builds.py tags     # GH_TOKEN, GITHUB_REPOSITORY set; in a full clone
     python3 -I scripts/ci-testflight-builds.py list     # build, commit and date of each recorded build
+    python3 -I scripts/ci-testflight-builds.py since T  # the commit of the newest build recorded at or after T, or nothing
     python3 -I scripts/ci-testflight-builds.py --selftest
 
 TestFlight used to tag each published commit testflight/build-N with the workflow's token. GitHub refuses a token
@@ -51,6 +52,11 @@ def builds(deployments):
             continue
         out.append((build, sha))
     return out
+
+
+def since(deployments, when):
+    """The commit of the newest build recorded at or after `when` (GitHub's UTC times, which sort as text), or ""."""
+    return next((sha for _, sha in builds(d for d in deployments if d.get("created_at", "") >= when)), "")
 
 
 def plan(recorded, existing):
@@ -192,6 +198,9 @@ def selftest():
     check("builds: bad payload string skipped", builds([{"task": TASK, "sha": a, "payload": "{"}]), [])
     check("plan: new build tagged", plan([(68, a)], {}), ([("testflight/build-68", a)], []))
     check("plan: already tagged here", plan([(68, a)], {"testflight/build-68": a}), ([], []))
+    timed = [{**dep(70, c), "created_at": "2026-12-26T22:40:00Z"}, {**dep(69, b), "created_at": "2026-12-26T21:55:00Z"}]
+    check("since: the newest build", since(timed, "2026-12-26T21:00:00Z"), c)
+    check("since: none yet", since(timed, "2026-12-26T23:00:00Z"), "")
     mk, w = plan([(66, b)], {"testflight/build-66": a})
     check("plan: a tag on GitHub wins", mk, [])
     check("plan: and says so", len(w), 1)
@@ -285,6 +294,8 @@ if __name__ == "__main__":
         record()
     elif mode == ["tags"]:
         tags()
+    elif len(mode) == 2 and mode[0] == "since" and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", mode[1]):
+        print(since(fetch_deployments(os.environ["GITHUB_REPOSITORY"]), mode[1]))
     elif mode == ["list"]:
         for build, sha in builds(fetch_deployments(os.environ.get("GITHUB_REPOSITORY", "ourostack/anyhoo"))):
             print(f"{TAG.format(build)} {sha}")

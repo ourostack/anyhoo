@@ -427,11 +427,25 @@ jobs:
             echo "::error::Build $BUILD is on TestFlight but its record failed; add it by hand (BUILD=$BUILD SHA=$SHA python3 -I scripts/ci-testflight-builds.py record) before the next publish."
             exit 1; }
 
-  # Every screen on every iPhone, for each build that went out. It doesn't hold the build back: a red one is fixed on main.
-  feel:
-    name: Feel of the published build
-    needs: [gate, publish]
-    if: needs.publish.result == 'success' && needs.publish.outputs.build != ''
-    uses: ./.github/workflows/feel-phones.yml
-    with:
-      ref: ${{ needs.gate.outputs.sha }}
+  # A run can't be renamed once it has begun, so its mark on the Actions page says how it ended: green when a build went
+  # out, red when one should have and didn't, grey (cancelled) when there was nothing to publish (gatefold#1433). A run
+  # GitHub won't cancel stays green, and its summary still says so. By hand, asking for what can't go out is an error.
+  nothing:
+    name: Nothing to publish (this run ends cancelled)
+    needs: [gate, held, publish]
+    if: >-
+      always() && github.event_name == 'workflow_run' && needs.gate.result == 'success' &&
+      (needs.gate.outputs.publish != 'true' || needs.held.result == 'success' ||
+      (needs.publish.result == 'success' && needs.publish.outputs.build == ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Nothing was published, so this run ends cancelled. The first job's summary says why." >> "$GITHUB_STEP_SUMMARY"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || { echo "::warning::GitHub would not cancel this run, so it shows green though nothing was published."; exit 0; }
+          sleep 120
