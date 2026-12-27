@@ -1,0 +1,137 @@
+import GatefoldCloud
+import GatefoldCore
+import ReadiumNavigator
+import ReadiumShared
+import Testing
+import UIKit
+import WebKit
+@testable import Gatefold
+
+/// gatefold#152 on a real page: in Scroll the reader reads where the screen is down a chapter off the scroll view, and it
+/// agrees with the page's own scroll. A place Readium names elsewhere in the chapter gives way to it.
+@MainActor @Suite(.serialized, .oneHostAtATime) struct ScrollScreenPlaceTests {
+    private static func webViews(in view: UIView) -> [WKWebView] {
+        if let web = view as? WKWebView { return [web] }
+        return view.subviews.flatMap(webViews)
+    }
+
+    private static func number(_ web: WKWebView, _ script: String) async -> Double? {
+        ((try? await web.evaluateJavaScript(script)) as? NSNumber)?.doubleValue
+    }
+
+    /// The page moves while his words are read, with Readium still naming the chapter's start: his place is where the read
+    /// began, neither that start nor the page going by.
+    @Test func aPageMovedUnderTheReadIsJudgedByWhereItBegan() throws {
+        func screen(_ top: Double) -> ScreenNow {
+            ScreenNow(path: "/c1.xhtml", scrollLeft: 0, scrollWidth: 400, viewportWidth: 400, down: .init(length: 10_000, top: top, viewport: 800))
+        }
+        let nudged = try #require(ReaderHostController.screenReadDown(before: screen(5000), after: screen(5001))?.down)
+        #expect(nudged.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        let flicked = try #require(ReaderHostController.screenReadDown(before: screen(5000), after: screen(7000))?.down)
+        #expect(flicked.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        #expect(flicked.placeAsShown(named: 0.5, inShownFile: true) == nil, "the place he stopped at stands")
+        let late = try #require(ReaderHostController.screenReadDown(before: nil, after: screen(5000))?.down)
+        #expect(late.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        #expect(ReaderHostController.screenReadDown(before: nil, after: nil) == nil)
+    }
+
+    @Test func theScreensPlaceDownAChapterIsThePagesOwn() async throws {
+        let publication = try await HighlightTests.publication()
+        let order = publication.readingOrder
+        try #require(order.count > 12, "the book has long chapters")
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "scroll-place-\(UUID().uuidString)"))
+        await app.library.merge([CloudBook(fastHash: "scroll-place", name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        let entry = try #require(app.library.book("scroll-place"))
+        // Before the reader is made: its page is laid out with the settings it opens with, and a change before it is on
+        // screen reaches no page (unit run 52065880535 opened in pages).
+        app.preferences.update(entry.id) { $0.pageTurn = .scroll }
+        let model = ReaderModel(book: entry, publication: publication, app: app)
+        let host = try #require(model.hostController)
+        root.addChild(host)
+        host.view.frame = root.view.bounds
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        defer {
+            model.close()
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        // 2 min is only a hang guard, kept on the clock (gatefold#751).
+        var deadline = ContinuousClock.now + .seconds(120)
+        while !model.pageReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        try #require(model.pageReady, "the reader finished opening its first page")
+        let chapter = order[10]
+        let name = (chapter.href as NSString).lastPathComponent
+        _ = await host.navigator.go(to: chapter, options: .init(animated: false))
+
+        var found: WKWebView?
+        deadline = ContinuousClock.now + .seconds(120)
+        while found == nil, ContinuousClock.now < deadline {
+            if let screen = host.screenNow(), screen.path.hasSuffix(name), screen.down != nil {
+                found = Self.webViews(in: host.navigator.view).first {
+                    $0.window != nil && !$0.isHidden && $0.url?.lastPathComponent == name
+                        && $0.convert($0.bounds, to: host.navigator.view).intersects(host.navigator.view.bounds)
+                }
+            }
+            if found == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let web = try #require(found, "the chapter came up in Scroll with its screen measured")
+        let measured = await Self.number(web, "document.scrollingElement.scrollHeight")
+        let length = try #require(measured)
+        try #require(length >= 5 * Double(web.bounds.height), "the chapter is at least 5 screens long")
+
+        // The page scrolls itself halfway down.
+        _ = try await web.evaluateJavaScript("window.scrollTo(0, \(Int(length / 2))); true")
+        var page = -1.0, down: ScreenPageGeometry.Down?
+        deadline = ContinuousClock.now + .seconds(120)
+        while ContinuousClock.now < deadline {
+            page = await Self.number(web, "window.scrollY") ?? -1
+            down = host.screenNow()?.down
+            if page > length / 4, let down, abs(down.top - page) <= 1 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let screen = try #require(down, "the screen wasn't measured down the chapter")
+        #expect(abs(screen.top - page) <= 1, "the screen is \(screen.top) pt down, the page's own scroll \(page)")
+        #expect(abs(screen.length - length) <= 1, "the chapter is \(screen.length) pt long off the scroll view, \(length) by the page")
+
+        // The page and its scroll view agree where it is, asked each way, this far from the chapter's top (gatefold#1478).
+        let agreed = await host.scrollsAgreeForTest(web)
+        #expect(agreed.heardByThePage == true, "the page never reached where its scroll view is")
+        #expect(agreed.heardByTheScrollView == true, "the scroll view never reached where the page is")
+
+        let here = try #require(host.navigator.currentLocation).copy(locations: { $0.progression = 0; $0.position = nil })
+        try #require(here.href.string.hasSuffix(name), "Readium names another chapter")
+        let shown = try #require(model.placeAsShown(naming: here), "the chapter's start was taken as the screen's place")
+        #expect(abs((shown.locations.progression ?? -1) - page / length) < 0.001, "the place is \(shown.locations.progression ?? -1), the page \(page / length)")
+        let there = here.copy(locations: { $0.progression = page / length })
+        #expect(model.placeAsShown(naming: there) == nil, "a place on the screen was taken as off it")
+
+        // Words 10 pt down the screen are on it. Taken 44 pt higher, they were on the screen before.
+        _ = try await web.evaluateJavaScript("""
+        (() => { const top = document.scrollingElement.scrollHeight / 2;
+          const words = [...document.querySelectorAll('p')].find((p) => p.getBoundingClientRect().top + window.scrollY > top);
+          words.id = 'words-for-test'; window.scrollTo(0, Math.round(words.getBoundingClientRect().top + window.scrollY) - 10); return true; })()
+        """)
+        let miss = await host.anchorMissForTest(web, id: "words-for-test", chapter: name)
+        #expect(miss == 0, "words on the screen were found \(miss.map(String.init) ?? "nowhere, in no") pages off")
+
+        // At the chapter's very end, its last line clear of the bottom inset, and at its top, they agree too.
+        let scroll = web.scrollView
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        for (place, offset) in [("end", bottom), ("top", -scroll.adjustedContentInset.top)] {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            let agreed = await host.scrollsAgreeForTest(web)
+            let page = await Self.number(web, "window.scrollY") ?? -1
+            #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true,
+                    "at the chapter's \(place) the scroll view is at \(scroll.contentOffset.y), asked for \(offset), the page at \(page); insets \(scroll.adjustedContentInset)")
+        }
+    }
+}

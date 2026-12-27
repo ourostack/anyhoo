@@ -809,9 +809,15 @@ import Testing
         f.page.loadingChapter = true
         for _ in 0..<20 { await Task.yield() }
         let before = saved(f)
+        // The veil's watch and the landing share these beats, so every one from the second waits for the chapter's file to be
+        // read. With only the second held, the landing could use up its reads before the file was read and keep the file's
+        // start (run 52080436944).
+        var left = false
         beats.act = { beat in
-            guard beat == 2 else { return }
-            await f.model.chosenEntryRead?.value
+            guard beat >= 2, !left, let read = f.model.chosenEntryRead else { return }
+            await read.value
+            guard !left else { return }
+            left = true
             f.model.close()
         }
         await f.model.go(to: TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: entry.progression))
@@ -1283,6 +1289,69 @@ import Testing
         #expect(back.href.string == opened.href.string)
         #expect(back.locations.progression == 0.7, "Back goes to \(back.locations.progression ?? -1) in the chapter, not the page he was on")
         f.model.close()
+    }
+
+    /// In Scroll, too, Readium can name a file's start once it has reloaded it, while the screen is well down the chapter:
+    /// a touch, or a scroll with his finger still down, keeps the place on screen (gatefold#152), and Back goes there.
+    @Test(arguments: [false, true]) func aStaleFileStartInScrollIsNeverKeptOverTheScreen(underHisHand: Bool) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let shown = opened.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        let start = opened.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.screen = ScreenNow(path: "/" + opened.href.string, scrollLeft: 0, scrollWidth: 466, viewportWidth: 466,
+                                  down: .init(length: 20_000, top: 10_000, viewport: 800))
+        f.page.anchorReadsAt = shown
+        f.page.anchorText = "stand-in words halfway down the chapter"
+        f.page.namesAnchorWords = true
+        f.page.isUnderHisHand = underHisHand
+        f.page.currentLocation = start
+        let before = saved(f)
+        f.model.noteInteraction()
+        await f.model.locationDidChange(start)
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1) in the file, not the screen's")
+        if !underHisHand { #expect(kept.text.highlight == "stand-in words halfway down the chapter", "the place kept has no words") }
+
+        f.page.isUnderHisHand = false
+        await f.model.follow(f.publication.readingOrder[14])
+        let back = try #require(f.model.backLocator, "the jump has no way back")
+        #expect(back.href.string == opened.href.string)
+        #expect(back.locations.progression == 0.5, "Back goes to \(back.locations.progression ?? -1) in the chapter, not the screen he left")
+    }
+
+    /// He scrolls on while the words of the screen he stopped at are still being read: that screen is the place kept, never
+    /// the one going by (gatefold#152).
+    @Test func aScrollOnAsHisWordsAreReadLeavesThePlaceHeStoppedAt() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let stopped = opened.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.screen = ScreenNow(path: "/" + opened.href.string, scrollLeft: 0, scrollWidth: 466, viewportWidth: 466,
+                                  down: .init(length: 20_000, top: 10_000, viewport: 800))
+        f.page.currentLocation = stopped
+        // The words come back named for where the screen has got to, so they aren't the reported place's.
+        f.page.anchorReadsAt = stopped.copy(locations: { $0.progression = 0.6 })
+        f.page.holdNextAnchor = true
+        let before = saved(f)
+        f.model.noteInteraction()
+        let report = Task { await f.model.locationDidChange(stopped) }
+        await waitWhile { !f.page.isHoldingAnchor }
+        try #require(f.page.isHoldingAnchor, "his words were never read")
+        f.page.isUnderHisHand = true
+        f.page.screen?.down?.top = 12_000
+        f.page.releaseAnchor()
+        await report.value
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1) in the file, a screen going by")
     }
 
     /// Slide mode: Readium's own swipes never call `userTurnedPage`, so the pill counts his swipes from

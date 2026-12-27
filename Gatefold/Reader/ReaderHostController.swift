@@ -1373,6 +1373,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         screen(sized: true)
     }
 
+    /// The screen a read of his words down a chapter is judged by: the one it began on, where he stopped, not one he scrolls
+    /// past meanwhile. Asked to have stood still instead, a read he nudged the page under kept Readium's stale chapter start
+    /// with words from deep in the chapter (review of gatefold#152). The one after, when none could be read before.
+    static func screenReadDown(before: ScreenNow?, after: ScreenNow?) -> ScreenNow? {
+        [before, after].compactMap { $0 }.first { $0.down != nil }
+    }
+
     /// The scroll view on screen as it is, before its length is found to be its document's: a width read on this
     /// document before and changed since was laid out again, whether or not the page has answered its new length yet.
     func screenAsItIs() -> ScreenNow? {
@@ -1385,8 +1392,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }
         if sized, !scrollViewHasItsDocumentsSize(web) { return nil }
+        // Down the page, the page's own scroll is the scroll view's offset as it is, its top inset never added (measured in
+        // `ScrollScreenPlaceTests`: 14000 pt by both, under a 44 pt inset). At its end the page scrolls on until its last
+        // line is clear of the bottom inset, so that much less of it is what holds its last screen.
+        let down = pagesRunAcross ? nil : ScreenPageGeometry.Down(
+            length: Double(scroll.contentSize.height), top: Double(scroll.contentOffset.y),
+            viewport: Double(scroll.bounds.height - scroll.adjustedContentInset.bottom))
         return ScreenNow(path: path, scrollLeft: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
-                         scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width))
+                         scrollWidth: Double(scroll.contentSize.width), viewportWidth: Double(scroll.bounds.width), down: down)
     }
 
     /// A native offset across as the distance read into the chapter, and such a distance as a native offset: the same
@@ -4743,6 +4756,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         _ = try await navigator.answer(ReaderJS.install)
         guard let location = navigator.currentLocation else { return nil }
         let anchors = weakModel?.contents.fragments(in: location.href.string) ?? []
+        let screenBefore = screenNow()
         let json = try await navigator.answer(ReaderJS.anchorWithGeometry(column: 0, contentsAnchors: anchors)) as? String
         struct Found: Decodable { var highlight: String; var before: String?; var heading: String?; var contents: String? }
         struct Geometry: Decodable { var w: Double; var l: Double; var v: Double; var doc: String? }
@@ -4775,9 +4789,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var place = location
         if let g = read?.g, g.w > 0, g.v > 0, found != nil {
             let sameFile = g.doc.map { ScreenPageGeometry.document($0, isChapter: location.href.string) } ?? true
-            if sameFile, let at = ScreenPageGeometry.placeAsShown(named: location.locations.progression, inShownFile: true,
-                                                                  scrollWidth: g.w, scrollLeft: g.l, viewportWidth: g.v,
-                                                                  runsDown: !pagesRunAcross) {
+            let named = location.locations.progression
+            let at: Double?
+            if let screen = Self.screenReadDown(before: screenBefore, after: screenNow()), let down = screen.down {
+                // Down a chapter (Scroll) the script's width tells no place: the scroll view does.
+                at = ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
+                    ? down.placeAsShown(named: named, inShownFile: true) : nil
+            } else {
+                at = ScreenPageGeometry.placeAsShown(named: named, inShownFile: true, scrollWidth: g.w, scrollLeft: g.l,
+                                                     viewportWidth: g.v, runsDown: !pagesRunAcross)
+            }
+            if sameFile, let at {
                 readerLog.notice("anchor: Readium names @\(location.locations.progression ?? -1, privacy: .public), off the spread the words were read on at \(at, privacy: .public); the read's place is theirs")
                 place = weakModel?.shownLocator(location, at: at)
                     ?? location.copy(locations: { $0.progression = at; $0.position = nil })
@@ -7216,12 +7238,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 elementScroll = LastResort.scrollViewOffset(ofPageScroll: at[4], rightToLeft: rtl, contentWidth: Double(scroll.contentSize.width), pageWidth: size)
                 shown = Double(scroll.contentOffset.x)
             } else {
-                // Down the page, WebKit's own scroll is the scroll view's below its top inset.
                 size = Double(scroll.bounds.height)
                 box = at[2]
                 pageScroll = at[3]
                 elementScroll = at[5]
-                shown = Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                shown = Self.pagesOwnScrollDown(scroll)
             }
             let miss = LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
             let pageLength = across ? at[7] : at[8]
@@ -7257,6 +7278,23 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return await withCheckedContinuation { once.wait($0) }
     }
 
+    /// Down a chapter (Scroll), a scroll view's offset as the page's own `window.scrollY` says it: the same at every depth,
+    /// and 0 at the chapter's top, where the offset is minus the top inset. With the inset added the two never agreed
+    /// away from the top, 44 pt apart at every depth measured (gatefold#1478).
+    private static func pagesOwnScrollDown(_ scroll: UIScrollView) -> Double {
+        max(0, Double(scroll.contentOffset.y))
+    }
+
+    /// Tests: whether the page's script and its scroll view agree where the page is, asked each way (`scrollsAgree`).
+    func scrollsAgreeForTest(_ web: WKWebView) async -> (heardByThePage: Bool?, heardByTheScrollView: Bool?) {
+        let page = await scrollsAgree(web, after: .scrollView)
+        return (page, await scrollsAgree(web, after: .page))
+    }
+    /// Tests: how many pages the last resort's look finds element `id` from the screen (`anchorMiss`).
+    func anchorMissForTest(_ web: WKWebView, id: String, chapter: String) async -> Int? {
+        await anchorMiss(web, id: id, chapter: chapter)
+    }
+
     /// Which side of a page last moved it: its scroll view (a native scroll) or its script (Readium's own scroll).
     private enum ScrollMover { case scrollView, page }
 
@@ -7272,7 +7310,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let once = AnswerOnce<Bool>()
         let deadline = Task { @MainActor in
@@ -7303,7 +7341,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let inPageTerms: @MainActor () -> Double = {
             across
                 ? Double(scroll.contentOffset.x) - (rtl ? max(0, Double(scroll.contentSize.width - scroll.bounds.width)) : 0)
-                : Double(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                : Self.pagesOwnScrollDown(scroll)
         }
         let agree: @MainActor () -> Bool = { abs(inPageTerms() - to) <= 0.5 }
         if agree() { return true }
@@ -10943,7 +10981,8 @@ final class FrameWatch: NSObject {
     private var began: CFTimeInterval = 0
     /// When the turn started (`start`), for the UI tests' frame log (`FrameLog.noteTurn`).
     private var turnBegan: CFTimeInterval = 0
-    private var frames = 0, late = 0
+    private(set) var frames = 0
+    private var late = 0
     private var worst: CFTimeInterval = 0
     /// The frames since `markFinish`: the turn's finish, once it let go of its veil.
     private(set) var finish: (frames: Int, late: Int, worstMs: Int)?

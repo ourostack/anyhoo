@@ -222,6 +222,49 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         return min(max(abs(scrollLeft) / scrollWidth, 0), 1)
     }
 
+    /// The screen down a chapter whose pages run down (Scroll), in points: the chapter's length, how far down it the
+    /// screen's top is, and the length of chapter the screen shows. A place is its distance down over the chapter's
+    /// length, as Readium names it.
+    public struct Down: Equatable, Sendable {
+        public var length: Double
+        public var top: Double
+        public var viewport: Double
+
+        public init(length: Double, top: Double, viewport: Double) {
+            self.length = length
+            self.top = top
+            self.viewport = viewport
+        }
+
+        /// Whether the screen is where `progression` puts it: its top within half a screen. A place in the chapter's
+        /// last screen can't come up to the top, so the chapter's end shows it.
+        public func shows(_ progression: Double) -> Bool {
+            guard length > 0, viewport > 0 else { return false }
+            return abs(min(progression * length, furthest) - inside) < viewport / 2
+        }
+
+        /// The place to save or remember for this screen, as `placeAsShown` for pages that run across.
+        public func placeAsShown(named progression: Double?, inShownFile: Bool) -> Double? {
+            guard length > 0, viewport > 0 else { return nil }
+            if inShownFile, let progression, shows(progression) { return nil }
+            return min(inside / length, 1)
+        }
+
+        /// What is on his screen, for the bookmark ribbon, as `rangeShown` for pages that run across.
+        public func rangeShown(named progression: Double, end: Double, inShownFile: Bool) -> ClosedRange<Double>? {
+            guard let at = placeAsShown(named: progression, inShownFile: inShownFile) else {
+                return progression ... max(progression, end)
+            }
+            guard inShownFile else { return nil }
+            return at ... max(at, end)
+        }
+
+        /// How far down the screen's top can go.
+        private var furthest: Double { max(0, length - viewport) }
+        /// The screen's top, never where a pull past either end holds it for a moment.
+        private var inside: Double { min(max(0, top), furthest) }
+    }
+
     /// Laid out as any reader would see the chapter, so its columns are the chapter's count.
     public var isClean: Bool { !verso && !pinned }
 }
