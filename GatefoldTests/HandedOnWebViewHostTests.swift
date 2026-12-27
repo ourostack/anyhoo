@@ -8,7 +8,7 @@ import WebKit
 /// `EPUBNavigatorViewController.handsOnWebViewWhenRemoved`), its page process already through its first page: on CI
 /// every open after the first waited 3 to 6 s for a new page process, and with the hand-off a later open's page showed
 /// in a median 88 ms rather than 5259 ms (gatefold#1084).
-@MainActor @Suite(.serialized) struct HandedOnWebViewHostTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct HandedOnWebViewHostTests {
     private static func webViews(in view: UIView) -> [WKWebView] {
         (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap { webViews(in: $0) }
     }

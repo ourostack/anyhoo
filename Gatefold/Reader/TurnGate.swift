@@ -39,4 +39,11 @@ enum TurnGate {
     static func dragWaitsForVeil(waitsForReadium: Bool, veiled: Bool) -> Bool {
         !waitsForReadium && veiled
     }
+
+    /// Whether a turn Readium answered false to means he is past the book's last page. It answers false when it is busy
+    /// too (loading, jumping, or moving), and in the last file before it has laid out: each marked the book finished
+    /// short of its end (gatefold#1457).
+    static func refusalIsTheEnd(forward: Bool, busyOrLoading: Bool) -> Bool {
+        forward && !busyOrLoading
+    }
 }

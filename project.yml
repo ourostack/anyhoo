@@ -6,6 +6,11 @@ options:
   createIntermediateGroups: true
   developmentLanguage: en
   groupSortPosition: top
+  # The project gets its own package list, starting from GatefoldCloud's pins. Without one, Xcode writes the app's list
+  # into GatefoldCloud's, which is in git, and TestFlight refuses the changed checkout (#1436).
+  postGenCommand: >-
+    mkdir -p Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm &&
+    cp Packages/GatefoldCloud/Package.resolved Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -67,17 +72,19 @@ packages:
     # gatefold#1254), and a load run replaced loading nothing more (ourostack/swift-toolkit#54, gatefold#1274), and a
     # page's width coming from its layout, not from a window that may be zoomed out (ourostack/swift-toolkit#55, #1347),
     # and a page's first scroll waiting for its scroll view (ourostack/swift-toolkit#57, #1348), and a place held
-    # during a jump told as the jump ends (ourostack/swift-toolkit#58, #1179).
+    # during a jump told as the jump ends (ourostack/swift-toolkit#58, #1179), and a page view taken out making no
+    # more pages (ourostack/swift-toolkit#59, #116).
     # Keep Packages/GatefoldCloud/Package.swift on the same revision: both are the package
     # `swift-toolkit`.
     url: https://github.com/ourostack/swift-toolkit
-    revision: 9493ab0edd7433b01139bcf42ceddc48aa8a39d4
+    revision: 216ad36e442b46fe70b40bd863722c3d692d1ea1
   # Ouro UI for Apple: the shelf's empty states, the sync banner, Fine-Tune's rows and their buttons are its OuroHX;
   # the UI tests' Ouro Feel checks are its OuroFeel (Feel's reader checks shipped in 0.11.0,
   # ourostack/ouro-ui-apple#200).
   OuroUIApple:
+    # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
-    minorVersion: 1.19.0
+    exactVersion: 1.21.2
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:

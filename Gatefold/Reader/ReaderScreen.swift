@@ -1,4 +1,5 @@
 import GatefoldCore
+import OuroHX
 import SwiftUI
 
 /// The reading screen: the page, laid out for the posture, with chrome that stays out of the way.
@@ -215,7 +216,7 @@ struct ReaderScreen: View {
                     SyncSlipView(slip: slip, kind: kind, theme: model.theme) {
                         Task { await model.acceptSuggestion() }
                     } onStay: {
-                        model.dismissSuggestion()
+                        model.stayHere()
                     }
                     .frame(width: width)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { slipHeight = $0 }
@@ -368,7 +369,8 @@ struct ReaderScreen: View {
         .sheet(isPresented: $reconnecting) {
             NavigationStack { SignInFlow(prefilledEmail: app.needsReconnect, onDone: { reconnecting = false }) }
         }
-        .sheet(isPresented: $showSearch) {
+        // Half height, below the folded Duo's clock, so its sides are even there (#1444). It has its own Close.
+        .ouroFoldSheet(isPresented: $showSearch, closeLabel: nil) {
             SearchSheet(model: model)
         }
         // A jump still on its way with no veil over the page gives way to him opening Contents (gatefold#254).
@@ -907,7 +909,9 @@ struct ReaderScreen: View {
     /// The room beside the camera's band for the running head (`CameraBand.room`), clear of the folded "read on" tab,
     /// which hangs at the page's leading edge in this band. Nil when there is none.
     private func headRoom(layout: ReaderLayout, camera: CGRect) -> ClosedRange<CGFloat>? {
-        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + 112 : 0
+        // "Your place +12" is wider than a device's "InkPad +12".
+        let width: CGFloat = model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true ? 140 : 112
+        let tab: CGFloat = model.aheadTab != nil && model.slipFolded && model.slip != nil ? 16 + width : 0
         return CameraBand.room(pageFrame: layout.pageFrame, camera: camera, leadingClear: tab)
     }
 

@@ -92,20 +92,27 @@ TELEMETRY_EVENTS = {
     "gatefold_hand_off": {"NSPrivacyCollectedDataTypeProductInteraction", "NSPrivacyCollectedDataTypeOtherDiagnosticData"},
     # A catalog page's books and how many of them the catalog gave a picture: counts only.
     "gatefold_catalog_covers": {"NSPrivacyCollectedDataTypeOtherDiagnosticData"},
+    # A book's first page: how long it took to show and when each step of the open was done (all in buckets, #1063),
+    # whether it opened behind the shelf, whether it was forced, and where its web view came from (#1084).
     "gatefold_open": {"NSPrivacyCollectedDataTypePerformanceData"},
-    "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData"},
+    "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData", "NSPrivacyCollectedDataTypeProductInteraction"},
     # A turn or jump into another chapter: turn or jump, how long its words took to show (in buckets), whether its web
-    # view was new or reused (#788), for a jump whether it came from Contents or a link, whether it was the first
+    # view was new or reused (#788), for a jump what he used for it (Contents, a link, a search), whether it was the first
     # since launch (#813), for a chapter that never placed whether its reload or the last resort brought it, and whether
     # its words showed, it was still waiting when sent as slow, or he left first (#821).
-    "gatefold_chapter_arrival": {"NSPrivacyCollectedDataTypePerformanceData"},
+    "gatefold_chapter_arrival": {"NSPrivacyCollectedDataTypePerformanceData", "NSPrivacyCollectedDataTypeProductInteraction"},
     # The launch's longest gap between frames in the 5 s after the first (in buckets), whether it was cold or warm
     # (#813), its time from the process starting to the first frame (in buckets) and whether iOS prewarmed it (#1070),
-    # whether it opened to the shelf or into a book, and its time to the shelf's covers drawn (in buckets) (#1131).
+    # whether it opened to the shelf or into a book, its time to the shelf's covers drawn (in buckets) (#1131),
+    # and how long after the first frame it came forward, when it wasn't on screen yet (in buckets) (#1070).
     "gatefold_launch_hold": {"NSPrivacyCollectedDataTypePerformanceData"},
+    # A launch that wasn't timed: whether it came forward long after its first frame or was left within 5 s, how long it
+    # waited to come forward (in buckets), and whether iOS prewarmed it (#1070).
+    "gatefold_launch_unmeasured": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A page built again because it stopped answering a reflow's script, or because WebKit ended its web content process:
     # which of the two, whether the new page was swapped in, how many misses were refused a second rebuild at a place
-    # already built again, and the reflow's restarts by then (#1037).
+    # already built again, and the reflow's restarts by then (#1037); how the rebuild ended and at which try, whether the app
+    # was in front as the process ended and as the rebuild did, and how many taps the dead page answered or couldn't (#1452).
     "gatefold_silent_page": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A reopened page that slipped off his saved place and was put back on it, once: whether it landed there, and which
     # of the guard's looks found it off (#780). The app's own behaviour, not his: other diagnostic data.

@@ -9,7 +9,7 @@ import WebKit
 /// his page: build 15's larger iPad type put such a break on a reopened page, and the anchor's
 /// whole word started a page early, so the reopen landed one page back.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct AnchorWordTests {
     /// A paginated page laid out as Readium does (columns one screen wide, turned by scrolling),
     /// in narrow columns of long words that may break at any soft hyphen.

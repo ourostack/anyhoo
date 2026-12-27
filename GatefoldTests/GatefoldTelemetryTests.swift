@@ -366,12 +366,14 @@ struct GatefoldPlaceTelemetryTests {
 
     /// A jump's and an open's timing go out bucketed, under a fixed set of names, with nothing about the book.
     @Test func aJumpSendsOnlyItsBucketedTimes() {
-        let p = GatefoldTelemetry.jumpProperties(riffled: false, msToArrive: 180, msToLift: 7593)
-        #expect(Set(p.keys) == ["veil", "ms_to_arrive", "ms_to_lift"])
+        let p = GatefoldTelemetry.jumpProperties(veil: .dim, from: .search, msToArrive: 180, msToLift: 7593)
+        #expect(Set(p.keys) == ["veil", "jump_from", "ms_to_arrive", "ms_to_lift"])
         #expect(p["veil"] == .string("dim"))
+        #expect(p["jump_from"] == .string("search"))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .none, from: .link, msToArrive: 90, msToLift: 90)["veil"] == .string("none"))
         #expect(p["ms_to_arrive"] == .int(250))
         #expect(p["ms_to_lift"] == .int(8000))
-        #expect(GatefoldTelemetry.jumpProperties(riffled: true, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .riffle, from: .offer, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
     }
 
     @Test func anOpenSendsOnlyItsBucketedTimeAndHowItShowed() {
@@ -382,6 +384,22 @@ struct GatefoldPlaceTelemetryTests {
         #expect(p["behind_shelf"] == .bool(true))
         #expect(p["forced"] == .bool(false))
         #expect(p["web_view"] == .string("handed_on"))
+    }
+
+    /// An open says how long each step it finished took, in the total's wide steps, and nothing for one it didn't
+    /// finish (gatefold#1063).
+    @Test func anOpenSaysWhenEachStepWasDone() {
+        let p = GatefoldTelemetry.openProperties(msToFirstPage: 2_700, behindShelf: false, forced: true, webView: nil,
+                                                 steps: [.book: 200, .location: 900, .settled: 1_300])
+        #expect(p["to_book"] == .int(250))
+        #expect(p["to_location"] == .int(1000))
+        #expect(p["to_settled"] == .int(2000))
+        #expect(p["to_loaded"] == nil)
+        #expect(p["ms_to_first_page"] == .int(4000))
+        // Opened behind the shelf, then tapped: a step done before the tap is no part of his wait.
+        let tap = Date(timeIntervalSince1970: 100)
+        #expect(GatefoldTelemetry.OpenStep.times([.book: tap.addingTimeInterval(-3), .location: tap, .loaded: tap.addingTimeInterval(0.75)],
+                                                 from: tap) == [.loaded: 750])
     }
 
     /// An open whose navigator made no spread says so, rather than sending nothing for it.
@@ -476,6 +494,21 @@ struct GatefoldPlaceTelemetryTests {
         #expect(p["to_first_frame"] == .int(4000))
         #expect(p["to_covers_drawn"] == .int(4000))
         #expect(p["prewarmed"] == .bool(false))
+    }
+
+    /// A launch that came forward after its first frame says how long it waited, its time to that frame unchanged, so
+    /// it can be told from the rest; one that wasn't timed says only why, that wait and the prewarm (gatefold#1070).
+    @Test func aLaunchThatWaitedSaysSoAndOneNotTimedSaysWhy() {
+        let p = GatefoldTelemetry.launchHoldProperties(ms: 90, kind: .cold, opensTo: .shelf, toFirstFrameMs: 900,
+                                                       toCoversDrawnMs: nil, waitedMs: 700, prewarmed: false, ownBeforeFirstFrameMs: 37)
+        #expect(p["waited"] == .int(1000))
+        #expect(p["to_first_frame"] == .int(1000))
+        let left = GatefoldTelemetry.launchUnmeasuredProperties(.left, waitedMs: nil, prewarmed: true)
+        #expect(Set(left.keys) == ["why", "prewarmed"], "it was on screen already")
+        #expect(left["why"] == .string("left"))
+        let ahead = GatefoldTelemetry.launchUnmeasuredProperties(.background, waitedMs: 60_000, prewarmed: true)
+        #expect(ahead["why"] == .string("background"))
+        #expect(ahead["waited"] == .int(64000))
     }
 
     /// A launch whose process start the kernel didn't give sends no times; one into a book, whose shelf is under it,
@@ -589,8 +622,9 @@ struct GatefoldPlaceTelemetryTests {
         #expect(json["event"] as? String == "gatefold_sheet_open")
         let props = try #require(json["properties"] as? [String: Any])
         let common: Set<String> = ["app", "app_version", "app_build", "os_version", "device_class",
-                                   "$process_person_profile", "$geoip_disable"]
+                                   "$process_person_profile", "$geoip_disable", "$ip"]
         #expect(Set(props.keys) == common.union(["sheet", "longest_hold", "first_of_sheet", "first_sheet"]))
+        #expect(props["$ip"] as? String == "0.0.0.0", "PostHog would store the sender's own address")
         #expect(props["sheet"] as? String == "contents")
         #expect(props["longest_hold"] as? String == "lt50")
     }

@@ -58,7 +58,9 @@ enum ContentsRow {
 /// Where a test's pull on Contents' header starts.
 @MainActor
 enum ContentsHeader {
-    /// The header's blank strip left of the tabs, at the tabs' height; nil, and a failure, when there is none.
+    /// The header's blank strip left of the tabs, at the tabs' height; nil, and a failure, when there is none. Found from
+    /// the tabs, 8 points left of them, half of the header's 16-point margin: the header's own frame is drawn round what is
+    /// in it and leaves the margin out (gatefold#1455).
     /// - Not its top padding: begun at 0.15 of the header on the Duo, a pull can be iOS's own from the screen's top
     ///   edge, which takes it from the app (App runs 46762668411, duo-contents, and 51780358485, duo-sheets).
     /// - Not the tabs: begun at the header's middle, a swipe was the segmented picker's, and the sheet never moved (App
@@ -66,12 +68,12 @@ enum ContentsHeader {
     static func pullStart(_ header: XCUIElement) -> XCUICoordinate? {
         let tabs = header.segmentedControls.firstMatch
         guard tabs.exists else { XCTFail("Contents' tabs, in its header"); return nil }
-        let blank = tabs.frame.minX - header.frame.minX
+        // Contents' list runs from side to side of the sheet, which on an iPad is narrower than the window.
+        let blank = tabs.frame.minX - XCUIApplication().collectionViews.firstMatch.frame.minX
         guard blank >= 12 else {
             XCTFail("the header has no blank strip left of its tabs to pull from (\(Int(blank)) pt)")
             return nil
         }
-        return header.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: blank / 2, dy: tabs.frame.midY - header.frame.minY))
+        return tabs.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -8, dy: tabs.frame.height / 2))
     }
 }

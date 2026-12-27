@@ -57,6 +57,17 @@ final class SlowLaunchJumpPage: ReaderPage {
     }
 }
 
+extension ReaderModel {
+    /// The launch jump judged by its counted reads alone, for a test that counts them. The app's own bounds on it are on
+    /// the clock (`landingCap`, 15 s): on a CI Mac running tests three at a time, 30 reads of 10 ms each outlasted that,
+    /// and the jump was ended before it landed (main run 51957763361, anyhoo#1208). The bounds have their own tests
+    /// (`LaunchJumpOnScreenTests`).
+    func judgeLaunchJumpByReads() {
+        landingCap = .seconds(3600)
+        launchJumpLimit = .seconds(3600)
+    }
+}
+
 /// gatefold#262 at c01be7c (iPad on its side, job 131123778136): the cover's bound forced the page 12.6 s into
 /// the open while the launch jump to 0.31 was still on its way, so the page showed at 0.3003; the jump landed at
 /// 0.3099 12.6 s later and moved the words under the test reading them. A test's launch jump shows its page
@@ -76,6 +87,7 @@ final class SlowLaunchJumpPage: ReaderPage {
         let page = SlowLaunchJumpPage(at: opening, readsUnconfirmed: JumpLanding.resendEvery * 3)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { try? await Task.sleep(for: .milliseconds(10)) })
+        model.judgeLaunchJumpByReads()
         page.model = model
         let target = try #require(await ReaderSyncTests.locate(publication, 0.31))
         await model.load()

@@ -11,7 +11,7 @@ import WebKit
 /// fork answers it at once with `spreadNotLoaded` (stock Readium kept it waiting forever, and the page with
 /// it), and the reader runs its scripts again on the page that replaced it. Taken as an empty answer
 /// instead, the anchor had no words, and the reader never said its first page was ready.
-@MainActor @Suite(.serialized) struct SpreadChangeTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct SpreadChangeTests {
     private final class Asked {
         var anchor: ReadingAnchor?
         var done = false

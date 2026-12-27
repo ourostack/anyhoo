@@ -23,7 +23,7 @@ So a job upstream of a rerun job never runs in that rerun, and nothing in it can
 A hosted macOS runner whose simulator is booting is cancelled from outside about 1 shard in 12 ("The operation was
 canceled", no test ran). A run with a cancelled job ends "cancelled" however the rest goes, and rerun-runner.yml can
 only rerun it after the whole run has ended, so each cancel cost an hour. This runs only the cancelled shards again as
-soon as its own group of shards has ended (`retry-plan-<group>`, `retry-<group>`; a group is one `uses:` job of
+soon as its own group of shards, and the build, have ended (`retry-plan-<group>`, `retry-<group>`; a group is one `uses:` job of
 app.yml), still in the same run, on fresh runners (app.yml's `retry` job); `verdict` then
 reports each shard job's group as ok when every shard passed, or was retried and passed on its retry.
 
@@ -31,7 +31,8 @@ A failed shard is retried too when a starved runner failed it: its job's annotat
 warning (scripts/ci-runner-faults.py's STARVED_TITLE: every failure in its result bundle was #363's "Failed to
 terminate" or an XCUITest query that timed out) and no error but those and the step's exit code (`starved` below).
 Main's App run 46191591093 failed ipad-place-loading that way at load 354 to 406 with the app healthy throughout, and
-nothing ran it again, so TestFlight waited hours. So is a failed shard whose simulator never booted, or whose test
+nothing ran it again, so TestFlight waited hours. So is a failed shard that gave its
+Mac back to a build still queued for one (.github/actions/await-build; #1397), whose simulator never booted, or whose test
 runner never launched or never connected (`no_app_code`): its errors say "No app code ran" and are otherwise only
 exit codes, a step out of time, or the result bundle's record of that runner fault. Main's run 46413958149 failed duo-reviewer-numbers that way (its cache-key step timed out, then
 boot-sim.sh exited 97), nothing retried it, and main went red with no test run. So is a Real unfold place whose first
@@ -93,6 +94,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import textwrap
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -152,6 +155,28 @@ def no_app_code(annotations):
 LAUNCH_HUNG_TITLE = "The app never launched"
 NO_PROCESS = re.compile(r"made no app process in \d+ s|started no test runner or app process in \d+ s")
 CANCELED = re.compile(r"^Testing was canceled$")
+
+
+def await_build(status, limit):
+    """For the selftest: (exit code, its errors as annotations) of the await-build action's own script, its build at
+    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never)."""
+    with open(os.path.join(HERE, "..", ".github", "actions", "await-build", "action.yml"), encoding="utf-8") as f:
+        script = textwrap.dedent(f.read().split("      run: |\n", 1)[1])
+    with tempfile.TemporaryDirectory() as d:
+        stubs = {"gh": f"""#!/bin/sh
+case "$*" in *artifacts*) echo 1; exit;; esac
+echo x >> {d}/looks
+if [ "$(wc -l < {d}/looks)" -le 3 ]; then echo "{status}"; else echo "completed success"; fi
+""", "sleep": "#!/bin/sh\nexec /bin/sleep 1\n"}
+        for name, text in stubs.items():
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            os.chmod(os.path.join(d, name), 0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin", "GATEFOLD_XCODE_ID": "x", "GITHUB_SHA": "s", "GITHUB_REPOSITORY": "o/r",
+               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "QUEUED_LIMIT": limit}
+        ran = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    return ran.returncode, [{"annotation_level": "failure", "title": "", "message": m}
+                            for m in re.findall(r"^::error::(.+)$", ran.stdout, re.M)]
 
 
 def launch_hung(annotations):
@@ -322,9 +347,11 @@ def sim_lost(annotations):
 
 
 # ci-crashes.sh's line for Apple's accessibility crash (ci-runner-faults.py's MARKS), and what XCTest says of the app it
-# took down: the app crashed, and a query lost its connection to it.
+# took down: the app crashed, a query lost its connection to it or found it not running, and the test's own check
+# (GatefoldUITests/AppGone.swift) found it gone.
 AX_CRASHED = re.compile(r"Apple's accessibility code crashed, not the app")
-APP_LOST = re.compile(r"^bot\.ouro\.gatefold crashed$|Lost connection to the application \(pid \d+\)")
+APP_LOST = re.compile(r"^bot\.ouro\.gatefold crashed$|Lost connection to the application \(pid \d+\)"
+                      r"|^Failed to get matching snapshot: Application bot\.ouro\.gatefold is not running$|^failed - the app died: ")
 
 
 def ax_crashed(annotations):
@@ -1081,6 +1108,12 @@ def selftest():
     check(not no_app_code(unbooted + [crash]), "an app crash next to the mark: not retried")
     check(not no_app_code(unbooted + [late]), "a job out of time next to the mark: not retried")
     check(not no_app_code(loading + [mark]), "a starved runner's failures are not this (they ran the app)")
+    # ipad-rotate-restore (job 160280078004) held its Mac 36 min for a build that was itself still queued for one, then
+    # failed on "The action has timed out.", which nothing retries (#1397).
+    code, gave_back = await_build("queued null", "1")
+    check(code == 1 and no_app_code(gave_back + [exit65]), "a build still queued at the limit: the job gives its Mac back, to be retried")
+    check(await_build("in_progress null", "1") == (0, []), "a build under way at the limit: the job waits for it")
+    check(await_build("queued null", "0") == (0, []), "no limit (the unit tests' job): it waits for a queued build")
     n = lambda p, name, v: {**t(p, name, "failure"), "no_app_code": v}
     r = classify([n("Duo", "duo-reviewer-numbers", True), t("Duo", "b", "success")], prefixes, "duo")
     check(r == ({**{k: "ok" for k in prefixes}, "duo": "bad"}, ["duo-reviewer-numbers"]),
@@ -1485,6 +1518,16 @@ def selftest():
           exit65]
     check(ax_crashed(ax), "job 145292383707: Apple's accessibility crash, the lost app and exit codes: retried")
     check(not ax_crashed(ax + [not_nil]), "an assertion beside the accessibility crash keeps it red")
+    # Main's job 160325604353, ipad fine-tune: its annotations as they were, with ci-crashes.sh's line as it reads now, and
+    # without the bare assertion the test then made of a dead app's empty page (it stops there now, gatefold#1434).
+    fine = "FineTunePlaceUITests/testAFontChangeKeepsHisPage()"
+    died = [{"annotation_level": "failure", "title": fine, "message": m} for m in (
+        "bot.ouro.gatefold crashed", "Failed to get matching snapshot: Application bot.ouro.gatefold is not running",
+        "failed - the app died: the page opened at 0.47 found it no longer running at read 2. No Gatefold crash report in "
+        "/Users/runner/Library/Logs/DiagnosticReports 10 s on (0 from earlier launches): it ended without crashing, or the "
+        "system ended it.")]
+    check(ax_crashed(died + [exit1, ax[3], exit65]), "job 160325604353: the app found gone beside Apple's crash: retried")
+    check(not ax_crashed(died + [exit1, exit65]), "the app found gone with no accessibility line: red")
     check(not ax_crashed(ax[:2] + [exit65]), "the app crashed with no accessibility line: the app's own, red")
     check(not ax_crashed([exit65]), "an exit code alone: not this")
     # Main's App run 47667449232, duo-sheets (job 146160977811): its annotations as they were.
@@ -1648,6 +1691,15 @@ def selftest():
     check(code == 0, f"a pull request whose unit tests passed on their one retry: the gate is green: {out.strip()}")
     code, out, env = app_gate(text, green | {"build": "failure"}, RUN_733_CHANGES, "pull_request")
     check(code != 0, "a pull request that doesn't compile: the gate is red")
+    # A pull request that moves to another Ouro UI for Apple merges only once Ouro Feel passed with it (#1444).
+    kit = {**RUN_733_CHANGES, "kit": "true"}
+    check(job_runs(text, "kit-feel", {}, kit, "pull_request"), "a new Ouro UI for Apple runs Ouro Feel")
+    check(not job_runs(text, "kit-feel", {}, RUN_733_CHANGES, "pull_request"), "...and no other change does")
+    code, out, env = app_gate(text, green | {"kit-feel": "success"}, kit, "pull_request")
+    check(code == 0, f"...and merges once it passed: {out.strip()}")
+    for result in ("failure", "skipped", "cancelled"):
+        code, out, env = app_gate(text, green | {"kit-feel": result}, kit, "pull_request")
+        check(code != 0 and "Ouro Feel" in out, f"...and doesn't merge when it ended {result}: {out.strip()}")
     docs = {"app": "true", "native": "false", "compile": "false", "proven": ""}
     skipped = {"build": "skipped", "release": "skipped", "unit": "skipped", "unit-retry": "skipped"}
     code, out, env = app_gate(text, skipped, docs, "pull_request")
@@ -1697,6 +1749,25 @@ def selftest():
           and not job_runs(text, "unit", {}, proven, "push"),
           "a main push the proof passed still builds and unfolds when it touches the reader (nobody else unfolds)")
     check(not job_runs(text, "build", {}, {**proven, "reader": "false"}, "push"), "a proven push off the reader builds nothing")
+    same = {**proven, "reader": "false", "same-app": "true"}  # an earlier main run passed this app (#1494)
+    check(not any(job_runs(text, j, {}, same, "push") for j in ("build", "unit", "release", "unfold", "ipad-place", "ipad-undo", "ipad-taps", "ipad-reviewer", "duo")),
+          "a main push whose app an earlier main run passed asks for no Mac")
+    check(job_runs(text, "ci-scripts", {}, same, "push") and not job_runs(text, "ci-scripts", {}, proven, "push"),
+          "...but still runs the CI scripts' offline tests, which an identical tree doesn't")
+    # ...and `GatefoldCore tests` judges them: TestFlight's gate reads only the required checks.
+    judge = re.search(r"- name: The CI scripts' offline tests passed.*\n        if: \$\{\{ (.*) \}\}\n", text)
+    check(bool(judge) and evaluate(judge.group(1), _ctx({}, same, "push")) is True
+          and evaluate(judge.group(1), _ctx({}, proven, "push")) is False, "...whose failure still fails GatefoldCore tests")
+    script = re.search(r"RESULT: \$\{\{ needs\.ci-scripts\.result \}\}\n        run: \|\n          (.*)\n", text)
+    ends = [subprocess.run(["bash", "-c", script.group(1)], env={"PATH": os.environ["PATH"], "RESULT": r}, capture_output=True).returncode
+            for r in ("success", "failure", "cancelled", "skipped")] if script else []
+    check(ends == [0, 1, 1, 1], f"...by its own script, whatever but success they ended: {ends}")
+    check("same-app: ${{ steps.proof.outputs.same-app }}" in text, "`changes` passes on that the app was proven, not the tree")
+    proof = "\n".join(_shards().jobs(text)["changes"])
+    check(re.search(r'\[ "\$EVENT" = push \] && python3 -I scripts/ci-proof\.py --same-app', proof) is not None
+          and proof.count("--same-app") == 1, "only a main push looks for an earlier run of the same app")
+    check('if [ "$SAME_APP" = true ]; then' in proof and "SAME_APP: ${{ steps.proof.outputs.same-app }}" in proof,
+          "a push whose app an earlier run unfolded doesn't unfold again")
     only = {"app": "false", "native": "true", "reader": "true"}
     check(job_runs(text, "build", {}, only, "workflow_dispatch") and not job_runs(text, "core", {}, only, "workflow_dispatch"),
           "an unfold-only dispatch builds and unfolds, and runs nothing else")

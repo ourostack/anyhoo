@@ -11,7 +11,7 @@ import WebKit
 /// with an empty element added to the body and taken away, before it reads the page; and again only once Readium's
 /// settings or the page's size have changed.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct LayoutSettleTests {
     private static let page = """
     <!doctype html><html><head><meta name="viewport" content="width=300, height=200, initial-scale=1, maximum-scale=1, user-scalable=no">

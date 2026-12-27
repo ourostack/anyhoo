@@ -136,6 +136,8 @@ final class StarvedOpenPage: ReaderPage {
     let slowMoveLooks: Int?
     /// Looks the slow read waits for the page to come into view before it answers anyway.
     let readLooks: Int
+    /// Runs as the slow read answers, with the page already in view.
+    var onAnswer: (() -> Void)?
 
     init(guess: Locator, hisPlace: Locator, hisWords: String, slowMoveLooks: Int? = nil, readLooks: Int = 400) {
         currentLocation = guess
@@ -177,6 +179,8 @@ final class StarvedOpenPage: ReaderPage {
             looksWaited += 1
             try? await Task.sleep(for: .milliseconds(50))
         }
+        onAnswer?()
+        onAnswer = nil
         return hisPlace.locations.progression
     }
 
@@ -266,6 +270,33 @@ final class StarvedOpenPage: ReaderPage {
         model.close()
     }
 
+    /// A turn asked of the reopen picture commits while the open's settle is reading the page: the settle moves the page no
+    /// more, though the turn counts as his move only once its leaf lands (gatefold#66).
+    @Test func aSettleGivesWayToATurnWhoseLeafIsStillFalling() async throws {
+        var committed = false
+        let (model, page, _) = try await open(slowMoveLooks: nil, readLooks: 40, picture: true, answered: { model, _ in
+            guard !committed else { return }
+            committed = true
+            model.turnCommitted()
+        })
+        for _ in 0..<300 where model.reopenPicture != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        try #require(committed, "the settle never read the page, so nothing was tested")
+        #expect(!page.showsHisWords, "the settle moved the page after his turn had committed")
+        model.close()
+    }
+
+    /// The picture lifts only once neither the settle nor his jump is moving the page: a settle that begins its move during
+    /// the wait for the jump is waited for too (gatefold#66).
+    @Test func aSettleBegunDuringTheWaitForAJumpIsWaitedForToo() async {
+        var look = 0
+        await ReaderModel.untilNothingMoves(settling: { (3..<8).contains(look) }, jumping: { look < 5 }, beat: { look += 1 })
+        #expect(look == 8, "the wait ended at look \(look), with the settle's move under way until look 8")
+        // Neither one holds the picture for good.
+        look = 0
+        await ReaderModel.untilNothingMoves(settling: { true }, jumping: { true }, settleLooks: 4, jumpLooks: 6, beat: { look += 1 })
+        #expect(look == 6)
+    }
+
     /// His own place on offer, then the InkPad's further place arrives: one offer, the InkPad's, never
     /// two stacked; and Stay leaves no offer of his own behind it.
     @Test func aCloudOfferReplacesHisOwnPlaceRatherThanStackingOnIt() async throws {
@@ -274,17 +305,78 @@ final class StarvedOpenPage: ReaderPage {
             let inkPad = try await ReaderSyncTests.inkPadPlace(publication, mapper, index: 20, percent: 60, updated: Date().addingTimeInterval(60))
             await sync.setRemote(inkPad)
         })
-        #expect(model.aheadTab == "Your place", "his own place wasn't offered first")
+        #expect(model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true, "his own place wasn't offered first")
         await model.checkRemote()
         #expect(model.slip != nil, "no offer is up")
-        #expect(model.aheadTab != "Your place" && model.slip?.title != "Where you stopped reading",
+        #expect(model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) != true && model.slip?.title != "Where you stopped reading",
                 "his own place's offer is still up beside the InkPad's")
         model.dismissSuggestion()
         #expect(model.slip == nil && model.suggestion == nil, "an offer stayed up after Stay")
         model.close()
     }
 
+    /// His own place on offer, then a jump he makes himself: he has chosen where to read, so the offer goes
+    /// (anyhoo#66).
+    @Test(arguments: ["contents", "scrubber"]) func aJumpOfHisOwnTakesTheOfferAway(_ way: String) async throws {
+        let (model, _, _) = try await open(slowMoveLooks: nil, hold: Self.shortHold)
+        try #require(model.suggestion != nil && model.slip != nil, "his place was not offered")
+        if way == "contents" {
+            let link = model.publication.readingOrder[14]
+            await model.go(to: TOCEntry(id: 0, title: "Letter", level: 0, link: link, progression: 0.6))
+        } else {
+            _ = await model.go(toProgression: 0.6, rememberBack: true)
+        }
+        #expect(model.suggestion == nil && model.slip == nil, "his old place stayed on offer after his own jump")
+        model.close()
+    }
+
+    /// His own place on offer counts down as he reads on to it, and goes once he's there; a report with no move of his
+    /// changes nothing (anyhoo#66).
+    @Test func hisPlaceOnOfferCountsDownAndGoesOnceHeIsThere() async throws {
+        let (model, page, _) = try await open(slowMoveLooks: nil, hold: Self.shortHold)
+        let offered = try #require(model.aheadTab, "his place was not offered")
+        try #require(offered.hasPrefix(SyncSlip.ownPlaceName + " +"), "the offer names no distance: \(offered)")
+        let guess = try #require(page.currentLocation)
+        await model.locationDidChange(guess)
+        #expect(model.aheadTab == offered && model.slip != nil, "a report with no move of his changed the offer")
+
+        func reads(to total: Double) async {
+            let next = guess.copy(locations: { $0.totalProgression = total; $0.progression = 0.4 + (total - 0.30) * 20 })
+            page.currentLocation = next
+            model.userTurnedPage()
+            await model.locationDidChange(next, duringTurn: true)
+        }
+        await reads(to: 0.302)
+        #expect(model.slip != nil && model.aheadTab?.hasPrefix(SyncSlip.ownPlaceName) == true, "the offer went before he reached his place")
+        // Within Readium's same position, a hair before his place, with no screens counted: not there yet.
+        await reads(to: 0.3099)
+        #expect(model.slip != nil, "the offer went a screen or two before his place")
+        await reads(to: 0.312)
+        #expect(model.slip == nil && model.suggestion == nil, "the offer stayed up past his place: \(model.aheadTab ?? "")")
+        model.close()
+    }
+
+    /// The iPad is turned as his words are found: the restore puts them back on screen itself, so nothing is offered,
+    /// and nothing is offered while it is still under way (anyhoo#66).
+    @Test func aReflowThatBringsHisWordsLeavesNothingToOffer() async throws {
+        var offeredUnderReflow = false
+        let (model, page, _) = try await open(slowMoveLooks: nil, hold: Self.shortHold, answered: { model, page in
+            model.keeper.reflowWillBegin(.rotation)
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                offeredUnderReflow = model.suggestion != nil
+                page.showsHisWords = true
+                model.keeper.restoreDidComplete()
+            }
+        })
+        #expect(page.showsHisWords, "the reflow never brought his words")
+        #expect(!offeredUnderReflow, "his place was offered while a reflow was moving the page")
+        #expect(model.suggestion == nil && model.slip == nil, "his place was offered with his words on screen")
+        model.close()
+    }
+
     private func open(slowMoveLooks: Int?, readLooks: Int = 400, picture: Bool = false, hold: Int? = nil,
+                      answered: (@MainActor (ReaderModel, StarvedOpenPage) -> Void)? = nil,
                       then: (@MainActor (StubSync, Publication) async throws -> Void)? = nil) async throws -> (ReaderModel, StarvedOpenPage, AppModel) {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
@@ -303,6 +395,7 @@ final class StarvedOpenPage: ReaderPage {
                                    slowMoveLooks: slowMoveLooks, readLooks: readLooks)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page)
         page.model = model
+        if let answered { page.onAnswer = { [weak model, weak page] in if let model, let page { answered(model, page) } } }
         if let hold { model.openPlaceBound = hold }
         if picture { model.reopenPicture = UIImage() }
         await model.load()

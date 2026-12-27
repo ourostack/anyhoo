@@ -111,8 +111,13 @@ final class HighlightUITests: XCTestCase {
         // Press and hold a word in the page, then Highlight it.
         let page = element("reader.page")
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.78)).press(forDuration: 1.2)
+        // The menu's items come as menu items or as buttons, and only the menu, once up, says which.
+        let offered = Date().addingTimeInterval(10)
+        while !app.menuItems["Highlight"].exists, !app.buttons["Highlight"].exists, Date() < offered {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
         let highlight = app.menuItems["Highlight"].exists ? app.menuItems["Highlight"] : app.buttons["Highlight"]
-        XCTAssertTrue(highlight.waitForExistence(timeout: 10), "the selection menu offers Highlight")
+        XCTAssertTrue(highlight.exists, "the selection menu offers Highlight")
         XCTAssertTrue(app.menuItems["Note"].exists || app.buttons["Note"].exists, "and Note")
         shot("highlights-04-selection-menu")
         highlight.tap()

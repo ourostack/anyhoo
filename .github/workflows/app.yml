@@ -36,7 +36,9 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 # full-list pull request's) ends with the job "Full suite passed on tree <tree>". A push to main whose tree such a run
 # already passed runs no shard: each required check reports success by that proof and names its run, so TestFlight
 # publishes right after the merge. Anything else on main (a push no such run passed, another tree, a red newest run,
-# an unreadable API) runs the full suite.
+# an unreadable API) runs the full suite. So does a push to main, except one that changed only files neither the app, its
+# tests nor these jobs read (changelog notes, docs, a version record) since main's last finished run, when that run
+# passed in full: it reports that run (`ci-proof.py --same-app`), and only the Linux checks run (#1494).
 #
 # A pull request that changes only Markdown still gets every required check: `changes` says so, the test shards skip,
 # and each gate job (`iPad (...)`, `Duo (the reviewers' checks)`, `Build and unit-test the app`) reports success
@@ -135,9 +137,9 @@ concurrency:
 #   - Release build and Unit tests: `gatefold-macos-main-lane-release` and `-unit`, 1 each (`unit-retry` shares `-unit`).
 #   - Real unfold's five places: `-unfold-<main_lane>`, 3 lanes (`unfold` below; real-unfold-place.yml).
 # Pull requests' pool, 25 lanes, shared by every open pull request:
-#   - UI test shards: 19 lanes. `changes` picks each shard's lane from 18 of them when the run begins: the one with the
+#   - UI test shards: 16 lanes. `changes` picks each shard's lane from 15 of them when the run begins: the one with the
 #     fewest minutes of other pull requests' shards ahead of it, longest shard first, and records its picks for the
-#     runs after it. The 19th is for shard retries (`retry-<group>`), so a retry waits behind other retries only, not
+#     runs after it. The 16th is for shard retries (`retry-<group>`), so a retry waits behind other retries only, not
 #     behind every shard queued in its first try's lane since (#632's run 46579994536 waited there from 07:27). A
 #     shard rerun by hand ("Re-run failed jobs", a later attempt than `changes`') waits there too (#932's run
 #     46916889141 waited in lane 15 from 20:52 behind #795's shards from 18:35).
@@ -147,10 +149,12 @@ concurrency:
 #     (scripts/ci-lanes.py); when a new shard trips it, move a shard to the lightest lane. Main had 19 shard lanes and
 #     pull requests 16 until main gave 3 up: pull requests' lanes were full 70% of the time while main ran a mean of
 #     11.4 of its 19 (PICK_LANES in scripts/ci-lanes.py has the numbers).
-#   - Unit tests: 3 lanes, which its one retry (`unit-retry`) shares. A product pull request waits in one of 2 by
-#     whether its number is odd; a CI-only one (`changes` output `ci-only`: every file it changes is one the app's
-#     build never reads) in the third, so its unit tests never queue ahead of a product pull request's (2026-12-02:
-#     CI pull requests #792 and #840 waited ahead of #898 and #896, and only cancelling their runs by hand moved them).
+#   - Unit tests: 6 lanes, which its one retry (`unit-retry`) shares. A product pull request waits in one of 5 by its
+#     number's last digit: a job holds its lane while it waits for a Mac, and with 2 lanes no test was running for about
+#     half of 2026-12-27's busy night (gatefold#1430). Three of the shards' lanes went to them. A CI-only one
+#     (`changes` output `ci-only`: every file it changes is one the app's build never reads) waits in the sixth, so its
+#     unit tests never queue ahead of a product pull request's (2026-12-02: CI pull requests #792 and #840 waited ahead
+#     of #898 and #896, and only cancelling their runs by hand moved them).
 #     Release build: 1 lane.
 #   - Duo tour, the cloud package, and the screenshots' build and shots: 1 lane they share (`misc`).
 #   - Real unfold's five places: 1 lane, unused while no pull request unfolds (real-unfold-place.yml); it had 2 until
@@ -191,6 +195,10 @@ jobs:
       tree: ${{ steps.tree.outputs.tree }}
       proven: ${{ steps.proof.outputs.proven }}
       proof: ${{ steps.proof.outputs.proof }}
+      # Proven by an earlier main run of the same app, not of this very tree: the CI scripts' offline tests still run.
+      same-app: ${{ steps.proof.outputs.same-app }}
+      # A pull request that moves to another Ouro UI for Apple (`kit-feel`).
+      kit: ${{ steps.kit.outputs.kit }}
       # A CI pull request's full suite runs after its canary (`staged`, job `canary`): the shards the canary ran in full
       # report instead of running twice (`canaried`, as `passed`, ui-tests.yml).
       shards: ${{ steps.shards.outputs.shards || steps.verify.outputs.skip || steps.canary.outputs.canaried }}
@@ -201,7 +209,7 @@ jobs:
       unit: ${{ steps.verify.outputs.unit || steps.diff.outputs.unit }}
       lanes: ${{ steps.lanes.outputs.lanes }}
       # The attempt `changes` ran in: a pull request's shard in a later one ("Re-run failed jobs" reuses these picks)
-      # waits in the retries' lane 19, not behind every shard queued in its first try's lane since (scripts/ci-lanes.py).
+      # waits in the retries' lane 16, not behind every shard queued in its first try's lane since (scripts/ci-lanes.py).
       attempt: ${{ github.run_attempt }}
       timeouts: ${{ steps.timeouts.outputs.timeouts }}
       lists: ${{ steps.lists.outputs.lists }}
@@ -244,7 +252,11 @@ jobs:
           # The merge queue: another group's run that passed on this very tree (a re-enqueue after a runner fault).
           if [ "$EVENT" = merge_group ]; then where=(--tree "$TREE" --run "$GITHUB_RUN_ID"); else where=(--sha "$GITHUB_SHA"); fi
           python3 -I scripts/ci-proof.py "${where[@]}" --workflow app.yml --prefix "Full suite passed on tree " \
-            > proof.txt 2>&1 || echo "Not proven: the full suite runs." >> proof.txt
+            > proof.txt 2>&1 || {
+            # A main push of another tree: did main's last finished run already pass this very app (#1494)?
+            [ "$EVENT" = push ] && python3 -I scripts/ci-proof.py --same-app --sha "$GITHUB_SHA" --run "$GITHUB_RUN_ID" \
+              --workflow app.yml --prefix "Full suite passed on tree " >> proof.txt 2>&1
+          } || echo "Not proven: the full suite runs." >> proof.txt
           cat proof.txt | tee -a "$GITHUB_STEP_SUMMARY"
       # Per shard, in the merge queue: a shard that passed on this very tree in another group's run reports "Passed on
       # this tree" instead of running again, so a group re-enqueued after a runner fault reruns only what hasn't passed
@@ -260,6 +272,16 @@ jobs:
           python3 -I scripts/ci-proof.py --shards --tree "$TREE" --run "$GITHUB_RUN_ID" --workflow app.yml \
             > shards.txt 2>&1 || echo "Not read: every shard runs." >> shards.txt
           cat shards.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: kit
+        name: Does this pull request move to another Ouro UI for Apple?
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pin() { git show "$1:project.yml" | sed -n '/^  OuroUIApple:/,/^  [A-Za-z]/p' | grep -v '^ *#'; }
+          was="$(pin "$(git merge-base "$BASE" "$HEAD")")"; now="$(pin "$HEAD")"
+          if [ "$was" != "$now" ]; then echo "kit=true" >> "$GITHUB_OUTPUT"; printf 'Ouro Feel runs on the new version:\n%s\n' "$now"; fi
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -434,8 +456,14 @@ jobs:
           BASE: ${{ github.event.before }}
           HEAD: ${{ github.event.after }}
           GH_TOKEN: ${{ github.token }}
+          SAME_APP: ${{ steps.proof.outputs.same-app }}
         run: |
           set -eu
+          # An earlier main run passed this very app in full, its unfolds with it (step `proof`).
+          if [ "$SAME_APP" = true ]; then
+            echo "::notice::An earlier run on main passed this app: Real unfold reports success without unfolding."
+            echo "reader=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" = workflow_dispatch ] || [ -z "${BASE//0/}" ] || ! git diff --name-only "$BASE...$HEAD" > reader.txt; then echo "reader=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # A main push skips only when the push before it passed Real unfold (its job "Real unfold", the required
           # check, ended success in a push run there: this workflow's, or real-unfold.yml's before Real unfold moved
@@ -554,12 +582,12 @@ jobs:
         run: |
           echo "::error title=Stopped by its own check::This run cancels itself: verify_jobs names a job it can't map, so nothing runs (the verify_jobs error above, and this run's summary, say which name and list the shards it knows). Nobody else cancelled it."
           gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel"
-      # A pull request's shards share 19 lanes ("macOS lanes" above): pick each one that runs the lane with the fewest
+      # A pull request's shards share 16 lanes ("macOS lanes" above): pick each one that runs the lane with the fewest
       # minutes ahead of it now, from the other pull requests' shards still waiting or running, and record the picks
       # (annotation "Lanes picked") for the runs after this one. A main push lays its shards over main's own 16 lanes,
       # longest first, reading no other run. If it can't, the callers fall back to `matrix.lane`. A CI-only pull
       # request's full suite (`ci-only`) picks from the pool's last 4 lanes only (CI_LANES there), so product pull
-      # requests and canaries, which pick from them all, always have 14 lanes no CI-only full suite waits in.
+      # requests and canaries, which pick from them all, always have 11 lanes no CI-only full suite waits in.
       - id: lanes
         name: Pick each shard's lane from the ones free now
         if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.diff.outputs.native != 'false' && steps.diff.outputs.app != 'false'
@@ -654,6 +682,9 @@ jobs:
           ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun
           # The merge queue's build only proves it compiles: no shard or unit test downloads it (`unit`'s `if`).
           if [ "$TESTS" = true ]; then tar -czf "$RUNNER_TEMP/products.tgz" -C "$RUNNER_TEMP/dd/Build" Products; fi
+      # TestFlight refuses a checkout the build changed (#1436).
+      - name: Building changed no file in git
+        run: git --no-pager diff --exit-code HEAD
       - uses: actions/upload-artifact@v4
         if: (needs.changes.outputs.native != 'false' || github.event_name == 'pull_request' && needs.changes.outputs.compile != 'false')
         with:
@@ -694,7 +725,7 @@ jobs:
         if: needs.changes.outputs.proven == 'true'
         env:
           PROOF: ${{ needs.changes.outputs.proof }}
-        run: echo "::notice::GatefoldCore tests and the CI scripts passed on this tree in $PROOF; not run again."
+        run: echo "::notice::GatefoldCore tests passed on this tree, or on one with the same app, in $PROOF; not run again."
       - uses: actions/checkout@v4
         if: needs.changes.outputs.proven != 'true'
         with:
@@ -706,7 +737,7 @@ jobs:
         if: needs.changes.outputs.proven != 'true'
         run: swift test --package-path Packages/GatefoldCore
       - name: The CI scripts' offline tests passed (job "CI scripts, offline"; gatefold#241)
-        if: ${{ !cancelled() && needs.changes.outputs.proven != 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.proven != 'true' || needs.changes.outputs.same-app == 'true') }}
         env:
           RESULT: ${{ needs.ci-scripts.result }}
         run: |
@@ -721,7 +752,7 @@ jobs:
   ci-scripts:
     name: CI scripts, offline
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && (needs.changes.outputs.proven != 'true' || needs.changes.outputs.same-app == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -833,7 +864,7 @@ jobs:
       # The pull-request lists, as a canary run's smoke shards
       full: ${{ 'false' }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-canary"
 
   # Which tests a shard runs: its `tests`, `skip` and `pr_tests` below, merged with the tests scripts/ci-shards/ places
@@ -1055,6 +1086,22 @@ jobs:
             pr_tests: none
             cold: false
             lane: 7
+          - shard: ipad-landing
+            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 4
+          - shard: ipad-landing-more
+            # Main only: a reopen lands on his page across a chapter opening, on a spread after two turns and on a spread whose left page opens a chapter (gatefold#197). Its tests are in scripts/ci-shards/
+            tests: >-
+              ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening
+            skip: ""
+            pr_tests: none
+            cold: false
+            lane: 7
           - shard: ipad-place-finetune-more
             # Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
             tests: >-
@@ -1082,7 +1129,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-undo:
     name: iPad undo shard (${{ matrix.shard }})
@@ -1148,7 +1195,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-taps:
     name: iPad taps shard (${{ matrix.shard }})
@@ -1270,7 +1317,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   ipad-reviewer:
     name: iPad reviewer shard (${{ matrix.shard }})
@@ -1384,7 +1431,7 @@ jobs:
       # On a pull request that runs the PR lists, a smoke shard that also runs the classes it edits gets their slowest
       # passes too (`changes`' step `timeouts`; gatefold#260).
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   duo:
     name: Duo shard (${{ matrix.shard }})
@@ -1593,10 +1640,10 @@ jobs:
       # On a pull request that runs the PR lists, a smoke shard that also runs the classes it edits gets their slowest
       # passes too (`changes`' step `timeouts`; gatefold#260).
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   # A shard GitHub cancelled from outside (about 1 in 12, during the simulator's first boot; gatefold#404) runs again in
-  # this run, on a fresh runner, as soon as its own group of shards has ended: each group has its own `retry-plan-*`,
+  # this run, on a fresh runner, as soon as its own group of shards and the build have ended: each group has its own `retry-plan-*`,
   # `retry-*` and `retry-verdict-*`, so a cancelled shard of a fast group no longer waits for the slowest group
   # (gatefold#630). rerun-runner.yml could only rerun it after the whole run ended, an hour later. A run with a
   # cancelled job still ends "cancelled" whatever else passes (probe run 44714274715), so the run's own conclusion says
@@ -1609,7 +1656,8 @@ jobs:
   # try passes them, so on a pull request it runs the pull-request list (ci-retry.py `retry_caller_problems`).
   retry-plan-ipad-place:
     name: Which ipad-place shards to retry
-    needs: [changes, ipad-place]
+    # `build` too, in each shard group's plan: a shard that gave its Mac back to a queued build retries once it's built (#1397).
+    needs: [changes, build, ipad-place]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1667,7 +1715,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-place:
@@ -1697,7 +1745,7 @@ jobs:
 
   retry-plan-ipad-undo:
     name: Which ipad-undo shards to retry
-    needs: [changes, ipad-undo]
+    needs: [changes, build, ipad-undo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1747,7 +1795,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-undo:
@@ -1777,7 +1825,7 @@ jobs:
 
   retry-plan-ipad-taps:
     name: Which ipad-taps shards to retry
-    needs: [changes, ipad-taps]
+    needs: [changes, build, ipad-taps]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1827,7 +1875,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-taps:
@@ -1857,7 +1905,7 @@ jobs:
 
   retry-plan-ipad-reviewer:
     name: Which ipad-reviewer shards to retry
-    needs: [changes, ipad-reviewer]
+    needs: [changes, build, ipad-reviewer]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1907,7 +1955,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-ipad-reviewer:
@@ -1937,7 +1985,7 @@ jobs:
 
   retry-plan-duo:
     name: Which duo shards to retry
-    needs: [changes, duo]
+    needs: [changes, build, duo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1987,7 +2035,7 @@ jobs:
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
-      lane: ${{ github.event_name == 'pull_request' && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
 
   retry-verdict-duo:
@@ -2211,7 +2259,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2243,7 +2291,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2275,7 +2323,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2308,7 +2356,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2340,7 +2388,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2439,7 +2487,7 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request'
-        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '5') || endsWith(format('{0}', github.event.pull_request.number), '7') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '1' || '0')
+        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '6')) && '1' || (endsWith(format('{0}', github.event.pull_request.number), '2') || endsWith(format('{0}', github.event.pull_request.number), '7')) && '3' || (endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '8')) && '4' || (endsWith(format('{0}', github.event.pull_request.number), '4') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '5' || '0')
         || github.event_name == 'push' && 'gatefold-macos-main-lane-unit'
         || format('app-unit-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
@@ -2519,11 +2567,17 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.left_unit.outputs.minutes) }}
         env:
           STEP_UNTIL: ${{ steps.left_unit.outputs.until }}
+          # At most 3 Swift Testing tests at a time in the one test process (xcodebuild hands TEST_RUNNER_ settings on
+          # without the prefix). With no limit 29 tests failed on a crowded runner (run 48052836337). Suites that put a
+          # page on screen take turns among themselves (`.oneHostAtATime`, gatefold#1208). The setting is experimental: a
+          # toolchain that drops it says nothing, and ParallelWidthTests then fails, as it does when this never reaches it.
+          TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "3"
         run: |
           set -o pipefail
+          # One worker, so no simulator clone: the tests run side by side inside the one test process.
           python3 -I scripts/ci-within.py --until "$STEP_UNTIL" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
             -destination "$DESTINATION" \
-            -only-testing:GatefoldTests \
+            -only-testing:GatefoldTests -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
             -resultBundlePath "$RUNNER_TEMP/unit.xcresult" 2>&1 | tee "$RUNNER_TEMP/unit.log" | tail -200
       - name: The app launches with no XCTest, opens a book and doesn't crash
         # A pull request runs no UI shard, so this is its one launch of the app: the way Real unfold launches it
@@ -2597,7 +2651,7 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request'
-        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '5') || endsWith(format('{0}', github.event.pull_request.number), '7') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '1' || '0')
+        && format('gatefold-macos-pr-lane-unit-{0}', needs.changes.outputs.ci-only == 'true' && '2' || (endsWith(format('{0}', github.event.pull_request.number), '1') || endsWith(format('{0}', github.event.pull_request.number), '6')) && '1' || (endsWith(format('{0}', github.event.pull_request.number), '2') || endsWith(format('{0}', github.event.pull_request.number), '7')) && '3' || (endsWith(format('{0}', github.event.pull_request.number), '3') || endsWith(format('{0}', github.event.pull_request.number), '8')) && '4' || (endsWith(format('{0}', github.event.pull_request.number), '4') || endsWith(format('{0}', github.event.pull_request.number), '9')) && '5' || '0')
         || github.event_name == 'push' && 'gatefold-macos-main-lane-unit'
         || format('app-unit-retry-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
@@ -2607,6 +2661,26 @@ jobs:
       actions: write
     steps: *unit-steps
 
+  kit-feel:
+    # A new Ouro UI for Apple brings new checks and new layouts, and no line of Anyhoo changes. 1.21.0 merged green, then
+    # Ouro Feel refused every TestFlight build after it (#1444). So its own pull request walks every screen on a shut
+    # iPhone Duo, as testflight.yml does before a build goes out, and `app` is red unless that passed.
+    name: Ouro Feel with the new Ouro UI for Apple
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.kit == 'true' }}
+    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
   app:
     # The required check for the app's Release build and unit tests: green when both passed, or when only Markdown
     # changed (gatefold#42). Always runs, so the check reports on every pull request; a failed or cancelled job turns
@@ -2614,7 +2688,7 @@ jobs:
     # tests passed, and in the merge queue when the build compiled, or when nothing changed that the build reads
     # (`compile`). Run against real runs' job results in `ci-retry.py --selftest` (#733's run 46262271049 first).
     name: Build and unit-test the app
-    needs: [changes, build, release, unit, unit-retry]
+    needs: [changes, build, release, unit, unit-retry, kit-feel]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -2625,6 +2699,8 @@ jobs:
           RELEASE: ${{ needs.release.result }}
           # The unit tests passed on their first try, or on their one retry after a launch the machine failed.
           UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}
+          KIT: ${{ needs.changes.outputs.kit }}
+          KIT_FEEL: ${{ needs.kit-feel.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           COMPILE: ${{ needs.changes.outputs.compile }}
           PROVEN: ${{ needs.changes.outputs.proven }}
@@ -2635,6 +2711,9 @@ jobs:
           RUN_UNIT: ${{ needs.changes.outputs.unit }}
         run: |
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to build."; exit 0; fi
+          if [ "$KIT" = true ] && [ "$KIT_FEEL" != success ]; then
+            echo "::error title=Ouro Feel::Ouro Feel didn't pass with this Ouro UI for Apple ($KIT_FEEL), so no build could go out after it: see the job \"Ouro Feel with the new Ouro UI for Apple\"."; exit 1
+          fi
           # A verify run judges only the jobs it was given; one it wasn't given skipped and says nothing.
           if [ "$SUBSET" = true ]; then
             [ "$RUN_RELEASE" = true ] || RELEASE=success
@@ -2659,7 +2738,7 @@ jobs:
             fi
             exit 0
           fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: the Release build and the unit tests passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: the Release build and the unit tests passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           echo "Release build: $RELEASE; unit tests: $UNIT"
           [ "$RELEASE" = success ] && [ "$UNIT" = success ]
 

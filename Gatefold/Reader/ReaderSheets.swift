@@ -165,7 +165,8 @@ struct ContentsSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 20)
         .padding(.bottom, 8)
-        .overlay(alignment: .topLeading) { touchesProbe }
+        // Within the sheet's margin: at the sheet's very edge, Ouro Feel took these for its left side (anyhoo#1455).
+        .overlay(alignment: .topLeading) { touchesProbe.padding(.leading, 16) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contents.header")
     }

@@ -249,10 +249,13 @@ final class GatefoldTelemetry: @unchecked Sendable {
     static func ownMsBucket(_ ms: Int) -> Int { ownMsBuckets.first { ms < $0 } ?? 2000 }
 
     /// A jump to a far page (scrubber, search, contents) as he saw it: how long from his tap until the new page
-    /// had arrived beneath the veil, and until the veil lifted. Bucketed milliseconds and the kind of veil; nothing
-    /// about the book or the place.
-    static func jumpProperties(riffled: Bool, msToArrive: Int, msToLift: Int) -> [String: Value] {
-        ["veil": .string(riffled ? "riffle" : "dim"),
+    /// had arrived beneath the veil, and until the veil lifted. Bucketed milliseconds, the kind of veil (`none`: a jump
+    /// inside the chapter on screen, which only scrolls) and what he used to jump, so a slow kind can be told from the
+    /// rest (gatefold#651); nothing about the book or the place.
+    enum JumpVeil: String { case dim, riffle, none }
+    static func jumpProperties(veil: JumpVeil, from: ChapterArrival.From, msToArrive: Int, msToLift: Int) -> [String: Value] {
+        ["veil": .string(veil.rawValue),
+         "jump_from": .string(from.rawValue),
          "ms_to_arrive": .int(msBucket(msToArrive)),
          "ms_to_lift": .int(msBucket(msToLift))]
     }
@@ -260,7 +263,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// A turn or jump into another chapter as he saw it: how long from his ask until its words showed, in the buckets
     /// `ChapterArrival.bucket(ms:)` names, and whether its web view was made new or reused (gatefold#94). Nothing about
     /// the book, the chapter or the place.
-    /// A jump also says where he tapped for it (a Contents entry, a link in the book, or neither), and each arrival
+    /// A jump also says what he used to jump (`ChapterArrival.From`), and each arrival
     /// whether it was the first since launch: CI's 5 to 12 s jump waits look made by the test rig, so devices' numbers,
     /// first or not, are the answer.
     /// A chapter that never placed and was brought after all says how (`recovered`: its reload, or the last resort,
@@ -288,14 +291,24 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// out for a launch into a book and for covers not drawn inside the 5 s. And whether iOS started the process ahead
     /// of him (a prewarm), whose times include the wait for his tap. A hold moved from after the first frame to before
     /// it (gatefold#1070) shows here. And our own work on main before the first frame (`OwnLaunchWork`, gatefold#1139),
-    /// in `ownMsBucket`'s steps, fine around its 50 ms bar. Nothing about the books.
+    /// in `ownMsBucket`'s steps, fine around its 50 ms bar. A launch that drew its first frame before it came forward
+    /// says how long it waited, its other times as they were. Nothing about the books.
     static func launchHoldProperties(ms: Int, kind: LaunchHold.Kind, opensTo: LaunchHold.Opens, toFirstFrameMs: Int?,
-                                     toCoversDrawnMs: Int?, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
+                                     toCoversDrawnMs: Int?, waitedMs: Int? = nil, prewarmed: Bool, ownBeforeFirstFrameMs: Int) -> [String: Value] {
         var p: [String: Value] = ["longest_hold": .string(LaunchHold.bucket(ms: ms)), "launch": .string(kind.rawValue),
                                   "opens_to": .string(opensTo.rawValue), "prewarmed": .bool(prewarmed),
                                   "own_before_first_frame": .int(ownMsBucket(ownBeforeFirstFrameMs))]
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
         if let toFirstFrameMs { p["to_first_frame"] = .int(msBucket(toFirstFrameMs)) }
         if opensTo == .shelf, let toCoversDrawnMs { p["to_covers_drawn"] = .int(msBucket(toCoversDrawnMs)) }
+        return p
+    }
+
+    /// A launch that wasn't timed: why (`LaunchHold.Unmeasured`), how long after its first frame it came forward if it
+    /// wasn't on screen, and whether iOS started it ahead of him. Nothing about the books.
+    static func launchUnmeasuredProperties(_ why: LaunchHold.Unmeasured, waitedMs: Int?, prewarmed: Bool) -> [String: Value] {
+        var p: [String: Value] = ["why": .string(why.rawValue), "prewarmed": .bool(prewarmed)]
+        if let waitedMs { p["waited"] = .int(msBucket(waitedMs)) }
         return p
     }
 
@@ -516,12 +529,28 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// showed, whether it had to be forced past a load that never finished, and where its web view came from
     /// (`EPUBNavigatorViewController.WebViewOrigin`: `handed_on` from the book closed before, `made_ahead` at launch,
     /// `reused` or `new`; `unknown` when no spread was made), so devices can say how many opens waited on a new page
-    /// process (gatefold#1084).
-    static func openProperties(msToFirstPage: Int, behindShelf: Bool, forced: Bool, webView: String?) -> [String: Value] {
-        ["ms_to_first_page": .int(msBucket(msToFirstPage)),
-         "behind_shelf": .bool(behindShelf),
-         "forced": .bool(forced),
-         "web_view": .string(webView ?? "unknown")]
+    /// process (gatefold#1084). `steps` says how long after that start each step it finished was done, so a slow open
+    /// names the slow step (gatefold#1063).
+    static func openProperties(msToFirstPage: Int, behindShelf: Bool, forced: Bool, webView: String?,
+                               steps: [OpenStep: Int] = [:]) -> [String: Value] {
+        var p: [String: Value] = ["ms_to_first_page": .int(msBucket(msToFirstPage)),
+                                  "behind_shelf": .bool(behindShelf),
+                                  "forced": .bool(forced),
+                                  "web_view": .string(webView ?? "unknown")]
+        for (step, ms) in steps { p[step.rawValue] = .int(msBucket(ms)) }
+        return p
+    }
+
+    /// An open's steps: the book read, the reader naming a first place in it, the place it opens on settled (another
+    /// device's, when it lands there), and that page's loading done.
+    enum OpenStep: String {
+        case book = "to_book", location = "to_location", settled = "to_settled", loaded = "to_loaded"
+
+        /// Milliseconds from `start` to each step. One done by then is left out: the book was opened behind the shelf
+        /// before he tapped it, and he didn't wait for that step.
+        static func times(_ at: [OpenStep: Date], from start: Date) -> [OpenStep: Int] {
+            at.compactMapValues { $0 > start ? Int($0.timeIntervalSince(start) * 1000) : nil }
+        }
     }
 
     private static func name(of state: DownloadState) -> String {
@@ -570,6 +599,8 @@ final class GatefoldTelemetry: @unchecked Sendable {
         props["device_class"] = .string(deviceClass.rawValue)
         props["$process_person_profile"] = .bool(false)
         props["$geoip_disable"] = .bool(true)
+        // PostHog stores the sender's address with any report that names none; empty or null counts as none.
+        props["$ip"] = .string("0.0.0.0")
         let payload = Payload(api_key: configuration.apiKey, event: event, distinct_id: Self.sharedClientID,
                               properties: props, timestamp: ISO8601DateFormatter().string(from: Date()))
         guard let body = try? JSONEncoder().encode(payload) else { return }

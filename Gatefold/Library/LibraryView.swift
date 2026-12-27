@@ -812,6 +812,9 @@ struct CoverView: View {
         }
         .animation(.easeOut(duration: 0.35), value: image == nil)
         .clipShape(Self.shape)
+        // A clip hides what falls outside the cover but still lets it take touches: the light crossing a cover on its
+        // way lay over the book before it and took its taps (anyhoo#1354).
+        .contentShape([.interaction, .accessibility], .rect)
         // Content and clip composite as one group, so a jacket that arrives while its cover is still dropping in gets
         // the same corner curve as one that arrives after (gatefold#316). A compositing group, not a drawing group: as
         // the iPad turned under a reopened book, SwiftUI redrew every drawing group on the shelf beneath on main, though

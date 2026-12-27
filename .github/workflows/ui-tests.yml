@@ -72,11 +72,11 @@ on:
           few minutes of the 30 for setup, while the simulator boots.
         type: boolean
         default: false
-      # A pull request's shard rerun by hand (a later attempt than `changes`') waits in lane 19 too (app.yml).
+      # A pull request's shard rerun by hand (a later attempt than `changes`') waits in lane 16 too (app.yml).
       lane:
         description: >-
-          The lane this shard waits in, 1 to 19 on a pull request and 1 to 16 on a main push: the one `changes` picked
-          (scripts/ci-lane-pick.py), or its matrix lane, 1 to 15; a pull request's retry waits in lane 19, the
+          The lane this shard waits in, 1 to 16: the one `changes` picked
+          (scripts/ci-lane-pick.py), or its matrix lane, 1 to 15; a pull request's retry waits in lane 16, the
           retries' own (gatefold#286; see "macOS lanes" in app.yml)
         type: number
         required: true
@@ -127,8 +127,8 @@ jobs:
     name: Tests
     if: ${{ (inputs.full != 'false' || (inputs.pr_tests != 'none' && contains(format(' {0} ', inputs.fired), format(' {0} ', inputs.pr_when)))) && !contains(format(' {0} ', inputs.passed), format(' {0} ', inputs.shard)) }}
     runs-on: xcode-27
-    # Lane (gatefold#286): on a pull request, one of 19 shard lanes every pull request shares, the one of 18 `changes`
-    # picked from those free when the run began, or the 19th for a retry; on a main push, one of main's own 16, laid out
+    # Lane (gatefold#286): on a pull request, one of 16 shard lanes every pull request shares, the one of 15 `changes`
+    # picked from those free when the run began, or the 16th for a retry; on a main push, one of main's own 16, laid out
     # longest first (scripts/ci-lane-pick.py; the matrix `lane`, 1 to 15, if it couldn't). See "macOS lanes" at the top
     # of app.yml.
     # Never cancel-in-progress.
@@ -201,19 +201,15 @@ jobs:
         if: inputs.hinge
         run: |
           set -euo pipefail
-          # The same Ouro UI for Apple the app resolves: a pinned `revision:`, or the newest release within its
-          # `minorVersion:` (1.0.0 takes the newest v1.0.x tag).
+          # The same Ouro UI for Apple the app resolves: a pinned `revision:`, or its `exactVersion:`.
           read -r key value <<< "$(awk '/^  OuroUIApple:/ { f = 1; next } f && /^  [A-Za-z]/ { exit }
-            f && /(revision|minorVersion):/ { sub(":", "", $1); print $1, $2; exit }' project.yml)"
+            f && /(revision|exactVersion):/ { sub(":", "", $1); print $1, $2; exit }' project.yml)"
           case "$key" in
             revision) rev="$value" ;;
-            minorVersion)
-              series="v${value%.*}."
-              rev="$(git ls-remote --tags --refs https://github.com/ourostack/ouro-ui-apple "refs/tags/${series}*" \
-                | sed 's#.*refs/tags/##' | sort -V | tail -1)" ;;
+            exactVersion) rev="v$value" ;;
             *) rev="" ;;
           esac
-          [ -n "$rev" ] || { echo "::error::could not read OuroUIApple's revision or minorVersion from project.yml"; exit 1; }
+          [ -n "$rev" ] || { echo "::error::could not read OuroUIApple's revision or exactVersion from project.yml"; exit 1; }
           echo "ouro-devicehub from ourostack/ouro-ui-apple $rev"
           git init -q "$RUNNER_TEMP/ouro-ui-apple"
           git -C "$RUNNER_TEMP/ouro-ui-apple" fetch -q --depth 1 https://github.com/ourostack/ouro-ui-apple "$rev"
@@ -224,9 +220,12 @@ jobs:
         run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
-        # Up to the build's own 35 min; it usually lands 2 to 4 min after the run starts.
+        # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
+        # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
         timeout-minutes: 36
         uses: ./.github/actions/await-build
+        with:
+          queued-limit: "1320"
       - name: The ${{ inputs.device }} finished booting
         # Before the download: a first boot holds the runner's load at 500 to 760, and a download beside it stalls to
         # its 4-min limit (gatefold#198). boot-sim.sh retries a boot that fails or hangs (#57); this waits with a limit.
