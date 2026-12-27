@@ -262,8 +262,8 @@ import Testing
             #expect(shown >= last, "page \(page): the shelf went from \(last) % to \(shown) %")
             last = shown
         }
-        store.flushPushes()
-        try await Task.sleep(for: .milliseconds(80))
+        // Returns once the push has been tried: 80 ms wasn't enough for it on a busy Mac (run 52053467099).
+        await store.sendPendingPushes()
         let pushed = try #require(try await sync.remotePosition(for: cloud)?.totalProgression)
         #expect(pushed >= 0.36, "the Cloud was sent \(pushed)")
         // The scale outlives a relaunch.
