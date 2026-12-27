@@ -2447,7 +2447,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return nil
         }
         guard let host = navigator.view, !navigator.settings.verticalText else { return unread("not a page across") }
+        // Down the page the width says nothing of the place: read as if across, a chapter in Scroll was on screen from its
+        // start to its end, and he was put in the middle of it on reopening (gatefold#1477).
+        guard pagesRunAcross else { return unread("its pages run down (Scroll)") }
         guard let web = Self.webViewOnScreen(in: host) else { return unread("no web view on screen") }
+        // Still loading, it has the width of the blank page before the chapter: 980 pt, under a 900 pt view.
+        guard !web.isLoading else { return unread("the chapter is still loading") }
         guard let file = web.url?.lastPathComponent, !file.isEmpty,
               (named.href.string.components(separatedBy: "#").first ?? "").removingPercentEncoding?
                 .split(separator: "/").last.map(String.init) == file else {
@@ -2637,7 +2642,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         web.scrollView.setContentOffset(web.scrollView.contentOffset, animated: false)
         let href = here.href.string
         let anchors = model.contents.fragments(in: href)
-        let answer = ScriptAnswer()
+        let answer = ScriptAnswer(), jumpsBack = model.hisJumpsBack
         web.evaluateJavaScript(ReaderJS.install) { _, _ in }
         web.evaluateJavaScript("JSON.stringify([\(ReaderJS.anchor(column: 0, contentsAnchors: anchors)), \(ReaderJS.pageRange)])") { value, _ in
             answer.give(value as? String)
@@ -2657,7 +2662,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             model.takeScrollUnderTurn(here.copy(
                 locations: { $0.progression = range.s },
-                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }))
+                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }), jumpsBack: jumpsBack)
         }
     }
 
@@ -3672,8 +3677,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
         guard current() else { return }
+        // A jump's place put back is a number from the layout before (anyhoo#1476).
+        placingGeneration = generation
+        await model.measureJumpAgain(stillWanted: current)
+        if placingGeneration == generation { placingGeneration = -1 }
+        guard current() else { return }
+        // A place with no words is judged by the page's own columns, both ends, as a bare one is below: Readium can still
+        // name the page from before the turn, and a range from there to this page's end held a heading pages back.
+        func ownRange(_ text: String?) async -> VisibleRange? {
+            await pageRange().map { VisibleRange(href: $0.href, start: $0.start, end: $0.end, text: text) }
+        }
         var after = visible
         var action = visible.map { model.keeper.reflowDidSettle(visible: $0) } ?? RestoreAction.none
+        if let visible, let anchor = model.keeper.anchor, anchor.text == nil {
+            let own = await ownRange(visible.text)
+            guard current() else { return }
+            action = own.map { model.keeper.reflowDidSettle(visible: $0) } ?? .jump(anchor)
+            if let own { after = own }
+        }
         // No words held: the open's saved place, if the page settled elsewhere (gatefold#250).
         var reapplied: Locator?
         // Judged by the page's own columns, both ends (gatefold#780): `visible` starts at Readium's named place, and
@@ -3716,7 +3737,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                         }
                     }
                 },
-                read: { await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now)) },
+                read: {
+                    let read = await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now))
+                    guard anchor.text == nil, reapplied == nil else { return read }
+                    return await ownRange(read?.text)
+                },
                 beat: { try? await Task.sleep(for: .milliseconds(160)) },
                 arrived: { $0.contains(anchor) },
                 current: { current() && !Task.isCancelled },
@@ -4683,6 +4708,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             _ = try await navigator.answer(ReaderJS.install)
             return try await navigator.answer(ReaderJS.progressionOf(quote)) as? Double
         }
+    }
+
+    func inItsColumns() async -> Bool? {
+        ColumnsLanded.landed(try? await navigator.answer(ReaderJS.columnsLaidOut), wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))
     }
 
     func progression(ofFragment id: String) async -> Double? {

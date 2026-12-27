@@ -117,7 +117,8 @@ public struct AnchorKeeper: Sendable {
     }
 
     /// His turn had let go, and not landed, when this reflow began: the page it turned to is his, by its first words
-    /// read in the layout he turned in. The restore puts them back (gatefold#534).
+    /// read in the layout he turned in. The restore puts them back (gatefold#534). So is the place a jump of his came back
+    /// to with its words not yet taken (anyhoo#1476).
     public mutating func turnUnderReflow(_ page: ReadingAnchor) {
         guard reflowing != nil else { return }
         anchor = page
@@ -131,7 +132,7 @@ public struct AnchorKeeper: Sendable {
     }
 
     /// That turn, landed, turned out to have no words read: its landing is a move since, which the restore gives
-    /// way to, as any other.
+    /// way to, as any other. So is a jump of his asked for before this reflow and still on its way (anyhoo#1476).
     public mutating func turnUnderReflowUnread() {
         guard reflowing != nil else { return }
         reflowMove -= 1
