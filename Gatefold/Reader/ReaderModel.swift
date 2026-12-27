@@ -2097,6 +2097,7 @@ final class ReaderModel {
                 // Nothing may suspend between the late jump's return and this reset: a tap swallowed
                 // meanwhile (no report) must not make the late jump's own report a swipe of his.
                 self.touchesSinceLocation = 0
+                self.dragOwesItsPage = false
                 self.layoutOnly = false
                 if self.strayJump?.jump == jump { self.strayJump = nil }
                 if self.hisSteps != his {
@@ -4093,6 +4094,35 @@ final class ReaderModel {
         // target too: the rule outside reflows ("a report after a touch is his") errs the same way.
         if keeper.reflowing != nil, !leaving, touchedSinceLocation { owedJumpTarget = nil }
         guard keeper.reflowing == nil || leaving, !duringTurn else { return }
+        // A drag of his just after a reflow, and now a page that isn't the last one reported: his swipe's, when the words
+        // kept for him have left the screen. Its touch may be spent already, on the layout's own late report of the page he
+        // was leaving, and in a book not moved in yet nothing else here counts it as a move, so its page was never saved
+        // (anyhoo#1498). His words still there, the layout named another boundary: no move of his, and the swipe's own
+        // report is still to come. One drag, one page: once it is named, the next report is the layout's.
+        if hisMove { dragOwesItsPage = false }
+        let hadMoved = hasMoved
+        var dragLanded = false
+        if dragOwesItsPage, !hisMove, !leaving, !placeOnly, !isWarming, reportedBefore != nil, Self.pageMoved(reportedBefore, locator),
+           jumpOnItsWay?.move != moves, reflowSettledAt.map({ Date().timeIntervalSince($0) < reflowReportWindow }) == true {
+            if touchedSinceLocation, hasMoved {
+                // Saved by its touch below, as at any other time. A page still under his hand isn't the last of the drag.
+                dragOwesItsPage = page?.isUnderHisHand == true
+            } else if let kept = keeper.anchor {
+                let movesNow = moves, reflow = reflowCount
+                let shown = await page?.visibleRange()
+                guard moves == movesNow else { return noteOvertaken(locator) }
+                // A newer report, or a new reflow, has the page now.
+                guard reflowCount == reflow, keeper.reflowing == nil, !isClosed, lastReported.map({ Self.samePage($0, locator) }) == true else { return }
+                // Looked for in the text itself: Readium can name the next chapter with his words still on screen.
+                if dragOwesItsPage, let shown,
+                   shown.verdict(for: ReadingAnchor(href: shown.href, progression: kept.progression, text: kept.text)) == .lost {
+                    dragLanded = true
+                    dragOwesItsPage = page?.isUnderHisHand == true
+                    hasMoved = true
+                    readerLog.notice("location after reflow; his swipe's page, its touch \(self.touchedSinceLocation ? "pending" : "spent", privacy: .public) (reported \(Self.placeTag(locator), privacy: .public))")
+                }
+            }
+        }
         let owedByAReflow = placeOwed
         // A reader still open keeps the debt for its reflow's end (`keepOwedPlace`).
         if !leaving || isClosed { placeOwed = false }
@@ -4121,17 +4151,6 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchedSinceLocation
-        // A drag of his just after a reflow, and now a page that isn't the last one reported: his swipe's. Its touch may be
-        // spent already, on the layout's own late report of the page he was leaving, and in a book not moved in yet nothing
-        // else here counts it as a move, so its page was never saved (anyhoo#1498). One drag, one page: the next report
-        // is the layout's.
-        let dragLanded = dragOwesItsPage && !hisMove && !leaving && !placeOnly && !isWarming
-            && reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
-            && reportedBefore != nil && Self.pageMoved(reportedBefore, locator)
-        if dragLanded {
-            dragOwesItsPage = false
-            hasMoved = true
-        }
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport || dragLanded
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
@@ -4150,7 +4169,7 @@ final class ReaderModel {
         if touchedSinceLocation { layoutOnly = false }
         // His turn or jump, not saved yet (one the reflow still owes is saved at its end, a landing of ours by the landing), or
         // the second look of a turn made since the reflow settled.
-        let turnedOrJumped = (hasMoved && !isWarming && moves != recordedMoves && !owedByAReflow)
+        let turnedOrJumped = (hadMoved && !isWarming && moves != recordedMoves && !owedByAReflow)
             || (hisMove && moves != movesAsReflowSettled)
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time.
@@ -5080,6 +5099,7 @@ final class ReaderModel {
         // tap follows before Readium reports it is the rarer case and is left to that report. A swipe
         // reported under a reflow has already dropped the jump's target (`locationDidChange`).
         touchesSinceLocation = 0
+        dragOwesItsPage = false
         reflowTouches = 0
         readerLog.notice("controls: \(visible ? "up" : "down", privacy: .public) by a tap")
         setChrome(visible)
@@ -5514,6 +5534,7 @@ final class ReaderModel {
         // The tap that followed the link is no swipe, as a tap for the controls isn't (`controlsTapped`): counted as one,
         // it made the page still on screen his, and leaving while the file loaded kept nothing (gatefold#284).
         touchesSinceLocation = 0
+        dragOwesItsPage = false
         var outcome = RefusedJumps.Outcome.taken
         let move = moves
         noteLinkOnItsWay(link, placed: nil, move: move)
@@ -5825,6 +5846,7 @@ final class ReaderModel {
         // tap still counted, and be kept as a swipe of his (run 42614139141).
         if freed {
             touchesSinceLocation = 0
+            dragOwesItsPage = false
             layoutOnly = false
         }
         // Overtaken by another move, a Back takes no words: the page is that move's now. One that came
