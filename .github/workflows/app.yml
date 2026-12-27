@@ -2636,6 +2636,7 @@ jobs:
     name: Ouro Feel with the new Ouro UI for Apple
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.kit == 'true' }}
+    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo
