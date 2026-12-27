@@ -24,8 +24,10 @@ import Testing
     /// `holdsFirstJump`: the jump is held until the test lets it go, as a chapter's load holds Readium's go; that first
     /// go then opens the file's first page and drops the place inside it.
     /// `refusals`: gos Readium refuses first, as it does while the web view loads.
+    /// `beat`: the wait between the landing's reads, 200 ms as on a device.
     private func open(screenStaysPut: Bool, cap: Duration = .seconds(15), holdsFirstJump: Bool = false,
-                      refusals: Int = 0, limit: Duration = .seconds(65)) async throws -> Opened {
+                      refusals: Int = 0, limit: Duration = .seconds(65),
+                      beat: Duration = .milliseconds(200)) async throws -> Opened {
         let publication = try await ReaderSyncTests.publication()
         var goTo = 0.0
         var target: Locator?
@@ -55,9 +57,9 @@ import Testing
             page.screenShowsDrops = refusals > 0
         }
         page.refusesJumps = refusals
-        // A beat as a device's: 200 ms. Its reads run out only after 30 s.
+        // At a device's beat the reads run out only after 30 s.
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: goTo,
-                                jumpBeat: { try? await Task.sleep(for: .milliseconds(200)) })
+                                jumpBeat: { try? await Task.sleep(for: beat) })
         model.landingCap = cap
         model.launchJumpLimit = limit
         page.model = model
@@ -100,8 +102,10 @@ import Testing
     /// and the test ran out of turns. The cap judges the landing, not the load: it counts from the go's return, so the
     /// landing reads the page, sends the jump again, and lands.
     @Test func aLaunchJumpWhoseLoadOutlastsItsCapStillLandsOnItsPlace() async throws {
-        // A 3 s cap, past the landing's first resend (`JumpLanding.resendEvery` reads of 200 ms beats: 2 s).
-        let o = try await open(screenStaysPut: false, cap: .seconds(3), holdsFirstJump: true)
+        // The resend comes after `JumpLanding.resendEvery` reads and must fit in the 3 s cap. With 200 ms beats those take
+        // 2 s, and a CI Mac running tests three at a time once took over 3 (run 52072051401), so the cap ended the jump
+        // first. With 20 ms beats they take 0.2 s.
+        let o = try await open(screenStaysPut: false, cap: .seconds(3), holdsFirstJump: true, beat: .milliseconds(20))
         for _ in 0..<200 where o.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(25)) }
         try #require(o.page.heldJumps == 1, "the launch jump was never sent")
         // The chapter loads past the cap; then the go comes back, its place dropped.
@@ -130,8 +134,10 @@ import Testing
     /// 0.44 s later, before a read or a resend, and finished the jump from the screen on that first page. A refused go
     /// is not the jump coming back: the cap counts from the first go Readium takes.
     @Test func aLaunchJumpRefusedWhileTheWebViewLoadsStillLandsOnItsPlace() async throws {
-        // Three refused gos (a read apart, 200 ms beats), then the go Readium takes, held past the 3 s cap by the load.
-        let o = try await open(screenStaysPut: false, cap: .seconds(3), holdsFirstJump: true, refusals: 3)
+        // Three refused gos (a read apart), then the go Readium takes, held past the 3 s cap by the load. 20 ms beats, so
+        // the resend fits in the cap on a busy Mac, as above.
+        let o = try await open(screenStaysPut: false, cap: .seconds(3), holdsFirstJump: true, refusals: 3,
+                               beat: .milliseconds(20))
         for _ in 0..<200 where o.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(25)) }
         try #require(o.page.heldJumps == 1, "the launch jump was never taken")
         #expect(o.page.refusedJumps == 3, "\(o.page.refusedJumps) gos refused, not 3")
