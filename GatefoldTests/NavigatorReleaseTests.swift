@@ -246,6 +246,68 @@ import WebKit
         #expect(alive == 0, "\(alive) of \(releases.held.count) web views retired mid-load are still alive (\(waited) waited)\(starved)")
     }
 
+    /// Retired, then sent to another chapter, as by a count still finding its chapter when it is stopped: Readium can
+    /// make a page in the view already taken out, and that page goes too once the jump is over (anyhoo#116).
+    @Test func aRetiredNavigatorSentToAChapterLetsGoOfThePagesItMakes() async throws {
+        let publication = try await HighlightTests.publication()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 820, height: 1180)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let last = try #require(publication.readingOrder.last)
+        let releases = Releases()
+        for _ in 0..<3 {
+            let navigator = try ReaderHostController.makeNavigator(publication: publication, at: nil, preferences: EPUBPreferences())
+            host.addChild(navigator)
+            navigator.view.frame = host.view.bounds
+            host.view.addSubview(navigator.view)
+            navigator.didMove(toParent: host)
+            let made = HangGuard() // until it has one; 2 min on the clock is only a hang guard
+            while Self.webViews(in: navigator.view).isEmpty, !made.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+            try #require(!Self.webViews(in: navigator.view).isEmpty, "the navigator made a web view\(starved)")
+            // Retiring takes these out of the navigator's view; what it makes afterwards goes in them.
+            let parts = navigator.view.subviews
+            releases.watch(parts.flatMap(Self.webViews(in:)))
+            ReaderHostController.retire(navigator)
+            let went = await navigator.go(to: last)
+            for _ in 0..<20 { await Task.yield() }
+            let late = parts.flatMap(Self.webViews(in:))
+            print("RETIRED went \(went), web views in its parts after: \(late.count)")
+            releases.watch(late)
+        }
+        let alive = await releases.alive()
+        #expect(alive == 0, "\(alive) of \(releases.held.count) web views of navigators sent on after they were retired are still alive\(starved)")
+    }
+
+    /// Retired before Readium has set it up, which it does a moment after its view loads: the view, with the pages it is
+    /// given then, goes too (anyhoo#116).
+    @Test func aNavigatorRetiredBeforeItIsSetUpLetsGoOfItsView() async throws {
+        let publication = try await HighlightTests.publication()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 820, height: 1180)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let releases = Releases()
+        for _ in 0..<3 {
+            let navigator = try ReaderHostController.makeNavigator(publication: publication, at: nil, preferences: EPUBPreferences())
+            host.addChild(navigator)
+            navigator.view.frame = host.view.bounds
+            host.view.addSubview(navigator.view)
+            navigator.didMove(toParent: host)
+            try #require(Self.webViews(in: navigator.view).isEmpty, "Readium set the page up at once, so this proves nothing")
+            releases.watch([navigator.view])
+            ReaderHostController.retire(navigator)
+        }
+        let alive = await releases.alive()
+        #expect(alive == 0, "\(alive) of 3 views of navigators retired before they were set up are still alive\(starved)")
+    }
+
     /// #275: a reader closed before its page has been drawn even once still leaves a picture in the page's place.
     /// The page's own snapshot needs a drawn page (UIKit logs "has not been rendered at least once"), so a close
     /// in that first moment, as on CI's loaded runner 350 ms after the open, left the page's place empty.
