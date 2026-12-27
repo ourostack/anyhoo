@@ -307,13 +307,12 @@ final class PlaceUndoUITests: XCTestCase {
         XCTAssertTrue(veil.waitForNonExistence(timeout: 60), "the veil is still on the screen after his tap let it go")
         let shown = waitForWords()
         XCTAssertEqual(opening(shown), opening(first), "the jump that never came back moved the page")
-        // The tap that let the veil go did nothing else: the controls are as they were. The next tap reaches
-        // the page, and puts them down or brings them up.
+        // The tap that let the veil go also put the controls down, if they were up (gatefold#208); it never brings them up.
         print("VEIL controls up before his tap: \(wasUp)")
-        XCTAssertEqual(contents.exists, wasUp, "the tap that let the veil go also \(wasUp ? "put the controls down" : "brought the controls up")")
+        XCTAssertTrue(readsUntil(reads: 50) { !contents.exists }.ok, "the controls are up after a tap that let the veil go")
+        // The next tap reaches the page, and brings them up.
         el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(readsUntil(reads: 50) { contents.exists != wasUp }.ok,
-                      "a tap on the page after the veil let go \(wasUp ? "left the controls up" : "brought no controls")")
+        XCTAssertTrue(readsUntil(reads: 50) { contents.exists }.ok, "a tap on the page after the veil let go brought no controls")
     }
 
     /// A touch resting on the scrubber, and a short wobble on it, never move the page.

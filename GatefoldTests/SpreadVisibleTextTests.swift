@@ -11,7 +11,7 @@ import WebKit
 /// and found the right page's first line before the left page's heading, so his words, plainly on the
 /// left page, read as lost, and the restore jumped for them.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct SpreadVisibleTextTests {
     private static func html(columns: Int, picture: Bool, words: Int, tail: Bool = false) -> String {
         """

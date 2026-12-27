@@ -9,7 +9,7 @@ import WebKit
 /// turn, 1 of 3 after a long press). They give way to typing, and take nothing else: Tab, Escape, shift-arrows (a
 /// selection's) and VoiceOver's keys stay with whoever had them.
 @MainActor
-struct ReaderKeysTests {
+@Suite(.serialized, .oneHostAtATime) struct ReaderKeysTests {
     @Test func arrowsAndSpaceTurnAndNothingElse() {
         let keys = ReaderKeys.turns.map { "\($0.input)|\($0.modifiers.rawValue)|\($0.forward)" }
         #expect(keys == [

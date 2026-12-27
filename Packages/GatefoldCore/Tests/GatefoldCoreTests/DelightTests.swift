@@ -156,6 +156,9 @@ struct SyncSlipTests {
         #expect(SyncSlip.ownPlace(pagesAway: -1, passage: nil).detail == "1 page back")
         #expect(SyncSlip.ownPlace(pagesAway: nil, passage: nil).detail == "Jump back to it")
         #expect(SyncSlip.ownPlace(pagesAway: 2, passage: nil).title == "Where you stopped reading")
+        #expect(SyncSlip.ownPlaceTab(pagesOn: 3) == "Your place +3")
+        #expect(SyncSlip.ownPlaceTab(pagesOn: -3) == "Your place")
+        #expect(SyncSlip.ownPlaceTab(pagesOn: nil) == "Your place")
     }
 
     let now = Date(timeIntervalSince1970: 1_800_000_000)

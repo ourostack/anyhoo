@@ -71,6 +71,56 @@ final class ContentsOpenUITests: XCTestCase {
         opensWithoutHolding(entries: 400, "a 400-entry contents")
     }
 
+    /// Contents marks the chapter on screen after a scrub: on main it could mark none, the page having no heading above
+    /// it in its file, or the chapter before the one the running head named (#312).
+    func testAfterAScrubContentsMarksTheChapterOnThePage() {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+        app.launch()
+        _ = ReaderReads.settle(app, "the opened page") { print("CONTENTSMARK \($0)") }
+        // Mid-chapter, and near two chapters' ends, wherever the drag lands.
+        for (from, to) in [(0.31, 0.45), (0.45, 0.62), (0.62, 0.2)] {
+            showControls()
+            let scrubber = el("reader.scrubber")
+            guard scrubber.exists else { XCTFail("scrub to \(to): no scrubber"); return }
+            let before = app.readerVisibleText
+            scrubber.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: scrubber.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
+            let moved = readsUntil(reads: 150) { app.readerVisibleText != before && !app.readerVisibleText.isEmpty }
+            XCTAssertTrue(moved.ok, "scrub to \(to): the page moved\(moved.hung ? " (hang guard)" : "")")
+            _ = ReaderReads.settle(app, "scrubbed to \(to)") { print("CONTENTSMARK \($0)") }
+            // The head isn't shown while the controls are up.
+            for _ in 0..<4 where app.buttons["reader.contents"].exists {
+                el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = readsUntil(reads: 10) { !app.buttons["reader.contents"].exists }
+            }
+            let headShown = readsUntil(reads: 30) { el("reader.runningHead").exists }
+            guard headShown.ok else { XCTFail("scrub to \(to): the page shows no running head"); return }
+            let head = el("reader.runningHead").label
+            showControls()
+            app.buttons["reader.contents"].tap()
+            let marked = readsUntil(reads: 60) { el("contents.current").exists }
+            XCTAssertTrue(marked.ok, "scrub to \(to): Contents marks no chapter, the page's running head \(head)")
+            if marked.ok {
+                // Its label ends with the page number.
+                let row = el("contents.current").label
+                print("CONTENTSMARK scrub to \(to): head \(head) | marked \(row)")
+                XCTAssertTrue(!head.isEmpty && row.localizedCaseInsensitiveContains(head),
+                              "scrub to \(to): Contents marks \(row), the page's running head says \(head)")
+            }
+            app.buttons["contents.close"].firstMatch.tap()
+            let gone = readsUntil(reads: 30) { !contentsRows.firstMatch.exists }
+            XCTAssertTrue(gone.ok, "scrub to \(to): Contents closed")
+        }
+    }
+
+    private func showControls() {
+        for _ in 0..<4 where !app.buttons["reader.contents"].exists {
+            el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            _ = readsUntil(reads: 10) { app.buttons["reader.contents"].exists }
+        }
+    }
+
     private func opensWithoutHolding(entries: Int?, _ book: String) {
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.52"]
