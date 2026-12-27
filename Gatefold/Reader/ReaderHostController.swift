@@ -5224,7 +5224,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// `dragBegunWaiting`: the turn of a drag begun while a turn would wait (`panWaits`), now he has let go.
     @discardableResult
     private func turn(forward: Bool, dragBegunWaiting: Bool) -> Bool {
-        if pageEnded { rebuildEndedPage(asked: true) } // a key or a margin's tap touches no page
+        // A dead page has nothing to turn, and a turn begun on it would send away the page built to replace it
+        // (`rebuildPage`): his key, tap or margin asks for that page instead.
+        if pageEnded {
+            readerLog.notice("turn: none on a page whose process ended; the page is asked for instead")
+            rebuildEndedPage(asked: true)
+            return true
+        }
         if turnWaitsForReadium(forward: forward, dragBegunWaiting: dragBegunWaiting) { return true }
         return startTurn(forward: forward, overVeil: false)
     }
@@ -5832,7 +5838,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is TouchNoticer { return true }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-        guard model.pageTurn == .curl || model.pageTurn == .fade, !isTurning,
+        // Nor on a dead page (`turn(forward:dragBegunWaiting:)`): the touch has asked for its replacement.
+        guard model.pageTurn == .curl || model.pageTurn == .fade, !isTurning, !pageEnded,
               TurnGate.dragBegins(holdingHisJump: refusedJumps.isHolding, veiled: veil != nil, jumpStarting: jumpStarting) else { return false }
         let v = pan.velocity(in: view)
         return abs(v.x) > abs(v.y) * 1.2

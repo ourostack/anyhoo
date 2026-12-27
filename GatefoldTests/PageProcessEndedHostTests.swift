@@ -151,6 +151,26 @@ import WebKit
         rig.window.isHidden = true
     }
 
+    /// He turns the dead page while it is built again, as people do when a page won't turn: there is nothing to turn, and the
+    /// new page still comes at once, not thrown away for a move he couldn't make.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func turningADeadPageKeepsThePageComingToReplaceIt() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-turned")
+        let old = rig.host.navigator
+        let place = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
+        let web = try #require(Self.webView(in: old.view), "the page has a web view")
+        let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
+        rig.host.rebuildHeldForTest = true
+        defer { rig.host.rebuildHeldForTest = false }
+        delegate.webViewWebContentProcessDidTerminate?(web)
+        try #require(rig.host.rebuildingAt != nil, "the page wasn't being built again")
+        #expect(rig.host.turn(forward: true), "his turn was passed on to something else")
+        #expect(!rig.host.isTurning, "a turn began on a page whose process ended")
+        rig.host.rebuildHeldForTest = false
+        try await Self.expectNewPage(rig, after: old, at: place)
+        #expect(rig.host.rebuildOutcomesForTest == [.swapped], "the rebuilds ended \(rig.host.rebuildOutcomesForTest)")
+        rig.window.isHidden = true
+    }
+
     /// He jumps by Contents while the page is built again at the place he left: it doesn't take him back there.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageBuiltAgainNeverTakesHimBackFromWhereHeWent() async throws {
         let rig = try await LastResortHostTests.rig("process-ended-moved")
@@ -171,7 +191,7 @@ import WebKit
         rig.host.rebuildHeldForTest = false
         while rig.host.rebuildOutcomesForTest.isEmpty, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
         let first = try #require(rig.host.rebuildOutcomesForTest.first, "the page built at the place he left never ended")
-        #expect(first != .swapped, "the page built at the place he left was put in front of him")
+        #expect(first == .unwanted, "the page built at the place he left ended \(first), not refused for his move")
 
         while rig.host.rebuildingAt != nil || rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string,
               ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
