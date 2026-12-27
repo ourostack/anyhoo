@@ -367,6 +367,31 @@ enum ReaderJS {
           }
           return null;
         },
+        // Every place `quote` starts at in this resource, as `progressionOf`'s first one; null until the page has loaded.
+        progressionsOf: function (quote) {
+          if (document.readyState !== "complete") { return null; }
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          if (!words.length || !words[0]) { return null; }
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          const nodes = []; let text = "";
+          while (walker.nextNode()) { nodes.push([walker.currentNode, text.length]); text += walker.currentNode.data; }
+          const se = document.scrollingElement, across = se.scrollWidth > window.innerWidth + 1;
+          const all = new RegExp(words.join("\\s+"), "g"), found = [];
+          let m, n = 0;
+          while ((m = all.exec(text)) && found.length < 200) {
+            // Looked for again from the next letter: two of them can overlap.
+            all.lastIndex = m.index + 1;
+            while (nodes[n][1] + nodes[n][0].data.length <= m.index) { n += 1; }
+            const range = document.createRange(), offset = m.index - nodes[n][1];
+            range.setStart(nodes[n][0], offset);
+            range.setEnd(nodes[n][0], offset + 1);
+            const rect = range.getBoundingClientRect();
+            if (!rect.width && !rect.height) { continue; }
+            const at = across ? alongColumns(rect) / se.scrollWidth : (rect.top + se.scrollTop) / se.scrollHeight;
+            found.push(Math.max(0, Math.min(1, at)));
+          }
+          return found;
+        },
         // Where the element `id` (or old-style `name`) starts in this resource, as the progression that
         // puts its page on screen (paginated). Null until the resource has loaded and is laid out in
         // columns (a long file still one screen wide would give a place in the wrong layout); -1 once it
@@ -895,6 +920,11 @@ enum ReaderJS {
     static func progressionOf(_ quote: String) -> String {
         let q = (try? JSONEncoder().encode(quote)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
         return "window.gatefold ? window.gatefold.progressionOf(\(q)) : null"
+    }
+
+    static func progressionsOf(_ quote: String) -> String {
+        let q = (try? JSONEncoder().encode(quote)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+        return "window.gatefold ? window.gatefold.progressionsOf(\(q)) : null"
     }
 
     static func progressionOfId(_ id: String) -> String {

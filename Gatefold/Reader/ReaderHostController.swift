@@ -4705,6 +4705,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    func progressions(of quote: String) async -> [Double]? {
+        await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            return try await navigator.answer(ReaderJS.progressionsOf(quote)) as? [Double]
+        }
+    }
+
     func inItsColumns() async -> Bool? {
         ColumnsLanded.landed(try? await navigator.answer(ReaderJS.columnsLaidOut), wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))
     }
@@ -6931,7 +6939,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         markForTest("reader.neverPlaced", "reloaded \(file)")
         reloadedForTest = file
         // His jump's own go may have given up before this swap and landed where the old page stood: this is its landing.
-        weakModel?.landedBySwap(at: target)
+        weakModel?.landedBySwap(at: target, fragment: Self.anchorID(of: target))
         markReloadShown(target)
         reloadedAnchorForTest = Self.anchorID(of: target)
         // Watched again only while no newer watch began meanwhile.
