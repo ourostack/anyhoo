@@ -48,6 +48,21 @@ final class FeelEveryScreenUITests: XCTestCase {
         }
     }
 
+    func testShelfEdge() {
+        launch(Self.signedIn)
+        guard shown("library.grid", "the shelf") else { return }
+        let page = app.windows.firstMatch
+        for i in 0..<8 {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "edge\(i)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.64)), withVelocity: .slow, thenHoldForDuration: 1)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        }
+    }
+
     func testEmptyShelf() {
         launch(Self.signedIn + ["-GatefoldFakeScenario", "empty"])
         guard shown("library.empty", "the empty shelf") else { return }

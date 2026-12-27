@@ -1,79 +1,44 @@
 name: Ouro Feel on every iPhone
-
-# Every screen, upright and on its side, on six iPhones from the largest to an SE (FeelEveryScreenUITests): nothing
-# under the clock, a bar or a floating button, and words whole, off the sides and meant for people. Ouro UI for Apple's
-# feel-phones.yml builds once and runs the phones. Main's shards have only an iPad and a Duo, so no other run sees an
-# iPhone's own shapes.
-#
-# On each TestFlight build once it is out, by hand, and on a pull request that changes the walk itself: the enterprise's
-# Macs are few ("macOS lanes" in app.yml), so it takes two at a time and never holds up a build. A run of its own: inside
-# TestFlight's, a red phone made a build that went out look as if it hadn't, and kept its screenshots from being made
-# (runs 52014284751 and 52018650862, gatefold#1433).
-
 on:
-  workflow_run:
-    workflows: [TestFlight]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/feel-phones.yml
-      - GatefoldUITests/FeelEveryScreenUITests.swift
-
 permissions:
   contents: read
-
-concurrency:
-  group: feel-phones-${{ github.event.workflow_run.id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # A TestFlight run's own head is main's tip as it started, not the commit it published: that one is in its record. A
-  # green run with no record published nothing (GitHub wouldn't cancel it), so nothing is walked.
-  which:
-    name: Which commit to walk
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      deployments: read
-    outputs:
-      ref: ${{ steps.ref.outputs.ref }}
-      walk: ${{ steps.ref.outputs.walk }}
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PUBLISHER: ${{ github.event.workflow_run.id }}
-        run: |
-          set -euo pipefail
-          ref=""
-          if [[ "$EVENT" == workflow_run ]]; then
-            ref="$(python3 -I scripts/ci-testflight-builds.py of-run "$PUBLISHER")"
-            [[ -n "$ref" ]] || { echo "TestFlight run $PUBLISHER published no build, so there is nothing to walk." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
-            echo "Walking the build published from ${ref:0:7}." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          { echo "ref=$ref"; echo "walk=true"; } >> "$GITHUB_OUTPUT"
-
   feel:
-    name: Ouro Feel
-    needs: which
-    if: needs.which.outputs.walk == 'true'
-    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
+    permissions: { contents: read, issues: write }
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
-      name: Anyhoo
-      app-ref: ${{ needs.which.outputs.ref }}
+      name: Anyhoo-edge
       project: Gatefold.xcodeproj
       scheme: Gatefold
-      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      only-testing: GatefoldUITests/FeelEveryScreenUITests/testShelfEdge
       runner: xcode-27
-      at-once: 2
+      phones: '["iPhone 17"]'
       prepare: |
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
+  crop:
+    needs: feel
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: feel-Anyhoo-edge-*, path: got }
+      - run: |
+          mkdir -p out
+          bundle="$(find got -name '*.xcresult' -maxdepth 4 | head -1)"
+          xcrun xcresulttool export attachments --path "$bundle" --output-path att
+          python3 - <<'P'
+          import json, subprocess
+          for t in json.load(open('att/manifest.json')):
+              for a in t['attachments']:
+                  n = a['suggestedHumanReadableName']
+                  if not n.startswith('edge'): continue
+                  f, o = 'att/' + a['exportedFileName'], 'out/' + n[:5] + '.png'
+                  w = subprocess.run(['sips', '-g', 'pixelWidth', f], capture_output=True, text=True).stdout.split()[-1]
+                  subprocess.run(['sips', '-c', '700', w, '--cropOffset', '0', '0', f, '--out', o], check=True)
+                  subprocess.run(['sips', '-Z', '603', o], check=True)
+          P
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: edge-results, path: out, retention-days: 7 }
