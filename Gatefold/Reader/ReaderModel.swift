@@ -3915,6 +3915,13 @@ final class ReaderModel {
         }
     }
 
+    /// Whether the page no longer shows the words kept for him. A page that doesn't answer has moved nowhere.
+    private func keptWordsLeftTheScreen() async -> Bool {
+        guard let kept = keeper.anchor else { return true }
+        guard let shown = await page?.visibleRange(), keeper.reflowing == nil else { return false }
+        return !shown.contains(kept)
+    }
+
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
@@ -4047,12 +4054,6 @@ final class ReaderModel {
         // moved: a re-report of the page before the jump (the layout, the app going inactive) is not it.
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
-        // Just after a reflow, a drag is behind every report that moves the page, until a turn or a jump: a late one of the
-        // layout's used up its touch, and the swipe's own, next, was taken for the layout's (#1472).
-        let justSettled = reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
-        let draggedHere = justSettled && dragSinceReflow == moves && dragMovesThePage && Self.pageMoved(reportedBefore, locator)
-        let touchedAtReport = touchedSinceLocation || draggedHere
-        let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
         let judgedMove = moves
@@ -4060,6 +4061,17 @@ final class ReaderModel {
         // move, finishing during this one's reads, would have it look like the layout's and keep nothing (main run
         // 51177000277: the launch jump's place was never written, and the reopen opened at the book's start).
         let noMoveOfOursOnArrival = moves == movesAtLastReport
+        // Just after a reflow the layout still reports pages of its own. One is his when he has moved since the reflow began
+        // and the words kept have left the screen. A late one of the layout's uses up a swipe's touch, so his drag stands
+        // behind the swipe's own report too, until a turn or a jump (#1472). A leave waits on no page for this.
+        let justSettled = !recordingOwed && reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
+        var draggedHere = justSettled && !leaving && dragSinceReflow == moves && dragMovesThePage && Self.pageMoved(reportedBefore, locator)
+        if draggedHere {
+            draggedHere = await keptWordsLeftTheScreen()
+            guard moves == judgedMove else { return noteOvertaken(locator) }
+        }
+        let touchedAtReport = touchedSinceLocation || draggedHere
+        let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         let claim = readerMoved && !hisMove && !touchedAtReport && hasMoved && !isWarming ? moves : nil
         if let claim { claimedMove = claim; contestingReport = nil }
         // A claim that ends without a write leaves the move to the next report.
@@ -4068,10 +4080,13 @@ final class ReaderModel {
         // `moves` never sees): the rest of its reports are his too. A tap that only shows the controls
         // brings none, so it never opens the place to a late report from the layout.
         if touchedSinceLocation { layoutOnly = false }
-        // His own move since the last report: a turn or a jump (not one the reflow still owes, which its end records), or a
-        // drag that moved the page. A turn's second look, and a drag, count only if he made them after the reflow began: one
-        // from before it meets the restore's page here, not his.
-        let movedHimself = (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && !placeOnly && moves > movesAtReflow) || draggedHere
+        // Or a turn or a jump: not one the reflow still owes, which its end records, nor the second look of a turn from
+        // before it, which meets the restore's page here.
+        var movedHimself = draggedHere
+        if justSettled, !leaving, !draggedHere, (!noMoveOfOursOnArrival && !owedByAReflow) || (hisMove && !placeOnly && moves > movesAtReflow) {
+            movedHimself = await keptWordsLeftTheScreen()
+            guard moves == judgedMove else { return noteOvertaken(locator) }
+        }
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time. Not when he moved: the words kept were
         // then those of the page he had left, and the next fold put it back (an open Duo folded and
@@ -4138,7 +4153,7 @@ final class ReaderModel {
                 layoutReport = true
                 readerLog.notice("location from the layout; his words still on screen, anchor and place kept")
             }
-            if touchedSinceLocation, !hasMoved {
+            if touchedSinceLocation || draggedHere, !hasMoved {
                 if let opened = openedLocation {
                     if opened.href != locator.href || opened.locations.progression != locator.locations.progression { hasMoved = true }
                 } else {
@@ -4160,7 +4175,7 @@ final class ReaderModel {
         // A report that isn't his move leaves "where he is" on his words: the running head, the
         // Cloud's "here" and the scrubber read `location`, so it names the page on screen, not
         // Readium's boundary (build 19: the head said the next chapter while his words stayed put).
-        let justReflowed = !recordingOwed && !movedHimself && reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
+        let justReflowed = justSettled && !movedHimself
         let notHisMove = layoutReport || !readerMoved || justReflowed
         // Not words read before the page on screen, though (gatefold#143: after a slow launch landing
         // his words were read on the chapter's start and his page came up with no move of his; the head,

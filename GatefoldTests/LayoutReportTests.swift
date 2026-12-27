@@ -159,14 +159,14 @@ final class DriftingPage: ReaderPage {
     }
 
     /// How he moves to another page just after a reflow has put his page back.
-    enum Move: String, CaseIterable { case turns, swipes, jumps, opensFromContents }
+    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, opensFromContents }
 
     /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
     /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
     /// page back (probe run 52061864793: a Duo folded and unfolded in Chapter XVIII came back on the book's cover).
     @Test(arguments: Move.allCases) func aMoveJustAfterAReflowIsThePageTheNextOneKeeps(_ move: Move) async throws {
         let f = try await Self.open()
-        f.model.setPreferences { $0.pageTurn = move == .swipes ? .slide : .curl }
+        f.model.setPreferences { $0.pageTurn = move == .swipes || move == .swipesAfterALateReport ? .slide : .curl }
         try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "the page he opened on isn't his")
         f.model.reflowReportWindow = 60
         f.model.keeper.reflowWillBegin(.posture)
@@ -174,26 +174,30 @@ final class DriftingPage: ReaderPage {
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         let left = f.page.currentLocation, next = try Self.nextChapter(f)
-        f.page.words = Self.nextWords
+        /// Readium names the page he moved to, once it is on screen.
+        func shows(_ page: Locator?) async {
+            f.page.words = Self.nextWords
+            f.page.currentLocation = page
+            if let page { await f.model.locationDidChange(page) }
+        }
         switch move {
         case .turns:
-            f.page.currentLocation = next
-            f.model.userTurnedPage()
-        case .swipes:
-            f.page.currentLocation = next
-            f.model.noteInteraction()
-            f.model.noteDrag()
-            // The layout's own late report comes before his swipe's.
-            f.page.words = "words the layout put at the top for a moment"
-            f.page.currentLocation = Locator(href: next.href, mediaType: .xhtml, locations: .init(progression: 0.4, totalProgression: 0.34))
-            await f.model.locationDidChange(f.page.currentLocation!)
             f.page.words = Self.nextWords
             f.page.currentLocation = next
-            await f.model.locationDidChange(next)
-        case .jumps: await f.model.go(toProgression: 0.7, rememberBack: true)
+            f.model.userTurnedPage()
+        case .swipes, .swipesAfterALateReport:
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            // The layout's own late report, of the page still on screen, uses up his touch.
+            if move == .swipesAfterALateReport, let left { await f.model.locationDidChange(left) }
+            await shows(next)
+        case .jumps:
+            // The page moves only after the jump has read the words it left, as it did in that run.
+            await f.model.go(toProgression: 0.7, rememberBack: true)
+            await shows(f.page.currentLocation)
         case .opensFromContents:
-            f.page.currentLocation = next
             await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
+            await shows(next)
         }
         let here = try #require(f.page.currentLocation)
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
@@ -206,6 +210,16 @@ final class DriftingPage: ReaderPage {
         }
         for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
         #expect(savedHere(), "\(move): the place saved isn't the page he moved to")
+        // The layout names another boundary, his new words still on screen: nothing of his changes. (A turn looks again at
+        // the page after 700 ms, and would take this one.)
+        if move != .turns {
+            f.page.words = "a line or two from before them, then " + Self.nextWords
+            f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) + 0.01) })
+            await f.model.locationDidChange(f.page.currentLocation!)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(savedHere(), "\(move): the layout's page was saved over his")
+            #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the layout's page took the place of his words")
+        }
         // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
         f.model.keeper.reflowWillBegin(.posture)
         let shown = await f.page.visibleRange()
@@ -214,11 +228,11 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
-    /// What he did just before a fold: a turn, whose second look (700 ms on) comes after the fold's restore, or a drag that
-    /// moved no page, so that no report came of it.
-    enum Before: String, CaseIterable { case turns, dragsAndMovesNothing }
+    /// What he did round a fold: a turn just before it, whose second look (700 ms on) comes after the fold's restore, or a
+    /// drag that moved no page, before it or just after.
+    enum Before: String, CaseIterable { case turns, dragsAndMovesNothing, dragsAfterItAndMovesNothing }
 
-    /// A move from before a fold is no move after it: the page the new layout names then is not his, and his words stay
+    /// Nothing he did moved the page after it: the page the new layout names then is not his, and his words stay
     /// kept, or folds one after another would walk his place backward.
     @Test(arguments: Before.allCases) func aMoveJustBeforeAReflowLeavesHisWordsKept(_ before: Before) async throws {
         let f = try await Self.open()
@@ -231,7 +245,7 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = try Self.nextChapter(f)
             f.model.userTurnedPage()
             for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(his) { try await Task.sleep(for: .milliseconds(10)) }
-        } else {
+        } else if before == .dragsAndMovesNothing {
             f.model.noteInteraction()
             f.model.noteDrag()
         }
@@ -242,7 +256,11 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         // The new layout's page starts earlier than his words.
         let here = try #require(f.page.currentLocation)
-        f.page.words = "words from a little before his that start the page in the new columns"
+        f.page.words = "words from a little before his that start the page in the new columns, then " + his
+        if before == .dragsAfterItAndMovesNothing {
+            f.model.noteInteraction()
+            f.model.noteDrag()
+        }
         f.page.currentLocation = Locator(href: here.href, mediaType: .xhtml, locations: .init(progression: 0.2, totalProgression: 0.29))
         if before == .turns {
             try await Task.sleep(for: .milliseconds(1200))
