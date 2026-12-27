@@ -41,7 +41,9 @@ public enum InkBlock {
 
     /// How far the lines of `words` stand from level, in degrees, to a tenth: the angle along which their rows are
     /// sharpest, lines of ink with paper between. 0 when no angle is clearly sharper than level (a solid block, a level
-    /// page). Up to 40 either way: nearer a quarter turn, the words' columns could pass for lines.
+    /// page). Up to 40 either way: nearer a quarter turn, the words' columns could pass for lines, so a page 41 to 50
+    /// degrees through its turn still reads as stretched. For pages of mostly level text: slanted strokes in a drawing
+    /// pass for tilted lines, and can hide a stretch.
     static func tilt(of words: [(x: Double, y: Double)]) -> Double {
         guard let farX = words.map(\.x).max(), let farY = words.map(\.y).max() else { return 0 }
         let room = Int(farX + farY) + 2

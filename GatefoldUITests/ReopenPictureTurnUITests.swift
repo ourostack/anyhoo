@@ -16,8 +16,8 @@ final class ReopenPictureTurnUITests: XCTestCase {
     private static let attempts = 4
     /// How far the words' block may differ from its upright shape after the turn. Tighter than `InkBlock.tolerance`: a
     /// turned page reads 0.999 times its upright shape, and the stretched first frame of a cold reopen read 1.058
-    /// (verify run 47510323812), inside that tolerance but a page a person sees stretched (gatefold#1018). A page iOS is still turning is measured along
-    /// its own lines, so its tilt is no stretch (`InkBlock.ratio`).
+    /// (verify run 47510323812), inside that tolerance but a page a person sees stretched (gatefold#1018). A page iOS is
+    /// still turning is measured along its own lines, so its tilt is no stretch (`InkBlock.ratio`).
     private static let sameShape = 0.02
     /// Screenshots of the screen not yet turned, taken first, that are not judged.
     private static let upright = 3
@@ -107,8 +107,9 @@ final class ReopenPictureTurnUITests: XCTestCase {
             // like any turned screen (probe runs 47520437715 and 47520470075: with main free the turn returned 283 to
             // 550 ms after it was asked, while the screen still showed the upright page).
             // Only before the first turned screenshot, and at most `upright` of them: an upright screen after a turned
-            // one, or a turn that never lands, fails.
-            if let raw = Self.unturned(image), InkBlock.keepsShape(raw / before, of: 1) {
+            // one, or a turn that never lands, fails. As close to his page's shape as a judged one must be: within
+            // `InkBlock.tolerance`, a page stretched 1.058 or 1.78 times passed for one not yet turned (gatefold#1018).
+            if let raw = Self.unturned(image), abs(raw / before - 1) <= Self.sameShape {
                 let ms = Int(taken.timeIntervalSince(start) * 1000)
                 print("REOPENTURN attempt \(attempt): screenshot taken at \(clock.string(from: taken)) (\(ms) ms): the screen not yet turned")
                 guard shapes.isEmpty else {
