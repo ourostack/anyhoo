@@ -167,8 +167,11 @@ struct ReaderChrome: View {
             }
     }
 
+    /// Over a scrolling page the bar is one piece of glass: the book's lines run behind it, and between pieces bits of
+    /// their words showed (gatefold#1475). A page that turns keeps the bar's band clear, so there it stays in pieces.
     private func barRow(inline: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        let scrolls = model.scrollsReflowable, tint = model.theme.background.opacity(0.7)
+        return HStack(alignment: .center, spacing: 10) {
             // One pill for every way back (no identity per place): Back leaves a way back of its own, and a new
             // identity tore the tapped pill out from under his finger.
             if model.hasPill, inline {
@@ -197,11 +200,20 @@ struct ReaderChrome: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: 420, minHeight: 44)
-                .readerGlass(model.theme.background.opacity(0.7), in: Capsule(style: .continuous))
+                .readerGlass(tint, in: Capsule(style: .continuous))
                 .transition(.opacity)
             } else {
                 Spacer(minLength: 0)
             }
+            // With Fine-Tune open there is no scrubber, only room, so the glass is under the buttons alone.
+            barTools.oneReaderGlass(scrolls && showAppearance, tint: tint)
+        }
+        .oneReaderGlass(scrolls && !showAppearance, tint: tint)
+        .foregroundStyle(model.theme.text)
+    }
+
+    private var barTools: some View {
+        HStack(spacing: 10) {
             HStack(spacing: 0) {
                 PillButton(systemName: "list.bullet", label: "Contents and Bookmarks", id: "reader.contents") { showContents = true }
                 ShareLink(item: shareLine) {
@@ -223,7 +235,6 @@ struct ReaderChrome: View {
                 showSearch = true
             }
         }
-        .foregroundStyle(model.theme.text)
     }
 
     /// What Share hands on: the book, its chapter, and how far along.
