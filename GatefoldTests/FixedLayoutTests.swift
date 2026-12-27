@@ -176,8 +176,12 @@ import WebKit
     /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
     /// spent a minute on it (run 52060354792).
     @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
-        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200))
+        let size = onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200)
+        let shown = try await shown(size)
         defer { shown.end() }
+        // What the reader's screen does as it opens: the book's files, and the window's layout.
+        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
+        await shown.model.load()
         try await go(shown, to: 5)
         let two = shown.model.layout.columns == .two
         let wanted: [Int?] = two ? [4, 5] : [onItsSide ? 4 : 5]
