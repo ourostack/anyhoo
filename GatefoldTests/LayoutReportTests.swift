@@ -173,8 +173,7 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        let jumpedTo = await f.publication.locate(progression: 0.7)
-        let next = move == .jumps ? try #require(jumpedTo) : try Self.nextChapter(f)
+        let left = f.page.currentLocation, next = try Self.nextChapter(f)
         f.page.words = Self.nextWords
         switch move {
         case .turns:
@@ -196,7 +195,9 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = next
             await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
         }
-        for _ in 0..<40 where f.model.keeper.anchor?.href != next.href.string { try await Task.sleep(for: .milliseconds(25)) }
+        let here = try #require(f.page.currentLocation)
+        try #require(here.href.string != left?.href.string, "\(move): he never left the page")
+        for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
         // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
         f.model.keeper.reflowWillBegin(.posture)
