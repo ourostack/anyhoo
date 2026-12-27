@@ -68,7 +68,8 @@ import WebKit
             if found == nil { try await Task.sleep(for: .milliseconds(100)) }
         }
         let web = try #require(found, "the chapter came up in Scroll with its screen measured")
-        let length = try #require(await Self.number(web, "document.scrollingElement.scrollHeight"))
+        let measured = await Self.number(web, "document.scrollingElement.scrollHeight")
+        let length = try #require(measured)
         try #require(length >= 5 * Double(web.bounds.height), "the chapter is at least 5 screens long")
 
         // The page scrolls itself halfway down.
