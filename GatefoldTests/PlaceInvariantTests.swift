@@ -2420,7 +2420,8 @@ import Testing
         await first.value
         try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 1, "the first jump's page wasn't the one Readium names")
         #expect(gate.calls == 0, "the overtaken jump's late report started a write as the second jump's")
-        let target = try #require(await S.locate(f.publication, 0.5))
+        let half = await S.locate(f.publication, 0.5)
+        let target = try #require(half)
         let slow = Task { await Self.namesAnotherPage(of: target, f) }
         for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
         try #require(gate.held != nil, "the slow report's write was never on its way")
@@ -2532,7 +2533,8 @@ import Testing
         await a.value
         try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 2, "the oldest jump's page wasn't the one Readium names")
         #expect(gate.calls == 0, "the oldest jump's late report started a write as the newest jump's")
-        let target = try #require(await S.locate(f.publication, 0.5))
+        let half = await S.locate(f.publication, 0.5)
+        let target = try #require(half)
         let slow = Task { await Self.namesAnotherPage(of: target, f) }
         for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
         try #require(gate.held != nil && gate.calls == 1 && f.page.heldJumps == 2, "the slow report's write wasn't held (\(gate.calls) writes)")
