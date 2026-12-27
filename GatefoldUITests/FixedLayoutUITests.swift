@@ -194,8 +194,9 @@ final class FixedLayoutUITests: XCTestCase {
         XCTAssertEqual(el("reader.close").exists, up, up ? "a tap brings the controls" : "a tap puts the controls away")
     }
 
+    /// High on the page: halfway down an iPhone on its side, the left edge is the Dynamic Island, whose taps the system keeps.
     private func tapEdge(forward: Bool) {
-        window.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.95 : 0.05, dy: 0.5)).tap()
+        window.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.95 : 0.05, dy: 0.25)).tap()
     }
 
     private func swipe(forward: Bool) {
