@@ -1180,12 +1180,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// How `promote` ended.
-    enum StandbyPromotion {
+    enum StandbyPromotion: String {
         case swapped
         /// The slot didn't hold `locator`'s page, or another took the slot while it loaded.
-        case notInSlot
+        case notInSlot = "not in slot"
         /// Its page didn't load within the limit.
-        case notLoaded
+        case notLoaded = "not loaded"
         /// It loaded, and `stillWanted` said no.
         case unwanted
     }
@@ -1290,6 +1290,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         #endif
         navigator = next.navigator
         frontPage += 1
+        endedSpreads = []
         // Its own page in front now: a last resort's is gone with the navigator it stood on.
         lastResortPage = nil
         wire(navigator)
@@ -3334,6 +3335,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         rebuildingAt = place
         pageRebuilds += 1
+        let phase = Self.phaseName
         readerLog.notice("page: built again (\(cause.rawValue, privacy: .public)) at \(Self.fileName(place.href.string), privacy: .public) @\(place.locations.progression ?? -1, privacy: .public)")
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -3348,21 +3350,27 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             let promotion = await self.promote(for: place, within: self.reloadLimit, stillWanted: wanted)
             self.rebuildingAt = nil
-            // Counts only: why the page was built again, whether it was swapped in, and the reflow's restarts by then.
+            // Counts and fixed names only: why the page was built again, how that ended, the app's phase as it began and as
+            // it ended, the reflow's restarts by then, and the taps meanwhile on a page whose process had ended.
             GatefoldTelemetry.shared.capture("gatefold_silent_page", properties: [
                 "cause": .string(cause.rawValue), "rebuilt": .bool(promotion == .swapped), "restarts": .int(self.reflowRetries),
+                "outcome": .string(promotion.rawValue), "phase": .string(phase), "phase_after": .string(Self.phaseName),
+                "taps_answered": .int(self.endedPageTaps.answered), "taps_no_page": .int(self.endedPageTaps.noPage),
             ])
+            self.endedPageTaps = (0, 0)
             guard promotion == .swapped else {
                 readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was not swapped in (\(String(describing: promotion), privacy: .public))")
                 // Another's page took the slot: none was built, so the place gets its rebuild back, and what the page is
                 // still owed waits for a recovery holding the slot, or comes now.
                 if promotion == .notInSlot {
-                    let lost = self.rebuildSlot.lost(cause, page: page, slotHeld: self.recoverySlotHeld, front: self.frontPage)
+                    // Its process may have ended since, while it was only silent.
+                    let lost = self.rebuildSlot.lost(self.hasEndedSpread ? .processEnded : cause, page: page, slotHeld: self.recoverySlotHeld, front: self.frontPage)
                     if lost.giveBack { self.silentRebuilds.settled(at: Self.placeKey(place)) }
                     self.follow(lost.next)
                     return
                 }
                 if self.standby?.locator == place { self.dropStandbyPage() }
+                self.rebuildEndedPage()
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
@@ -3370,6 +3378,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // The model ends its reflow, and the page's with it; with no reflow under way there is only the page's to end.
             if self.weakModel?.pageRebuiltDuringReflow() != true { self.endReflowForSwap() }
         }
+    }
+
+    /// Builds the page in front again while a chapter in it still has no process: nothing else brings one back. After a
+    /// rebuild whose page never loaded, and as he comes back to the app: iOS ends pages while he is away, and the wait on
+    /// the new one runs out there too, so its page was dropped and the dead one stayed for good (gatefold#1452). Not while
+    /// he is away, where it would only run out again. Each try waits up to `reloadLimit`, so tries never pile up.
+    private func rebuildEndedPage() {
+        guard !loadsPaused, hasEndedSpread, let place = hisPlace() else { return }
+        rebuildPage(.processEnded, at: place)
     }
 
     /// Waits until the page's web view has taken the new layout's size, and its script sees that size, twice running
@@ -5031,6 +5048,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The page whose web content process ended, by its number (`frontPage`): it hears no tap until it is replaced.
     private var endedPage: Int?
     private var pageEnded: Bool { endedPage == frontPage }
+    /// The loads in the page in front whose web content process ended (`SpreadLoad.id`), in view or beside it. A load
+    /// made again has an id of its own.
+    private var endedSpreads: Set<Int> = []
+    private var hasEndedSpread: Bool { !endedSpreads.isEmpty && navigator.spreadLoads.contains { endedSpreads.contains($0.id) } }
+    /// Taps on a page whose process had ended since the last report: the controls answered, or there was no page to turn.
+    private var endedPageTaps = (answered: 0, noPage: 0)
+
+    /// The app's phase, as reports name it.
+    private static var phaseName: String {
+        switch UIApplication.shared.applicationState {
+        case .active: "active"
+        case .inactive: "inactive"
+        case .background: "background"
+        @unknown default: "unknown"
+        }
+    }
 
     /// A tap that reached no page because a reflow hides it: answered as a tap on the page, at the same point in the
     /// page's coordinates. A tap at the edge turns, as a key does mid-reflow, and the restore gives way to that move.
@@ -5041,7 +5074,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let point = tap.location(in: navigator.view)
             let needsPage = tapAnswer(in: tapZone(at: point)).needsPage
             readerLog.notice("tap: on a page whose process ended; \(needsPage ? "no page to turn" : "answered as the page's", privacy: .public)")
-            if !needsPage { _ = handleTap(at: point) }
+            if needsPage { endedPageTaps.noPage += 1 } else {
+                endedPageTaps.answered += 1
+                _ = handleTap(at: point)
+            }
             return
         }
         readerLog.notice("tap: on the reader while a reflow hides the page; answered as the page's")
@@ -8063,6 +8099,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     self.chapterLoads.restartStillTime(ms: ReaderModel.ms(since: self.loadsClock))
                     self.standbyLoads.restartStillTime(ms: ReaderModel.ms(since: self.loadsClock))
                     self.lookSoon()
+                    self.rebuildEndedPage()
                 }
             },
         ]
@@ -8298,6 +8335,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // Readium doesn't load it again too (`reloadsSpreadsOnProcessEnd`, off for the page in front): it loads once. Always,
         // whatever the missed replies' allowance (`silentRebuilds`): the end is a fact, not a timeout.
         case .terminated:
+            endedSpreads.insert(load.id)
             // The chapter in view can't hear his taps any more; one beside it leaves the page he sees alive.
             if spreadInView?.id == load.id {
                 endedPage = frontPage
