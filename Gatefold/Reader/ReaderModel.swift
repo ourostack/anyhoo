@@ -2100,8 +2100,9 @@ final class ReaderModel {
             // place, whatever a late report of an overtaken jump kept meanwhile (Readium can report a
             // jump's page before the jump returns, so the drop above can come too late).
             // Not one a swap landed: Readium's report then is the swapped page's file start, not its page (gatefold#947).
+            // Nor a contents jump that ended off Readium's page and has judged its own place (`contentsEndedOffReport`).
             if watch.letGo, self.hisSteps == his, self.moves == movesAtStart, self.steps == jump, !self.isClosed,
-               self.landedBySwapStep != jump,
+               self.landedBySwapStep != jump, self.contentsEndedOffReport != movesAtStart,
                let here, self.recordedMoves < self.moves || self.keptPage.map({ !Self.samePage($0, here) }) == true {
                 readerLog.notice("veil: jump \(jump, privacy: .public) back past its veil; its page is his place")
                 await self.locationDidChange(here, hisMove: true)
@@ -5040,6 +5041,9 @@ final class ReaderModel {
             }
             return went
         }
+        // The chapter he chose stands even while the page he left is still the one shown.
+        let named = page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, href) } == true
+        if !named { contentsEndedOffReport = move }
         guard let here = byScreen ?? placeAtEnd(ofJumpInto: href, tookOver: heTookOver()) else {
             // Its file never came up and nothing says where it was going: the page he left is no place for this move
             // (gatefold#827), and what he does next writes his own.
@@ -5062,8 +5066,6 @@ final class ReaderModel {
             }
             beforeLandingWrite?()
         }
-        // The chapter he chose stands even while the page he left is still the one shown.
-        let named = page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, href) } == true
         await locationDidChange(here, hisMove: leftOnItsWay, asGiven: leftOnItsWay || !named)
         if leftOnItsWay {
             if landed, claimedMove == move { claimedMove = nil }
@@ -5072,6 +5074,9 @@ final class ReaderModel {
         }
         return went
     }
+    /// The move of a contents jump that ended with Readium still naming another file: the jump judged the place itself, so
+    /// its veil, let go before the end, never writes Readium's page over it (gatefold#827).
+    @ObservationIgnored private var contentsEndedOffReport: Int?
     /// Where a contents jump into `href` ended: the page Readium names there, or the page shown when Readium names another.
     /// Readium can still name the page he left once the reads run out (gatefold#827); with that page still shown, the place
     /// the jump was going to. Once he has taken the page over (`tookOver`), only the page he is on: with Readium naming the file he
