@@ -366,12 +366,14 @@ struct GatefoldPlaceTelemetryTests {
 
     /// A jump's and an open's timing go out bucketed, under a fixed set of names, with nothing about the book.
     @Test func aJumpSendsOnlyItsBucketedTimes() {
-        let p = GatefoldTelemetry.jumpProperties(riffled: false, msToArrive: 180, msToLift: 7593)
-        #expect(Set(p.keys) == ["veil", "ms_to_arrive", "ms_to_lift"])
+        let p = GatefoldTelemetry.jumpProperties(veil: .dim, from: .search, msToArrive: 180, msToLift: 7593)
+        #expect(Set(p.keys) == ["veil", "jump_from", "ms_to_arrive", "ms_to_lift"])
         #expect(p["veil"] == .string("dim"))
+        #expect(p["jump_from"] == .string("search"))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .none, from: .link, msToArrive: 90, msToLift: 90)["veil"] == .string("none"))
         #expect(p["ms_to_arrive"] == .int(250))
         #expect(p["ms_to_lift"] == .int(8000))
-        #expect(GatefoldTelemetry.jumpProperties(riffled: true, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .riffle, from: .offer, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
     }
 
     @Test func anOpenSendsOnlyItsBucketedTimeAndHowItShowed() {
