@@ -45,7 +45,8 @@ import UIKit
         _ = await host.navigator.go(to: order[10], options: .init(animated: false))
         let name = (order[10].href as NSString).lastPathComponent
         deadline = ContinuousClock.now + .seconds(120)
-        while host.screenNow()?.path.hasSuffix(name) != true, ContinuousClock.now < deadline {
+        while host.screenNow()?.path.hasSuffix(name) != true || host.navigator.currentLocation?.href.string.hasSuffix(name) != true,
+              ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
         try #require(host.screenNow()?.path.hasSuffix(name) == true, "the chapter came up")

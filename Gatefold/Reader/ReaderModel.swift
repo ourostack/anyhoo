@@ -3191,14 +3191,17 @@ final class ReaderModel {
     /// rotation, his kept place, and so took his words to a spread that doesn't start with them
     /// (gatefold#346, CI 43321734349 and 43370826599). The span is native, so it answers while the page's
     /// scripts wait on the restore. Unread now too, Readium's name stands, as before.
+    /// In Scroll the span is never read, and the words the page gives as it comes up are paired with that same name, the
+    /// chapter's start: they don't make it his page either (gatefold#1477).
     private func shownOnLeavingReadNow() -> Locator? {
-        guard let shown = shownOnLeaving, let note = shownUnsettled, !note.measured, shown.text.highlight == nil else { return shownOnLeaving }
+        guard let shown = shownOnLeaving, let note = shownUnsettled, !note.measured,
+              shown.text.highlight == nil || pageTurn == .scroll else { return shownOnLeaving }
         guard let span = page?.spanOnScreenNow(of: shown) else {
             // Nothing says where that page is but Readium, whose name can be the chapter's start under a restore that
             // stalled: a place saved before it stands instead (gatefold#1177).
             // Only when that place is his newest move's: one not yet written is nearer Readium's name than the page before.
             if let kept = keptPlace, !Self.samePage(kept, shown),
-               !hasMoved || (recordedMoves == moves && placeWrittenFor >= moves) {
+               !hasMoved || (recordedMoves == moves && max(placeWrittenFor, placeKeptUnmappedFor) >= moves) {
                 readerLog.notice("reflow: the page shown unsettled, unread at the watchdog, is still unread as he leaves; the place saved before stands (\(Self.placeTag(kept), privacy: .public)), not Readium's name (\(Self.placeTag(shown), privacy: .public))")
                 return nil
             }
@@ -4209,6 +4212,7 @@ final class ReaderModel {
                 readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public) kept before its position is mapped: its chapter is slow to read")
                 self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
                                              progression: reported.locations.progression ?? 0, at: now)
+                self.placeKeptUnmappedFor = max(self.placeKeptUnmappedFor, keeping)
             }
             await mappingWait()
             let exact = await mapper?.position(for: BookLocation(here), at: now)
@@ -4573,6 +4577,8 @@ final class ReaderModel {
     @ObservationIgnored private var turnPlaceOnItsWay: (move: Int, place: Locator)?
     /// The newest move a place write has landed for (an older move's write landing late doesn't count for a newer one).
     @ObservationIgnored private var placeWrittenFor = -1
+    /// The newest move whose place was kept before its position was mapped, its write still under way (anyhoo#240).
+    @ObservationIgnored private var placeKeptUnmappedFor = -1
 
     /// Leaving (the app going inactive) with his last turn not yet written: the turn's page is written now,
     /// in the caller's own turn, before any wait (gatefold#301): the page beneath a leaf still falling, else
