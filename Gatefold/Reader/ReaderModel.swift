@@ -1947,7 +1947,7 @@ final class ReaderModel {
     func acceptSuggestion() async {
         guard let s = suggestion, !isClosed else { return }
         hisMoves += 1
-        let asked = hisJumpBegins(toward: nil), wordsBefore = keeper.anchor
+        let asked = hisJumpBegins(toward: nil, before: moves), wordsBefore = keeper.anchor
         defer { hisJumpEnds(asked) }
         // His tap is this landing's move: any move of his after it (a scrub while the page still loads, or while the
         // veil pictures the page he left) is newer, and the landing gives way to it (his jump beats our own).
@@ -2345,6 +2345,11 @@ final class ReaderModel {
             self.jumpsPastTheVeil += 1
             readerLog.notice("veil: jump \(jump, privacy: .public) still on its way after \(beats, privacy: .public) beats (\(limit.heldSeconds, privacy: .public) s\(limit.byTap ? ", his tap" : "", privacy: .public)); the veil lets go, the jump goes on")
             self.host?.abandonVeil(jump: jump, after: limit.letGo)
+            // Inside the chapter he is in, no watch of the host's ends a jump whose go never returns (`watchPlacement`).
+            guard let out = self.hisNewestJump, self.steps == jump, let from = out.from, let to = out.toward,
+                  ContentsIndex.sameResource(from, to) else { return }
+            while self.strayJump?.jump == jump, self.page?.isLoadingChapter == true, !self.isClosed { await self.jumpBeat() }
+            if self.strayJump?.jump == jump { self.hisJumpHangs(out.count) }
         }
     }
     /// Every move of the page, his or ours: a jump, a turn, a swipe. Only the newest one's landing is
@@ -2373,6 +2378,15 @@ final class ReaderModel {
         landedBySwapStep = steps
         if let jump = hisNewestJump { hisJumpIsBack(jump.count, went: true, at: place) }
         readerLog.notice("place: his jump landed by a page swapped in at \(Self.placeTag(place), privacy: .public); that is his newest landing")
+    }
+
+    /// His jump's chapter is shown at its place by the last resort (`ReaderHostController.showAtAnchor`): its own go may
+    /// never return, and a layout change puts back that place, not the page he left (anyhoo#1504). `fragment`: the element
+    /// the place was measured at.
+    func shownByLastResort(at place: Locator, fragment: String?) {
+        guard !isClosed, let jump = hisNewestJump, !jump.isBack else { return }
+        hisJumpIsBack(jump.count, went: true, at: place, fragment: fragment)
+        readerLog.notice("place: his jump is where the last resort shows it, at \(Self.placeTag(place), privacy: .public)")
     }
 
     /// Sends the page to `locator` for his move `move`. Once a newer move of his has overtaken it, it is dropped and
@@ -3519,8 +3533,9 @@ final class ReaderModel {
         // A jump of his not yet kept still has its own report to come, and that one is his; with none to come after all,
         // reports are the layout's again (`hisJumpEnds`).
         if !placeOwed {
-            if hisNewestJump == nil || recordedMoves == moves { layoutOnly = true } else { hisJump?.reflowEnded = true }
+            if hisNewestJump == nil || hisNewestJump?.hangs == true || recordedMoves == moves { layoutOnly = true } else { hisJump?.reflowEnded = true }
         }
+        if !placeOwed, hisNewestJump?.hangs == true { Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() } }
         // His jump came back under this reflow with its place kept already: its words couldn't be taken while the page
         // was laid out, so they are taken from it now.
         if !placeOwed, hisNewestJump?.isBack == true {
@@ -3538,9 +3553,16 @@ final class ReaderModel {
                 await self.waitForLaunchJump()
                 // So is a jump of his the restore gave way to: until it is back, Readium still names the page he is
                 // leaving (anyhoo#1476). One he left on its way has its target owed already, and that is written.
-                while self.hisNewestJump?.isBack == false, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
+                while self.hisJumpIsOut, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
                       self.keeper.reflowing == nil { try? await Task.sleep(for: .milliseconds(100)) }
                 guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
+                // One that may never come back leaves him where he was: the layout named his page.
+                if let jump = self.hisNewestJump, jump.hangs, !jump.isBack, self.owedJumpTarget?.1 != self.moves, !self.touchedSinceLocation {
+                    self.placeOwed = false
+                    self.layoutOnly = true
+                    await self.keepTheWordsAHungJumpLeft()
+                    return
+                }
                 // The keeper ignored the move while the reflow ran, so its words are the page before it:
                 // take them from the page he is on now. Not a turn whose page the restore put back: its words,
                 // read in the layout he turned in, are the anchor, and the restored page can open a line or two
@@ -3997,6 +4019,13 @@ final class ReaderModel {
             // page has loaded and painted, or nothing is ever kept (SingleColumnUITests:126, run 46367440000).
             if placeCheckedForMove == jumpOnItsWay?.move { Task { await keepPlaceNeverReportedOnceLoaded() } }
             return
+        }
+        // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
+        // look for the words he left and take the page back to them.
+        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isAHungJumpLanding(locator), let jump = hisNewestJump {
+            readerLog.notice("place: a jump that hung landed after all, at \(Self.placeTag(locator), privacy: .public)")
+            layoutOnly = false
+            hisJumpIsBack(jump.count, went: true)
         }
         // A landing records its place once it has settled; the steps on the way are not places. So does a
         // test's launch jump: a report on its way (its file's first page) could finish after the landing and
@@ -4627,7 +4656,7 @@ final class ReaderModel {
     /// with no known place in its file (never the file's start in its stead, gatefold#281), has the restore give way:
     /// it lands on the page as laid out now. True when a jump decided it.
     private func takeJumpUnderReflow() -> Bool {
-        guard let jump = hisNewestJump, jump.turns == beneathTurns, !isClosed,
+        guard let jump = hisNewestJump, jump.isBack || !jump.hangs, jump.turns == beneathTurns, !isClosed,
               keeper.restoreMayMove(move: hisMoves) else { return false }
         guard jump.isBack, let place = jump.place, let progression = place.locations.progression else {
             if !jump.isBack { hisJump?.restoreGaveWay = true }
@@ -4708,6 +4737,10 @@ final class ReaderModel {
         var place: Locator?
         /// The Contents entry's element that place was measured at, to find it by in another layout.
         var fragment: String?
+        /// Not waited for any more, though its go may still return (`hisJumpHangs`): then it counts all the same.
+        var hangs = false
+        /// The move he made before it, a turn say, whose place wasn't kept yet as he asked for the jump.
+        var unkept: Int?
         /// A reflow's restore gave way to it while it was out.
         var restoreGaveWay = false
         /// A reflow ended before its place was kept, its own report still to come.
@@ -4718,10 +4751,14 @@ final class ReaderModel {
     @ObservationIgnored private(set) var hisJumpsBack = 0
     /// `hisJump`, unless a later move of his has left it behind.
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
+    /// His newest jump is on its way: not back, and not given up.
+    private var hisJumpIsOut: Bool { hisNewestJump.map { !$0.isBack && !$0.hangs } ?? false }
 
     /// He asks for a jump, just counted in `hisSteps`: that count, which names the jump below.
-    private func hisJumpBegins(toward: String?) -> Int {
+    /// `before`: the newest move before it.
+    private func hisJumpBegins(toward: String?, before: Int) -> Int {
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
+        if before > 0, recordedMoves < before { hisJump?.unkept = before }
         return hisSteps
     }
 
@@ -4751,7 +4788,56 @@ final class ReaderModel {
     private func hisJumpEnds(_ count: Int) {
         guard let jump = hisJump, jump.count == count, !jump.isBack else { return }
         hisJump = nil
-        guard count == hisSteps, !isClosed else { return }
+        hisWordsStand(after: jump)
+    }
+
+    /// The jump may never come back (anyhoo#1504): Back gave up, or one inside his chapter outlived its veil. He is still on
+    /// the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
+    /// all the same: landing late, it is his place from then on (`hisJumpIsBack`).
+    private func hisJumpHangs(_ count: Int) {
+        guard let jump = hisJump, jump.count == count, !jump.isBack, !jump.hangs else { return }
+        readerLog.notice("reflow: his jump may never come back; no restore gives way to it any more")
+        hisJump?.hangs = true
+        hisJump?.restoreGaveWay = false
+        hisJump?.reflowEnded = false
+        hisWordsStand(after: jump)
+        Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() }
+    }
+
+    /// He turned the page and asked for a jump before that page was kept, and the jump hangs: nothing else would keep the
+    /// page he is on, so its words are kept now. The jump's own move stays open, for its place if it lands after all.
+    private func keepTheWordsAHungJumpLeft() async {
+        func hung() -> HisJump? { hisNewestJump.flatMap { $0.hangs && !$0.isBack ? $0 : nil } }
+        guard let unkept = hung()?.unkept, !isClosed, !isWarming, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation else { return }
+        if anchorLocator?.locations.progression != keeper.anchor?.progression || anchorLocator?.href.string != keeper.anchor?.href {
+            await captureAnchor()
+        }
+        guard hung()?.unkept == unkept, !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
+        hisJump?.unkept = nil
+        let move = moves
+        readerLog.notice("place: the page he was on as he asked for a jump that hangs is kept, at \(Self.placeTag(words), privacy: .public)")
+        layoutOnly = false
+        recordingOwed = true
+        await locationDidChange(words, hisMove: true, placeOnly: true)
+        recordingOwed = false
+        guard moves == move, hung() != nil, !touchedSinceLocation else { return }
+        layoutOnly = true
+        if recordedMoves == move { recordedMoves = unkept }
+    }
+
+    /// A report naming the place a hung jump was sent to, before its go returns: it has landed.
+    private func isAHungJumpLanding(_ l: Locator) -> Bool {
+        guard let jump = hisNewestJump, jump.hangs, !jump.isBack, recordedMoves < moves,
+              let (target, move, from) = jumpOnItsWay, move == moves,
+              ContentsIndex.sameResource(l.href.string, target.href.string),
+              let at = l.locations.progression, let to = target.locations.progression else { return false }
+        guard let from, ContentsIndex.sameResource(from.href.string, target.href.string), let left = from.locations.progression else { return true }
+        return abs(at - to) < abs(at - left)
+    }
+
+    /// The jump didn't leave his page, or hasn't.
+    private func hisWordsStand(after jump: HisJump) {
+        guard jump.count == hisSteps, !isClosed else { return }
         if jump.reflowEnded, !placeOwed, !touchedSinceLocation { layoutOnly = true }
         guard jump.restoreGaveWay, let from = jump.from, let here = page?.currentLocation,
               ContentsIndex.sameResource(here.href.string, from) else { return }
@@ -5021,7 +5107,7 @@ final class ReaderModel {
             again: (() async -> Void)? = nil, unless overtaken: () -> Bool = { false }) async -> Bool {
         reflowTouches = 0
         if his { hisMoves += 1 }
-        let asked = his ? hisJumpBegins(toward: nil) : nil
+        let asked = his ? hisJumpBegins(toward: nil, before: moves) : nil
         defer { if let asked { hisJumpEnds(asked) } }
         if his, LaunchOptions.isUITest { hisJumpsMadeForTest += 1 }
         hasMoved = true
@@ -5093,7 +5179,7 @@ final class ReaderModel {
         let back = rememberPlace()
         defer { publishBack(back) }
         let toward = AnyURL(url: entry.link.url().removingFragment().url)
-        let asked = hisJumpBegins(toward: entry.link.url().removingFragment().string)
+        let asked = hisJumpBegins(toward: entry.link.url().removingFragment().string, before: moves - 1)
         defer { hisJumpEnds(asked) }
         // Scrolled, Readium's own fragment scroll finds the chapter: only columns lose it.
         if pageTurn != .scroll, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
@@ -5437,7 +5523,7 @@ final class ReaderModel {
         var outcome = RefusedJumps.Outcome.taken
         let move = moves
         noteLinkOnItsWay(link, placed: nil, move: move)
-        let asked = hisJumpBegins(toward: link.url().removingFragment().string)
+        let asked = hisJumpBegins(toward: link.url().removingFragment().string, before: moves - 1)
         defer { hisJumpEnds(asked) }
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
@@ -5486,7 +5572,7 @@ final class ReaderModel {
             if LaunchOptions.isUITest { matchProbe = "" }
         }
         jumpOnItsWay = (locator, moves, lastReported ?? page?.currentLocation)
-        let asked = hisJumpBegins(toward: locator.href.string)
+        let asked = hisJumpBegins(toward: locator.href.string, before: moves - 1)
         defer { hisJumpEnds(asked) }
         let move = moves
         // If he turns or swipes after the veil has let go (a starved load), the settle stops and his page stands.
@@ -5630,7 +5716,7 @@ final class ReaderModel {
         // `blocksTouches`), and a newer jump of his replaces the held one itself.
         page?.dropHeldJump(.hisMove)
         hisMoves += 1
-        let asked = hisJumpBegins(toward: back.href.string)
+        let asked = hisJumpBegins(toward: back.href.string, before: moves)
         defer { hisJumpEnds(asked) }
         backTrips += 1
         let trip = backTrips
@@ -5683,6 +5769,7 @@ final class ReaderModel {
             readerLog.notice("back: trip \(trip, privacy: .public) ran out of reads (\(budget.spent, privacy: .public) read, \(budget.waited, privacy: .public) waiting on the load); Back is free again and says so")
             self.goingBack = nil
             self.strayBack = (jump, back)
+            self.hisJumpHangs(asked)
             // Only this trip's own veil, or the one it was about to put up.
             self.host?.abandonVeil(jump: jump)
             // He sees that it didn't go, and one more tap tries again: the pill stays, its way back kept.

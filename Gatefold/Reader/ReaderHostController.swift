@@ -7093,6 +7093,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         readerLog.notice("place: the last resort's anchor is \(missText, privacy: .public)")
         markForTest("reader.anchorMiss", miss.map(String.init) ?? "unchecked")
         revealedForTest?()
+        await sayWhereTheLastResortIs(target, id: id, in: web, scriptsAnswer: miss != nil, stillCurrent: current)
         // The load probe's looks, at the reveal and 500 ms on: where the anchor was at each, in order.
         Task { @MainActor [weak self] in
             for when in ["revealed", "revealed +500 ms"] {
@@ -7105,6 +7106,26 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
             }
         }
+    }
+
+    /// Tells the model where in the chapter the last resort shows his jump: the anchor's place as the page measures it, or
+    /// the start of the page in view when it doesn't answer.
+    private func sayWhereTheLastResortIs(_ target: Locator, id: String?, in web: WKWebView, scriptsAnswer: Bool,
+                                         stillCurrent: () -> Bool) async {
+        var place = target.locations.progression
+        if let id, scriptsAnswer {
+            _ = await ask(web, "(\(ReaderJS.install), 1)", within: LastResort.scriptWait)
+            place = await ask(web, ReaderJS.progressionOfId(id), within: LastResort.scriptWait).flatMap(Double.init).flatMap { $0 >= 0 ? $0 : nil } ?? place
+        }
+        guard stillCurrent() else { return }
+        let scroll = web.scrollView, across = pagesRunAcross
+        let length = across ? scroll.contentSize.width : scroll.contentSize.height
+        if place == nil, length > 0 {
+            let start = across ? scroll.contentOffset.x : scroll.contentOffset.y
+            let rightToLeft = across && navigator.settings.readingProgression == .rtl
+            place = Double((rightToLeft ? length - start - scroll.bounds.width : start) / length)
+        }
+        weakModel?.shownByLastResort(at: target.copy(locations: { $0.progression = place; $0.position = nil }), fragment: id)
     }
 
     /// The load probe (#1097): a look at his anchor's box, the page's scroll and its width, now, inside a load listener
