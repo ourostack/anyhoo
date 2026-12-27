@@ -76,8 +76,8 @@ for f in "$steps"/*.sh; do
   if env -u ONLY_TESTS bash -e -o pipefail "$f" >"$log" 2>&1 </dev/null; then
     echo "ok   $name ($(( $(date +%s) - t0 )) s)"
   else
-    echo "FAIL $name ($(( $(date +%s) - t0 )) s). Its FAIL lines, then its last lines:"
-    grep '^FAIL' "$log" | sed 's/^/     /'
+    echo "FAIL $name ($(( $(date +%s) - t0 )) s). Its FAIL lines, if it has any, then its last lines:"
+    grep -a '^FAIL' "$log" | head -40 | sed 's/^/     /'
     tail -15 "$log" | sed 's/^/     /'
     fail=1
   fi
