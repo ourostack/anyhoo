@@ -1,0 +1,46 @@
+name: Probe a run that ends itself grey
+on:
+  push:
+    branches: [probe/ends-grey]
+permissions: { contents: read }
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs: { publish: "${{ steps.d.outputs.publish }}" }
+    steps:
+      - id: d
+        run: |
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+          echo "Verdict: the gate's summary stays readable" >> "$GITHUB_STEP_SUMMARY"
+  held:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps: [{ run: "true" }]
+  publish:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    outputs: { build: "1" }
+    steps: [{ run: "true" }]
+  nothing:
+    name: Nothing to publish (this run ends cancelled)
+    needs: [gate, held, publish]
+    if: >-
+      always() && needs.gate.result == 'success' &&
+      (needs.gate.outputs.publish != 'true' || needs.held.result == 'success' ||
+      (needs.publish.result == 'success' && needs.publish.outputs.build == ''))
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Nothing was published, so this run ends cancelled. The first job's summary says why." >> "$GITHUB_STEP_SUMMARY"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || { echo "::warning::GitHub would not cancel this run, so it shows green though nothing was published."; exit 0; }
+          sleep 120
