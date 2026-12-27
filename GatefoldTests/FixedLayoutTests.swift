@@ -197,6 +197,50 @@ import WebKit
         #expect(loaded == wanted)
     }
 
+    @MainActor private final class Jumped { var landed = false }
+
+    /// The reader picks page 5 from Contents just after the window turns on its side: the turn's restore gives way to him.
+    @Test func aJumpMadeAsTheBookIsTurnedHolds() async throws { try await jumpAndTurn(turnFirst: true) }
+
+    /// A Contents jump to page 5, and the window turned on its side, one straight after the other. Nothing is sent again.
+    private func jumpAndTurn(turnFirst: Bool) async throws {
+        let upright = CGSize(width: 800, height: 1200), side = CGSize(width: 1200, height: 800)
+        let shown = try await shown(upright)
+        defer { shown.end() }
+        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: upright)), reason: .rotation)
+        await shown.model.load()
+        let opened = HangGuard()
+        while shown.model.keeper.reflowing != nil || shown.model.toc.isEmpty, !opened.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        let entry = try #require(shown.model.toc.first { $0.link.url().string.hasSuffix("page5.xhtml") })
+        func turn() {
+            shown.window.frame = CGRect(origin: .zero, size: side)
+            shown.host.view.frame = CGRect(origin: .zero, size: side)
+            shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: side)), reason: .rotation)
+        }
+        let moves = shown.model.hisMoves
+        let jumped = Jumped()
+        if turnFirst {
+            turn()
+            #expect(shown.model.keeper.reflowing != nil, "setup: the turn lays the book out again")
+        }
+        let jump = Task { await shown.model.go(to: entry); jumped.landed = true }
+        if !turnFirst {
+            while shown.model.hisMoves == moves { await Task.yield() }
+            #expect(!jumped.landed, "setup: the jump is still out as the window turns")
+            turn()
+        }
+        let ended = HangGuard()
+        while !jumped.landed || shown.model.keeper.reflowing != nil, !ended.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(jumped.landed && shown.model.keeper.reflowing == nil, "the jump and the turn both ended")
+        // A restore running late would move it now.
+        try await Task.sleep(for: .seconds(4))
+        let pages = (shown.host.navigator.viewport?.resources ?? []).map(\.href.string)
+        #expect(pages == [try shown.page(4).href.string, try shown.page(5).href.string], "on screen: \(pages)")
+        let kept = shown.model.keeper.anchor?.href
+        #expect(kept.map(pages.contains) == true, "the next turn would put back \(kept ?? "nothing")")
+        await jump.value
+    }
+
     /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
     /// spent a minute on it (run 52060354792).
     @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
@@ -206,14 +250,16 @@ import WebKit
         // What the reader's screen does as it opens: the book's files, and the window's layout.
         shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
         await shown.model.load()
+        // `go` is the host's own, which counts no move of the reader's, so the new layout's restore would put the opening
+        // page back over it (run 52092428391): it waits for that to end. A reader's jump is `aJumpMadeAsTheBookIsTurnedHolds`.
+        let settled = HangGuard()
+        while shown.model.keeper.reflowing != nil, !settled.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(shown.model.keeper.reflowing == nil, "the opening layout settled")
         try await go(shown, to: 5)
         let two = shown.model.layout.columns == .two
         let wanted: [Int?] = two ? [4, 5] : [onItsSide ? 4 : 5]
         let numbered = HangGuard()
         while shown.model.screenNumbers != wanted, !numbered.hasPassed {
-            // The new layout's reflow can put the book back where it opened, after the go.
-            let there = try await shown.host.pageRange()?.contains(shown.anchor(5)) ?? false
-            if !there { try await go(shown, to: 5) }
             await shown.model.refreshScreenNumbers()
             try await Task.sleep(for: .milliseconds(100))
         }
