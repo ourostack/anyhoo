@@ -29,7 +29,17 @@ final class FixedLayoutUITests: XCTestCase {
     }
 
     /// One page at a time: an iPhone, or the folded Duo.
-    func testUpright() throws { try walk() }
+    func testUpright() throws {
+        try walk()
+        // Turned on its side with page 3 up, the page is there with its partner; turned back, it is there alone.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        for _ in 0..<40 where window.frame.width < window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        guard window.frame.width > window.frame.height else { return XCTFail("the window turned on its side") }
+        expect(FixedLayoutBook.spread(of: 3), "turned on its side")
+        XCUIDevice.shared.orientation = .portrait
+        for _ in 0..<40 where window.frame.width > window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        expect([3], "turned back upright")
+    }
 
     /// Two pages at a time: an iPad or an iPhone on its side.
     func testOnItsSide() throws {
