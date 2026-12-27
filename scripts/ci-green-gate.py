@@ -128,9 +128,10 @@ def dropped(run):
     return bool(run) and run.get("status") == "completed" and run.get("conclusion") in CANCELLED
 
 
-def carrier(later):
+def carrier(later, green=lambda sha: False):
     """(commit, how its App run stands) of the newer commit that has a dropped one's changes, from [(sha, its App run or
-    None)], oldest first: the first whose run passed or may yet; else the last that ended some other way. A commit with
+    None)], oldest first: the first whose run passed or may yet, or whose required checks are `green` though its run
+    failed (a job no check requires); else the last that ended some other way. A commit with
     no App run (only Markdown) carries nothing to TestFlight, and one that was dropped too is passed over."""
     ended = ("", "")
     for sha, run in later:
@@ -138,7 +139,7 @@ def carrier(later):
             continue
         if run.get("status") != "completed":
             return sha, "waiting to start" if run.get("status") in WAITING else "running"
-        if run.get("conclusion") == "success":
+        if run.get("conclusion") == "success" or green(sha):
             return sha, "passed"
         ended = (sha, str(run.get("conclusion")))
     return ended
@@ -147,7 +148,9 @@ def carrier(later):
 def carried(sha, repo, token, limit=30):
     revs = subprocess.run(["git", "rev-list", "--first-parent", "--reverse", f"{sha}..origin/main"],
                           check=True, capture_output=True, text=True).stdout.split()[:limit]
-    return carrier((rev, app_run(commit_runs(repo, rev, token))) for rev in revs)
+    required = required_names()
+    return carrier(((rev, app_run(commit_runs(repo, rev, token))) for rev in revs),
+                   lambda rev: judge(required, main_runs(repo, rev, token))[0] == "green")
 
 
 def newer_green(sha, repo, token, limit=20):
@@ -357,6 +360,8 @@ def selftest():
     assert carrier([("b", cancelled), ("c", run("pending"))]) == ("c", "waiting to start")
     assert carrier([("b", run("completed", "failure")), ("c", passed)]) == ("c", "passed")
     assert carrier([("b", run("completed", "failure")), ("c", cancelled)]) == ("b", "failure")
+    # Main's 217e2497: its App run failed on a job no check requires, its required checks green.
+    assert carrier([("b", run("completed", "failure")), ("c", passed)], lambda sha: sha == "b") == ("b", "passed")
     assert carrier([("b", cancelled)]) == carrier([]) == ("", "")
     names = required_names()
     assert "Build and unit-test the app" in names and "Real unfold" in names, names
@@ -409,10 +414,14 @@ def main(argv):
     carried_by = carried_state = ""
     if state in ("pending", "superseded"):
         try:
-            if dropped(app_run(commit_runs(repo, sha, token))):
+            run = app_run(commit_runs(repo, sha, token))
+            if run and run.get("status") != "completed":
+                state = "pending"  # run again since: its checks may yet pass
+                lines.append("its App run is running again")
+            elif state == "superseded" or dropped(run):
                 state = "superseded"
                 carried_by, carried_state = carried(sha, repo, token)
-                lines.append(f"its App run was cancelled; {carried_by[:7] or 'no newer commit yet'} carries it {carried_state}".rstrip())
+                lines.append(f"its checks were cancelled; {carried_by[:7] or 'no newer commit yet'} carries it {carried_state}".rstrip())
         except Exception as exc:
             print(f"ci-green-gate: could not read App's runs for {sha} and after it: {exc}", file=sys.stderr)
             return 2
