@@ -305,6 +305,15 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his jump's words")
+        // A swipe from there is his next page.
+        f.model.setPreferences { $0.pageTurn = .slide }
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.words = "the page he swiped to from where his jump landed"
+        f.page.currentLocation = here.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(f.page.words), "the words kept are still his jump's, not the page he swiped to")
         f.model.close()
     }
 

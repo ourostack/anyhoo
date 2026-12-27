@@ -3934,7 +3934,8 @@ final class ReaderModel {
             // Looked for in the text itself: Readium can name the next chapter with his words still on screen.
             let looked = shown.verdict(for: ReadingAnchor(href: shown.href, progression: kept.progression, text: kept.text))
             // A jump made under the reflow whose words were read since: they are his, and the layout moved the page off them.
-            let jumpsWords = turnedOrJumped && movesNow == self.movesAsReflowSettled && kept.text != self.wordsAsReflowSettled
+            let jumpsWords = turnedOrJumped && !self.draggedSinceReflow && movesNow == self.movesAsReflowSettled
+                && kept.text != self.wordsAsReflowSettled
             guard !jumpsWords, looked == .lost || looked == .wordless || (looked == .unread && turnedOrJumped) else {
                 // Never after a touch: the old words would be put back over the page he is swiping to.
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
