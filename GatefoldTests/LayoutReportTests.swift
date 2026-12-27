@@ -159,7 +159,7 @@ final class DriftingPage: ReaderPage {
     }
 
     /// How he moves to another page just after a reflow has put his page back.
-    enum Move: String, CaseIterable { case turns, swipes, jumps }
+    enum Move: String, CaseIterable { case turns, swipes, jumps, opensFromContents }
 
     /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
     /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
@@ -192,6 +192,9 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = next
             await f.model.locationDidChange(next)
         case .jumps: await f.model.go(toProgression: 0.7, rememberBack: true)
+        case .opensFromContents:
+            f.page.currentLocation = next
+            await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
         }
         for _ in 0..<40 where f.model.keeper.anchor?.href != next.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
