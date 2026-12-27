@@ -23,10 +23,8 @@ It asks in 60 s slices, so a bootstatus that missed the end of the boot costs on
 Before it passes, `wait` checks that the device is still Booted and its runtime is still listed as available: a
 runtime that fails to mount ("Malformed bundle") can vanish after the boot, and the test launch then fails with
 "runtime path not found" (gatefold#71). If not, it runs boot-sim.sh once more for a fresh device, on the time left.
-`erase <name> <udid>` is the cold step's erase: shutdown, erase, boot and bootstatus, each bounded, then the same
-check; if the runtime went, one fresh device erased the same way. It prints the UDID to test on.
 Every boot disables the first-boot jobs in .github/scripts/quiet-sim.labels (gatefold#404), and once a device passes
-its check, `wait` and `erase` remove any still loaded (gatefold#209) on the step's time left, so XCUITest does not
+its check, `wait` removes any still loaded (gatefold#209) on the step's time left, so XCUITest does not
 launch the app inside the first boot's load. The disable at boot does not keep them off; the removal does. One
 `launchctl bootout` removes every job whose plist is in the runtime, and the rest go one by one, QUIET_PARALLEL at a
 time, to finish on a loaded runner (see `bootout` and `quiet`).
@@ -49,7 +47,7 @@ time on a runtime that is about to move. A listing that doesn't answer never hol
 
 `key` prints the Actions cache key of the warm device for what `start` would boot (its device type, runtime build, the
 Xcode build, the CPU, the first-boot jobs boot-sim.sh disables and the ISO week), and that device type and runtime. A job that restored that device passes its set to boot-sim.sh as $BOOT_SIM_WARM_SET, and
-boot-sim.sh clones and boots it first (gatefold#533); a fresh device from `wait` or `erase` never uses it.
+boot-sim.sh clones and boots it first (gatefold#533); a fresh device from `wait` never uses it.
 
 A prefix that is a whole device name ("iPhone Duo") picks that device only, never a sibling such as "iPhone Duo Pro".
 """
@@ -360,8 +358,7 @@ def export(udid):
 # They fit the workflow's budgets less the 30 s margin. The wait step (1740 s, so 1710): the boot is read at up to
 # 1200 s and the check takes up to 2 listings x 2 tries x 120 s = 480 s, so a fresh device fits when the first boot
 # and its check took up to 1710 - 920 = 790 s, as a typical 3 to 10 min boot does; past that it fails, out of time,
-# with its own message. The erase (1800 s, so 1770): a typical erase and check (about 130 s), a fresh device (920 s)
-# and its own erase and check (about 130 s) take about 1180 s; the worst case (1140 s of erase calls) fails the same way.
+# with its own message.
 BOOT_ATTEMPT = setting("CI_SIMULATOR_BOOT_ATTEMPT", "680")
 RETRY_RESERVE = setting("CI_SIMULATOR_RETRY_RESERVE", "920")
 
@@ -422,9 +419,6 @@ def again(name, limit):
     return udid, outcome(proc.returncode, udid, int(timeout))
 
 
-# Shutdown's bound is a setting so the offline test can make it hang. On a healthy runner an idle device shuts down in
-# seconds; the one that hung past 120 s (job 129031300623) did so while `simctl list` hung too, so CoreSimulatorService
-# was not answering: a longer bound or a second shutdown would only spend more of the step on the same stall.
 QUIET_LABELS = Path(__file__).resolve().parent.parent / ".github" / "scripts" / "quiet-sim.labels"
 # 42 removals at 3 to 9 s each, QUIET_PARALLEL at a time: about 40 to 100 s on a loaded runner, inside the limit.
 QUIET_LIMIT = setting("CI_SIMULATOR_QUIET_LIMIT", "300")
@@ -460,11 +454,6 @@ def free_memory():
         return int(p.stdout.strip())
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-
-
-# The erase's boot keeps the first-boot jobs from starting at all, as boot-sim.sh's does (gatefold#404).
-ERASE_STEPS = [(("shutdown",), setting("CI_SIMULATOR_SHUTDOWN_TIMEOUT", "120")), (("erase",), 300),
-               (("boot", *(f"--disabledJob={n}" for n in quiet_labels())), 300), (("bootstatus", "-b"), 420)]
 
 
 def job_plists(root, names):
@@ -538,8 +527,7 @@ def bootout(udid, names, paths, end):
 def quiet(udid, labels=QUIET_LABELS):
     """Remove the first-boot jobs in quiet-sim.labels from a device that has passed its check (gatefold#209), so its
     first-boot load ends in minutes, not about 15. Only after the check, and only on the step's time left: it never
-    fails a device or takes the time a check or a retry needs. Each call bounded; QUIET_LIMIT in all. Logs to stderr
-    (`erase` prints the UDID on stdout).
+    fails a device or takes the time a check or a retry needs. Each call bounded; QUIET_LIMIT in all. Logs to stderr.
 
     One `launchctl bootout` for every job with a plist in the runtime (`bootout`), and meanwhile a `launchctl remove`
     for each job with none (PosterBoard): in #899's canary its removal waited for the bootout, then got no answer in
@@ -671,35 +659,6 @@ def quiet(udid, labels=QUIET_LABELS):
         print(f"not removed from {udid}, {why}: {len(jobs)} ({', '.join(jobs)})", file=sys.stderr)
 
 
-def erase(udid, steps=ERASE_STEPS):
-    """Shut down, erase, boot and wait for the device, each call bounded (a runtime that won't mount hangs bootstatus,
-    #57), then check it. "ready", or why not. Any call that does not finish or fails fails the erase, with its reason:
-    the cold test is only worth running on an erased device, and a shutdown that hung leaves the device Booted, so the
-    erase after it fails (405) and the device was never erased (gatefold#137, job 129031300623)."""
-    for args, limit in steps:
-        cmd = (args[0], udid, *args[1:])
-        timeout = bounded(limit)
-        try:
-            out = subprocess.run(["xcrun", "simctl", *cmd], capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            print(f"simctl {' '.join(cmd)} hung past {int(timeout)} s")
-            return f"simctl {args[0]} hung past {int(timeout)} s"
-        except OSError as e:
-            return f"simctl could not run ({e!r})"
-        said = (out.stdout + out.stderr).strip()
-        print(f"simctl {' '.join(cmd)}: exit {out.returncode} {out.stderr.strip()[-300:]}")
-        # A device that is already shut down is what the shutdown is for.
-        if args[0] == "shutdown" and out.returncode != 0 and "current state: Shutdown" in said:
-            continue
-        if out.returncode != 0:
-            return f"simctl {args[0]} exited {out.returncode}" + (" and said Failed" if "Failed" in said else "")
-        # As boot-sim.sh: a boot whose bootstatus failed is a failed boot, even if the device is listed Booted.
-        if args[0] == "bootstatus" and "Failed" in said:
-            return "bootstatus said Failed"
-    problem = check(udid)
-    return "ready" if problem is None else problem
-
-
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
@@ -718,38 +677,12 @@ def main(argv):
         print(key_output(*key(argv[1])))
         return 0
     if len(argv) == 2 and argv[0] == "quiet":
-        # A device booted elsewhere (Real unfold boots its own with boot-sim.sh): the same removal `wait` and `erase`
-        # run once a device passes. It never fails the job; QUIET_LIMIT bounds it.
+        # A device booted elsewhere (Real unfold boots its own with boot-sim.sh): the same removal `wait` runs
+        # once a device passes. It never fails the job; QUIET_LIMIT bounds it.
         quiet(argv[1])
         return 0
     if len(argv) in (2, 3) and argv[0] == "settle":
         return 0 if settle(argv[1], float(argv[2]) if len(argv) == 3 else None) is not None else 1
-    if len(argv) == 3 and argv[0] == "erase":
-        # The cold step: erase the booted device and boot it again, each simctl call bounded, then the same check.
-        # If its runtime went (gatefold#71), one fresh device, erased the same way, so the test still runs on an
-        # erased iPad (the bug showed after an erase, never on a new simulator). Prints the UDID; fails otherwise.
-        name, udid = argv[1], argv[2]
-        with redirect_stdout(sys.stderr):
-            try:
-                said = erase(udid)
-                if said != "ready" and left() < RETRY_RESERVE:
-                    said = out_of_time(udid, f"for a fresh device (after the erase, {said})")
-                elif said != "ready":
-                    print(f"::warning title=Infrastructure retry::After the erase, {said}. Erasing a fresh device.")
-                    quietly("shutdown", udid)
-                    quietly("delete", udid)
-                    udid, said = again(name, BOOT_ATTEMPT)
-                    if said == "booted":
-                        said = erase(udid)
-            except OutOfTime:
-                said = out_of_time(udid, "during the erase")
-        if said == "ready":
-            quiet(udid)
-            export(udid)
-            print(udid)
-            return 0
-        print(f"::error title=Simulator did not boot::{said}. No app code ran.", file=sys.stderr)
-        return 1
     if len(argv) >= 3 and argv[0] == "wait":
         name, limit = argv[1], int(argv[3]) if len(argv) > 3 else 1200
         code = wait_boot(name, limit)

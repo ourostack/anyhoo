@@ -47,6 +47,29 @@ final class SignInPromptUITests: XCTestCase {
         add(sheet)
     }
 
+    /// The sign-in ended and no books are saved here: the empty shelf's own button signs him in, his email filled in, and
+    /// there is no Try Again, which can't work (anyhoo#1391).
+    func testAnEmptyShelfWhoseSignInEndedOffersToSignIn() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldSkipWelcome", "YES",
+            "-GatefoldSignedIn", "YES", "-GatefoldFakeScenario", "expired", "-GatefoldNoLatency", "YES", "-GatefoldTheme", "daylight",
+        ]
+        app.launch()
+        let signIn = app.buttons["library.unreachable.signIn"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 60), "the empty shelf offers to sign in")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "empty-shelf-sign-in"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertFalse(app.buttons["Try Again"].exists, "Try Again can't work once the sign-in has ended")
+        signIn.tap()
+        let email = app.textFields["signIn.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 15), "sign-in opened")
+        let filled = (email.value as? String) ?? ""
+        XCTAssertTrue(filled.contains("@"), "his email is filled in (\(filled.count) characters)")
+    }
+
     func testLaterPutsTheSlipAwayForThisOpen() {
         let app = readUntilTheCloudAsks()
         let tab = app.descendants(matching: .any)["reader.signInTab"]

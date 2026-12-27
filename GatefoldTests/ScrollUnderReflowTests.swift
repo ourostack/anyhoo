@@ -58,6 +58,26 @@ import Testing
         model.close()
     }
 
+    /// A page still loading has nothing to scroll: the load's first report, the chapter's start, isn't where his swipe
+    /// went, and the restore still puts his words back (gatefold#345).
+    @Test func aSwipeOnAPageStillLoadingIsNotAScroll() async throws {
+        let (model, page, publication, _) = try await open()
+        model.keeper.reflowWillBegin(.typography, move: model.hisMoves)
+        model.reflowDidBegin()
+        page.loadingChapter = true
+        model.noteInteraction()
+        model.noteDrag()
+        page.loadingChapter = false
+        let now = try #require(page.currentLocation)
+        let start = now.copy(locations: { $0.progression = 0; $0.position = nil })
+        try #require(publication.readingOrder.contains { $0.url().string == start.href.string })
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        #expect(model.keeper.restoreMayMove(move: model.hisMoves), "the load's first report was taken for his scroll: his words never come back")
+        #expect(!model.placeOwed, "the chapter's start is owed as his place")
+        model.close()
+    }
+
     /// The reflow's own reports (no touch of his) are the layout, not a move: the restore keeps his words.
     @Test func theReflowsOwnReportsAreNotHisMove() async throws {
         let (model, page, publication, _) = try await open()

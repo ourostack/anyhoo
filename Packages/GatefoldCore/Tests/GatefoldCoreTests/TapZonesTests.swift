@@ -87,6 +87,18 @@ import Testing
         #expect(!PageSwipe.turns(forward: false, travel: 400, velocity: -600, width: 900))
     }
 
+    /// Dragged quickly part way, held, and let go (gatefold#110): UIKit still gives the drag's speed.
+    @Test func aDragHeldBeforeItIsLetGoTurnsOnlyPastAQuarterOfThePage() {
+        #expect(!PageSwipe.turns(forward: true, travel: -60, velocity: -600, width: 466, stillFor: 0.2))
+        #expect(!PageSwipe.turns(forward: false, travel: 60, velocity: 600, width: 466, stillFor: 0.2))
+        #expect(PageSwipe.turns(forward: true, travel: -240, velocity: 600, width: 900, stillFor: 0.2))
+    }
+
+    @Test func aSwipeHasStoppedAfterEightyMilliseconds() {
+        #expect(PageSwipe.turns(forward: true, travel: -60, velocity: -600, width: 466, stillFor: 0.079))
+        #expect(!PageSwipe.turns(forward: true, travel: -60, velocity: -600, width: 466, stillFor: 0.081))
+    }
+
     /// Half the window, as the reviewers' swipes: still a turn.
     @Test func aFullSwipeTurns() {
         #expect(PageSwipe.turns(forward: true, travel: -516, velocity: -1500, width: 900))

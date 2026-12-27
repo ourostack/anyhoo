@@ -41,6 +41,26 @@ import Testing
         #expect(ShelfMatch.match(incoming, on: shelf) == .alreadyHere("fast-hash-1"))
     }
 
+    /// The Cloud lists its fast_hash where the checksum was (gatefold#368): the same size and title are the same book.
+    @Test func aCloudBookWithNoRealChecksumIsToldByItsSizeAndTitle() {
+        let titled = ShelfMatch.Fingerprint(sha256: "aaa", md5Base64: "bW Q1", bytes: 1200, title: "emma")
+        func cloud(bytes: Int64 = 1200, title: String = "emma", sha256: String? = nil, here: Bool = false) -> [ShelfMatch.Candidate] {
+            [ShelfMatch.Candidate(id: "fast-hash-1", sha256: sha256, cloudBytes: bytes, cloudTitle: title, isOnDevice: here)]
+        }
+        #expect(ShelfMatch.match(titled, on: cloud()) == .takeCloudBook("fast-hash-1"))
+        #expect(ShelfMatch.match(titled, on: cloud(here: true)) == .alreadyHere("fast-hash-1"))
+        #expect(ShelfMatch.match(titled, on: cloud(bytes: 1201)) == .new)
+        #expect(ShelfMatch.match(titled, on: cloud(title: "persuasion")) == .new)
+        #expect(ShelfMatch.match(titled, on: cloud(sha256: "zzz", here: true)) == .new, "its own file is another")
+        #expect(ShelfMatch.match(incoming, on: cloud()) == .new, "a file whose title isn't known yet")
+    }
+
+    @Test func aRealChecksumThatDiffersIsAnotherBookWhateverItsTitle() {
+        let titled = ShelfMatch.Fingerprint(sha256: "aaa", md5Base64: "bW Q1", bytes: 1200, title: "emma")
+        let shelf = [ShelfMatch.Candidate(id: "fast-hash-1", cloudMD5: "other", cloudBytes: 1200, cloudTitle: "emma", isOnDevice: false)]
+        #expect(ShelfMatch.match(titled, on: shelf) == .new)
+    }
+
     @Test func noChecksumMatchesNothing() {
         let bare = ShelfMatch.Fingerprint(sha256: nil, md5Base64: nil, bytes: 1200)
         let shelf = [ShelfMatch.Candidate(id: "a", sha256: nil, cloudMD5: nil, cloudBytes: 1200, isOnDevice: false)]

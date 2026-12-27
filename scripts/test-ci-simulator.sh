@@ -26,22 +26,7 @@ case "$*" in
   "simctl list devices -j")
     list=""; for u in $(cat "$FAKE/udids" 2>/dev/null); do list="$list${list:+,}{\"udid\":\"$u\",\"state\":\"Booted\"}"; done
     echo "{\"devices\":{\"iOS-27-1\":[$list]}}" ;;
-  "simctl bootstatus "*)
-    echo "$*" >> "$FAKE/simctl"
-    n=$(( $(cat "$FAKE/bootstatus-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/bootstatus-calls"
-    for u in ${FAKE_BOOTSTATUS_FAILED_CALLS:-}; do [ "$u" = "$n" ] && { echo "Data Migration Failed"; exit 0; }; done; true ;;
-  "simctl shutdown "*)
-    echo "$*" >> "$FAKE/simctl"
-    # Shutdown N hangs when N is in $FAKE_SHUTDOWN_HANGS; says the device is already shut down in $FAKE_SHUTDOWN_DONE.
-    n=$(( $(cat "$FAKE/shutdown-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/shutdown-calls"
-    for u in ${FAKE_SHUTDOWN_HANGS:-}; do [ "$u" = "$n" ] && exec /bin/sleep 5; done
-    for u in ${FAKE_SHUTDOWN_DONE:-}; do [ "$u" = "$n" ] && { echo "Unable to shutdown device in current state: Shutdown" >&2; exit 149; }; done ;;
-  "simctl erase "*)
-    n=$(( $(cat "$FAKE/erase-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/erase-calls"
-    # Erase N fails as on job 129031300623 when N is in $FAKE_ERASE_405; then it never erased.
-    for u in ${FAKE_ERASE_405:-}; do [ "$u" = "$n" ] && { echo "Unable to erase contents and settings in current state: Booted (code=405)" >&2; exit 149; }; done
-    echo "$*" >> "$FAKE/simctl" ;;
-  "simctl delete "*|"simctl boot "*) echo "$*" >> "$FAKE/simctl" ;;
+  "simctl shutdown "*|"simctl delete "*) echo "$*" >> "$FAKE/simctl" ;;
   # The runtime root a device's jobs are loaded from: $FAKE_ROOT, or no answer (then `quiet` removes one by one).
   "simctl getenv "*" IPHONE_SIMULATOR_ROOT")
     [ -n "${FAKE_ROOT:-}" ] || { echo "Invalid device" >&2; exit 1; }
@@ -127,35 +112,18 @@ check "the boot fails" "" 3 1 - "boot-sim.sh exited 3"
 FAKE_STANDIN=1 CI_SIMULATOR_SETTLE_LIMIT=1 check "the runtime never settles" "" 0 1 - "::error title=The runner, not the app::the runtime never settled"
 if [ ! -e "$work/the runtime never settles/fake/boots" ]; then echo "ok   wait: an unsettled runtime is never booted"
 else echo "FAIL wait: an unsettled runtime was booted"; fails=$((fails + 1)); fi
-# `erase`, the cold step's erase: runtime listing 1 is the check; 2 is the fresh device's pick; 3 its check.
-erase_case() {
-  local case_dir="$work/erase-$1"; mkdir -p "$case_dir/fake" "$case_dir/tmp"; : > "$case_dir/env"
-  echo "dev0" > "$case_dir/fake/udids"
-  printf '{"kind": "iPad-Pro-13", "runtime": "iOS-27-1", "prefix": "iPad Pro 13-inch", "sdk": "27.1"}' > "$case_dir/tmp/plan.json"
-  mkdir -p "$case_dir/tmp/ci-simulator"; cp "$case_dir/tmp/plan.json" "$case_dir/tmp/ci-simulator/gatefold-ipad.plan"
-  local got code
-  got="$(PATH="$work/bin:$PATH" FAKE="$case_dir/fake" FAKE_UNAVAIL_CALLS="$2" FAKE_BOOT_EXIT=0 FAKE_BOOTSTATUS_FAILED_CALLS="${5:-}" \
-    FAKE_HANG_CALLS="${6:-}" CI_SIMULATOR_LIST_TIMEOUT=1 CI_SIMULATOR_BUDGET="${7:-inf}" \
-    CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$case_dir/tmp" GITHUB_ENV="$case_dir/env" \
-    python3 -I "$here/ci-simulator.py" erase gatefold-ipad dev0 2>"$case_dir/err")"; code=$?
-  if [ "$code" = "$3" ] && [ "${got:--}" = "$4" ] && grep -qF -- "${8:-}" "$case_dir/err"; then echo "ok   erase: $1"; else
-    echo "FAIL erase: $1: exit $code (want $3), printed '${got}' (want $4)"; tail -5 "$case_dir/err"; fails=$((fails + 1)); fi
-  # Whatever device it ends on was erased (never a fresh one tested unerased).
-  if [ "$3" = 0 ] && ! grep -qx "simctl erase $4" "$case_dir/fake/simctl"; then
-    echo "FAIL erase: $1: $4 was never erased"; fails=$((fails + 1)); fi
-}
-erase_case "the erased device is fine" "" 0 dev0
-erase_case "the runtime went during the erase (gatefold#71)" "1" 0 dev1
-erase_case "it stays gone" "1 2 3" 1 -
-erase_case "bootstatus says Failed, yet the device is Booted (#57)" "" 0 dev1 "1"
-erase_case "bootstatus fails on the fresh device too" "" 1 - "1 2"
-erase_case "the check's listing times out on a healthy device: kept, not replaced (run 42502520118)" "" 0 dev0 "" "1 2"
-erase_case "one listing times out, the next answers: the answer decides" "" 0 dev0 "" "1"
+# `wait`'s check of a booted device: runtime listing 1 is `start`'s pick; 2 is the check (3, its second try).
+FAKE_HANG_CALLS="2 3" CI_SIMULATOR_LIST_TIMEOUT=1 check "the check's listing times out on a healthy device, kept, not replaced (run 42502520118)" \
+  "" 0 0 dev1 "simctl list did not answer in 2 tries; keeping dev1"
+FAKE_HANG_CALLS="2" CI_SIMULATOR_LIST_TIMEOUT=1 check "one listing times out, the next answers, and the answer decides" \
+  "3" 0 0 dev2 "Booted, but its runtime iOS-27-1 is no longer available"
 # The step's budget (CI_SIMULATOR_BUDGET, less ci-simulator.py's 30 s margin) is a few seconds: never killed by the step.
 # Out of time, the step fails with its own warning unless the device was last seen ready (it never is by then).
-erase_case "the step's time runs out mid-check: fails, with its own warning" "" 1 - "" "1 2" 32 "Simulator check out of time"
-erase_case "the runtime went but no time is left for a fresh device: fails, with its own warning" "1" 1 - "" "" 40 "Simulator check out of time"
-# A device that passed its check has its first-boot jobs removed (gatefold#209), on the wait path and the erase path.
+FAKE_HANG_CALLS="2 3" CI_SIMULATOR_LIST_TIMEOUT=1 CI_SIMULATOR_BUDGET=32 check "the step's time runs out mid-check, and it fails with its own warning" \
+  "" 0 1 - "Simulator check out of time::The step's time ran out while checking it"
+CI_SIMULATOR_BUDGET=40 check "the runtime went but no time is left for a fresh device, and it fails with its own warning" \
+  "2" 0 1 - "Simulator check out of time::The step's time ran out for a fresh device (booted, but its runtime"
+# A device that passed its check has its first-boot jobs removed (gatefold#209).
 labels="$here/../.github/scripts/quiet-sim.labels"
 want=$(grep -cvE '^[[:space:]]*(#|$)' "$labels")
 if grep -qx "simctl spawn dev1 launchctl remove com.apple.PosterBoard" "$work/booted and its runtime is there/fake/simctl" \
@@ -166,9 +134,6 @@ if grep -qx "simctl spawn dev2 launchctl remove com.apple.PosterBoard" "$work/th
    && ! grep -q "simctl spawn dev1 " "$work/the runtime goes after the boot, a fresh device has it (gatefold#71)/fake/simctl"; then
   echo "ok   wait: the fresh device is quieted, the replaced one never (gatefold#209)"
 else echo "FAIL wait: the fresh device was not quieted"; fails=$((fails + 1)); fi
-if grep -qx "simctl spawn dev0 launchctl remove com.apple.PosterBoard" "$work/erase-the erased device is fine/fake/simctl"; then
-  echo "ok   erase: the erased device's first-boot jobs are removed (gatefold#209)"
-else echo "FAIL erase: the erased device was not quieted"; fails=$((fails + 1)); fi
 if ! grep -q "launchctl remove" "$work/the boot fails/fake/simctl" 2>/dev/null; then
   echo "ok   wait: a device that failed is never quieted"
 else echo "FAIL wait: a failed device was quieted"; fails=$((fails + 1)); fi
@@ -273,15 +238,6 @@ fresh_case "the fresh device hangs: its whole process group ended, the timeout t
   "the fresh device did not boot within [0-9]+ s"
 fresh_case "less left than one boot attempt: no fresh device, and it says so" 60 \
   "only [0-9]+ s left, less than one boot attempt \\(60 s\\), so no fresh device"
-
-# gatefold#137 (job 129031300623): a shutdown that hung, then an erase that failed 405, still passed as erased. Any
-# erase call that does not finish or fails now fails the erase: a fresh device, erased, or the step fails.
-FAKE_SHUTDOWN_HANGS="1" CI_SIMULATOR_SHUTDOWN_TIMEOUT=1 erase_case "the shutdown hangs: not erased, so a fresh device, erased (gatefold#137)" "" 0 dev1
-# Shutdown 2 is the quiet one before the old device is deleted; 3 is the fresh device's.
-FAKE_SHUTDOWN_HANGS="1 3" CI_SIMULATOR_SHUTDOWN_TIMEOUT=1 erase_case "the fresh device's shutdown hangs too: fails, no app code ran" "" 1 - "" "" "" "simctl shutdown hung past 1 s. No app code ran"
-FAKE_ERASE_405="1" erase_case "the erase fails 405: not erased, so a fresh device, erased (gatefold#137)" "" 0 dev1
-FAKE_ERASE_405="1 2" erase_case "the fresh device's erase fails 405 too: fails, no app code ran" "" 1 - "" "" "" "simctl erase exited 149. No app code ran"
-FAKE_SHUTDOWN_DONE="1" erase_case "the device was already shut down: erased as usual" "" 0 dev0
 
 # The real boot-sim.sh against a fake xcrun. Bootstatus call N hangs when N is in $FAKE_HANGS; a device in
 # $FAKE_NO_BOOT never comes up. Its limits are cut to seconds and `sleep` caps at 3 s; killall and xcodebuild are
@@ -483,13 +439,6 @@ if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none
    && [ "$got" = dev1 ] && [ "$(head -1 "$nl/fake/boots")" = "simctl boot dev1" ] && grep -qF "every first-boot job starts" "$nl/err"; then
   echo "ok   boot-sim.sh: with no labels file it still boots, plainly, and says so"
 else echo "FAIL boot-sim.sh: with no labels file: printed '$got', boot '$(head -1 "$nl/fake/boots" 2>/dev/null)'"; tail -3 "$nl/err"; fails=$((fails + 1)); fi
-# The cold step's erase boots the same way.
-if python3 -I -c 'import importlib.util, sys
-s = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
-boot = next(a for a, _ in m.ERASE_STEPS if a[0] == "boot")
-assert "--disabledJob=com.apple.PosterBoard" in boot and len(boot) == 1 + int(sys.argv[2]), boot' "$here/ci-simulator.py" "$want_jobs"; then
-  echo "ok   ci-simulator.py: the erase's boot disables the first-boot jobs too"
-else echo "FAIL ci-simulator.py: the erase's boot does not disable the first-boot jobs"; fails=$((fails + 1)); fi
 
 # No retry or service restart shuts down every simulator on the Mac; other agents' simulators share it.
 if grep -rqxF "shutdown all" "$real" --include=calls; then
