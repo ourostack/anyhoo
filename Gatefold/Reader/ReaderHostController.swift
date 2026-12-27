@@ -1373,6 +1373,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         screen(sized: true)
     }
 
+    /// The screen a read of his words down a chapter is judged by: the one it began on, where he stopped, not one he scrolls
+    /// past meanwhile. Asked to have stood still instead, a read he nudged the page under kept Readium's stale chapter start
+    /// with words from deep in the chapter (review of gatefold#152). The one after, when none could be read before.
+    static func screenReadDown(before: ScreenNow?, after: ScreenNow?) -> ScreenNow? {
+        [before, after].compactMap { $0 }.first { $0.down != nil }
+    }
+
     /// The scroll view on screen as it is, before its length is found to be its document's: a width read on this
     /// document before and changed since was laid out again, whether or not the page has answered its new length yet.
     func screenAsItIs() -> ScreenNow? {
@@ -4784,10 +4791,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let sameFile = g.doc.map { ScreenPageGeometry.document($0, isChapter: location.href.string) } ?? true
             let named = location.locations.progression
             let at: Double?
-            if let screen = screenNow(), let down = screen.down {
-                // Down a chapter (Scroll) the script's width tells no place: the scroll view does, when it stood still
-                // through the read. A scroll begun meanwhile would give the words a place they aren't at.
-                at = screen == screenBefore && ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
+            if let screen = Self.screenReadDown(before: screenBefore, after: screenNow()), let down = screen.down {
+                // Down a chapter (Scroll) the script's width tells no place: the scroll view does.
+                at = ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
                     ? down.placeAsShown(named: named, inShownFile: true) : nil
             } else {
                 at = ScreenPageGeometry.placeAsShown(named: named, inShownFile: true, scrollWidth: g.w, scrollLeft: g.l,

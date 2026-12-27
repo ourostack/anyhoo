@@ -19,6 +19,22 @@ import WebKit
         ((try? await web.evaluateJavaScript(script)) as? NSNumber)?.doubleValue
     }
 
+    /// The page moves while his words are read, with Readium still naming the chapter's start: his place is where the read
+    /// began, neither that start nor the page going by.
+    @Test func aPageMovedUnderTheReadIsJudgedByWhereItBegan() throws {
+        func screen(_ top: Double) -> ScreenNow {
+            ScreenNow(path: "/c1.xhtml", scrollLeft: 0, scrollWidth: 400, viewportWidth: 400, down: .init(length: 10_000, top: top, viewport: 800))
+        }
+        let nudged = try #require(ReaderHostController.screenReadDown(before: screen(5000), after: screen(5001))?.down)
+        #expect(nudged.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        let flicked = try #require(ReaderHostController.screenReadDown(before: screen(5000), after: screen(7000))?.down)
+        #expect(flicked.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        #expect(flicked.placeAsShown(named: 0.5, inShownFile: true) == nil, "the place he stopped at stands")
+        let late = try #require(ReaderHostController.screenReadDown(before: nil, after: screen(5000))?.down)
+        #expect(late.placeAsShown(named: 0, inShownFile: true) == 0.5)
+        #expect(ReaderHostController.screenReadDown(before: nil, after: nil) == nil)
+    }
+
     @Test func theScreensPlaceDownAChapterIsThePagesOwn() async throws {
         let publication = try await HighlightTests.publication()
         let order = publication.readingOrder
