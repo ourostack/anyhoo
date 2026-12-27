@@ -2643,6 +2643,7 @@ final class ReaderModel {
         // The landed page is the place now: until he turns, jumps or touches, a later report is the
         // layout settling (build 20's loop rewrote it to the chapter's first page and reopened beside him).
         layoutOnly = true
+        dragOwesItsPage = false
         let record: @MainActor (Date) -> Void = { [weak self] at in
             guard let self else { return }
             // The Cloud's percent for this place stands; reading on adds to it (`CloudScale`).
@@ -3989,40 +3990,61 @@ final class ReaderModel {
     /// one the layout named. In a book not moved in yet, or once the layout's own late report has spent the drag's touch,
     /// the report alone saves nothing, and his swipe's page was lost (anyhoo#1498). It is saved here once the page itself
     /// shows he swiped: the words kept as he dragged are off the screen, the page on it holds the place named, his hand
-    /// is off it, and nothing has happened since. Otherwise the drag's page is still to come. One drag, one page.
+    /// is off it, and he has done nothing since. Otherwise the drag's page is still to come. One drag, one page.
     private func lookForThePageHisDragBrought(_ locator: Locator, from before: Locator?) {
         guard dragOwesItsPage, !isWarming, !recordingOwed, !placeOwed, let before, Self.pageMoved(before, locator),
               reflowSettledAt.map({ Date().timeIntervalSince($0) < reflowReportWindow }) == true,
               jumpOnItsWay?.move != moves || recordedMoves == moves, hisNewestJump?.isBack != false,
               goingBack == nil, strayBack == nil, strayJump == nil else { return }
-        // Its touch still pending in a book moved in: the report saves its page, as at any other time.
-        guard !(touchedSinceLocation && hasMoved) else { return dragOwesItsPage = false }
+        // Its touch still pending in a book moved in: the report saves its page, as at any other time. The page can be the
+        // layout's all the same, so the drag is spent only once the screen shows he swiped.
+        let savedByItsReport = touchedSinceLocation && hasMoved
         let movesNow = moves, reflow = reflowCount, dragsNow = drags, kept = wordsAsHeDragged
         Task { [weak self] in
-            guard let self, let shown = await self.page?.visibleRange(), let range = await self.page?.pageRange(),
-                  self.dragOwesItsPage, self.moves == movesNow, self.reflowCount == reflow, self.drags == dragsNow, !self.isClosed,
-                  !self.placeOwed, self.keeper.reflowing == nil, self.page?.isUnderHisHand != true,
-                  self.lastReported.map({ Self.samePage($0, locator) }) == true,
-                  range.contains(ReadingAnchor(href: locator.href.string, progression: locator.locations.progression ?? 0, text: nil))
-            else { return }
-            // Looked for in the text itself: Readium can name the next chapter with his words still on screen. With no words
-            // to look for (a cover, a picture), only another file tells: the layout moves a page within its own.
-            switch kept.map({ shown.verdict(for: ReadingAnchor(href: shown.href, progression: $0.progression, text: $0.text)) }) ?? .wordless {
-            case .lost: break
-            case .wordless, .unread: guard locator.href != before.href else { return }
-            default: return
+            var looks = 0
+            while true {
+                guard let self, self.dragOwesItsPage, self.moves == movesNow, self.reflowCount == reflow, self.drags == dragsNow,
+                      !self.isClosed, !self.placeOwed, self.keeper.reflowing == nil,
+                      self.lastReported.map({ Self.samePage($0, locator) }) == true else { return }
+                // Readium can name the page while it still coasts, and names it only once: looked at again as it rests.
+                if self.page?.isUnderHisHand != true {
+                    if await self.showsHeSwiped(to: locator, from: before, kept: kept) { break }
+                    looks += 1
+                    guard looks < 10 else { return }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
             }
-            readerLog.notice("location after reflow; his swipe's page, saved (reported \(Self.placeTag(locator), privacy: .public))")
+            guard let self, self.dragOwesItsPage, self.moves == movesNow, self.reflowCount == reflow, self.drags == dragsNow,
+                  !self.isClosed, !self.placeOwed, self.keeper.reflowing == nil, self.page?.isUnderHisHand != true,
+                  self.lastReported.map({ Self.samePage($0, locator) }) == true else { return }
             self.dragOwesItsPage = false
+            // The words of this page are his, whichever were taken on the way to it, and the next report is the layout's.
+            await self.captureAnchor()
+            guard self.moves == movesNow, self.reflowCount == reflow, self.drags == dragsNow, !self.isClosed else { return }
+            if self.pageTurn != .scroll { self.draggedSinceReflow = false }
+            guard !savedByItsReport else { return }
+            readerLog.notice("location after reflow; his swipe's page, saved (reported \(Self.placeTag(locator), privacy: .public))")
             self.hasMoved = true
             self.layoutOnly = false
-            // The words of this page are his, whichever were taken on the way to it.
-            self.draggedSinceReflow = true
             // Reading on, and a move of the page, as a swipe reported at any other time is.
             self.readOnAfterJump()
             self.hisSteps += 1
             self.landed(self.takeStep(), at: locator)
             await self.locationDidChange(locator, hisMove: true, asGiven: false)
+        }
+    }
+
+    /// Whether the screen shows he swiped to `locator`: his words (`kept`) off it, and the page on it holds that place.
+    private func showsHeSwiped(to locator: Locator, from before: Locator, kept: ReadingAnchor?) async -> Bool {
+        guard let shown = await page?.visibleRange(), let range = await page?.pageRange(),
+              range.contains(ReadingAnchor(href: locator.href.string, progression: locator.locations.progression ?? 0, text: nil))
+        else { return false }
+        // Looked for in the text itself: Readium can name the next chapter with his words still on screen. With no words
+        // to look for (a cover, a picture), only another file tells: the layout moves a page within its own.
+        switch kept.map({ shown.verdict(for: ReadingAnchor(href: shown.href, progression: $0.progression, text: $0.text)) }) ?? .wordless {
+        case .lost: return true
+        case .wordless, .unread: return locator.href != before.href
+        default: return false
         }
     }
 

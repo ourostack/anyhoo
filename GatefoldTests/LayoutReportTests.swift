@@ -71,6 +71,7 @@ final class DriftingPage: ReaderPage {
         let page: DriftingPage
         let app: AppModel
         let publication: Publication
+        let sync: StubSync
     }
 
     static let hisWords = "these are the words at the top of the page he is reading now"
@@ -94,7 +95,7 @@ final class DriftingPage: ReaderPage {
         // Readium's first report: the page the book opened on.
         await model.locationDidChange(start)
         try await Task.sleep(for: .milliseconds(300))
-        return Fixture(model: model, page: page, app: app, publication: publication)
+        return Fixture(model: model, page: page, app: app, publication: publication, sync: sync)
     }
 
     /// Readium's report of the next chapter's first page: a different boundary, a different file.
@@ -358,12 +359,13 @@ final class DriftingPage: ReaderPage {
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    /// The boundary the layout names before his swipe's page comes is not saved, and the swipe's page still is.
-    @Test func aBoundaryNamedBeforeASwipesPageIsNotSavedForIt() async throws {
-        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+    /// The boundary the layout names before his swipe's page comes doesn't take the swipe's save, in a book he had already
+    /// moved in too, where it spends the drag's touch.
+    @Test(arguments: [false, true]) func aBoundaryNamedBeforeASwipesPageIsNotSavedForIt(movedBefore: Bool) async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: movedBefore)
         let saved = f.model.keptPlace?.locations.progression
         try await Self.namesAnotherBoundary(f)
-        #expect(f.model.keptPlace?.locations.progression == saved, "the layout's boundary was saved as his swipe")
+        if !movedBefore { #expect(f.model.keptPlace?.locations.progression == saved, "the layout's boundary was saved as his swipe") }
         let next = try Self.nextChapter(f)
         f.page.words = Self.nextWords
         f.page.currentLocation = next
@@ -419,21 +421,6 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
-    /// He drags while a landing is on its way, and it names its own page (a Cloud landing, Back): the drag is spent, and the
-    /// layout's next page isn't saved over it.
-    @Test func aLandingNamedAfterADragEndsItsClaim() async throws {
-        let f = try await Self.dragsJustAfterAReflow(movedBefore: true)
-        let next = try Self.nextChapter(f)
-        f.page.words = Self.nextWords
-        f.page.currentLocation = next
-        await f.model.locationDidChange(next, hisMove: true)
-        let landed = try await Self.saves(f, next)
-        try #require(landed, "the landing was never saved")
-        try await Self.theLayoutMovesThePage(f)
-        #expect(f.model.keptPlace?.locations.progression == next.locations.progression, "the layout's page was saved over the landing")
-        f.model.close()
-    }
-
     /// A cover has no words to look for: a swipe off it, into the next file, is saved, and a boundary the layout names in the
     /// cover's own file is not.
     @Test func aSwipeOffAPageWithNoWordsIsSaved() async throws {
@@ -463,13 +450,86 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
-    /// A page named while his finger still holds it is one on its way, and is not saved.
-    @Test func aPageUnderHisHandIsNotSaved() async throws {
+    /// Readium names the page once, while it still coasts: it isn't saved on its way, and is once it rests.
+    @Test func aPageNamedAsItCoastsIsSavedOnceItRests() async throws {
         let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
         let saved = f.model.keptPlace?.locations.progression
+        let next = try Self.nextChapter(f)
         f.page.underHisHand = true
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.locations.progression == saved, "a page still on its way was saved")
+        f.page.underHisHand = false
+        let rested = try await Self.saves(f, next)
+        #expect(rested, "the page came to rest and was never saved")
+        f.model.close()
+    }
+
+    /// The page's text still answers with the words he left as Readium names the next page: looked at again, it is saved.
+    @Test func aSwipeWhoseTextAnswersLateIsSaved() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let next = try Self.nextChapter(f)
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        try await Task.sleep(for: .milliseconds(150))
+        f.page.words = Self.nextWords
+        let saved = try await Self.saves(f, next)
+        #expect(saved, "the page he swiped to was never saved")
+        f.model.close()
+    }
+
+    /// Once his swipe is saved the drag is spent: the page the layout names next takes neither the place nor the words the
+    /// next fold puts back, however late the page answered.
+    @Test func aSavedSwipeKeepsItsWordsFromTheLayoutsNextPage() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: true)
+        await f.model.locationDidChange(f.page.currentLocation!)
+        f.page.beforeRange = { try? await Task.sleep(for: .milliseconds(150)) }
+        let next = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        let saved = try await Self.saves(f, next)
+        try #require(saved, "the page he swiped to was never saved")
         try await Self.theLayoutMovesThePage(f)
-        #expect(f.model.keptPlace?.locations.progression == saved, "a page still under his finger was saved")
+        #expect(f.model.keptPlace?.locations.progression == next.locations.progression, "the layout's page was saved over his swipe's")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his words")
+        f.model.close()
+    }
+
+    /// He takes the Cloud's place just after a fold and drags as it lands: the landing is his place, and the page the layout
+    /// names next isn't saved over it.
+    @Test func aCloudLandingEndsADragsClaim() async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let mapper = try #require(await ReaderSyncTests.mapper(f.publication))
+        await f.sync.setRemote(try await ReaderSyncTests.inkPadPlace(f.publication, mapper, index: 12, percent: 40))
+        await f.model.checkRemote()
+        for _ in 0..<200 where f.model.suggestion == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.model.suggestion != nil, "the Cloud's place was never offered")
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        var dragged = false
+        f.model.landingWriteWait = { [model = f.model] in
+            guard !dragged else { return }
+            dragged = true
+            model.noteInteraction()
+            model.noteDrag()
+        }
+        f.page.words = Self.nextWords
+        await f.model.acceptSuggestion()
+        try #require(dragged, "the landing was never recorded")
+        let landed = try #require(f.page.currentLocation)
+        // Readium names the landing's page again, which spends the drag's touch.
+        await f.model.locationDidChange(landed)
+        try await Task.sleep(for: .milliseconds(200))
+        let kept = f.model.keptPlace?.locations.progression
+        try await Self.theLayoutMovesThePage(f)
+        #expect(f.model.keptPlace?.locations.progression == kept, "the layout's page was saved over the Cloud's place")
         f.model.close()
     }
 
