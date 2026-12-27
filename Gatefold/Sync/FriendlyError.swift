@@ -58,6 +58,18 @@ enum FriendlyError: Equatable {
     /// What to show, or nil for a cancellation (show nothing).
     static func message(for error: Error) -> String? { FriendlyError(error).message }
 
+    /// The sign-in screen's words: as `message(for:)`, but after too many tries they say how long to wait, when the
+    /// Cloud said (gatefold#1380). Rounded up, so he is never told to try too soon.
+    static func signInMessage(for error: Error) -> String? {
+        guard let cloud = error as? CloudError, case let .rateLimited(wait?) = cloud, wait > 0, wait <= 24 * 60 * 60 else {
+            return message(for: error)
+        }
+        let minutes = Int((wait / 60).rounded(.up))
+        let hours = Int((wait / 3600).rounded(.up))
+        let when = minutes == 1 ? "a minute" : minutes == 60 ? "an hour" : minutes <= 120 ? "\(minutes) minutes" : "\(hours) hours"
+        return "That's a lot of sign\u{2011}ins for PocketBook Cloud. Try again in \(when)."
+    }
+
     var message: String? {
         switch self {
         case .cancelled: nil

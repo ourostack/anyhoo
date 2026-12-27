@@ -97,6 +97,34 @@ import Testing
         o.model.close()
     }
 
+    /// Mapping a place reads its chapter, and a stalled load holds that read (anyhoo#240). His page is saved meanwhile,
+    /// with no leave to save it, and the write that maps it lands over it on the same page.
+    @Test func aPlaceIsKeptWhileItsChapterIsStillBeingRead() async throws {
+        let o = try await open()
+        _ = try await turnAndKeep(o, to: 0.12)
+        let held = LeaveGate()
+        o.model.mappingWait = { await held.wait() }
+        o.model.unmappedPlaceWait = .milliseconds(20)
+        let turnedFound = await ReaderSyncTests.locate(o.publication, 0.31)
+        let turned = try #require(turnedFound)
+        o.page.currentLocation = turned
+        o.model.userTurnedPage()
+        try await o.untilWaiting(at: held)
+        let records = o.model.placeRecords
+        // A hang guard only: the save comes 20 ms after the wait began.
+        for _ in 0..<400 where o.saved()?.locations.progression != turned.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+        let early = o.saved()
+        #expect(early?.locations.progression == turned.locations.progression, "his page waits on its chapter: \(early?.locations.progression ?? -1) is kept")
+        #expect(early?.text.highlight != nil, "kept without his words")
+
+        await held.open()
+        try await o.turnEnded()
+        #expect(o.model.placeRecords > records, "the write with its position never landed")
+        let after = o.saved()
+        #expect(after?.locations.progression == turned.locations.progression, "the write with its position moved the place")
+        o.model.close()
+    }
+
     /// The leaf is still falling (Readium is already on the page beneath; the turn counts when it lands) when
     /// the app goes inactive: that page is written at once, with the words read while it fell. The landing
     /// then keeps it, with its own read of his words.

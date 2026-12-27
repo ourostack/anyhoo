@@ -11,7 +11,7 @@ import WebKit
 /// 46568767335). From the tap the screen is never blank: the veil holds, the loading sign over it from 1 s, until the
 /// chapter's words show; a tap on the veil brings up the controls; a jump elsewhere ends the wait. When the reload
 /// doesn't bring the chapter either, the last resort shows it at his anchor.
-@MainActor @Suite(.serialized) struct LastResortHostTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct LastResortHostTests {
     /// A reader on Pride and Prejudice in a window, its first page loaded and its contents read.
     struct Rig {
         let model: ReaderModel
@@ -25,6 +25,7 @@ import WebKit
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
     static func rig(_ name: String) async throws -> Rig {
+        try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)

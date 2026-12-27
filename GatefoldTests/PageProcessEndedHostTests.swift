@@ -10,7 +10,7 @@ import WebKit
 /// its page again at once, at his place, rather than waiting on scripts the page will never answer (gatefold#1037). The
 /// end is told as WebKit tells it, to the page's web view's navigation delegate (Readium's spread), which says so to the
 /// reader (`SpreadLoadEvent.terminated`, ourostack/swift-toolkit#37).
-@MainActor @Suite(.serialized) struct PageProcessEndedHostTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct PageProcessEndedHostTests {
     /// The page's web view, where WebKit's navigation delegate is.
     private static func webView(in view: UIView) -> WKWebView? {
         if let web = view as? WKWebView { return web }

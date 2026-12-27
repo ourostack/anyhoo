@@ -7,7 +7,7 @@ import WebKit
 /// view whose new page process is still launching or loading, and a script sent to it waits for that: the underline
 /// probe asked it first and stood still for over 3 s, so `reader.underline` was still empty, or still its 0 from before
 /// the mark, when the test read it, with "Darcy's" marked on the page (main run 47887912628, probe run 47917674061).
-@MainActor struct ProbeWebViewsOnScreenTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct ProbeWebViewsOnScreenTests {
     @Test func aWebViewOffScreenIsNotAsked() {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 466, height: 543))
         let page = WKWebView(frame: host.bounds)
