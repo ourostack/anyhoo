@@ -17,6 +17,11 @@ final class PagesUITests: XCTestCase {
             if ["Main job 2: Reading", "Your Page", "Fine-Tune"].contains(page) {
                 XCTAssertTrue(el("banner.tab").waitForExistence(timeout: 120), "\(page): the e-reader's offer never folded into its tab")
             }
+            // A chapter shows its page once the book is measured up to it, which takes longer on a slow Mac.
+            if page == "Contents" {
+                let measured = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chapter XV, '")).firstMatch
+                XCTAssertTrue(measured.waitForExistence(timeout: 120), "Contents: the chapters never got their page numbers")
+            }
             feel.expect(feel.savePage(page))
         }
         let base = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES"]

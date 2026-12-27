@@ -1749,6 +1749,25 @@ def selftest():
           and not job_runs(text, "unit", {}, proven, "push"),
           "a main push the proof passed still builds and unfolds when it touches the reader (nobody else unfolds)")
     check(not job_runs(text, "build", {}, {**proven, "reader": "false"}, "push"), "a proven push off the reader builds nothing")
+    same = {**proven, "reader": "false", "same-app": "true"}  # an earlier main run passed this app (#1494)
+    check(not any(job_runs(text, j, {}, same, "push") for j in ("build", "unit", "release", "unfold", "ipad-place", "ipad-undo", "ipad-taps", "ipad-reviewer", "duo")),
+          "a main push whose app an earlier main run passed asks for no Mac")
+    check(job_runs(text, "ci-scripts", {}, same, "push") and not job_runs(text, "ci-scripts", {}, proven, "push"),
+          "...but still runs the CI scripts' offline tests, which an identical tree doesn't")
+    # ...and `GatefoldCore tests` judges them: TestFlight's gate reads only the required checks.
+    judge = re.search(r"- name: The CI scripts' offline tests passed.*\n        if: \$\{\{ (.*) \}\}\n", text)
+    check(bool(judge) and evaluate(judge.group(1), _ctx({}, same, "push")) is True
+          and evaluate(judge.group(1), _ctx({}, proven, "push")) is False, "...whose failure still fails GatefoldCore tests")
+    script = re.search(r"RESULT: \$\{\{ needs\.ci-scripts\.result \}\}\n        run: \|\n          (.*)\n", text)
+    ends = [subprocess.run(["bash", "-c", script.group(1)], env={"PATH": os.environ["PATH"], "RESULT": r}, capture_output=True).returncode
+            for r in ("success", "failure", "cancelled", "skipped")] if script else []
+    check(ends == [0, 1, 1, 1], f"...by its own script, whatever but success they ended: {ends}")
+    check("same-app: ${{ steps.proof.outputs.same-app }}" in text, "`changes` passes on that the app was proven, not the tree")
+    proof = "\n".join(_shards().jobs(text)["changes"])
+    check(re.search(r'\[ "\$EVENT" = push \] && python3 -I scripts/ci-proof\.py --same-app', proof) is not None
+          and proof.count("--same-app") == 1, "only a main push looks for an earlier run of the same app")
+    check('if [ "$SAME_APP" = true ]; then' in proof and "SAME_APP: ${{ steps.proof.outputs.same-app }}" in proof,
+          "a push whose app an earlier run unfolded doesn't unfold again")
     only = {"app": "false", "native": "true", "reader": "true"}
     check(job_runs(text, "build", {}, only, "workflow_dispatch") and not job_runs(text, "core", {}, only, "workflow_dispatch"),
           "an unfold-only dispatch builds and unfolds, and runs nothing else")
