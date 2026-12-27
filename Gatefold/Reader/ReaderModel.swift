@@ -362,16 +362,20 @@ final class ReaderModel {
     /// back to its start): neither is a jump's first step. Before the book is indexed the percent path
     /// has no file, and its first step is judged by page alone.
     private func isLandingsOwnPage(_ l: Locator, after before: Locator?) -> Bool {
+        isOwnPage(l, of: landingAim, file: landingAimFile, after: before)
+    }
+    /// The same for any jump of ours bound for `aim` in `aimFile`; `slack` pages either side of it count as its own.
+    private func isOwnPage(_ l: Locator, of aim: Double, file: String?, after before: Locator?, slack: Int = 0) -> Bool {
         guard let total = l.locations.totalProgression else { return true }
-        if let aimFile = landingAimFile, l.href.string == aimFile, (l.locations.progression ?? 0) == 0 {
+        if let aimFile = file, l.href.string == aimFile, (l.locations.progression ?? 0) == 0 {
             guard let before else { return true }
             if before.href.string == aimFile, (before.locations.progression ?? 0) > 0 { return false }
             guard let i = readingOrderHrefs.firstIndex(of: aimFile), i > 0, before.href.string == readingOrderHrefs[i - 1] else { return true }
             return false
         }
-        if let a = screenPage(atTotal: total), let b = screenPage(atTotal: landingAim) { return a == b }
-        guard chapterMap.positionCount > 1 else { return abs(total - landingAim) < 0.000_1 }
-        return chapterMap.page(at: total) == chapterMap.page(at: landingAim)
+        if let a = screenPage(atTotal: total), let b = screenPage(atTotal: aim) { return abs(a - b) <= slack }
+        guard chapterMap.positionCount > 1 else { return abs(total - aim) < 0.000_1 }
+        return abs(chapterMap.page(at: total) - chapterMap.page(at: aim)) <= slack
     }
     private var landing: Bool { landingMove == moves }
     /// The Cloud place behind the banner, so accepting it records that exact place.
@@ -1324,14 +1328,18 @@ final class ReaderModel {
             }
             // The picture never lifts onto a page still loading (#38), nor one the open's settle is moving.
             await host?.waitWhileLoading()
-            for _ in 0..<Self.revealLooks where openSettleGoing && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
             // A turn asked of the picture: its lifted leaf lands on the live page beneath, then the
             // picture goes. Without a lifted leaf (no leaf to lift), the turn plays on the live page.
             // Asked after a jump still on its way, it is the newer move: it is played where the jump lands.
             // One asked before the jump is dropped below, and holds nothing.
-            if app.reopenQueuedTurn != nil {
-                for _ in 0..<240 where host?.jumpUnderWay == true && hisMoves == movesAtQueuedTurn && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
-            }
+            // Both waited for together: a settle that began its move during the wait for the jump was still moving the page
+            // as the picture lifted, or turned the leaf's own turn away (gatefold#66).
+            await Self.untilNothingMoves(
+                // For a turn, Readium's own work too: it refuses a turn while busy, and his swipe was lost (gatefold#1457).
+                settling: { (self.openSettleGoing || self.app.reopenQueuedTurn != nil && self.hisMoves == self.movesAtQueuedTurn
+                              && self.host?.navigator.isNavigating == true) && !self.isClosed },
+                jumping: { self.app.reopenQueuedTurn != nil && self.host?.jumpUnderWay == true && self.hisMoves == self.movesAtQueuedTurn && !self.isClosed },
+                beat: { try? await Task.sleep(for: .milliseconds(50)) })
             // Closed meanwhile: the picture and its turn went with the book.
             guard !isClosed else { return }
             let same = !reopenAdapted && (reopenPageFrame.map { abs($0.minY - layout.pageFrame.minY) < 1 && abs($0.height - layout.pageFrame.height) < 1 && abs($0.width - layout.pageFrame.width) < 1 } ?? true)
@@ -1362,6 +1370,20 @@ final class ReaderModel {
             pageShownAt = Date()
             if LaunchOptions.isUITest { refreshBookmarkState(await page?.visibleRange()) }
             readerLog.notice("reopen: the live page took the picture's place at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (\(same ? "same layout, swapped" : "laid out differently, faded", privacy: .public))")
+        }
+    }
+
+    /// Waits, in looks, until neither the open's settle nor a jump of his is moving the page, each look asking both. Each
+    /// has its own bound, so a move that never ends can't keep the picture up.
+    static func untilNothingMoves(settling: () -> Bool, jumping: () -> Bool, settleLooks: Int = revealLooks, jumpLooks: Int = 240,
+                                  beat: () async -> Void) async {
+        var settled = 0, jumped = 0
+        while true {
+            let settle = settled < settleLooks && settling(), jump = jumped < jumpLooks && jumping()
+            guard settle || jump else { return }
+            if settle { settled += 1 }
+            if jump { jumped += 1 }
+            await beat()
         }
     }
 
@@ -1947,7 +1969,7 @@ final class ReaderModel {
         guard !isClosed, hisSteps == hisAtTap else { return }
         // The pages riffle past on the way, the way a thumb finds a place in a real book.
         var back: Int?
-        let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression) {
+        let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression, from: .offer) {
             back = await self.land(on: locator, progression: s.targetProgression, target: aim, cloud: cloud,
                                    rememberBack: !own, publishes: false, hisAtTap: hisAtTap)
         }
@@ -2445,7 +2467,7 @@ final class ReaderModel {
             let onTop = await page?.settleLanding(anchor) { [weak self] in
                 guard let self else { return false }
                 return self.moves == move && self.hisMoves == his && self.steps == step
-                    && self.keeper.reflowing == nil && !self.isClosed
+                    && self.keeper.reflowing == nil && !self.turnFalling && !self.isClosed
             } ?? false
             if settlingLanding?.move == move { settlingLanding = nil }
             if onTop { wordsOnTop = words }
@@ -2714,7 +2736,8 @@ final class ReaderModel {
 
     private func settle(on locator: Locator, move: Int, his: Int? = nil, loaded: Bool = false, offerOnceInView: Bool = false) async {
         guard let words = locator.text.highlight.map(ReaderJS.normalize), let probe = Self.settleProbe(locator) else { return }
-        func current() -> Bool { moves == move && his.map { hisSteps == $0 } != false && !isClosed }
+        // A turn of his that has committed counts as a move only once its leaf lands (gatefold#66).
+        func current() -> Bool { moves == move && his.map { hisSteps == $0 } != false && !turnFalling && !isClosed }
         let t0 = ContinuousClock.now
         for round in 0..<4 {
             // A page already loaded (the standby) can be read at once.
@@ -4143,10 +4166,10 @@ final class ReaderModel {
         if swiped && noMoveOfOurs { readOnAfterJump() }
         // A swipe is a move of the page too (a late Back after it puts the page back here). A Back freed
         // by its count never reported its move, so with one out a swipe counts without a report since;
-        // but not one in its chapter, which may be that trip landing (Readium reports before the jump
+        // but not one on that trip's own page, which may be it landing (Readium reports before the jump
         // returns). Whatever such a report kept, the trip's return writes his place again (`goBack`),
         // unless a newer move still on its way does.
-        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && !isStrayChapter(locator) {
+        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && !mayBeStrayLanding(locator, after: reportedBefore) {
             hisSteps += 1
             landed(takeStep(), at: locator)
         }
@@ -4439,9 +4462,9 @@ final class ReaderModel {
             // Turning into the next resource, Readium can name the old one until the new one has
             // loaded, and its update arrives mid-turn when it's ignored. Look again once it has.
             try? await Task.sleep(for: .milliseconds(700))
-            // Not a freed Back's chapter while it is out: that page may be the trip landing, not this turn.
-            if let later = page?.currentLocation, isStrayChapter(later) {
-                readerLog.notice("turn: second look found a freed Back's chapter, skipped")
+            // Not a freed Back's own page while it is out: that may be the trip landing, not this turn.
+            if let later = page?.currentLocation, mayBeStrayLanding(later, after: first) {
+                readerLog.notice("turn: second look found a freed Back's own page, skipped")
                 return
             }
             // Not a turn that landed under a reflow that puts its page back: Readium's location now is the restore's,
@@ -4832,7 +4855,7 @@ final class ReaderModel {
             if his { jumpOnItsWay = (locator, move, lastReported ?? page?.currentLocation) }
             isJumpingToPlace = his
             var outcome = RefusedJumps.Outcome.taken
-            let jump = await veiled(toward: locator.href) {
+            let jump = await veiled(toward: locator.href, from: his ? .init(path) : .other) {
                 // A newer move began while the veil pictured the page he left: its go went first, and this one stays.
                 guard self.moves == move else {
                     if his { self.host?.probeEnded(path, "overtaken") }
@@ -5260,7 +5283,7 @@ final class ReaderModel {
         let unveiled = !JumpLanding.veils(from: shown, to: locator.href.string)
         let path: RefusedJumpCounts.Path = markingTheMatch ? .search : .highlight
         var outcome = RefusedJumps.Outcome.taken
-        let jump = await veiled(toward: locator.href, recheck: recheck, unveiled: unveiled) {
+        let jump = await veiled(toward: locator.href, from: .init(path), recheck: recheck, unveiled: unveiled) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken
             // A jump that never went has no match on its page to settle on.
@@ -5413,7 +5436,7 @@ final class ReaderModel {
                     guard self.backGoOut == trip else { await self.backBeat(); continue }
                     readerLog.notice("back: trip \(trip, privacy: .public) overtaken by a move of his after \(beats, privacy: .public) beats; ended quietly")
                     self.goingBack = nil
-                    self.strayBack = (jump, back.href)
+                    self.strayBack = (jump, back)
                     self.host?.abandonVeil(jump: jump)
                     return
                 }
@@ -5435,7 +5458,7 @@ final class ReaderModel {
             guard let self, self.goingBack == trip, !self.isClosed, self.moves == move, self.steps == jump else { return }
             readerLog.notice("back: trip \(trip, privacy: .public) ran out of reads (\(budget.spent, privacy: .public) read, \(budget.waited, privacy: .public) waiting on the load); Back is free again and says so")
             self.goingBack = nil
-            self.strayBack = (jump, back.href)
+            self.strayBack = (jump, back)
             // Only this trip's own veil, or the one it was about to put up.
             self.host?.abandonVeil(jump: jump)
             // He sees that it didn't go, and one more tap tries again: the pill stays, its way back kept.
@@ -5458,7 +5481,7 @@ final class ReaderModel {
         // start). Never once he has moved on or the trip was given up.
         // A swipe under the veil (slide mode) is a step of his, not a move: that also ends the re-sends.
         var sends = 0, backLanded = false, backByScreen = false
-        await veiled(step: jump, keepsItsOwnWatch: true) {
+        await veiled(step: jump, from: .back, keepsItsOwnWatch: true) {
             guard let inFile = back.locations.progression, inFile > 0 else {
                 // Not over a move of his made while the old page was pictured.
                 guard self.goingBack == trip, self.moves == move, self.steps == jump, !self.isClosed else { return }
@@ -5571,11 +5594,20 @@ final class ReaderModel {
     /// The Back trip under way: a second tap meanwhile is not a second jump.
     @ObservationIgnored private var goingBack: Int?
     @ObservationIgnored private var backTrips = 0
-    /// A Back trip freed by its count whose jump hasn't come back yet: its step and its chapter.
-    @ObservationIgnored private var strayBack: (jump: Int, href: AnyURL)?
-    /// A page in that trip's chapter may be the trip landing: no swipe or turn takes it as where it went.
-    private func isStrayChapter(_ l: Locator) -> Bool {
-        strayBack.map { $0.href == l.href } ?? strayJump.map { $0.href == l.href } ?? false
+    /// A Back trip freed by its count whose jump hasn't come back yet: its step and its place.
+    @ObservationIgnored private var strayBack: (jump: Int, to: Locator)?
+    /// That trip's own page, give or take one, or its chapter's start may be the trip landing: no swipe or turn takes it
+    /// as where it went. Any other page of the chapter is his (gatefold#63: a swipe there during the hang was undone by
+    /// the late Back). `before` is the page he was on. Another jump out past its veil still claims its whole chapter.
+    private func mayBeStrayLanding(_ l: Locator, after before: Locator?) -> Bool {
+        if let to = strayBack?.to {
+            guard to.href == l.href else { return false }
+            // Its chapter's start, wherever he was: a late landing names it before the page itself.
+            if (l.locations.progression ?? 0) == 0 { return true }
+            guard let aim = to.locations.totalProgression else { return true }
+            return isOwnPage(l, of: aim, file: to.href.string, after: before, slack: 1)
+        }
+        return strayJump.map { $0.href == l.href } ?? false
     }
     var isGoingBack: Bool { goingBack != nil }
     /// Reads the Back trip under way (or the last one) has spent waiting on its chapter's load, for a test's

@@ -89,6 +89,7 @@ final class UnconfirmedJumpPage: ReaderPage {
         let page = UnconfirmedJumpPage(at: opening, readsUnconfirmed: JumpLanding.resendEvery * 3, turnAtRead: 3)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         let target = await ReaderSyncTests.locate(publication, 0.31), next = await ReaderSyncTests.locate(publication, 0.32)
         return Opened(app: app, model: model, page: page, target: try #require(target), next: try #require(next))

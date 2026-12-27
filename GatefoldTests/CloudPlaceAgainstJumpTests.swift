@@ -45,6 +45,7 @@ import Testing
         let start = try #require(first).copy(locations: { $0.totalProgression = 0 })
         let page = ScriptedPage(at: start)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: goTo)
+        model.judgeLaunchJumpByReads()
         model.pageStore = ScreenPageStore(directory: URL.temporaryDirectory.appending(path: "screen-pages-\(UUID().uuidString)"))
         page.model = model
         return Opening(model: model, page: page, app: app, start: start, target: target, cloudHref: cloudHref)

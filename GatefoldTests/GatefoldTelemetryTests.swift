@@ -366,12 +366,14 @@ struct GatefoldPlaceTelemetryTests {
 
     /// A jump's and an open's timing go out bucketed, under a fixed set of names, with nothing about the book.
     @Test func aJumpSendsOnlyItsBucketedTimes() {
-        let p = GatefoldTelemetry.jumpProperties(riffled: false, msToArrive: 180, msToLift: 7593)
-        #expect(Set(p.keys) == ["veil", "ms_to_arrive", "ms_to_lift"])
+        let p = GatefoldTelemetry.jumpProperties(veil: .dim, from: .search, msToArrive: 180, msToLift: 7593)
+        #expect(Set(p.keys) == ["veil", "jump_from", "ms_to_arrive", "ms_to_lift"])
         #expect(p["veil"] == .string("dim"))
+        #expect(p["jump_from"] == .string("search"))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .none, from: .link, msToArrive: 90, msToLift: 90)["veil"] == .string("none"))
         #expect(p["ms_to_arrive"] == .int(250))
         #expect(p["ms_to_lift"] == .int(8000))
-        #expect(GatefoldTelemetry.jumpProperties(riffled: true, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
+        #expect(GatefoldTelemetry.jumpProperties(veil: .riffle, from: .offer, msToArrive: 0, msToLift: 90_000)["ms_to_lift"] == .int(64000))
     }
 
     @Test func anOpenSendsOnlyItsBucketedTimeAndHowItShowed() {
@@ -492,6 +494,21 @@ struct GatefoldPlaceTelemetryTests {
         #expect(p["to_first_frame"] == .int(4000))
         #expect(p["to_covers_drawn"] == .int(4000))
         #expect(p["prewarmed"] == .bool(false))
+    }
+
+    /// A launch that came forward after its first frame says how long it waited, its time to that frame unchanged, so
+    /// it can be told from the rest; one that wasn't timed says only why, that wait and the prewarm (gatefold#1070).
+    @Test func aLaunchThatWaitedSaysSoAndOneNotTimedSaysWhy() {
+        let p = GatefoldTelemetry.launchHoldProperties(ms: 90, kind: .cold, opensTo: .shelf, toFirstFrameMs: 900,
+                                                       toCoversDrawnMs: nil, waitedMs: 700, prewarmed: false, ownBeforeFirstFrameMs: 37)
+        #expect(p["waited"] == .int(1000))
+        #expect(p["to_first_frame"] == .int(1000))
+        let left = GatefoldTelemetry.launchUnmeasuredProperties(.left, waitedMs: nil, prewarmed: true)
+        #expect(Set(left.keys) == ["why", "prewarmed"], "it was on screen already")
+        #expect(left["why"] == .string("left"))
+        let ahead = GatefoldTelemetry.launchUnmeasuredProperties(.background, waitedMs: 60_000, prewarmed: true)
+        #expect(ahead["why"] == .string("background"))
+        #expect(ahead["waited"] == .int(64000))
     }
 
     /// A launch whose process start the kernel didn't give sends no times; one into a book, whose shelf is under it,

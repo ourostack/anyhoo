@@ -6,8 +6,9 @@ import UIKit
 /// Watches the frames of the 5 s after the first (`LaunchHold`) and sends the longest gap between them, bucketed, with
 /// whether the launch was cold or warm, whether it opened to the shelf or into a book, and on a shelf launch the first
 /// frame on which every cover in view was drawn (gatefold#1131). The window opens when the shelf's first `.task` runs (`LaunchClock.firstFrame`),
-/// a moment after the first frame is up. A launch that leaves the screen inside the 5 s (to the background, or under
-/// Control Center, a call or a system alert) is not sent.
+/// a moment after the first frame is up, or when an app still in the background then comes forward. A launch that leaves the screen inside the 5 s (to the background, or under
+/// Control Center, a call or a system alert) isn't timed, nor is one iOS made in the background that comes forward long
+/// after; each sends why instead (`LaunchHold.Unmeasured`), so missing times can be told from missing launches.
 @MainActor
 final class LaunchHoldWatch: NSObject {
     private static var started = false
@@ -21,17 +22,20 @@ final class LaunchHoldWatch: NSObject {
     /// Whether the shelf's covers are drawn; asked each frame of a shelf launch until they are.
     private let coversDrawn: @MainActor () -> Bool
     private let toFirstFrameMs: Int?
+    /// How long after the first frame the app came forward; nil when it was on screen already.
+    private let waitedMs: Int?
     private let prewarmed: Bool
     private var link: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
 
     private init(firstFrame: Double, kind: LaunchHold.Kind, opensTo: LaunchHold.Opens,
-                 coversDrawn: @escaping @MainActor () -> Bool, toFirstFrameMs: Int?, prewarmed: Bool) {
+                 coversDrawn: @escaping @MainActor () -> Bool, toFirstFrameMs: Int?, waitedMs: Int?, prewarmed: Bool) {
         hold = LaunchHold(firstFrame: firstFrame)
         self.kind = kind
         self.opensTo = opensTo
         self.coversDrawn = coversDrawn
         self.toFirstFrameMs = toFirstFrameMs
+        self.waitedMs = waitedMs
         self.prewarmed = prewarmed
     }
 
@@ -50,12 +54,48 @@ final class LaunchHoldWatch: NSObject {
                                                              queue: .main) { _ in
             MainActor.assumeIsolated { ran(now: Date().timeIntervalSince1970, defaults: .standard) }
         }
-        // Launched into the background (a prewarm, a background fetch): no one sees its frames.
-        guard UIApplication.shared.applicationState != .background else { return }
-        let watch = LaunchHoldWatch(firstFrame: CACurrentMediaTime(), kind: kind, opensTo: opensTo,
-                                    coversDrawn: coversDrawn, toFirstFrameMs: toFirstFrameMs, prewarmed: prewarmed)
-        current = watch
-        watch.start()
+        // iOS may still count the app as in the background as its first frame draws, though he is opening it, which may
+        // be why real devices reported almost none of their launches (gatefold#1070). Its frames are watched once it comes
+        // forward, and `waited` says such a launch apart.
+        whenForward(inBackground: UIApplication.shared.applicationState == .background) { waitedMs in
+            // Started ahead of him (a prewarm) and opened later: he wasn't waiting for its first frame.
+            guard LaunchHold.isHisLaunch(cameForwardAfterMs: waitedMs ?? 0) else { return unmeasured(.background, waitedMs: waitedMs) }
+            let watch = LaunchHoldWatch(firstFrame: CACurrentMediaTime(), kind: kind, opensTo: opensTo, coversDrawn: coversDrawn,
+                                        toFirstFrameMs: toFirstFrameMs, waitedMs: waitedMs, prewarmed: prewarmed)
+            current = watch
+            watch.start()
+        }
+    }
+
+    /// Runs `then` once the app is coming on screen, with how long that took in milliseconds: at once, with
+    /// nil, unless `inBackground`, else at the first notice that it is entering the foreground or active. `now`'s clock goes on
+    /// while the device sleeps, so an app opened an hour later never reads as a moment.
+    static func whenForward(inBackground: Bool, center: NotificationCenter = .default,
+                            now: @escaping @MainActor () -> Date = { Date() },
+                            then: @escaping @MainActor (Int?) -> Void) {
+        guard inBackground else { return then(nil) }
+        let from = now()
+        let wait = ForwardWait()
+        wait.observers = [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard !wait.observers.isEmpty else { return }
+                    wait.observers.forEach(center.removeObserver)
+                    wait.observers = []
+                    then(max(0, Int((now().timeIntervalSince(from) * 1_000).rounded())))
+                }
+            }
+        }
+    }
+
+    /// One wait's observers, kept until it ends.
+    @MainActor private final class ForwardWait {
+        var observers: [NSObjectProtocol] = []
+    }
+
+    private static func unmeasured(_ why: LaunchHold.Unmeasured, waitedMs: Int?) {
+        readerLog.notice("launch: not timed (\(why.rawValue, privacy: .public))")
+        GatefoldTelemetry.shared.capture("gatefold_launch_unmeasured", properties: GatefoldTelemetry.launchUnmeasuredProperties(why, waitedMs: waitedMs, prewarmed: prewarmed))
     }
 
     private static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
@@ -110,14 +150,13 @@ final class LaunchHoldWatch: NSObject {
         observers = []
         Self.current = nil
         guard let ms = hold.report else {
-            readerLog.notice("launch: left the screen inside the 5 s after the first frame; its hold isn't sent")
-            return
+            return Self.unmeasured(.left, waitedMs: waitedMs)
         }
         let covers = hold.coversDrawnMs.map { "\($0) ms after the first frame" } ?? "not inside the 5 s"
         readerLog.notice("launch: the longest gap between frames in the 5 s after the first, \(ms, privacy: .public) ms (\(LaunchHold.bucket(ms: ms), privacy: .public)), \(self.kind.rawValue, privacy: .public) launch to the \(self.opensTo.rawValue, privacy: .public); covers drawn \(self.opensTo == .shelf ? covers : "unmeasured (a book)", privacy: .public)")
-        let toCoversDrawnMs = toFirstFrameMs.flatMap { first in hold.coversDrawnMs.map { first + $0 } }
+        let toCoversDrawnMs = toFirstFrameMs.flatMap { first in hold.coversDrawnMs.map { first + (waitedMs ?? 0) + $0 } }
         let properties = GatefoldTelemetry.launchHoldProperties(ms: ms, kind: kind, opensTo: opensTo, toFirstFrameMs: toFirstFrameMs,
-                                                                toCoversDrawnMs: toCoversDrawnMs, prewarmed: prewarmed,
+                                                                toCoversDrawnMs: toCoversDrawnMs, waitedMs: waitedMs, prewarmed: prewarmed,
                                                                 ownBeforeFirstFrameMs: OwnLaunchWork.shared.ownMsBeforeFirstFrame)
         GatefoldTelemetry.shared.capture("gatefold_launch_hold", properties: properties)
     }
