@@ -2457,7 +2457,7 @@ final class ReaderModel {
             let onTop = await page?.settleLanding(anchor) { [weak self] in
                 guard let self else { return false }
                 return self.moves == move && self.hisMoves == his && self.steps == step
-                    && self.keeper.reflowing == nil && !self.isClosed
+                    && self.keeper.reflowing == nil && !self.turnFalling && !self.isClosed
             } ?? false
             if settlingLanding?.move == move { settlingLanding = nil }
             if onTop { wordsOnTop = words }
