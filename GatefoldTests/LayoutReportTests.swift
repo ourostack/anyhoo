@@ -18,6 +18,10 @@ final class DriftingPage: ReaderPage {
         self.words = words
     }
 
+    /// Whether Readium's loading sign is up.
+    var loadingChapter = false
+    var showsLoadingSign: Bool { loadingChapter }
+
     @discardableResult func go(to locator: Locator) async -> Bool { currentLocation = locator; return true }
     func go(to link: ReadiumShared.Link) async {}
 
@@ -156,13 +160,14 @@ final class DriftingPage: ReaderPage {
 
     /// What his finger does round a turn of the iPad, and whether the page after it is his move.
     enum Finger: String, CaseIterable {
-        case tapsBefore, tapsDuring, curlsAndSpringsBack, holdsThenSwipes
+        case tapsBefore, tapsDuring, curlsAndSpringsBack, dragsUnderTheLoadingSign, holdsThenSwipes
         var moves: Bool { self == .holdsThenSwipes }
-        var turning: PageTurnStyle { self == .holdsThenSwipes ? .slide : .curl }
+        var turning: PageTurnStyle { self == .holdsThenSwipes || self == .dragsUnderTheLoadingSign ? .slide : .curl }
     }
 
     /// He taps the page, which moves nothing, as the iPad turns: Readium's report of the page it laid out is no move of
-    /// his, and the saved place stays on his words (anyhoo#1376, main run 51743479747). Nor is a curl that springs back.
+    /// his, and the saved place stays on his words (anyhoo#1376, main run 51743479747). Nor is a curl that springs back,
+    /// nor a drag under Readium's loading sign, where the page has nothing to scroll (anyhoo#1443).
     /// In slide, a finger down as the iPad turns that then swipes is a move, and its page is kept.
     @Test(arguments: Finger.allCases) func aTapAsTheIPadTurnsIsNotAMove(_ finger: Finger) async throws {
         let f = try await Self.open()
@@ -181,11 +186,16 @@ final class DriftingPage: ReaderPage {
 
         // A tap that brings neither the controls nor a report: one that lets a jump's veil go, say.
         if finger != .tapsDuring { f.model.noteInteraction() }
+        if finger == .dragsUnderTheLoadingSign {
+            f.page.loadingChapter = true
+            f.model.noteDrag()
+            f.page.loadingChapter = false
+        }
         f.model.reflowReportWindow = 60
         f.model.keeper.reflowWillBegin(.rotation)
         f.model.reflowDidBegin()
         switch finger {
-        case .tapsBefore: break
+        case .tapsBefore, .dragsUnderTheLoadingSign: break
         case .tapsDuring: f.model.noteInteraction()
         case .curlsAndSpringsBack:
             f.model.noteDrag()
