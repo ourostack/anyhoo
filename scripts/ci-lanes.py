@@ -40,9 +40,11 @@ SHARD_LANES = 15
 # 08:20 pull requests' 16 shard lanes were full 70% of the time and a first try waited a median of 101 min from
 # `changes` to its start, while main ran a mean of 11.4 of its 19. Main's shard phase (a run's first shard to its
 # last, laid out longest first) is a median of 57 min on 19 lanes and 66 on 16; a pooled replay of the pull
-# requests' shards (inference) puts their median wait at 96 min on 16 lanes and 45 on 19. So 3 of main's lanes are
-# the pull requests' now: about 9 min more for a main run, about 50 min less for a pull request's shards.
-PICK_LANES = 18
+# requests' shards (inference) puts their median wait at 96 min on 16 lanes and 45 on 19. So 3 of main's lanes
+# went to the pull requests: about 9 min more for a main run, about 50 min less for a pull request's shards.
+# On 2026-12-27 three went to the unit tests, which every app pull request runs: over the two days before, 14 of 127
+# pull request runs used these lanes, and 15 or fewer were busy 89% of the time (gatefold#1430).
+PICK_LANES = 15
 # The pool's last lane is its retries': a pull request's shard retry waits there, behind other retries only
 # (scripts/ci-lane-pick.py, RETRY_LANE). #632's run 46579994536 retried duo-place-finetune (job 142473294616) in its
 # first try's lane 3, where it waited from 07:27 behind every shard other pull requests had queued there since 06:55.
@@ -88,8 +90,8 @@ MAIN_PLACE_LANES = 3
 # never takes a Mac back, so from 2026-11-27 17:30 to 11-28 18:02 main's shards waited a median of 32 min for one,
 # behind pull-request shards that held them, while pull requests' 51 lanes alone could fill all 50 and main's (one per
 # job) were uncapped. Main's App run is in flight 95% of the day, so a fixed split costs little: main's pool is
-# MAIN_POOL lanes (16 shards, Release build, Unit tests, Real unfold's 3), the pull requests' PR_POOL (19 shards, 1 of
-# them retries', 3 Unit tests: 2 by number and 1 for CI-only pull requests, Release build, the shared misc lane, Real
+# MAIN_POOL lanes (16 shards, Release build, Unit tests, Real unfold's 3), the pull requests' PR_POOL (16 shards, 1 of
+# them retries', 6 Unit tests: 5 by number and 1 for CI-only pull requests, Release build, the shared misc lane, Real
 # unfold's 1), and HEADROOM is for what isn't laned: Builds for testing
 # (EXEMPT; one per run being pushed), main's warm-sim and App Intents jobs, merge-queue and dispatch runs, and the
 # other ourostack repos (a median of 5 Macs that day). If spoonjoy rejoins the enterprise, shrink PR_POOL first.
@@ -628,7 +630,7 @@ GOOD_PLACES = "jobs:\n  unfold:\n    strategy:\n      matrix:\n        include:\
     f'          - place: "p{i}"\n            lane: 1\n            main_lane: {1 + i % 3}\n' for i in range(1, 6)) + (
     "    uses: ./.github/workflows/real-unfold-place.yml\n    with:\n      lane: ${{ matrix.lane }}\n"
     "      main_lane: ${{ matrix.main_lane }}\n")
-NEW_PICKED_FIXTURE = "${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}"
+NEW_PICKED_FIXTURE = "${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}"
 OLD_PICKED_FIXTURE = "${{ fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}"
 GOOD_CALLER = """
   changes:
@@ -655,7 +657,7 @@ GOOD_CALLER = """
     uses: ./.github/workflows/ui-tests.yml
     with:
       shard: ${{ matrix.shard }}
-      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
+      lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 """
 # A shard's retry in the same run (app.yml's retry-<group>): its matrix is the retry plan's.
 RETRY_CALLER = """
