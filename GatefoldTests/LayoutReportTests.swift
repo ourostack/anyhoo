@@ -199,6 +199,13 @@ final class DriftingPage: ReaderPage {
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
         for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
+        // And it is the page a reopen comes back to.
+        func savedHere() -> Bool {
+            let saved = f.model.keptPlace
+            return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
+        }
+        for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedHere(), "\(move): the place saved isn't the page he moved to")
         // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
         f.model.keeper.reflowWillBegin(.posture)
         let shown = await f.page.visibleRange()
