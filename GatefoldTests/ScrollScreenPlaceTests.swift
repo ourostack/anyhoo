@@ -122,5 +122,16 @@ import WebKit
         """)
         let miss = await host.anchorMissForTest(web, id: "words-for-test", chapter: name)
         #expect(miss == 0, "words on the screen were found \(miss.map(String.init) ?? "nowhere, in no") pages off")
+
+        // At the chapter's very end, its last line clear of the bottom inset, and at its top, they agree too.
+        let scroll = web.scrollView
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        for (place, offset) in [("end", bottom), ("top", -scroll.adjustedContentInset.top)] {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            let agreed = await host.scrollsAgreeForTest(web)
+            let page = await Self.number(web, "window.scrollY") ?? -1
+            #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true,
+                    "at the chapter's \(place) the scroll view is at \(scroll.contentOffset.y), asked for \(offset), the page at \(page); insets \(scroll.adjustedContentInset)")
+        }
     }
 }
