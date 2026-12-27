@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -53,6 +54,12 @@ def sending(job):
     return job["name"].startswith(("Feel before it goes out", "Publish to ")) and job["conclusion"] != "skipped"
 
 
+def last_failure(runs, since):
+    """The newest failed TestFlight run begun after `since`: the oldest change's merge, or the last build's record if that is
+    later. A run whose build went out, or that a later build followed, is no failure to publish."""
+    return next((r for r in runs if when(r["created_at"]) >= since), None)
+
+
 def waits_for(runs, publishing, failed, held):
     """What the changes wait for. `runs`: [(sha, App run or None)] of main's commits since the last build, newest first;
     `publishing`: a TestFlight run sending a build now; `failed`: the newest that failed since the oldest change was merged."""
@@ -62,7 +69,7 @@ def waits_for(runs, publishing, failed, held):
         return "Publishing is on hold (the repository variable `TESTFLIGHT_HOLD` is 1)."
     before = f"The last try to publish failed ([TestFlight run {failed['id']}]({failed['html_url']})). " if failed else ""
     real = [(sha, r) for sha, r in runs if r]
-    for status, words in (("in_progress", "is running its checks"), ("", "is waiting for its checks to start")):
+    for status, words in (("in_progress", "is running its checks"), ("", "is waiting for a Mac or for its checks to start")):
         for sha, r in real:
             if r["status"] != "completed" and (r["status"] == status or not status):
                 return f"{before}{sha[:7]} {words}: [App run {r['id']}]({r['html_url']}), begun at {said(when(r['created_at']))}."
@@ -98,6 +105,13 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def passing(why):
+    """Whether `gh`'s error passes by itself: GitHub's own fault, a rate limit or the network. A refusal (a permission this
+    workflow lacks, say) doesn't, and must be seen."""
+    code = re.search(r"HTTP (\d{3})", why)
+    return not code or code[1][0] == "5" or code[1] == "429" or "rate limit" in why.lower()
+
+
 def gh(*args, body=None):
     """GitHub's answer. A read is tried three times; a write once, since it may have landed."""
     tries = 3 if body is None else 1
@@ -108,9 +122,12 @@ def gh(*args, body=None):
             return json.loads(done.stdout) if done.stdout.strip() else None
         if n + 1 < tries:
             time.sleep(10 * (n + 1))
-    # The next hour looks again, so GitHub's trouble is no red run here.
-    print(f"::warning::GitHub refused {args[-1]}, so the issue is left as it is: {done.stderr.strip()[:300]}")
-    sys.exit(0)
+    why = done.stderr.strip()[:300]
+    if passing(why):
+        # The next hour looks again, so GitHub's trouble is no red run here.
+        print(f"::warning::GitHub didn't answer {args[-1]}, so the issue is left as it is: {why}")
+        sys.exit(0)
+    sys.exit(f"::error::GitHub refused {args[-1]}: {why}")
 
 
 def since_last_build(head="origin/main"):
@@ -135,10 +152,12 @@ def check(act):
         at = f"repos/{repo}/actions/workflows"
         app = gh(f"{at}/app.yml/runs?event=push&branch=main&per_page=100")["workflow_runs"]
         runs = [(sha, next((r for r in app if r["head_sha"] == sha), None)) for sha in commits]
-        going = gh(f"{at}/testflight.yml/runs?branch=main&status=in_progress&per_page=20")["workflow_runs"]
+        # Not by `status=in_progress`: a run whose next job waits for a Mac is "queued" again.
+        going = [r for r in gh(f"{at}/testflight.yml/runs?branch=main&per_page=30")["workflow_runs"] if r["status"] != "completed"]
         publishing = next((r for r in going if any(sending(j) for j in gh(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100")["jobs"])), None)
-        failed = next((r for r in gh(f"{at}/testflight.yml/runs?branch=main&status=failure&per_page=5")["workflow_runs"]
-                       if when(r["created_at"]) >= waiting[0][1]), None)
+        failures = gh(f"{at}/testflight.yml/runs?branch=main&status=failure&per_page=5")["workflow_runs"]
+        recorded = gh(f"repos/{repo}/deployments?environment=testflight-builds&per_page=1")
+        failed = last_failure(failures, max([waiting[0][1]] + [when(d["created_at"]) for d in recorded]))
         text = body(waiting, last, waits_for(runs, publishing, failed, os.environ.get("TESTFLIGHT_HOLD") == "1"))
     issues = gh(f"repos/{repo}/issues?state=open&creator={AUTHOR}&per_page=100")
     issue = next((i for i in issues if MARK in (i.get("body") or "")), None)
@@ -169,7 +188,7 @@ def selftest():
     a, b, c = "a" * 40, "b" * 40, "c" * 40
     going = [(c, run("pending", n=3)), (b, run("completed", "cancelled", 2)), (a, run("in_progress", n=1))]
     assert waits_for(going, None, None, False) == "aaaaaaa is running its checks: [App run 1](u/1), begun at 05:16 UTC on 26 December."
-    assert waits_for(going[:2], None, None, False).startswith("ccccccc is waiting for its checks to start")
+    assert waits_for(going[:2], None, None, False).startswith("ccccccc is waiting for a Mac or for its checks to start")
     bad = run("completed", "failure", 9)
     assert "on hold" in waits_for(going, None, bad, True)
     assert waits_for(going, run("in_progress", n=8), bad, False).startswith("A build is on its way: [TestFlight run 8]")
@@ -179,6 +198,9 @@ def selftest():
     assert "ended in failure" in waits_for([(b, run("completed", "cancelled")), (a, run("completed", "failure"))], None, None, False)
     assert "passed its checks" in waits_for([(c, None), (a, run("completed", "success"))], None, None, False)
     assert waits_for([(b, run("completed", "cancelled")), (c, None)], None, None, False).startswith("No commit since")
+    assert last_failure([bad], when("2026-12-26T05:00:00Z")) is bad and last_failure([bad], when("2026-12-26T05:20:00Z")) is None
+    assert passing("gh: Bad Gateway (HTTP 502)") and passing("gh: API rate limit exceeded (HTTP 403)") and passing("dial tcp: timeout")
+    assert not passing("gh: Resource not accessible by integration (HTTP 403)")
     job = lambda name, conclusion=None: {"name": name, "conclusion": conclusion}
     assert sending(job("Feel before it goes out / Anyhoo on iPhone Duo")) and sending(job("Publish to Gatefold Internal"))
     assert not sending(job("Publish to Gatefold Internal", "skipped")) and not sending(job("Is this commit green? (verdict in summary)"))
