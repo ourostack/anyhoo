@@ -113,7 +113,9 @@ final class FixedLayoutUITests: XCTestCase {
         // It holds: nothing sends the jump again, or puts another page back, a while later.
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         expect(with(5), "8 s after the jump")
-        // Read for that long, the pages either side are ready: these two turns wait for no page to load.
+        // Read for that long, the pages either side are ready: these two turns wait for no page to load. The jump leaves
+        // the controls up, and the first tap would only put them away.
+        controls(up: false)
         tapEdge(forward: true)
         expect(with(6), "a tap forward after 8 s on the page")
         tapEdge(forward: false)
@@ -155,6 +157,12 @@ final class FixedLayoutUITests: XCTestCase {
     private func zoom(from before: Seen?, showing pages: [Int]) {
         guard let before else { return XCTFail("no still page to zoom") }
         window.pinch(withScale: 2, velocity: 2)
+        // The iPad simulator loses the first 1.6 s of a pinch, on a plain scroll view too (run 52079838758), so a quick
+        // one zooms nothing there: a slow one follows, and is said.
+        if let still = look("pinched in", looks: 8, until: { $0.plate > before.plate * 1.4 }), still.plate < before.plate * 1.4 {
+            say("the quick pinch zoomed nothing; pinched slowly")
+            window.pinch(withScale: 4, velocity: 1)
+        }
         let near = look("zoomed in", until: { $0.plate > before.plate * 1.4 })
         say("zoom: plate \(before.plate) to \(near?.plate ?? -1)")
         XCTAssertGreaterThan(near?.plate ?? 0, before.plate * 1.4, "a pinch zooms in")
@@ -170,11 +178,11 @@ final class FixedLayoutUITests: XCTestCase {
         // page itself, which leaves the window's margins out, and said. A plate cut off by the edge reads small, so the
         // page is back only when its plate is the size it was.
         func isBack(_ seen: Seen) -> Bool { seen.numbers == pages && abs(seen.plate - before.plate) < 0.02 }
-        for again in 1...3 {
+        for again in 1...4 {
             guard let still = look("pinched out", looks: 8, until: isBack), !isBack(still) else { break }
             say("the pinch out didn't reach the page; pinched again, \(again)")
             let page = app.webViews.allElementsBoundByIndex.first { $0.isHittable } ?? window
-            page.pinch(withScale: 0.4, velocity: -2)
+            if again == 1 { page.pinch(withScale: 0.4, velocity: -2) } else { page.pinch(withScale: 0.25, velocity: -0.3) }
         }
         let far = expect(pages, "zoomed out again")
         XCTAssertEqual(far?.plate ?? 0, before.plate, accuracy: 0.02, "zoomed out, the page is as it was")
