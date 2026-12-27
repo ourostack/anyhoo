@@ -77,3 +77,24 @@ jobs:
       prepare: |
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
+
+  # Every page of the build that's out, compared with the last build's: pages, buttons, and taps to a book. What grew goes in
+  # this run's summary (ouro-ui-apple#578). After the walk, whatever it found, so it never takes a third Mac.
+  pages:
+    name: Save the pages
+    needs: [which, feel]
+    if: ${{ !cancelled() && needs.which.outputs.walk == 'true' }}
+    permissions: { contents: read, issues: write, actions: read }
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo pages
+      pages-only: true
+      app-ref: ${{ needs.which.outputs.ref }}
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/PagesUITests
+      phones: '["iPhone 17"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
