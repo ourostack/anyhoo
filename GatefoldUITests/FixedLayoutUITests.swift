@@ -44,6 +44,24 @@ final class FixedLayoutUITests: XCTestCase {
         expect([3], "turned back upright", within: Self.turnLimit)
     }
 
+    /// anyhoo#1476 in a painted book: page 5 picked from Contents, and the device turned while it loads. The page he picked
+    /// is there with its partner, stays there, and is there alone once he turns back.
+    func testAJumpAsItTurns() throws {
+        launch(["-GatefoldReset", "YES"], arriving: true)
+        XCTAssertTrue(el("reader.page").waitForExistence(timeout: 180), "the book opened")
+        expect([1], "opened")
+        jump(to: 5)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        for _ in 0..<40 where window.frame.width < window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        guard window.frame.width > window.frame.height else { return say("this window doesn't turn") }
+        expect(FixedLayoutBook.spread(of: 5), "turned as the jump was on its way")
+        RunLoop.current.run(until: Date().addingTimeInterval(20))
+        expect(FixedLayoutBook.spread(of: 5), "20 s later")
+        XCUIDevice.shared.orientation = .portrait
+        for _ in 0..<40 where window.frame.width > window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        expect([5], "turned back upright after the jump", within: Self.turnLimit)
+    }
+
     /// Seconds from the window's turn to its pages standing on screen, three looks included. A turn that waited for nothing
     /// took 6.5 to 9.5 s on CI's iPhone and iPad; one held 8 s by the restore took 13.7 to 17.6 s and passed, because
     /// nothing looked at the time (runs 52092428391 and 52105056318).

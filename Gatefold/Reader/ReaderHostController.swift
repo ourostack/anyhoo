@@ -4762,7 +4762,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     func inItsColumns() async -> Bool? {
-        ColumnsLanded.landed(try? await navigator.answer(ReaderJS.columnsLaidOut), wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))
+        // A fixed-layout page has no columns to be in: nil, so no caller waits for them.
+        guard !isFixedLayout else { return nil }
+        return ColumnsLanded.landed(try? await navigator.answer(ReaderJS.columnsLaidOut), wanted: columnsLaidOut, width: Double(navigator.view.bounds.width))
     }
 
     func progression(ofFragment id: String) async -> Double? {

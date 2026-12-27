@@ -229,6 +229,74 @@ import WebKit
         #expect(loaded == wanted)
     }
 
+    @MainActor private final class Jumped { var landed = false }
+
+    /// The reader picks page 5 from Contents just after the window turns on its side: the turn's restore gives way to him.
+    @Test func aJumpMadeAsTheBookIsTurnedHolds() async throws { try await jumpAndTurn(turnFirst: true) }
+
+    /// The same to an entry inside the page, in both orders: nothing waits for the page to be in the reader's columns, which a
+    /// painted page never is (25 reads on each layout).
+    @Test(arguments: [false, true]) func aJumpInsideAPageAsTheBookIsTurnedHolds(turnFirst: Bool) async throws {
+        try await jumpAndTurn(turnFirst: turnFirst, inside: true)
+    }
+
+    /// A painted page answers that it has no columns to be in, not that it isn't in them yet, which its callers wait on.
+    /// One page up: Readium's script answers nothing at all for a pair.
+    @Test func aPaintedPageHasNoColumnsToBeIn() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        let answer = await shown.host.inItsColumns()
+        #expect(answer == nil)
+    }
+
+    /// anyhoo#1476's order: the jump is still out as the window turns.
+    @Test func aJumpStillOutAsTheBookIsTurnedHolds() async throws { try await jumpAndTurn(turnFirst: false) }
+
+    /// A Contents jump to page 5, and the window turned on its side, one straight after the other. Nothing is sent again.
+    private func jumpAndTurn(turnFirst: Bool, inside: Bool = false) async throws {
+        let upright = CGSize(width: 800, height: 1200), side = CGSize(width: 1200, height: 800)
+        let shown = try await shown(upright)
+        defer { shown.end() }
+        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: upright)), reason: .rotation)
+        await shown.model.load()
+        let opened = HangGuard()
+        while shown.model.keeper.reflowing != nil || shown.model.toc.isEmpty, !opened.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        let whole = try #require(shown.model.toc.first { $0.link.url().string.hasSuffix("page5.xhtml") })
+        let entry = inside ? self.entry(shown, inside: 5) : whole
+        let searches = Searches()
+        shown.model.entrySearchForTest = { searches.count += 1 }
+        func turn() {
+            shown.window.frame = CGRect(origin: .zero, size: side)
+            shown.host.view.frame = CGRect(origin: .zero, size: side)
+            shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: side)), reason: .rotation)
+        }
+        let moves = shown.model.hisMoves
+        let jumped = Jumped()
+        if turnFirst {
+            turn()
+            #expect(shown.model.keeper.reflowing != nil, "setup: the turn lays the book out again")
+        }
+        let jump = Task { await shown.model.go(to: entry); jumped.landed = true }
+        if !turnFirst {
+            while shown.model.hisMoves == moves { await Task.yield() }
+            #expect(!jumped.landed, "setup: the jump is still out as the window turns")
+            turn()
+        }
+        let ended = HangGuard()
+        while !jumped.landed || shown.model.keeper.reflowing != nil, !ended.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(jumped.landed && shown.model.keeper.reflowing == nil, "the jump and the turn both ended")
+        #expect(searches.count == 0, "the jump looked for a place in the page, and waited for its columns")
+        // A restore running late would move it now.
+        try await Task.sleep(for: .seconds(4))
+        let pages = (shown.host.navigator.viewport?.resources ?? []).map(\.href.string)
+        // Readium pairs pages when UIKit tells it of a rotation, which no frame set here does: page 5 can be alone. The pair
+        // is the UI test's (`testAJumpAsItTurns`).
+        #expect(pages.contains(try shown.page(5).href.string), "on screen: \(pages)")
+        let kept = shown.model.keeper.anchor?.href
+        #expect(kept.map(pages.contains) == true, "the next turn would put back \(kept ?? "nothing")")
+        await jump.value
+    }
+
     /// Each file is a page, numbered at once: laid out to be counted, a pair's never settled, and three hidden web views
     /// spent a minute on it (run 52060354792).
     @Test(arguments: [false, true]) func everyFileIsOnePage(onItsSide: Bool) async throws {
