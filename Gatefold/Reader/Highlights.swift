@@ -1,5 +1,6 @@
 import GatefoldCore
 import Observation
+import OuroHX
 import ReadiumNavigator
 import ReadiumShared
 import SwiftUI
@@ -523,6 +524,10 @@ extension View {
 
 private struct HighlightLayer: ViewModifier {
     let model: ReaderModel
+    #if DEBUG
+    /// A UI test's sheet has been put up (`-GatefoldSheet highlight` or `note`): once a reader, so a pull ends it.
+    @State private var seeded = false
+    #endif
 
     func body(content: Self.Content) -> some View {
         @Bindable var store = model.highlights
@@ -530,7 +535,7 @@ private struct HighlightLayer: ViewModifier {
             .sheet(item: $store.active) { item in
                 HighlightCard(model: model, item: item)
             }
-            .sheet(item: $store.draft) { draft in
+            .ouroFoldSheet(item: $store.draft, closeLabel: nil) { draft in
                 NoteEditor(model: model, draft: draft)
             }
             // Each card's and note's open, timed for counts-only telemetry (gatefold#1122).
@@ -539,6 +544,18 @@ private struct HighlightLayer: ViewModifier {
             .onChange(of: model.theme) { store.draw() }
             .onChange(of: model.pageReady) { store.draw() }
             .onChange(of: model.location) { store.measureSoon() }
+            #if DEBUG
+            // UI tests (gatefold#112): the book's first highlight's card, or its note's editor, as his tap would bring it.
+            .onChange(of: model.pageReady && !store.items.isEmpty, initial: true) { _, ready in
+                guard ready, !seeded, LaunchOptions.isUITest, let first = store.items.first else { return }
+                switch LaunchOptions.sheet {
+                case "highlight": store.active = first
+                case "note": store.draft = NoteDraft(quote: first.quote, text: first.note ?? "", target: .highlight(first.id))
+                default: return
+                }
+                seeded = true
+            }
+            #endif
             .sensoryFeedback(.impact(weight: .light), trigger: store.savedCount)
             .overlay(alignment: .topLeading) {
                 if LaunchOptions.isUITest {

@@ -180,6 +180,8 @@ jobs:
       reader: ${{ steps.reader.outputs.reader }}
       # false in a person's verify run whose verify_jobs name none of Real unfold's jobs: no place starts (`verify`).
       unfold: ${{ steps.verify.outputs.unfold }}
+      # The places a person's verify_jobs name, space-separated; empty is every place (scripts/ci-verify-jobs.py).
+      places: ${{ steps.verify.outputs.places }}
       compile: ${{ steps.diff.outputs.compile }}
       ci-only: ${{ steps.diff.outputs.ci-only }}
       full: ${{ steps.diff.outputs.full }}
@@ -189,6 +191,8 @@ jobs:
       tree: ${{ steps.tree.outputs.tree }}
       proven: ${{ steps.proof.outputs.proven }}
       proof: ${{ steps.proof.outputs.proof }}
+      # A pull request that moves to another Ouro UI for Apple (`kit-feel`).
+      kit: ${{ steps.kit.outputs.kit }}
       # A CI pull request's full suite runs after its canary (`staged`, job `canary`): the shards the canary ran in full
       # report instead of running twice (`canaried`, as `passed`, ui-tests.yml).
       shards: ${{ steps.shards.outputs.shards || steps.verify.outputs.skip || steps.canary.outputs.canaried }}
@@ -258,6 +262,16 @@ jobs:
           python3 -I scripts/ci-proof.py --shards --tree "$TREE" --run "$GITHUB_RUN_ID" --workflow app.yml \
             > shards.txt 2>&1 || echo "Not read: every shard runs." >> shards.txt
           cat shards.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: kit
+        name: Does this pull request move to another Ouro UI for Apple?
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pin() { git show "$1:project.yml" | sed -n '/^  OuroUIApple:/,/^  [A-Za-z]/p' | grep -v '^ *#'; }
+          was="$(pin "$(git merge-base "$BASE" "$HEAD")")"; now="$(pin "$HEAD")"
+          if [ "$was" != "$now" ]; then echo "kit=true" >> "$GITHUB_OUTPUT"; printf 'Ouro Feel runs on the new version:\n%s\n' "$now"; fi
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -508,6 +522,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && (inputs.verify_jobs != '' || inputs.only_tests != '' || inputs.iterations != '' || inputs.until_failure)
         env:
           VERIFY_JOBS: ${{ inputs.verify_jobs }}
+          # Set when red-main dispatches on main: Real unfold then keeps every place.
+          SHA: ${{ inputs.sha }}
           # A probe's tests (input only_tests): the named shards run only these, and the check lets them run in no shard.
           ONLY_TESTS: ${{ inputs.only_tests }}
           # Its repeats (inputs iterations, until_failure): refused here, before any Mac starts, when they're out of
@@ -650,6 +666,9 @@ jobs:
           ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun
           # The merge queue's build only proves it compiles: no shard or unit test downloads it (`unit`'s `if`).
           if [ "$TESTS" = true ]; then tar -czf "$RUNNER_TEMP/products.tgz" -C "$RUNNER_TEMP/dd/Build" Products; fi
+      # TestFlight refuses a checkout the build changed (#1436).
+      - name: Building changed no file in git
+        run: git --no-pager diff --exit-code HEAD
       - uses: actions/upload-artifact@v4
         if: (needs.changes.outputs.native != 'false' || github.event_name == 'pull_request' && needs.changes.outputs.compile != 'false')
         with:
@@ -885,10 +904,9 @@ jobs:
             cold: true
             lane: 6
           - shard: ipad-rotate-midturn
-            # Rotation: 182 + 160, then on main the rotate-then-leave repro, 545, after the mid-turn tests as #167 runs
-            # it. On today's main the repro passes with #176's fix taken out in every order tried (#193), so never give
-            # it a shard of its own until #193 is fixed. On a pull request only the mid-turn tests run, unless it
-            # touches the reader's place code.
+            # Rotation: 182 + 160, then on main the ordinary rotate-then-leave, 545. It doesn't need to follow the
+            # mid-turn tests: what guards #133 is ipad-rotate-restore's test that stalls the restore itself (#193).
+            # On a pull request only the mid-turn tests run, unless it touches the reader's place code.
             tests: >-
               RotationMidTransitionUITests RotationRepro/testRotateThenLeaveWithoutTurning
             skip: >-
@@ -1593,7 +1611,7 @@ jobs:
       lane: ${{ github.event_name == 'pull_request' && needs.changes.outputs.attempt && needs.changes.outputs.attempt != github.run_attempt && 19 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
 
   # A shard GitHub cancelled from outside (about 1 in 12, during the simulator's first boot; gatefold#404) runs again in
-  # this run, on a fresh runner, as soon as its own group of shards has ended: each group has its own `retry-plan-*`,
+  # this run, on a fresh runner, as soon as its own group of shards and the build have ended: each group has its own `retry-plan-*`,
   # `retry-*` and `retry-verdict-*`, so a cancelled shard of a fast group no longer waits for the slowest group
   # (gatefold#630). rerun-runner.yml could only rerun it after the whole run ended, an hour later. A run with a
   # cancelled job still ends "cancelled" whatever else passes (probe run 44714274715), so the run's own conclusion says
@@ -1606,7 +1624,8 @@ jobs:
   # try passes them, so on a pull request it runs the pull-request list (ci-retry.py `retry_caller_problems`).
   retry-plan-ipad-place:
     name: Which ipad-place shards to retry
-    needs: [changes, ipad-place]
+    # `build` too, in each shard group's plan: a shard that gave its Mac back to a queued build retries once it's built (#1397).
+    needs: [changes, build, ipad-place]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1694,7 +1713,7 @@ jobs:
 
   retry-plan-ipad-undo:
     name: Which ipad-undo shards to retry
-    needs: [changes, ipad-undo]
+    needs: [changes, build, ipad-undo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1774,7 +1793,7 @@ jobs:
 
   retry-plan-ipad-taps:
     name: Which ipad-taps shards to retry
-    needs: [changes, ipad-taps]
+    needs: [changes, build, ipad-taps]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1854,7 +1873,7 @@ jobs:
 
   retry-plan-ipad-reviewer:
     name: Which ipad-reviewer shards to retry
-    needs: [changes, ipad-reviewer]
+    needs: [changes, build, ipad-reviewer]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -1934,7 +1953,7 @@ jobs:
 
   retry-plan-duo:
     name: Which duo shards to retry
-    needs: [changes, duo]
+    needs: [changes, build, duo]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     # checks: read, for a failed shard's annotations (scripts/ci-retry.py's `starved`; gatefold#363).
@@ -2082,6 +2101,7 @@ jobs:
       timeout: ${{ matrix.timeout }}
       lane: ${{ matrix.lane }}
       main_lane: ${{ matrix.main_lane }}
+      places: ${{ needs.changes.outputs.places }}
 
   # A place GitHub cancelled from outside (during the simulator's first boot; gatefold#404, as the shards) unfolds again
   # in this run, on a fresh runner, as soon as every place has ended. The gate reads `retry-verdict-unfold`: green when
@@ -2172,6 +2192,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           READER: ${{ needs.changes.outputs.reader }}
           VERIFY_UNFOLD: ${{ needs.changes.outputs.unfold }}
+          VERIFY_PLACES: ${{ needs.changes.outputs.places }}
           BUILD: ${{ needs.build.result }}
           UNFOLD: ${{ needs.unfold.result }}
           RETRIED: ${{ needs.retry-verdict-unfold.outputs.unfold }}
@@ -2179,7 +2200,8 @@ jobs:
           if [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ]; then echo "The unfolds run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$VERIFY_UNFOLD" = false ]; then echo "Not in this verify run: its verify_jobs name none of Real unfold's jobs, so no place unfolds."; exit 0; fi
           if [ "$READER" = false ]; then echo "This change doesn't touch the reader, so the unfolds have nothing to judge."; exit 0; fi
-          echo "Build: $BUILD; unfolds at every place: $UNFOLD; after retrying the cancelled ones: ${RETRIED:-not judged}"
+          if [ -n "$VERIFY_PLACES" ]; then echo "This verify run unfolded only at $VERIFY_PLACES, the places its verify_jobs name."; fi
+          echo "Build: $BUILD; unfolds at every place that ran: $UNFOLD; after retrying the cancelled ones: ${RETRIED:-not judged}"
           # A place GitHub cancelled and `retry-unfold` unfolded again counts as passed; a failed place never does.
           [ "$BUILD" = success ] || exit 1
           [ "$UNFOLD" = success ] || { [ "$RETRIED" = ok ] && [ "$UNFOLD" != skipped ]; }
@@ -2513,11 +2535,17 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.left_unit.outputs.minutes) }}
         env:
           STEP_UNTIL: ${{ steps.left_unit.outputs.until }}
+          # At most 3 Swift Testing tests at a time in the one test process (xcodebuild hands TEST_RUNNER_ settings on
+          # without the prefix). With no limit 29 tests failed on a crowded runner (run 48052836337). Suites that put a
+          # page on screen take turns among themselves (`.oneHostAtATime`, gatefold#1208). The setting is experimental: a
+          # toolchain that drops it says nothing, and ParallelWidthTests then fails, as it does when this never reaches it.
+          TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "3"
         run: |
           set -o pipefail
+          # One worker, so no simulator clone: the tests run side by side inside the one test process.
           python3 -I scripts/ci-within.py --until "$STEP_UNTIL" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
             -destination "$DESTINATION" \
-            -only-testing:GatefoldTests \
+            -only-testing:GatefoldTests -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
             -resultBundlePath "$RUNNER_TEMP/unit.xcresult" 2>&1 | tee "$RUNNER_TEMP/unit.log" | tail -200
       - name: The app launches with no XCTest, opens a book and doesn't crash
         # A pull request runs no UI shard, so this is its one launch of the app: the way Real unfold launches it
@@ -2525,8 +2553,9 @@ jobs:
         # launch or the app gone; a slow open that keeps running passes. #1141 crashed every open and merged (main run
         # 47858750721). After the unit tests, whatever they did: their host is this app, already installed, and an
         # install of its own took 70 to 81 s (runs 47891750754, 47882793065). It installs only when the app is missing.
+        # Not after a setup that overran (`left_unit`): that job is run again as the runner's fault, which would hide a crash here.
         id: launchcheck
-        if: ${{ !cancelled() && steps.booted.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.booted.outcome == 'success' && steps.left_unit.outcome == 'success' }}
         timeout-minutes: 4
         run: sh scripts/ci-launch-check.sh "$UDID" "$(ls -d "$RUNNER_TEMP"/dd/Build/Products/*-iphonesimulator/Gatefold.app | head -1)" "$RUNNER_TEMP/launch-check" 150
       # The test runner never started, for a reason in the machine (scripts/ci-bootstrap.py; gatefold#135): main's App
@@ -2600,6 +2629,25 @@ jobs:
       actions: write
     steps: *unit-steps
 
+  kit-feel:
+    # A new Ouro UI for Apple brings new checks and new layouts, and no line of Anyhoo changes. 1.21.0 merged green, then
+    # Ouro Feel refused every TestFlight build after it (#1444). So its own pull request walks every screen on a shut
+    # iPhone Duo, as testflight.yml does before a build goes out, and `app` is red unless that passed.
+    name: Ouro Feel with the new Ouro UI for Apple
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.kit == 'true' }}
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
   app:
     # The required check for the app's Release build and unit tests: green when both passed, or when only Markdown
     # changed (gatefold#42). Always runs, so the check reports on every pull request; a failed or cancelled job turns
@@ -2607,7 +2655,7 @@ jobs:
     # tests passed, and in the merge queue when the build compiled, or when nothing changed that the build reads
     # (`compile`). Run against real runs' job results in `ci-retry.py --selftest` (#733's run 46262271049 first).
     name: Build and unit-test the app
-    needs: [changes, build, release, unit, unit-retry]
+    needs: [changes, build, release, unit, unit-retry, kit-feel]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -2618,6 +2666,8 @@ jobs:
           RELEASE: ${{ needs.release.result }}
           # The unit tests passed on their first try, or on their one retry after a launch the machine failed.
           UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}
+          KIT: ${{ needs.changes.outputs.kit }}
+          KIT_FEEL: ${{ needs.kit-feel.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           COMPILE: ${{ needs.changes.outputs.compile }}
           PROVEN: ${{ needs.changes.outputs.proven }}
@@ -2628,6 +2678,9 @@ jobs:
           RUN_UNIT: ${{ needs.changes.outputs.unit }}
         run: |
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to build."; exit 0; fi
+          if [ "$KIT" = true ] && [ "$KIT_FEEL" != success ]; then
+            echo "::error title=Ouro Feel::Ouro Feel didn't pass with this Ouro UI for Apple ($KIT_FEEL), so no build could go out after it: see the job \"Ouro Feel with the new Ouro UI for Apple\"."; exit 1
+          fi
           # A verify run judges only the jobs it was given; one it wasn't given skipped and says nothing.
           if [ "$SUBSET" = true ]; then
             [ "$RUN_RELEASE" = true ] || RELEASE=success

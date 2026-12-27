@@ -83,6 +83,37 @@ final class ReopenUITests: XCTestCase {
         XCTAssertFalse(settled.contains(middle), "the kept turn did not leave his page")
     }
 
+    /// A relaunch onto a chapter that never loads: his page's picture took every tap, so there was no Close and no way
+    /// out (gatefold#107). A tap in its middle brings the controls up over it, and Close goes back to the shelf.
+    func testThePictureLetsTheControlsThrough() throws {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+        app.launch()
+        XCTAssertFalse(waitForText(timeout: 90) { !$0.isEmpty }.isEmpty, "the page never came up")
+        sleep(3)
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        sleep(3)
+        app.quit()
+
+        app.launchArguments = common + ["-GatefoldHoldOpeningLoad", "2400"]
+        app.launch()
+        let picture = app.descendants(matching: .any)["reader.reopenPicture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 15), "no picture of his page at launch")
+        // The reader is up beneath it, still loading.
+        XCTAssertTrue(app.descendants(matching: .any)["reader.loadingHeld"].waitForExistence(timeout: 60), "the page's load is held")
+        picture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let close = app.buttons["reader.close"].firstMatch
+        var up = false
+        for _ in 0..<25 where !up {
+            up = close.exists && close.isHittable
+            if !up { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        }
+        XCTAssertTrue(picture.exists, "the picture had gone before the controls were judged")
+        XCTAssertTrue(up, "a tap on the reopen picture brings up the controls")
+        close.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["library.grid"].waitForExistence(timeout: 30), "Close over the picture goes back to the shelf")
+    }
+
     /// For the film only (skipped otherwise): Gatefold is launched by the host as it would be from the
     /// Home Screen (no test launch, no waiting for it to idle), and this taps the picture of his page
     /// as soon as it is on screen, about a second after launch.

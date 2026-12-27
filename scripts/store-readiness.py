@@ -92,6 +92,8 @@ TELEMETRY_EVENTS = {
     "gatefold_hand_off": {"NSPrivacyCollectedDataTypeProductInteraction", "NSPrivacyCollectedDataTypeOtherDiagnosticData"},
     # A catalog page's books and how many of them the catalog gave a picture: counts only.
     "gatefold_catalog_covers": {"NSPrivacyCollectedDataTypeOtherDiagnosticData"},
+    # A book's first page: how long it took to show and when each step of the open was done (all in buckets, #1063),
+    # whether it opened behind the shelf, whether it was forced, and where its web view came from (#1084).
     "gatefold_open": {"NSPrivacyCollectedDataTypePerformanceData"},
     "gatefold_jump": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A turn or jump into another chapter: turn or jump, how long its words took to show (in buckets), whether its web
@@ -101,8 +103,12 @@ TELEMETRY_EVENTS = {
     "gatefold_chapter_arrival": {"NSPrivacyCollectedDataTypePerformanceData"},
     # The launch's longest gap between frames in the 5 s after the first (in buckets), whether it was cold or warm
     # (#813), its time from the process starting to the first frame (in buckets) and whether iOS prewarmed it (#1070),
-    # whether it opened to the shelf or into a book, and its time to the shelf's covers drawn (in buckets) (#1131).
+    # whether it opened to the shelf or into a book, its time to the shelf's covers drawn (in buckets) (#1131),
+    # and how long after the first frame it came forward, when it wasn't on screen yet (in buckets) (#1070).
     "gatefold_launch_hold": {"NSPrivacyCollectedDataTypePerformanceData"},
+    # A launch that wasn't timed: whether it came forward long after its first frame or was left within 5 s, how long it
+    # waited to come forward (in buckets), and whether iOS prewarmed it (#1070).
+    "gatefold_launch_unmeasured": {"NSPrivacyCollectedDataTypePerformanceData"},
     # A page built again because it stopped answering a reflow's script, or because WebKit ended its web content process:
     # which of the two, whether the new page was swapped in, how many misses were refused a second rebuild at a place
     # already built again, and the reflow's restarts by then (#1037).

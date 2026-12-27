@@ -110,6 +110,9 @@ final class TurnZoneTapUITests: XCTestCase {
         openBook("gutenberg-pride-and-prejudice", ["-GatefoldHoldFirstTurnLoad", "2200"])
         say("past the cover in \(landed()) turns, \(tapsMidTurn) taps while one was under way")
         XCTAssertEqual(tapsMidTurn, 0, "no tap past the cover was made while a turn was under way")
+        XCTAssertEqual(el("reader.turnSignShown").exists ? el("reader.turnSignShown").value as? String : "never shown", "in the margin",
+                       "a turn held past a second says its page is coming (gatefold#937)")
+        XCTAssertFalse(el("reader.turnSign").exists, "the sign goes once the turn has its page")
     }
 
     /// Every tap in a turn zone turns once, caught before WebKit's tap; what the catch let the page keep is counted

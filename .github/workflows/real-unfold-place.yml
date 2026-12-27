@@ -12,6 +12,12 @@ on:
         description: The place in the book, 0 to 1 (0.12)
         type: string
         required: true
+      places:
+        description: >-
+          The places a person's verify run names, space-separated: any other reports "Not in this verify run". Empty runs
+          this place (scripts/ci-verify-jobs.py)
+        type: string
+        default: ""
       early:
         description: The early unfolds this place makes, space-separated places (the eight early unfolds spread over five places)
         type: string
@@ -45,8 +51,19 @@ on:
         required: true
 
 jobs:
+  # A place the verify run didn't name ends in one successful job, so its caller's result is success and the gate stays
+  # strict, as ui-tests.yml's shards do.
+  other:
+    name: Not in this verify run
+    if: ${{ inputs.places != '' && !contains(format(' {0} ', inputs.places), format(' {0} ', inputs.place)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "This verify run's verify_jobs name other places, so ${{ inputs.place }} doesn't unfold."
+
   place:
     name: Place
+    if: ${{ inputs.places == '' || contains(format(' {0} ', inputs.places), format(' {0} ', inputs.place)) }}
     runs-on: xcode-27
     # Lane (gatefold#286): on a pull request the 1 lane every open pull request shares (`lane`), and on a main push
     # one of main's 3 (`main_lane`); see "macOS lanes" in app.yml. Never cancel-in-progress.

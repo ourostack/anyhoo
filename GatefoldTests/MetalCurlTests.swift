@@ -243,7 +243,7 @@ import UIKit
 extension MetalCurlTests {
     /// `CurlOverlay` as the reader hosts it, and the switches it reads (`metalMayDraw`, `CurlDrawn.probing`), one test at
     /// a time: a test that sets one back while another waits on SwiftUI would change what that one tests.
-    @MainActor @Suite(.serialized) struct OnScreen {
+    @MainActor @Suite(.serialized, .oneHostAtATime) struct OnScreen {
         /// A curl the Metal layer draws: `CurlOverlay` draws nothing, whatever the finger.
         @Test func swiftUIDrawsNothingForAMetalCurl() {
             let m = MetalCurlTests.curl()

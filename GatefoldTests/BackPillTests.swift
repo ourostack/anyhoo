@@ -5,7 +5,7 @@ import Testing
 
 /// The way back fits the band every page keeps clear for it, at every text size (gatefold#1225): the page's words are
 /// laid out above that band, so a pill that never outgrows it never reaches a line.
-@MainActor @Suite struct BackPillTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct BackPillTests {
     @Test(arguments: DynamicTypeSize.allCases) func itFitsItsBandAndTheNarrowestPhone(_ size: DynamicTypeSize) {
         for label in ["Back to where you were", "Back to the start", "Couldn't go back. Try again", "Couldn't get there. Try again"] {
             let pill = UIHostingController(rootView: BackPill(label: label) {}.dynamicTypeSize(size))

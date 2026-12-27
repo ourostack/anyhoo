@@ -20,10 +20,18 @@ import Testing
     /// A turn that never ends (the book closed mid-turn and nothing set it down) doesn't leave the display link
     /// running: the watch stops itself at its cap, and the turn isn't counted.
     @Test func aWatchWhoseTurnNeverEndsStopsAtItsCap() async {
+        // Started first, with a longer cap: still running when the other stops, so that one stopped at its own.
+        let longer = FrameWatch(cap: 60)
+        longer.start()
         let watch = FrameWatch(cap: 0.2)
         watch.start()
-        try? await Task.sleep(for: .milliseconds(600))
-        #expect(!watch.isRunning, "still running \(0.6) s into a watch capped at 0.2 s")
+        // Until it stops itself: its cap runs on its display link's frames, which a busy runner can hold back past any
+        // fixed wait (600 ms was one). 2 min on the clock is only a hang guard.
+        let guarded = HangGuard()
+        while watch.isRunning, !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(!watch.isRunning, "a watch capped at 0.2 s never stopped itself")
+        #expect(longer.isRunning, "a watch capped at 0.2 s ran as long as one capped at 60 s")
+        _ = longer.stop(counting: false)
         #expect(watch.stop(counting: false) == nil)
     }
 }
