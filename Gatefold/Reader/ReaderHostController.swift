@@ -1084,6 +1084,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // next book's page is the next reader's, and the kept web view holds nothing of this one.
         for scroll in pulledPages.allObjects {
             scroll.panGestureRecognizer.removeTarget(self, action: #selector(pagePanned(_:)))
+            scroll.pinchGestureRecognizer?.removeTarget(self, action: #selector(pagePinched(_:)))
         }
         pulledPages.removeAllObjects()
         for recognizer in heardSelectionPresses.allObjects {
@@ -2746,7 +2747,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// The web view on screen: the one most of the page's bounds show (Readium keeps its neighbours loaded beside it).
-    private static func webViewOnScreen(in page: UIView) -> WKWebView? {
+    static func webViewOnScreen(in page: UIView) -> WKWebView? {
         func shown(_ web: WKWebView) -> CGFloat {
             let part = web.convert(web.bounds, to: page).intersection(page.bounds)
             return part.width * part.height
@@ -4540,7 +4541,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A fixed-layout page he has pinched larger than it opens. A reflowable page has no zoom.
     private var isZoomedIn: Bool {
         guard isFixedLayout, let page = navigator.viewIfLoaded, let scroll = Self.webViewOnScreen(in: page)?.scrollView else { return false }
-        return scroll.zoomScale > scroll.minimumZoomScale * 1.02
+        return isZoomedIn(scroll)
+    }
+    private func isZoomedIn(_ scroll: UIScrollView) -> Bool {
+        isFixedLayout && scroll.zoomScale > scroll.minimumZoomScale * 1.02
+    }
+    /// His pinch of a page ended: zoomed in, its own pan looks round it; back out, the swipe turns it again.
+    @objc private func pagePinched(_ pinch: UIPinchGestureRecognizer) {
+        guard pinch.state == .ended || pinch.state == .cancelled, let scroll = pinch.view as? UIScrollView else { return }
+        pageZoomed(scroll)
+    }
+    func pageZoomed(_ scroll: UIScrollView) {
+        scroll.panGestureRecognizer.isEnabled = panIsThePages(scroll)
+    }
+    private func panIsThePages(_ scroll: UIScrollView) -> Bool {
+        let ownsSwipes = weakModel?.pageTurn == .curl || weakModel?.pageTurn == .fade
+        return isZoomedIn(scroll) || !ownsSwipes && scroll.isScrollEnabled
     }
 
     /// A fixed-layout book's screen: each page on it is a whole file, one or a pair. Readium's location names only the
@@ -6068,7 +6084,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func walk(_ v: UIView) {
             if let scroll = v as? UIScrollView {
                 scroll.scrollsToTop = false
-                scroll.panGestureRecognizer.isEnabled = !ownsSwipes && scroll.isScrollEnabled
+                scroll.panGestureRecognizer.isEnabled = panIsThePages(scroll)
+                // A page has no pinch until it can zoom, so it is asked for on each look; adding it again adds nothing.
+                if isFixedLayout { scroll.pinchGestureRecognizer?.addTarget(self, action: #selector(pagePinched(_:))) }
                 if scroll.superview is WKWebView, !pulledPages.contains(scroll) {
                     pulledPages.add(scroll)
                     scroll.panGestureRecognizer.addTarget(self, action: #selector(pagePanned(_:)))
