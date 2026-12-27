@@ -3926,7 +3926,7 @@ final class ReaderModel {
     /// it may not have moved.
     /// `given`: a place given to be kept (`asGiven`) stands as it is, with its own words when it has them.
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, given: Locator?, recheck: Bool) {
-        let movesNow = moves, reflow = reflowCount, reported = lastReported
+        let movesNow = moves, reflow = reflowCount, writes = placeWrites
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
@@ -3941,14 +3941,14 @@ final class ReaderModel {
                 self.keeper.userSettled(on: ReadingAnchor(href: given.href.string, progression: given.locations.progression ?? 0,
                                                           text: ReaderJS.normalize(text)))
                 self.anchorLocator = given
-                return
+            } else {
+                guard await self.captureAnchor() != nil, self.moves == movesNow else { return }
             }
-            guard await self.captureAnchor() != nil, self.moves == movesNow, given == nil, let words = self.anchorLocator else { return }
+            guard let words = given ?? self.anchorLocator else { return }
             self.location = words
             readerLog.notice("location after reflow; he moved, the words of his new page taken at \(Self.placeTag(words), privacy: .public)")
-            // A newer page reported meanwhile, a second swipe's, is saved by its own report.
-            guard !self.touchedSinceLocation, let reported, self.lastReported.map({ Self.samePage($0, reported) }) == true,
-                  self.keptPage.map({ Self.samePage($0, words) }) != true else { return }
+            // Only where nothing was saved since he moved: a place saved by this report, or by a second swipe's, stands.
+            guard !self.touchedSinceLocation, self.placeWrites == writes else { return }
             self.hasMoved = true
             self.layoutOnly = false
             await self.locationDidChange(words, hisMove: true, placeOnly: true)

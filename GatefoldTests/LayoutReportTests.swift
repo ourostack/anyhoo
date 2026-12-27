@@ -18,6 +18,9 @@ final class DriftingPage: ReaderPage {
         self.words = words
     }
 
+    /// Where the page's script reads its first words, when that isn't where Readium names the page.
+    var wordsReadAt: Locator?
+
     /// Whether Readium's loading sign is up.
     var loadingChapter = false
     var showsLoadingSign: Bool { loadingChapter }
@@ -34,7 +37,7 @@ final class DriftingPage: ReaderPage {
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
 
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
-        guard let here = currentLocation else { return nil }
+        guard let here = wordsReadAt ?? currentLocation else { return nil }
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words))
         return (anchor, here.copy(text: { $0 = Locator.Text(highlight: self.words) }))
     }
@@ -159,7 +162,7 @@ final class DriftingPage: ReaderPage {
     }
 
     /// How he moves to another page just after a reflow has put his page back.
-    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, jumpsBeforeItSettles, jumpsBeforeItSettlesAndALateReport, opensFromContents }
+    enum Move: String, CaseIterable { case turns, swipes, swipesAfterALateReport, jumps, jumpsBeforeItSettles, jumpsBeforeItSettlesAndALateReport, jumpsBackBeforeItSettles, opensFromContents }
 
     /// He moves in the 1.2 s after an unfold, while a report is still taken for the restore's: the page he moved to is
     /// his, and the next fold keeps it. The words kept were those of the page he had left, and the next fold put that
@@ -173,14 +176,14 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         let left = f.page.currentLocation, next = try Self.nextChapter(f)
         // Its landing is reported only once the reflow has settled.
-        if move == .jumpsBeforeItSettles || move == .jumpsBeforeItSettlesAndALateReport { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        if [.jumpsBeforeItSettles, .jumpsBeforeItSettlesAndALateReport, .jumpsBackBeforeItSettles].contains(move) { await f.model.go(toProgression: 0.7, rememberBack: true) }
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         /// Readium names the page he moved to, once it is on screen.
-        func shows(_ page: Locator?) async {
+        func shows(_ page: Locator?, hisMove: Bool = false) async {
             f.page.words = Self.nextWords
             f.page.currentLocation = page
-            if let page { await f.model.locationDidChange(page) }
+            if let page { await f.model.locationDidChange(page, hisMove: hisMove) }
         }
         switch move {
         case .turns:
@@ -205,6 +208,8 @@ final class DriftingPage: ReaderPage {
             if let left { await f.model.locationDidChange(left) }
             try await Task.sleep(for: .milliseconds(100))
             await shows(landing)
+        // The app names the page itself, as Back's landing does.
+        case .jumpsBackBeforeItSettles: await shows(f.page.currentLocation, hisMove: true)
         case .opensFromContents:
             await f.model.go(to: TOCEntry(id: 900, title: "The next chapter", level: 0, link: f.publication.readingOrder[11], progression: 0.33))
             await shows(next)
@@ -254,6 +259,28 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
         #expect(f.page.lookedForWords.isEmpty, "the words of the page he left were put back under his swipe")
+        f.model.close()
+    }
+
+    /// A chapter opened just after a fold, saved by its landing, and the page's script then reads its first words at the
+    /// chapter's start: the place saved stays the one he went to.
+    @Test func wordsReadElsewhereAfterAMoveAreNotSavedOverIt() async throws {
+        let f = try await Self.open()
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        await f.model.go(toProgression: 0.7, rememberBack: true)
+        let here = try #require(f.page.currentLocation)
+        f.page.words = Self.nextWords
+        f.page.wordsReadAt = here.copy(locations: { $0.progression = 0 })
+        await f.model.locationDidChange(here)
+        for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the new page's words were never read")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.href.string == here.href.string && f.model.keptPlace?.locations.progression == here.locations.progression,
+                "the chapter's start was saved over the place he went to")
         f.model.close()
     }
 
