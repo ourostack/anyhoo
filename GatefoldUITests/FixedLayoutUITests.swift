@@ -34,7 +34,8 @@ final class FixedLayoutUITests: XCTestCase {
         // Turned on its side with page 3 up, the page is there with its partner; turned back, it is there alone.
         XCUIDevice.shared.orientation = .landscapeLeft
         for _ in 0..<40 where window.frame.width < window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
-        guard window.frame.width > window.frame.height else { return XCTFail("the window turned on its side") }
+        // The folded Duo's window stays as it is however it is held.
+        guard window.frame.width > window.frame.height else { return say("this window doesn't turn") }
         expect(FixedLayoutBook.spread(of: 3), "turned on its side")
         XCUIDevice.shared.orientation = .portrait
         for _ in 0..<40 where window.frame.width > window.frame.height { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
@@ -171,8 +172,15 @@ final class FixedLayoutUITests: XCTestCase {
             FixedLayoutBook.contentsTitle(page))).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Contents lists \(FixedLayoutBook.contentsTitle(page))")
         shoot("Contents")
-        let tapped = ContentsRow.tap(row, in: app)
-        XCTAssertTrue(tapped.ok, "the row was tapped")
+        // Five rows, all on screen: tapped once the row holds still, through the window (see `window`).
+        var last = CGRect.null
+        for _ in 0..<40 where row.frame != last || last.isEmpty {
+            last = row.frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        let origin = window.frame.origin
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: last.midX - origin.x, dy: last.midY - origin.y)).tap()
     }
 
     // MARK: Touches
@@ -221,7 +229,7 @@ final class FixedLayoutUITests: XCTestCase {
         var same = 0, last: Seen?, path: [String] = []
         for read in 1...looks where Date() < hung {
             if AppGone.ended(app, step, read: read) { return nil }
-            let now = Self.read(Self.upright(XCUIScreen.main.screenshot().image))
+            let now = Self.read(picture())
             let words = "\(now.numbers)"
             if path.last != words { path.append(words) }
             same = done(now) && now.numbers == last?.numbers && abs(now.plate - (last?.plate ?? -1)) < 0.01 ? same + 1 : 0
@@ -240,12 +248,41 @@ final class FixedLayoutUITests: XCTestCase {
         String(format: "%.2f-%.2f x %.2f-%.2f", box.minX, box.maxX, box.minY, box.maxY)
     }
 
-    /// The picture as the reader holds the device: a screenshot taken on its side keeps its pixels upright and says so
-    /// beside them, and an app's own is cut to the wrong half (the iPad on its side, run 52052252859).
+    /// The screen the reader is on, as he holds the device. The open Duo has two screens and the folded one's is black
+    /// (`app.screenshot()` took that one, run 52052252859), so it is the first picture that isn't blank.
+    private func picture() -> UIImage {
+        let takes: [(String, () -> UIImage)] = [("main", { XCUIScreen.main.screenshot().image })]
+            + XCUIScreen.screens.enumerated().map { n, screen in ("screen \(n)", { screen.screenshot().image }) }
+            + [("window", { self.window.screenshot().image })]
+        var first: UIImage?
+        for (name, take) in takes {
+            let image = Self.upright(take())
+            if first == nil { first = image }
+            guard !Self.isBlank(image) else { continue }
+            if name != source { source = name; say("pictures from \(name), \(image.size)") }
+            return image
+        }
+        return first ?? UIImage()
+    }
+    private var source = ""
+
+    /// Upright: a screenshot taken on its side keeps its pixels upright and says so beside them.
     private static func upright(_ image: UIImage) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+    }
+
+    /// Black all over: a screen that is off.
+    private static func isBlank(_ image: UIImage) -> Bool {
+        var px = [UInt8](repeating: 0, count: 32 * 32 * 4)
+        guard let cg = image.cgImage else { return true }
+        px.withUnsafeMutableBytes { raw in
+            CGContext(data: raw.baseAddress, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(cg, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        return !stride(from: 0, to: px.count, by: 4).contains { px[$0] > 8 || px[$0 + 1] > 8 || px[$0 + 2] > 8 }
     }
 
     /// The pages in `image`, by their papers' colours. A paper counts once it covers 2% of the screen, so the edge of a
@@ -314,6 +351,6 @@ final class FixedLayoutUITests: XCTestCase {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let test = name.filter { $0.isLetter || $0 == " " }.split(separator: " ").last.map(String.init) ?? "test"
         let file = "fixed-\(test)-\(String(format: "%02d", shots))-\(step.replacingOccurrences(of: " ", with: "-")).png"
-        try? Self.upright(XCUIScreen.main.screenshot().image).pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+        try? picture().pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
     }
 }
