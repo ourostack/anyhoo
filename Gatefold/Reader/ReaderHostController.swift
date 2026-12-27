@@ -329,7 +329,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A fixed-layout book's `prepareNextChapter`: each page is a file whose place always reads as its start, so the one
     /// behind was always the one kept, and every turn on waited 3 to 5 s for its page (gatefold#75). Both sides are kept,
     /// asked for again at each landing: a turn leaves the navigator keeping only the page it came from.
-    private func preparePagesBeside() -> Bool {
+    @discardableResult private func preparePagesBeside() -> Bool {
         guard !LaunchOptions.noChapterKeptReady, let model = weakModel, model.pageReady, !model.isClosed, !model.isWarming,
               !isTurning else { return false }
         navigator.preload(previousPositions: 1, nextPositions: 1)
@@ -4895,6 +4895,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         publishTextBand()
         if !readyLeaf.holds(key: leafKey()) { readyLeaf.drop(.moved) }
         if !isTurning { readNeighboursSoon(); refreshHitMap() }
+        // A jump to the pages beside is a turn to the navigator, which keeps only what it left: both sides are asked for
+        // again. Never the first ask, which waits for the open to be at rest.
+        if isFixedLayout, pagesBesideAsked { preparePagesBeside() }
     }
 
     // MARK: Turn-zone taps
