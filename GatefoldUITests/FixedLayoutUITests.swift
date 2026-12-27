@@ -1,0 +1,292 @@
+import OuroHXTesting
+import XCTest
+
+/// A fixed-layout book (`FixedLayoutBook`: eight painted pages, in pairs when the screen is wider than it is tall)
+/// opens, turns forward and back, zooms, jumps from Contents to a right-hand page and back, and reopens on the page it
+/// was left on (gatefold#75). Nothing refused such a book, and nothing tested one.
+///
+/// Every page has a paper of its own colour, so the pages shown, their sides and their size are read from the
+/// screenshot, which is what a reader sees, never from the reader's own account of itself: that account was wrong for
+/// every page of a pair.
+@MainActor
+final class FixedLayoutUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var hinge: OuroDuoHinge?
+    private var turned = false
+    private var shots = 0
+    private let began = Date()
+
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        app?.terminate()
+        XCUIDevice.shared.orientation = .portrait
+        if turned { for _ in 0..<3 { try? hinge?.rotateRight() } }
+        if hinge != nil { try? hinge?.set(.closed) }
+    }
+
+    /// One page at a time: an iPhone, or the folded Duo.
+    func testUpright() throws { try walk() }
+
+    /// Two pages at a time: an iPad or an iPhone on its side.
+    func testOnItsSide() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try walk()
+    }
+
+    /// The open Duo, as it opens and a quarter turn round: one of the two is wider than it is tall.
+    func testDuoOpen() throws {
+        try open()
+        try walk()
+    }
+
+    func testDuoOpenTurned() throws {
+        try open()
+        try hinge?.rotateRight()
+        turned = true
+        try walk()
+    }
+
+    private func open() throws {
+        guard ProcessInfo.processInfo.environment["OURO_DUO_POSTURE_DIR"] != nil else {
+            throw XCTSkip("the open Duo needs the hinge: run in a shard with `hinge: true`")
+        }
+        let hinge = try OuroDuoHinge()
+        self.hinge = hinge
+        try hinge.set(.open)
+    }
+
+    // MARK: The walk
+
+    private func walk() throws {
+        launch(["-GatefoldReset", "YES"], arriving: true)
+        XCTAssertTrue(el("reader.page").waitForExistence(timeout: 180), "the book opened")
+        let frame = window.frame
+        let pairs = frame.width > frame.height
+        /// The pages that should be on screen with `page`.
+        func with(_ page: Int) -> [Int] { pairs ? FixedLayoutBook.spread(of: page) : [page] }
+        say("window \(frame), \(pairs ? "two pages" : "one page") at a time")
+
+        let first = expect(with(1), "opened")
+
+        tapEdge(forward: true)
+        expect(with(2), "a tap forward")
+        swipe(forward: true)
+        expect(with(pairs ? 4 : 3), "a swipe forward")
+        tapEdge(forward: true)
+        expect(with(pairs ? 6 : 4), "a second tap forward")
+        tapEdge(forward: false)
+        expect(with(pairs ? 4 : 3), "a tap back")
+        swipe(forward: false)
+        let before = expect(with(2), "a swipe back")
+        if pairs, let before { sideBySide(before) }
+
+        zoom(from: before, showing: with(2))
+
+        jump(to: 5)
+        expect(with(5), "Contents to a right-hand page")
+        say("landing \(value("reader.jumpLanding")), Back \(el("reader.back").exists)")
+        let back = el("reader.back")
+        if back.waitForExistence(timeout: 10) {
+            back.tap()
+            expect(with(2), "Back after the jump")
+        } else {
+            XCTFail("a jump offers Back")
+        }
+        jump(to: 5)
+        expect(with(5), "Contents to a right-hand page again")
+        // It holds: nothing sends the jump again, or puts another page back, a while later.
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        expect(with(5), "8 s after the jump")
+
+        controls(up: true)
+        el("reader.close").tap()
+        let cover = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.'")).firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 60), "the shelf has the book")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        shoot("the shelf")
+        cover.tap()
+        expect(with(5), "closed and reopened")
+
+        // Ended and launched again: the place is in the library, not in memory.
+        app.quit()
+        launch([], arriving: false)
+        if !el("reader.page").waitForExistence(timeout: 30), cover.waitForExistence(timeout: 60) { cover.tap() }
+        let last = expect(with(5), "ended, launched and reopened")
+        tapEdge(forward: true)
+        expect(with(6), "a tap forward after the reopen")
+        if let first, let last { say("plate \(first.plate) at the open, \(last.plate) at the reopen") }
+    }
+
+    /// The left page is left of the right one, both are as tall, and they meet in the middle.
+    private func sideBySide(_ seen: Seen) {
+        guard seen.pages.count == 2 else { return }
+        let (left, right) = (seen.pages[0].box, seen.pages[1].box)
+        XCTAssertLessThan(abs(left.maxX - right.minX), 0.03, "the two pages meet: \(left) \(right)")
+        XCTAssertLessThan(abs(left.height - right.height), 0.03, "the two pages are as tall: \(left) \(right)")
+    }
+
+    private func zoom(from before: Seen?, showing pages: [Int]) {
+        guard let before else { return XCTFail("no still page to zoom") }
+        window.pinch(withScale: 2, velocity: 2)
+        let near = look("zoomed in", until: { $0.plate > before.plate * 1.4 })
+        say("zoom: plate \(before.plate) to \(near?.plate ?? -1)")
+        XCTAssertGreaterThan(near?.plate ?? 0, before.plate * 1.4, "a pinch zooms in")
+        // Zoomed in, a drag looks round the page: it turns nothing.
+        let at = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
+        at.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)))
+        look("zoomed in and dragged", until: { _ in true })
+        window.pinch(withScale: 0.3, velocity: -2)
+        let far = expect(pages, "zoomed out again")
+        XCTAssertEqual(far?.plate ?? 0, before.plate, accuracy: 0.02, "zoomed out, the page is as it was")
+    }
+
+    private func jump(to page: Int) {
+        controls(up: true)
+        el("reader.contents").tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier == 'contents.current' OR identifier BEGINSWITH 'contents.entry.') AND label CONTAINS %@",
+            FixedLayoutBook.contentsTitle(page))).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Contents lists \(FixedLayoutBook.contentsTitle(page))")
+        shoot("Contents")
+        let tapped = ContentsRow.tap(row, in: app)
+        XCTAssertTrue(tapped.ok, "the row was tapped")
+    }
+
+    // MARK: Touches
+
+    /// Where a tap on the page brings the controls, clear of the open Duo's hinge down the middle.
+    private func controls(up: Bool) {
+        for _ in 0..<4 where el("reader.close").exists != up {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap()
+            for _ in 0..<20 where el("reader.close").exists != up { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        }
+        XCTAssertEqual(el("reader.close").exists, up, up ? "a tap brings the controls" : "a tap puts the controls away")
+    }
+
+    private func tapEdge(forward: Bool) {
+        window.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.95 : 0.05, dy: 0.5)).tap()
+    }
+
+    private func swipe(forward: Bool) {
+        let from = window.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.85 : 0.15, dy: 0.45))
+        from.press(forDuration: 0.02, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.15 : 0.85, dy: 0.45)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    // MARK: What is on screen
+
+    private struct Seen {
+        /// The pages shown, left to right, each with its box in fractions of the screen.
+        var pages: [(page: Int, box: CGRect)]
+        /// The tallest dark plate on screen, in fractions of the screen's height.
+        var plate: Double
+        var numbers: [Int] { pages.map(\.page) }
+    }
+
+    /// Looks until the pages on screen are `pages` on three looks in a row; fails after `looks`, naming what is there.
+    /// Counted in looks, never seconds.
+    @discardableResult
+    private func expect(_ pages: [Int], _ step: String, file: StaticString = #filePath, line: UInt = #line) -> Seen? {
+        let seen = look(step, until: { $0.numbers == pages })
+        XCTAssertEqual(seen?.numbers ?? [], pages, "\(step): the pages on screen", file: file, line: line)
+        return seen?.numbers == pages ? seen : nil
+    }
+
+    @discardableResult
+    private func look(_ step: String, looks: Int = 60, until done: (Seen) -> Bool) -> Seen? {
+        let start = Date(), hung = start.addingTimeInterval(HangGuard.seconds(reads: looks))
+        var same = 0, last: Seen?, path: [String] = []
+        for read in 1...looks where Date() < hung {
+            if AppGone.ended(app, step, read: read) { return nil }
+            let now = Self.read(app.screenshot().image)
+            let words = "\(now.numbers)"
+            if path.last != words { path.append(words) }
+            same = done(now) && now.numbers == last?.numbers && abs(now.plate - (last?.plate ?? -1)) < 0.01 ? same + 1 : 0
+            last = now
+            if same >= 2 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        say("\(step): \(same >= 2 ? "as it should be" : "NOT") after \(String(format: "%.1f", Date().timeIntervalSince(start))) s, \(path.joined(separator: " ")), "
+            + "boxes \((last?.pages ?? []).map { "\($0.page) \(Self.text($0.box))" }), plate \(String(format: "%.3f", last?.plate ?? 0)), "
+            + "ready \(value("reader.pageReady")) shown \(value("reader.shownPlace")) saved \(value("reader.savedPlace")) number \(value("reader.number")) head \(el("reader.runningHead").exists)")
+        shoot(step)
+        return last
+    }
+
+    private static func text(_ box: CGRect) -> String {
+        String(format: "%.2f-%.2f x %.2f-%.2f", box.minX, box.maxX, box.minY, box.maxY)
+    }
+
+    /// The pages in `image`, by their papers' colours. A paper counts once it covers 2% of the screen, so the edge of a
+    /// page on its way out, or a control's tint, is no page.
+    private static func read(_ image: UIImage) -> Seen {
+        let w = 200, h = max(1, Int(200 * image.size.height / max(1, image.size.width)))
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        px.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            context.interpolationQuality = .none
+            // UIKit's drawing turns the picture the way it is held.
+            context.translateBy(x: 0, y: CGFloat(h))
+            context.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(context)
+            image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            UIGraphicsPopContext()
+        }
+        var boxes = [Int: (n: Int, x0: Int, x1: Int, y0: Int, y1: Int)]()
+        var plate = 0
+        for x in 0..<w {
+            var run = 0
+            for y in 0..<h {
+                let i = (y * w + x) * 4
+                let (r, g, b) = (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+                run = abs(r - 16) < 14 && abs(g - 16) < 14 && abs(b - 28) < 14 ? run + 1 : 0
+                plate = max(plate, run)
+                guard let page = FixedLayoutBook.papers.firstIndex(where: { abs(r - $0.red) < 16 && abs(g - $0.green) < 16 && abs(b - $0.blue) < 16 })
+                else { continue }
+                var box = boxes[page + 1] ?? (0, x, x, y, y)
+                box = (box.n + 1, min(box.x0, x), max(box.x1, x), min(box.y0, y), max(box.y1, y))
+                boxes[page + 1] = box
+            }
+        }
+        let shown = boxes.filter { $0.value.n > w * h / 50 }.map { page, b in
+            (page: page, box: CGRect(x: Double(b.x0) / Double(w), y: Double(b.y0) / Double(h),
+                                     width: Double(b.x1 - b.x0 + 1) / Double(w), height: Double(b.y1 - b.y0 + 1) / Double(h)))
+        }
+        return Seen(pages: shown.sorted { $0.box.minX < $1.box.minX }, plate: Double(plate) / Double(h))
+    }
+
+    // MARK: The app
+
+    private func launch(_ also: [String], arriving: Bool) {
+        app = XCUIApplication()
+        app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldNoLatency", "YES",
+                               "-GatefoldAllowReopen", "YES"] + also
+        if arriving {
+            app.launchEnvironment["GatefoldArrivingBook"] = FixedLayoutBook.epub().base64EncodedString()
+            app.launchEnvironment["GatefoldArrivingBookName"] = "eight-painted-pages"
+        }
+        app.relaunch()
+    }
+
+    /// Aimed at the window, not the app: on the open Duo a touch aimed at the app never reached it (anyhoo#418).
+    private var window: XCUIElement { app.windows.firstMatch }
+    private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    private func value(_ id: String) -> String { el(id).valueText(missing: "none") }
+    private func say(_ line: String) { print("FXL \(name) \(String(format: "%.0f", Date().timeIntervalSince(began))) s: \(line)") }
+
+    /// A screenshot for a person to look at, kept with the run's logs.
+    private func shoot(_ step: String) {
+        guard let dir = ProcessInfo.processInfo.environment["GATEFOLD_PROOF_SHOTS"] else { return }
+        shots += 1
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let test = name.filter { $0.isLetter || $0 == " " }.split(separator: " ").last.map(String.init) ?? "test"
+        let file = "fixed-\(test)-\(String(format: "%02d", shots))-\(step.replacingOccurrences(of: " ", with: "-")).png"
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+    }
+}
