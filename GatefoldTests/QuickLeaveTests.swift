@@ -133,7 +133,8 @@ import Testing
         let held = LeaveGate()
         o.model.mappingWait = { await held.wait() }
         o.model.unmappedPlaceWait = .milliseconds(20)
-        let turned = try #require(await ReaderSyncTests.locate(o.publication, 0.31))
+        let found = await ReaderSyncTests.locate(o.publication, 0.31)
+        let turned = try #require(found)
         try #require((turned.locations.progression ?? 0) > 0, "his page is the chapter's start, so nothing is tested")
         o.page.currentLocation = turned
         o.model.userTurnedPage()
