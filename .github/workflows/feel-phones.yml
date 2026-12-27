@@ -3,30 +3,23 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  feel:
-    permissions: { contents: read, issues: write }
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
-    with:
-      name: Anyhoo-edge
-      project: Gatefold.xcodeproj
-      scheme: Gatefold
-      only-testing: GatefoldUITests/FeelEveryScreenUITests/testShelfEdge
-      runner: xcode-27
-      phones: '["iPhone 17"]'
-      prepare: |
-        xcodebuild -downloadComponent MetalToolchain
-        xcodegen generate
   crop:
-    needs: feel
     runs-on: macos-26
     timeout-minutes: 15
+    continue-on-error: true
     steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: feel-Anyhoo-edge-*, path: got }
+        with:
+          pattern: feel-Anyhoo-edge-iPhone-*
+          path: got
+          run-id: 52166616343
+          github-token: ${{ github.token }}
       - run: |
           mkdir -p out
-          bundle="$(find got -name '*.xcresult' -maxdepth 4 | head -1)"
+          bundle="$(find got -name '*.xcresult' | head -1)"
+          [ -n "$bundle" ] || { find got -maxdepth 4 | head -40; exit 1; }
           xcrun xcresulttool export attachments --path "$bundle" --output-path att
           python3 - <<'P'
           import json, subprocess
