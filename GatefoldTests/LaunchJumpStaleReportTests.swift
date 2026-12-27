@@ -35,6 +35,7 @@ import Testing
         // A page is a twentieth of the file; reading words waits until the web view has loaded.
         let page = ColdLaunchPage(at: opening, span: 0.05, loadsAtRead: 4, freedReadsGoFirst: true)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: goTo)
+        model.judgeLaunchJumpByReads()
         page.model = model
 
         // Readium's first report, of the book's start, reaches the model while the book is still opening.

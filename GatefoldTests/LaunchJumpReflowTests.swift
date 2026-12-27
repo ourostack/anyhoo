@@ -119,6 +119,7 @@ final class TwoStepJumpPage: ReaderPage {
         let page = TwoStepJumpPage(at: opening, readsToLand: 6, midFlightRead: 2)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         page.midFlight = { [weak model] in
             guard let model else { return }
@@ -165,6 +166,7 @@ final class TwoStepJumpPage: ReaderPage {
         page.readiumCatchesUp = false
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         let target = try #require(await ReaderSyncTests.locate(publication, 0.31))
         await model.load()
@@ -198,6 +200,7 @@ final class TwoStepJumpPage: ReaderPage {
         page.readiumCatchesUp = false
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
@@ -241,6 +244,7 @@ final class TwoStepJumpPage: ReaderPage {
         page.readiumCatchesUp = false
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
@@ -288,6 +292,7 @@ final class TwoStepJumpPage: ReaderPage {
         page.readiumCatchesUp = false
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
                                 jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
         page.model = model
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
