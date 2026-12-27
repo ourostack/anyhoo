@@ -2333,7 +2333,8 @@ import Testing
     /// The same with a swipe in the very chapter Back was going to: a page well away from Back's is his, and the late
     /// Back leaves him on it (gatefold#63: the whole chapter was taken for the trip's landing).
     @Test func aBackThatLandsLateLeavesASwipeInItsOwnChapter() async throws {
-        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        // A chapter 0.038 of the book long; the one at 0.05 is half that, too short to swipe well away in.
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.08)
         defer { f.model.close() }
         await f.model.load()
         await f.model.locationDidChange(try #require(f.page.currentLocation))
@@ -2375,7 +2376,8 @@ import Testing
     /// trip's, never his: after only a tap of his Back ends on its own page, and after a turn of his the page is the one
     /// he turned to.
     @Test(arguments: ["tap", "turn"]) func aLateBacksChapterStartIsNoMoveOfHis(his move: String) async throws {
-        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        // A chapter 0.038 of the book long; the one at 0.05 is half that, too short to swipe well away in.
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.08)
         defer { f.model.close() }
         await f.model.load()
         await f.model.locationDidChange(try #require(f.page.currentLocation))
