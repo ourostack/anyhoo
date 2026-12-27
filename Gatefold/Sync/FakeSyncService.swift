@@ -65,14 +65,24 @@ public actor FakeSyncService: SyncService {
     private let latency: Duration
     /// How long a download takes, when not three latencies (screenshots and UI tests of a download under way).
     private let downloadTime: Duration?
+    /// The highlighted book's exact place, which the InkPad's percent gives way to once asked for, this long after.
+    private let latePlace: LatePlace?
     private let bundle: Bundle
     private let now: @Sendable () -> Date
 
+    public struct LatePlace: Sendable {
+        public let cfi: String
+        public let after: Duration
+        public init(cfi: String, after: Duration) { self.cfi = cfi; self.after = after }
+    }
+
     public init(signedIn: Bool = false, scenario: Scenario = .normal, latency: Duration = .milliseconds(450), downloadTime: Duration? = nil,
+                latePlace: LatePlace? = nil,
                 bundle: Bundle = .main, now: @escaping @Sendable () -> Date = { Date() }) {
         self.scenario = scenario
         self.latency = latency
         self.downloadTime = downloadTime
+        self.latePlace = latePlace
         self.bundle = bundle
         self.now = now
         if signedIn {
@@ -218,6 +228,11 @@ public actor FakeSyncService: SyncService {
         try await pause()
         // Opening a book asks where the e-reader is: that is where Ari's build 53 first met the expired sign-in.
         if turnsAway() { throw CloudError.authenticationRequired }
+        if let latePlace, book.id == Self.highlightedBook, let there = positions[book.id], there.source == .pocketBookNative {
+            try await Task.sleep(for: latePlace.after)
+            return ReadingPosition(cfi: latePlace.cfi, pointer: "pbr:/external##" + latePlace.cfi,
+                                   totalProgression: there.totalProgression, updated: there.updated, source: .pocketBookNative)
+        }
         return positions[book.id]
     }
 

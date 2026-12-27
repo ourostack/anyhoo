@@ -144,9 +144,27 @@ jobs:
           echo "::notice::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
+  # On the very commit that goes out, on a Duo folded shut. The kit sends no iPhone build without it.
+  feel-first:
+    name: Feel before it goes out
+    needs: gate
+    if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      app-ref: ${{ needs.gate.outputs.sha }}
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
+
   publish:
     name: Publish to Gatefold Internal
-    needs: gate
+    needs: [gate, feel-first]
     if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
     environment: internal-testflight
     runs-on: xcode-27
@@ -155,6 +173,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       deployments: read
     outputs:
       build: ${{ steps.publish.outputs.build }}
@@ -214,7 +233,7 @@ jobs:
         with:
           repository: ourostack/apple-distribution-kit
           # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
-          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+          ref: bbc9e83cae78eb16f6e34314de8a03944e7ee51b
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -229,7 +248,7 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
+          EXPECTED_DIST_SHA256: c2d76ba1f677a3d29dbc6eca9fe35a9a001df12c0e7ce7d6b9e054bbf1decfee
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -316,15 +335,35 @@ jobs:
           cat "$notes"
           echo "GATEFOLD_WHATS_NEW_FILE=$notes" >> "$GITHUB_ENV"
 
+      # A project with no package list of its own makes Xcode write the app's into Packages/GatefoldCloud's, which is in
+      # git (#1436).
+      - name: Give the generated project its own package list
+        if: env.GATEFOLD_FRESH == 'true'
+        run: |
+          xcodegen generate
+          own=Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "$own"
+          cp Packages/GatefoldCloud/Package.resolved "$own/"
+
+      # The kit sends only the commit Ouro Feel ran on, so a changed file is refused here, before the archive (#1436).
+      - name: No file in git has changed
+        if: env.GATEFOLD_FRESH == 'true'
+        run: git diff --stat --exit-code HEAD
+
       - name: Archive, upload and publish to Gatefold Internal
         if: env.GATEFOLD_FRESH == 'true'
         id: publish
         env:
           GATEFOLD_BUILD_NUMBER: ${{ inputs.build_number }}
           GATEFOLD_GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           GATEFOLD_TESTFLIGHT_TESTER: ${{ secrets.GATEFOLD_TESTFLIGHT_TESTER }}
           GATEFOLD_ARTIFACT_DIR: ${{ runner.temp }}/ci-testflight
         run: scripts/ci-publish-testflight.sh
+
+      - name: Which files in git changed
+        if: failure() && steps.publish.outcome == 'failure'
+        run: git --no-pager diff --stat HEAD
 
       # Safety net: a normal run creates no certificate, so this logs "Nothing to revoke".
       - name: Revoke API-created development certificates (safety net)

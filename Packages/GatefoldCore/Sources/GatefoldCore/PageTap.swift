@@ -8,6 +8,11 @@ public enum PageTap {
         case controls(up: Bool)
         /// The page turns.
         case turn(forward: Bool)
+
+        /// Whether the page has to be alive for it: a turn moves the page, the controls and a veil don't touch it.
+        public var needsPage: Bool {
+            if case .turn = self { true } else { false }
+        }
     }
 
     /// A tap in `zone`. Controls that are up go first, whatever the zone; in Scroll every tap is for the controls.
@@ -25,8 +30,9 @@ public enum PageTap {
     /// Whether the reader's own view takes a touch as a tap on the page: one that landed on no page because a reflow
     /// hides it. The page waits out a reflow at alpha 0, which UIKit's hit-testing passes over, under a cover that takes
     /// no touch, so the tap reached nothing (main's App run 46568767335, ipad-taps-rest). Any other touch is the page's
-    /// own, or the controls'.
-    public static func hostCatches(landedOnPage: Bool, pageHidden: Bool) -> Bool {
-        pageHidden && !landedOnPage
+    /// own, or the controls'. A page whose process has ended (`pageEnded`) stays on screen until the page built again
+    /// takes its place, and hears no touch that lands on it: those are taken too (gatefold#1441).
+    public static func hostCatches(landedOnPage: Bool, pageHidden: Bool, pageEnded: Bool) -> Bool {
+        landedOnPage ? pageEnded : pageHidden
     }
 }

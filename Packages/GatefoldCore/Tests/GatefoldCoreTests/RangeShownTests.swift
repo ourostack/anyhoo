@@ -39,4 +39,12 @@ struct RangeShownTests {
         #expect(ScreenPageGeometry.rangeShown(named: 0.3, end: 0.33, inShownFile: true, scrollWidth: 0, scrollLeft: 0,
                                               viewportWidth: screen) == 0.3 ... 0.33)
     }
+
+    /// Scroll (gatefold#1361): past the chapter's middle the range ran from the chapter's start, and a tap on the ribbon
+    /// removed every bookmark before his page.
+    @Test func pagesThatRunDownLeaveReadiumsRange() {
+        let range = ScreenPageGeometry.rangeShown(named: 0.7, end: 0.72, inShownFile: true, scrollWidth: 466, scrollLeft: 0,
+                                                  viewportWidth: 466, runsDown: true)
+        #expect(range == 0.7 ... 0.72)
+    }
 }
