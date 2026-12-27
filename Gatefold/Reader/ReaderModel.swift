@@ -5763,7 +5763,8 @@ final class ReaderModel {
         }
         let change = bookmarks.toggle(
             at: anchor,
-            visible: VisibleRange(href: visible.href, start: onHisPage.lowerBound, end: onHisPage.upperBound, text: visible.text),
+            visible: VisibleRange(href: visible.href, start: onHisPage.lowerBound, end: onHisPage.upperBound, text: visible.text,
+                                  alongside: visible.alongside),
             title: chapterTitle ?? title,
             totalProgression: totalProgression
         )

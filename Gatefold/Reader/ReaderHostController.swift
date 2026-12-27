@@ -1565,6 +1565,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// showed before, a one-page cover, and a native move there is bounded by it (#1097).
     @discardableResult
     func scrollViewTakesThePagesLength(_ web: WKWebView, across: Bool, within limit: Duration? = nil) async -> Bool {
+        // A fixed-layout page is drawn at a scale of its own, so its length is never the scroll view's: waiting for it
+        // cost every open and every jump there the whole limit (2 s and more, gatefold#75).
+        guard !isFixedLayout else { return true }
         let scroll = web.scrollView
         let script = across
             ? "document.scrollingElement ? document.scrollingElement.scrollWidth : -1"
@@ -4506,6 +4509,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
             guard let location = navigator.currentLocation else { return nil }
+            if self.isFixedLayout { return self.wholePages(at: location) }
             guard let json = try await navigator.answer(ReaderJS.pageRange) as? String,
                   let data = json.data(using: .utf8) else { return nil }
             struct Found: Decodable { var s: Double; var e: Double; var doc: String }
@@ -4515,6 +4519,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    private var isFixedLayout: Bool { publication.metadata.layout == .fixed }
+
+    /// A fixed-layout book's screen: each page on it is a whole file, one or a pair. Readium's location names only the
+    /// left page of a pair, so a jump to the right one never counted as landed; its viewport names both (gatefold#75).
+    private func wholePages(at location: Locator, text: String? = nil) -> VisibleRange {
+        let named = location.href.string
+        let shown = navigator.viewport?.resources.map(\.href.string) ?? []
+        return VisibleRange(href: named, start: 0, end: 1, text: text,
+                            alongside: shown.contains(named) ? shown.filter { $0 != named } : [])
+    }
+
     /// What's on screen now: the resource, its progression range and the visible text.
     func visibleRange() async -> VisibleRange? {
         return await Self.onSpread {
@@ -4522,6 +4537,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             _ = try await navigator.answer(ReaderJS.install)
             guard let location = navigator.currentLocation else { return nil }
             let text = try await navigator.answer(ReaderJS.visibleText) as? String
+            if self.isFixedLayout { return self.wholePages(at: location, text: text) }
             let start = location.locations.progression ?? 0
             let held = self.heldBeneathWords()
             let end = try await navigator.answer(ReaderJS.pageEnd) as? Double

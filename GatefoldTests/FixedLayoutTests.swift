@@ -109,6 +109,13 @@ import WebKit
         if case let .failure(error) = went { Issue.record("the helpers didn't run: \(error)") }
         let words = await shown.host.visibleRange()?.text
         #expect(words?.contains("A red door") == true, "the page's words are read, not \(words ?? "nothing")")
+        // The page is painted in its place: no blank page or break goes into it.
+        var pushed: [Int] = []
+        for script in [ReaderJS.toggleVerso, ReaderJS.pinPage("A red door at the end"), ReaderJS.pinToTop("A red door at the end")] {
+            let answer = try await shown.host.navigator.answer(script)
+            pushed.append((answer as? NSNumber)?.intValue ?? -1)
+        }
+        #expect(pushed == [0, 0, 0])
     }
 
     /// A page drawn at another scale than its scroll view's points never has the scroll view's width, so a jump doesn't

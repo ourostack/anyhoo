@@ -22,19 +22,23 @@ public struct VisibleRange: Equatable, Sendable {
     public var end: Double
     /// The visible text, when known.
     public var text: String?
+    /// The other files whose whole page is on screen beside `href`'s: a fixed-layout book's two pages are two files, and
+    /// the navigator names only the left one (gatefold#75). Always empty for a reflowable book.
+    public var alongside: [String]
 
-    public init(href: String, start: Double, end: Double, text: String? = nil) {
+    public init(href: String, start: Double, end: Double, text: String? = nil, alongside: [String] = []) {
         self.href = href
         self.start = start
         self.end = end
         self.text = text
+        self.alongside = alongside
     }
 
     /// The reflow check, by words only: his anchor's opening words in the text on screen. Never by progression,
     /// which is Readium's last report and the page's end clamped to it, not the page's range: a check that fell
     /// back to it would call an unread page his (gatefold#534).
     public func verdict(for anchor: ReadingAnchor) -> AnchorVerdict {
-        guard anchor.href == href else { return .lost }
+        guard anchor.href == href else { return alongside.contains(anchor.href) ? .visible : .lost }
         guard let needle = anchor.text?.openingWords, !needle.isEmpty else { return .wordless }
         guard let text else { return .unread }
         return text.contains(needle) ? .visible : .lost
@@ -49,7 +53,7 @@ public struct VisibleRange: Equatable, Sendable {
     }
 
     public func contains(_ anchor: ReadingAnchor) -> Bool {
-        guard anchor.href == href else { return false }
+        guard anchor.href == href else { return alongside.contains(anchor.href) }
         if let needle = anchor.text?.openingWords, !needle.isEmpty, let text {
             // The opening words only: the anchor's line can be the last on the page.
             return text.contains(needle)
