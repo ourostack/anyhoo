@@ -151,6 +151,27 @@ import Testing
         #expect(LastResort.miss(box: 24, pageScroll: anchor - 24, shownFrom: anchor - 24, pageWidth: width) == 0, "on screen")
     }
 
+    /// Down a chapter 10,000 pt long, on a screen 678 pt high with 44 pt covered at its top and 34 at its bottom: words
+    /// anywhere in it are missed until they are clear of both, and one move brings them there (gatefold#1497).
+    @Test func wordsDownAChapterAreOnScreenOnlyClearOfItsInsets() {
+        func miss(_ top: Double, at offset: Double) -> Int {
+            LastResort.missDown(top: top, offset: offset, viewport: 678, insetTop: 44, insetBottom: 34)
+        }
+        #expect(miss(5010, at: 5000) == -1, "under the status bar")
+        #expect(miss(5044, at: 5000) == 0, "just below it")
+        #expect(miss(5643, at: 5000) == 0, "just above the bottom bar")
+        #expect(miss(5650, at: 5000) == 1, "under the bottom bar")
+        #expect(miss(0, at: -44) == 0, "the chapter's first words, at its top")
+        for top in [0.0, 10, 43, 640, 670, 5000.4, 9300, 9990] {
+            let offset = LastResort.offsetDown(toShow: top, length: 10_000, viewport: 678, insetTop: 44, insetBottom: 34)
+            #expect(offset >= -44 && offset <= 10_000 - 678 + 34, "past the chapter's end or top")
+            #expect(miss(top, at: offset) == 0, "\(top) pt down isn't on screen at \(offset)")
+            #expect(miss(top, at: (offset * 3).rounded(.up) / 3) == 0, "nor rounded to a pixel")
+        }
+        #expect(LastResort.offsetDown(toShow: 50, length: 300, viewport: 678, insetTop: 44, insetBottom: 34) == -44,
+                "a chapter shorter than the screen stays at its top")
+    }
+
     /// Right to left, WebKit's own scroll runs from 0 at the right page down to minus the rest; the scroll view's runs
     /// from 0 at the left. Left to right, they are the same.
     @Test func thePagesOwnScrollIsTheScrollViewsOffset() {

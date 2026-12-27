@@ -114,15 +114,6 @@ import WebKit
         let there = here.copy(locations: { $0.progression = page / length })
         #expect(model.placeAsShown(naming: there) == nil, "a place on the screen was taken as off it")
 
-        // Words 10 pt down the screen are on it. Taken 44 pt higher, they were on the screen before.
-        _ = try await web.evaluateJavaScript("""
-        (() => { const top = document.scrollingElement.scrollHeight / 2;
-          const words = [...document.querySelectorAll('p')].find((p) => p.getBoundingClientRect().top + window.scrollY > top);
-          words.id = 'words-for-test'; window.scrollTo(0, Math.round(words.getBoundingClientRect().top + window.scrollY) - 10); return true; })()
-        """)
-        let miss = await host.anchorMissForTest(web, id: "words-for-test", chapter: name)
-        #expect(miss == 0, "words on the screen were found \(miss.map(String.init) ?? "nowhere, in no") pages off")
-
         // At the chapter's very end, its last line clear of the bottom inset, and at its top, they agree too.
         let scroll = web.scrollView
         let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
@@ -132,6 +123,34 @@ import WebKit
             let page = await Self.number(web, "window.scrollY") ?? -1
             #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true,
                     "at the chapter's \(place) the scroll view is at \(scroll.contentOffset.y), asked for \(offset), the page at \(page); insets \(scroll.adjustedContentInset)")
+        }
+
+        // The last resort's look and move bring his words between the insets, never under the status bar or the bottom one
+        // (gatefold#1497): his words already there, 10 pt from the screen's top and so under the bar, in the last 40 pt of a
+        // whole screen from the chapter's top, and the chapter's first and last.
+        let insets = scroll.adjustedContentInset, height = scroll.bounds.height
+        try #require(insets.top > 10, "nothing covers the screen's top, so this shows nothing")
+        let answer = try await web.evaluateJavaScript("[...document.querySelectorAll('p')].filter((p) => p.getClientRects().length).map((p, i) => { p.id = p.id || 'words-' + i; return [p.id, String(p.getBoundingClientRect().top + window.scrollY)]; })")
+        let words = try #require(answer as? [[String]], "the page's paragraphs weren't read").compactMap { p in Double(p[1]).map { (id: p[0], top: CGFloat($0)) } }
+        // Words the page doesn't draw have no place to go to.
+        _ = try await web.evaluateJavaScript("(() => { const p = document.createElement('p'); p.id = 'undrawn-for-test'; p.style.display = 'none'; document.body.append(p); return true; })()")
+        let undrawn = await host.bringAnchorForTest(web, id: "undrawn-for-test", chapter: name)
+        #expect(undrawn.before == nil, "words the page doesn't draw were found \(String(describing: undrawn.before)) screens off")
+        let middle = try #require(words.first { $0.top > scroll.contentSize.height / 2 }, "no words halfway down")
+        let low = try #require(words.first { $0.top > 2 * height && ($0.top + insets.top).truncatingRemainder(dividingBy: height) > height - 40 },
+                               "no words in the last 40 pt of a screen")
+        let first = try #require(words.first), last = try #require(words.last)
+        for (which, id, from, moves) in [("already clear", middle.id, middle.top - insets.top - 10, false),
+                                         ("under the status bar", middle.id, middle.top - 10, true),
+                                         ("low on a screen", low.id, -insets.top, true),
+                                         ("the chapter's first", first.id, scroll.contentSize.height / 2, true),
+                                         ("the chapter's last", last.id, -insets.top, true)] {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: from), animated: false)
+            let look = await host.bringAnchorForTest(web, id: id, chapter: name)
+            let top = try #require(words.first { $0.id == id }).top - scroll.contentOffset.y
+            #expect(((look.before ?? 0) != 0) == moves, "\(which): the first look said \(String(describing: look.before))")
+            #expect(look.after == 0, "\(which): the look after its move said \(String(describing: look.after))")
+            #expect(top >= insets.top - 0.5 && top < height - insets.bottom, "\(which): \(top) pt down a screen of \(height), insets \(insets)")
         }
     }
 }

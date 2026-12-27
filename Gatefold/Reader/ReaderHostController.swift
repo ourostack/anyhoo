@@ -7027,7 +7027,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var moves = 0
         while true {
             while let off = miss, off != 0, moves < LastResort.checkMoves {
-                scrollPages(web, by: off)
+                moveToAnchor(web, pages: off)
                 moves += 1
                 await pageScrollsBackForTest(web)
                 miss = await anchorMiss(web, id: id, chapter: file)
@@ -7198,7 +7198,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// limit, and logged with both looks' page time so it can be placed among the load probe's.
     private func anchorMiss(_ web: WKWebView, id: String?, chapter: String) async -> Int? {
         guard let id else { return nil }
-        let rect = "(function(){var e=document.getElementById(\(Self.jsString(id)));if(!e)return null;var r=e.getBoundingClientRect();var se=document.scrollingElement||document.documentElement, vv=window.visualViewport;return {n:[r.left, window.scrollX, r.top, window.scrollY, se.scrollLeft, se.scrollTop, vv?vv.pageLeft:-1, se.scrollWidth, se.scrollHeight, performance.now()], doc:document.URL, origin:performance.timeOrigin};})()"
+        // An element that isn't drawn (`display: none`) has no place: its box reads 0 wherever the page is.
+        let rect = "(function(){var e=document.getElementById(\(Self.jsString(id)));if(!e||!e.getClientRects().length)return null;var r=e.getBoundingClientRect();var se=document.scrollingElement||document.documentElement, vv=window.visualViewport;return {n:[r.left, window.scrollX, r.top, window.scrollY, se.scrollLeft, se.scrollTop, vv?vv.pageLeft:-1, se.scrollWidth, se.scrollHeight, performance.now()], doc:document.URL, origin:performance.timeOrigin};})()"
         // Which document each look read: its URL and `performance.timeOrigin`, which each document gets as its
         // navigation starts, so two looks with the same origin read the same document (the load probe logs its own).
         var docs: [String] = []
@@ -7244,7 +7245,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 elementScroll = at[5]
                 shown = Self.pagesOwnScrollDown(scroll)
             }
-            let miss = LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
+            // Down the page, on screen is between its insets, and a move goes straight to his anchor (`moveToAnchor`).
+            anchorDownThePage = across ? nil : box + pageScroll
+            let miss = across ? LastResort.miss(box: box, pageScroll: pageScroll, shownFrom: shown, pageWidth: size)
+                : LastResort.missDown(top: box + pageScroll, offset: Double(scroll.contentOffset.y), viewport: size,
+                                      insetTop: Double(scroll.adjustedContentInset.top), insetBottom: Double(scroll.adjustedContentInset.bottom))
             let pageLength = across ? at[7] : at[8]
             let content = Double(across ? scroll.contentSize.width : scroll.contentSize.height)
             let sized = abs(content - pageLength) <= 1
@@ -7290,9 +7295,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let page = await scrollsAgree(web, after: .scrollView)
         return (page, await scrollsAgree(web, after: .page))
     }
-    /// Tests: how many pages the last resort's look finds element `id` from the screen (`anchorMiss`).
-    func anchorMissForTest(_ web: WKWebView, id: String, chapter: String) async -> Int? {
-        await anchorMiss(web, id: id, chapter: chapter)
+    /// Tests: one look of the last resort's for element `id`, the move it asks for, and the look after (`showAtAnchor`).
+    func bringAnchorForTest(_ web: WKWebView, id: String, chapter: String) async -> (before: Int?, after: Int?) {
+        let before = await anchorMiss(web, id: id, chapter: chapter)
+        guard let before, before != 0 else { return (before, before) }
+        moveToAnchor(web, pages: before)
+        return (before, await anchorMiss(web, id: id, chapter: chapter))
     }
 
     /// Which side of a page last moved it: its scroll view (a native scroll) or its script (Readium's own scroll).
@@ -7371,15 +7379,21 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// before its 2 landed; still not landed after 8.1 s").
     private var columnsLaidOut: Int { pagesRunAcross ? columns : 1 }
 
-    /// Moves the page by `pages` whole pages, across or down as its pages run, within its content.
-    private func scrollPages(_ web: WKWebView, by pages: Int) {
+    /// Down a chapter, how far down it the last look found his anchor (`anchorMiss`); nil where pages run across.
+    private var anchorDownThePage: Double?
+
+    /// Moves the page to his anchor, as the last look measured it, within its content: across, by `pages` whole pages;
+    /// down, where there are none to keep to, straight to it, just below the top inset (`LastResort.offsetDown`). By whole
+    /// screens it could stop with his words under the status bar, or short of the chapter's last lines (gatefold#1497).
+    private func moveToAnchor(_ web: WKWebView, pages: Int) {
         let scroll = web.scrollView
         let width = scroll.bounds.width, height = scroll.bounds.height
         if pagesRunAcross {
             let x = min(max(0, scroll.contentOffset.x + CGFloat(pages) * width), max(0, scroll.contentSize.width - width))
             scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
-        } else {
-            let y = min(max(0, scroll.contentOffset.y + CGFloat(pages) * height), max(0, scroll.contentSize.height - height))
+        } else if let top = anchorDownThePage {
+            let y = LastResort.offsetDown(toShow: top, length: Double(scroll.contentSize.height), viewport: Double(height),
+                                          insetTop: Double(scroll.adjustedContentInset.top), insetBottom: Double(scroll.adjustedContentInset.bottom))
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
     }
