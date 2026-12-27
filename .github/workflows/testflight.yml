@@ -85,6 +85,8 @@ jobs:
           SHA: ${{ steps.sha.outputs.sha }}
           STATE: ${{ steps.gate.outputs.state }}
           COVERED_BY: ${{ steps.gate.outputs.covered_by }}
+          CARRIED_BY: ${{ steps.gate.outputs.carried_by }}
+          CARRIED_STATE: ${{ steps.gate.outputs.carried_state }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -96,7 +98,11 @@ jobs:
             pending) say "${SHA:0:7} is not green yet (a required check is still running); its last check to finish asks again."
                      [[ "$EVENT" == workflow_dispatch ]] && exit 1
                      echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
-            superseded) say "A required check on ${SHA:0:7} was cancelled (replaced by a newer push to main, or stopped): not published."
+            superseded) if [[ -n "$CARRIED_BY" ]]; then
+                       say "${SHA:0:7} was dropped: its checks were cancelled, as when a newer push to main replaces them. ${CARRIED_BY:0:7} carries its changes (App run: ${CARRIED_STATE}). Not published."
+                     else
+                       say "${SHA:0:7} was dropped: its checks were cancelled. No newer commit on main carries its changes yet; the next one to pass will. Not published."
+                     fi
                      [[ "$EVENT" == workflow_dispatch ]] && exit 1
                      echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
             # Red: App already reports it; this run only says it held the build back.
@@ -149,6 +155,7 @@ jobs:
     name: Feel before it goes out
     needs: gate
     if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
+    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo
@@ -166,7 +173,10 @@ jobs:
     name: Publish to Gatefold Internal
     needs: [gate, feel-first]
     if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
-    environment: internal-testflight
+    # `deployment: false`: the environment only guards the keys here. GitHub otherwise records a successful deployment, on
+    # main's newest commit, for a run that published nothing or judged another commit (gatefold#1433). The true record is
+    # `testflight-builds` (scripts/ci-testflight-builds.py).
+    environment: { name: internal-testflight, deployment: false }
     runs-on: xcode-27
     timeout-minutes: 90
     # actions: read lets the publish script read this run's earlier attempts (a rerun's duplicate upload, gatefold#337).

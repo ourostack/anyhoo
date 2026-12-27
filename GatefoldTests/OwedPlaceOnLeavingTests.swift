@@ -529,6 +529,9 @@ final class UnreportedJumpPage: ReaderPage {
         if fromContents {
             await model.go(to: TOCEntry(id: 900, title: "A whole file", level: 0, link: link, progression: 0.4))
         } else {
+            // As on the page: his finger comes down on the link, then the link is followed. That touch alone lost the file he
+            // chose in build 146, 2 of 2.
+            model.noteInteraction()
             await model.follow(link)
         }
         model.close()

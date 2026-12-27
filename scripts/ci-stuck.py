@@ -45,6 +45,10 @@ from pathlib import Path
 
 GRACE = 5  # minutes past the limit before a job counts as stuck
 DEFAULT = 360  # GitHub's job timeout when a job sets none
+# A job that calls another repository's workflow runs to limits written there, which can't be read here. The longest we
+# call is Ouro Feel's, 100 (ouro-ui-apple's feel-phones.yml). Without this, feel-phones.yml here counted its 5-min first
+# job, and every walk was cancelled 10 min in (run 52078994955).
+ELSEWHERE = 120
 FORCE_AFTER = 120  # seconds between the cancel and the force-cancel
 GHOST_AFTER = 60  # minutes a run may sit queued with no job before it can count as a ghost (#971)
 STARTED = {"success", "failure", "timed_out", "neutral"}  # conclusions only a run that started can reach
@@ -100,7 +104,8 @@ def limit(text, derived=None):
         if picked is None:
             return DEFAULT
         nums.append(picked)
-    return max(nums) if nums else DEFAULT
+    elsewhere = [ELSEWHERE] if re.search(r"^    uses:[ \t]*[^./\s]", body, re.M) else []
+    return max(nums + elsewhere) if nums else DEFAULT
 
 
 def minutes(since, now):
@@ -446,7 +451,9 @@ def selftest():
     assert limit(wf + caller, 112) == 112, "a shard job's limit is the longest one the store gives"
     assert limit(wf + caller, 40) == 75, "a longer literal still counts"
     assert limit(wf + caller) == DEFAULT, "derived limits it can't read: the default, never a shorter guess"
+    assert limit(wf + "  h:\n    uses: o/r/.github/workflows/w.yml@main\n") == ELSEWHERE, "a workflow of another repository"
     here = limits_here()
+    assert here[".github/workflows/feel-phones.yml"] >= ELSEWHERE, "an Ouro Feel walk outlasts its 5-min first job"
     # The same, end to end on this repository: a pull request editing the UI test classes that take longest on the
     # iPad gets a smoke limit past App's usual longest from scripts/ci-shards.py, and the watchdog leaves it running.
     shards = shards_module()

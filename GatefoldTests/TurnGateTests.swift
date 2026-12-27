@@ -45,6 +45,13 @@ import Testing
         #expect(!TurnGate.waitsForReadium(holdingHisJump: false, readiumBusy: false, turning: false, veiled: false, jumpStarting: false))
     }
 
+    // Readium answers false both at the book's end and while it is busy (gatefold#1457).
+    @Test func onlyATurnAnIdleReadiumRefusesIsTheBooksEnd() {
+        #expect(TurnGate.refusalIsTheEnd(forward: true, busyOrLoading: false))
+        #expect(!TurnGate.refusalIsTheEnd(forward: true, busyOrLoading: true), "a turn made while Readium was busy finished the book")
+        #expect(!TurnGate.refusalIsTheEnd(forward: false, busyOrLoading: false), "a turn back at the start finished the book")
+    }
+
     // gatefold#1082: his drag began while his scrubber jump was held, so it lifted no leaf. Before he let go the jump
     // was resent and went under its veil, so nothing was held. Asked again at the lift, the gate let the turn neither
     // wait nor start: the swipe was dropped, with no turn and no line in the log (main run 47610441509).

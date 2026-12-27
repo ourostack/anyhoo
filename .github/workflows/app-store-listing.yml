@@ -72,7 +72,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: internal-testflight
+    # `deployment: false`: the environment only guards the keys here. GitHub otherwise records a successful deployment, on
+    # main's newest commit, for a run that published nothing or judged another commit (gatefold#1433). The true record is
+    # `testflight-builds` (scripts/ci-testflight-builds.py).
+    environment: { name: internal-testflight, deployment: false }
     permissions:
       contents: read
       actions: read
