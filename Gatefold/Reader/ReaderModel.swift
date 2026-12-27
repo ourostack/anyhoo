@@ -2490,7 +2490,8 @@ final class ReaderModel {
         guard moves == move, hisSteps == his, !isClosed else { return nil }
         guard let lagging = placeAsShown(naming: named), let page else { return nil }
         // Down a chapter Readium scrolls the page itself: `bringScreen` puts the screen on a page across.
-        if pageTurn == .scroll, lagging.href == named.href { return nil }
+        // Readium scrolls under VoiceOver too, whatever the page turn.
+        if pageTurn == .scroll || page.screenNow()?.down != nil, lagging.href == named.href { return nil }
         let started = ContinuousClock.now
         let came = await page.bringScreen(to: named)
         guard moves == move, hisSteps == his, !isClosed else { return nil }
@@ -3894,6 +3895,8 @@ final class ReaderModel {
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
         locationReports += 1
         guard !isClosed || leaving else { return }
+        // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
+        let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
         // Readium's own report of the page just reported as it stands, coming in late (`reportedAsItStands`): taken in
         // full, but its landing check is not counted.
         var landingCheckCounts = true
@@ -4201,7 +4204,7 @@ final class ReaderModel {
         // the whole page nearest it is; down a chapter in Scroll, the screen itself. Not just after a reflow, when the
         // scroll view can still be on the old layout's spread (up to 0.75 s after an unfold).
         let handled = page?.isUnderHisHand == true
-        if fresh == nil, !asGiven, !leaving, !placeOnly, !justReflowed, moves == judgedMove,
+        if fresh == nil, !asGiven, !leaving, !placeOnly, !justReflowed, !shownDownAsReported, moves == judgedMove,
            let shown = handled ? pageUnderHisHand(naming: reported) : placeAsShown(naming: reported) {
             reported = shown
             here = anchorLocator.flatMap { !handled && $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown
@@ -5539,7 +5542,10 @@ final class ReaderModel {
         // Landed by the screen while Readium's report is still the page he left: his page, as he sees it, is kept here.
         else if !freed, backLanded, backByScreen, steps == jump, !isClosed {
             readerLog.notice("back: trip \(trip, privacy: .public) is on the screen at \(Self.placeTag(back), privacy: .public); Readium's report (\(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)) is behind")
-            await locationDidChange(back, hisMove: true)
+            // The words just read on it, when the place he left had none: a place with no words is lost to a new layout.
+            let words = back.text.highlight == nil
+                ? anchorLocator.flatMap { $0.href == back.href && $0.text.highlight != nil && screenShows($0) ? $0.text : nil } : nil
+            await locationDidChange(words.map { text in back.copy(text: { $0 = text }) } ?? back, hisMove: true)
         }
         // Sent more than once: the dropped try's report (the chapter's start) claimed Back's move and was
         // kept, and the landing's own report then read as layout. His page is kept here, once.

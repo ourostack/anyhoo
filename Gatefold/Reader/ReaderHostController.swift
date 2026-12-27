@@ -4674,6 +4674,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         _ = try await navigator.answer(ReaderJS.install)
         guard let location = navigator.currentLocation else { return nil }
         let anchors = weakModel?.contents.fragments(in: location.href.string) ?? []
+        let screenBefore = screenNow()
         let json = try await navigator.answer(ReaderJS.anchorWithGeometry(column: 0, contentsAnchors: anchors)) as? String
         struct Found: Decodable { var highlight: String; var before: String?; var heading: String?; var contents: String? }
         struct Geometry: Decodable { var w: Double; var l: Double; var v: Double; var doc: String? }
@@ -4709,8 +4710,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let named = location.locations.progression
             let at: Double?
             if let screen = screenNow(), let down = screen.down {
-                // Down a chapter (Scroll) the script's width tells no place: the scroll view does.
-                at = ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
+                // Down a chapter (Scroll) the script's width tells no place: the scroll view does, when it stood still
+                // through the read. A scroll begun meanwhile would give the words a place they aren't at.
+                at = screen == screenBefore && ScreenPageGeometry.document(screen.path, isChapter: location.href.string)
                     ? down.placeAsShown(named: named, inShownFile: true) : nil
             } else {
                 at = ScreenPageGeometry.placeAsShown(named: named, inShownFile: true, scrollWidth: g.w, scrollLeft: g.l,

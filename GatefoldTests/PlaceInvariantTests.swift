@@ -1318,6 +1318,36 @@ import Testing
         #expect(back.locations.progression == 0.5, "Back goes to \(back.locations.progression ?? -1) in the chapter, not the screen he left")
     }
 
+    /// He scrolls on while the words of the screen he stopped at are still being read: that screen is the place kept, never
+    /// the one going by (gatefold#152).
+    @Test func aScrollOnAsHisWordsAreReadLeavesThePlaceHeStoppedAt() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        let stopped = opened.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text() })
+        f.page.screen = ScreenNow(path: "/" + opened.href.string, scrollLeft: 0, scrollWidth: 466, viewportWidth: 466,
+                                  down: .init(length: 20_000, top: 10_000, viewport: 800))
+        f.page.currentLocation = stopped
+        // The words come back named for where the screen has got to, so they aren't the reported place's.
+        f.page.anchorReadsAt = stopped.copy(locations: { $0.progression = 0.6 })
+        f.page.holdNextAnchor = true
+        let before = saved(f)
+        f.model.noteInteraction()
+        let report = Task { await f.model.locationDidChange(stopped) }
+        await waitWhile { !f.page.isHoldingAnchor }
+        try #require(f.page.isHoldingAnchor, "his words were never read")
+        f.page.isUnderHisHand = true
+        f.page.screen?.down?.top = 12_000
+        f.page.releaseAnchor()
+        await report.value
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1) in the file, a screen going by")
+    }
+
     /// Slide mode: Readium's own swipes never call `userTurnedPage`, so the pill counts his swipes from
     /// the reports they bring. The jump's own landing report and taps that only show or hide the
     /// controls are not reading on.
