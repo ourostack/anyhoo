@@ -216,8 +216,12 @@ public struct SyncSlip: Equatable, Sendable {
         return SyncSlip(title: "Where you stopped reading", detail: how, passage: passage.flatMap(excerpt))
     }
 
-    /// The tab his own place's slip folds into.
-    public static let ownPlaceTab = "Your place"
+    /// The tab his own place's slip folds into, and how far on it is; behind him, only that it's there.
+    public static func ownPlaceTab(pagesOn: Int?) -> String {
+        if let pages = pagesOn, pages > 0 { return "\(ownPlaceName) +\(pages)" }
+        return ownPlaceName
+    }
+    public static let ownPlaceName = "Your place"
 
     /// The slip folded away into a tab at the page's edge: who, and how far.
     public static func tab(device: String, pagesAhead: Int?) -> String {

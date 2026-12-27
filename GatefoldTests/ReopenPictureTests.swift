@@ -10,7 +10,7 @@ import WebKit
 /// cover and its shadows blurred on the CPU, in extended range), and left the page's web view bare, so a second
 /// snapshot of the page and a composite were needed too (gatefold#850).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .oneHostAtATime)
 struct ReopenPictureTests {
     private static let paper = ReaderTheme.vellum.uiBackground
 
