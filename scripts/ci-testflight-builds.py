@@ -4,6 +4,7 @@
     python3 -I scripts/ci-testflight-builds.py record   # BUILD, SHA, GH_TOKEN, GITHUB_REPOSITORY set; by testflight.yml
     python3 -I scripts/ci-testflight-builds.py tags     # GH_TOKEN, GITHUB_REPOSITORY set; in a full clone
     python3 -I scripts/ci-testflight-builds.py list     # build, commit and date of each recorded build
+    python3 -I scripts/ci-testflight-builds.py of-run ID  # the commit of the build TestFlight run ID published, or nothing
     python3 -I scripts/ci-testflight-builds.py --selftest
 
 TestFlight used to tag each published commit testflight/build-N with the workflow's token. GitHub refuses a token
@@ -16,7 +17,7 @@ was refused for builds 65 and 66 (runs 45110123133, 45126244670: "Resource not a
 either, and an annotated tag, GraphQL createRef and a release were refused the same way (probe branch ci/tag-probe,
 2026-11-23). A deployment names a commit without creating a ref, so GITHUB_TOKEN with `deployments: write` may make one.
 
-`record` adds one deployment in the testflight-builds environment for the published commit, payload {"build": N}.
+`record` adds one deployment in the testflight-builds environment for the published commit, payload {"build": N, "run": ID} (the run's ID since build 147).
 `tags` reads them back and makes a local testflight/build-N tag for each in this clone, so `git tag --contains`,
 `git describe` and scripts/changelog.py read published builds as before. A tag on GitHub (builds up to 64, 66 and
 67, and any added by hand) wins over a deployment with the same number at another commit; it is never moved.
@@ -53,6 +54,15 @@ def builds(deployments):
     return out
 
 
+def of_run(deployments, run):
+    """The commit of the build TestFlight run `run` published, or "" (none, or recorded before runs were)."""
+    def by(d):
+        payload = d.get("payload")
+        payload = json.loads(payload or "{}") if isinstance(payload, str) else payload
+        return isinstance(payload, dict) and payload.get("run") == int(run)
+    return next((d["sha"] for d in deployments if builds([d]) and by(d)), "")
+
+
 def plan(recorded, existing):
     """(tags to make [(tag, sha)], warnings) given recorded builds and the clone's tags {tag: sha}."""
     make, warn, seen = [], [], {}
@@ -71,12 +81,12 @@ def plan(recorded, existing):
     return make, warn
 
 
-def deployment_body(build, sha):
+def deployment_body(build, sha, run=""):
     if not re.fullmatch(r"[1-9][0-9]*", str(build)):
         raise ValueError(f"build number {build!r}")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError(f"commit {sha!r} (a full SHA is needed)")
-    return {"ref": sha, "environment": ENVIRONMENT, "task": TASK, "payload": {"build": int(build)},
+    return {"ref": sha, "environment": ENVIRONMENT, "task": TASK, "payload": {"build": int(build), **({"run": int(run)} if run else {})},
             "description": f"TestFlight build {build}", "auto_merge": False, "required_contexts": [],
             "transient_environment": False, "production_environment": False}
 
@@ -106,7 +116,7 @@ def local_tags():
 
 def record():
     repo, build, sha = os.environ["GITHUB_REPOSITORY"], os.environ.get("BUILD", ""), os.environ.get("SHA", "")
-    body = deployment_body(build, sha)
+    body = deployment_body(build, sha, os.environ.get("GITHUB_RUN_ID", ""))
     dep = json.loads(gh(f"repos/{repo}/deployments", body=body))
     gh(f"repos/{repo}/deployments/{dep['id']}/statuses", "-f", "state=success",
        "-f", f"description=On TestFlight as build {build}")
@@ -192,6 +202,11 @@ def selftest():
     check("builds: bad payload string skipped", builds([{"task": TASK, "sha": a, "payload": "{"}]), [])
     check("plan: new build tagged", plan([(68, a)], {}), ([("testflight/build-68", a)], []))
     check("plan: already tagged here", plan([(68, a)], {"testflight/build-68": a}), ([], []))
+    ran = [{**dep(70, c), "payload": {"build": 70, "run": 7}}, {**dep(69, b), "payload": '{"build": 69, "run": 6}'}, dep(68, a),
+           {"task": TASK, "sha": a, "payload": "{"}]
+    check("of-run: its own build, not the newest", of_run(ran, "6"), b)
+    check("of-run: a run that published nothing", of_run(ran, "5"), "")
+    check("body: names the run", deployment_body("68", a, "7")["payload"], {"build": 68, "run": 7})
     mk, w = plan([(66, b)], {"testflight/build-66": a})
     check("plan: a tag on GitHub wins", mk, [])
     check("plan: and says so", len(w), 1)
@@ -285,6 +300,8 @@ if __name__ == "__main__":
         record()
     elif mode == ["tags"]:
         tags()
+    elif len(mode) == 2 and mode[0] == "of-run" and mode[1].isdigit():
+        print(of_run(fetch_deployments(os.environ["GITHUB_REPOSITORY"]), mode[1]))
     elif mode == ["list"]:
         for build, sha in builds(fetch_deployments(os.environ.get("GITHUB_REPOSITORY", "ourostack/anyhoo"))):
             print(f"{TAG.format(build)} {sha}")
