@@ -3256,7 +3256,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// process was suspended does, and every wait on it waits for good. It is built again, unless the reflow is over or
     /// the page is still loading its chapter (a load the watchdog waits out).
     private func pageStoppedAnswering(generation: Int) {
-        guard generation == reflowGeneration, settledGeneration != generation, !closed, let place = hisPlace() else { return }
+        guard generation == reflowGeneration, reflowUnsettled, !closed, let place = hisPlace() else { return }
         if Self.webViewsOnScreen(in: navigator.view).first?.isLoading ?? false {
             readerLog.notice("reflow: no reply to its script in \(String(describing: Self.replyLimit), privacy: .public), on a page still loading; the watchdog waits on it")
             return
@@ -3278,6 +3278,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         readerLog.notice("reflow: no reply to its script in \(String(describing: Self.replyLimit), privacy: .public) (\(self.reflowRetries, privacy: .public) restarts); the page stopped answering")
         rebuildPage(.noReply, at: place)
+    }
+
+    /// The page hasn't settled its latest reflow.
+    private var reflowUnsettled: Bool {
+        #if DEBUG
+        if silentPageForTest === navigator { return true }
+        #endif
+        return settledGeneration != reflowGeneration
     }
 
     /// The places the page was built again at for a missed reply (`SilentPageRebuilds`): once each, until a reflow there
@@ -3386,7 +3394,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let wanted = { [weak self] in
                 guard let self else { return false }
                 guard !self.closed, self.navigator === old else { return false }
-                guard cause == .processEnded else { return self.settledGeneration != self.reflowGeneration }
+                guard cause == .processEnded else {
+                    // Built where his jump goes, and it was refused or he has gone elsewhere since: not his place any more.
+                    return self.reflowUnsettled && (!jumps || (self.weakModel?.hisSteps == steps && self.weakModel?.hisJumpStands == true))
+                }
                 return self.weakModel?.hisSteps == steps && (moving || !self.isMoving) && self.hisPlace().map(Self.placeKey) == Self.placeKey(place)
             }
             var limit = self.reloadLimit
@@ -3429,13 +3440,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 if cause == .processEnded {
                     let moved = promotion == .unwanted && (self.isMoving || self.weakModel?.hisSteps != steps)
                     self.endedTries = moved ? 0 : self.endedTries + 1
+                } else if jumps, promotion == .unwanted, self.navigator === old, !self.hasEndedSpread {
+                    // Still silent, and his jump is over: built again where he is now.
+                    self.silentRebuilds.settled(at: Self.placeKey(place))
+                    self.pageStoppedAnswering(generation: self.reflowGeneration)
+                    return
                 }
                 self.rebuildEndedPage()
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
             // Built where his jump goes: this is its landing, as a reload's swap is. Its own go went to the page replaced.
-            if jumps, self.hisJumpsTarget.map(Self.placeKey) == Self.placeKey(place) {
+            if jumps, self.weakModel?.hisSteps == steps, Self.sameJump(self.hisJumpsTarget, place) {
                 self.weakModel?.landedBySwap(at: place)
                 self.watchPlacement(toward: place, reloads: false)
             }
@@ -5281,6 +5297,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Tests: how many of the next rebuilds never load, as one whose wait runs out while he is away doesn't.
     var rebuildsToLoseForTest = 0
     private(set) var rebuildOutcomesForTest: [StandbyPromotion] = []
+
+    /// Tests only: the page in front stops answering its reflow, and is built again at his place.
+    func pageGoesSilentForTest() {
+        silentPageForTest = navigator
+        if let place = hisPlace() { rebuildPage(.noReply, at: place) }
+    }
+    private weak var silentPageForTest: EPUBNavigatorViewController?
 
     /// UI tests (`LaunchOptions.endPageProcess`): the first tap that brings the controls up ends the page's web content
     /// process, as a crash does. WebKit tells the reader itself.
