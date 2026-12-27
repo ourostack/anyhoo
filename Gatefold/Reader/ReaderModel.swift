@@ -4256,8 +4256,8 @@ final class ReaderModel {
         drags += 1
         // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
-        guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         dragsSinceLocation += 1
+        guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
         if touchLetGo {
             touchLetGo = false
