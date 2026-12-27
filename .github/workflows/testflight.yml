@@ -50,6 +50,7 @@ jobs:
       state: ${{ steps.gate.outputs.state }}
       publish: ${{ steps.decide.outputs.publish }}
       why: ${{ steps.decide.outputs.why }}
+      title: ${{ steps.decide.outputs.title || 'Nothing to do' }}
     steps:
       - id: sha
         env:
@@ -126,7 +127,7 @@ jobs:
           done_at="$(git tag --list 'testflight/build-*' --contains "$SHA")"
           if [[ -n "$done_at" ]]; then
             say "${SHA:0:7} is already on TestFlight (${done_at%%$'\n'*} is at or after it)."
-            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+            { echo "title=Already answered"; echo "publish=false"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # Nothing the app is built from changed since the last build (only the website, CI or the listing): nothing to send.
           last="$(git describe --tags --match 'testflight/build-*' --abbrev=0 "$SHA" 2>/dev/null || true)"
@@ -462,10 +463,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ needs.gate.outputs.publish }}
           PUBLISHED: ${{ needs.publish.result }}
+          TITLE: ${{ needs.gate.outputs.title }}
           WHY: ${{ needs.gate.outputs.why }}
         run: |
-          if [[ "$PUBLISH" != true ]]; then echo "::notice title=Nothing to do::$WHY"
-          elif [[ "$PUBLISHED" == success ]]; then echo "::notice title=Nothing to do::This commit went out in another build while this run waited."
+          if [[ "$PUBLISH" != true ]]; then echo "::notice title=$TITLE::$WHY"
+          elif [[ "$PUBLISHED" == success ]]; then echo "::notice title=Already answered::This commit went out in another build while this run waited."
           else echo "::notice title=No answer::This commit was ready, and it wasn't published: builds are on hold, or the publish job was skipped."; fi
           echo "Nothing was published, so this run ends cancelled. The first job's summary says why." >> "$GITHUB_STEP_SUMMARY"
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
