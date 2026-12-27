@@ -213,7 +213,7 @@ final class DriftingPage: ReaderPage {
         }
         let here = try #require(f.page.currentLocation)
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
-        for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
         // Where a move like this saves its page, that is still the one a reopen comes back to.
         let saves = [.turns, .jumps, .opensFromContents].contains(move)
@@ -286,6 +286,28 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// He jumps as the fold lays the page out, his new words are read once it has, and the layout then moves the page off
+    /// them: they stay kept.
+    @Test func aLayoutReportJustAfterAJumpUnderAReflowLeavesItsWordsKept() async throws {
+        let f = try await Self.open()
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        await f.model.go(toProgression: 0.7, rememberBack: true)
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.page.words = Self.nextWords
+        _ = await f.model.captureAnchor()
+        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the jump's words were never kept")
+        let here = try #require(f.page.currentLocation)
+        f.page.words = "words the layout put on the page in the new columns"
+        f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.1) })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his jump's words")
+        f.model.close()
+    }
+
     /// He takes the Cloud's place just after a fold, and the layout then moves the page off its words: that is no move of
     /// his, and the words kept stay those he was taken to.
     @Test func aLayoutReportJustAfterALandingOfOursLeavesItsWordsKept() async throws {
@@ -301,9 +323,11 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         await f.model.acceptSuggestion()
         try await Task.sleep(for: .milliseconds(300))
+        f.page.anchorText = "the words at the place he was taken to"
         f.page.setWords("the words at the place he was taken to")
         _ = await f.model.captureAnchor()
         let landed = try #require(f.model.keeper.anchor, "the landing kept no words")
+        f.page.anchorText = "words the layout put on the page in the new columns"
         f.page.setWords("words the layout put on the page in the new columns")
         let here = try #require(f.page.currentLocation)
         f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.1) })

@@ -3496,6 +3496,7 @@ final class ReaderModel {
         }
         reflowSettledAt = Date()
         movesAsReflowSettled = moves
+        wordsAsReflowSettled = keeper.anchor?.text
         if LaunchOptions.isUITest { reflowProbe = "\(reflowCount) placed" }
         // A reflow throws away the page loading behind this one; the catch-up still on offer gets a new one.
         if let waiting = suggestionLocator, !isClosed { prepareStandbyOnceShown(waiting) }
@@ -3915,8 +3916,9 @@ final class ReaderModel {
         }
     }
 
-    /// His moves as the last reflow settled.
+    /// His moves, and the words kept for him, as the last reflow settled.
     @ObservationIgnored private var movesAsReflowSettled = 0
+    @ObservationIgnored private var wordsAsReflowSettled: String?
     /// He moved just after a reflow, while reports are still the restore's: once the words kept for him are off the screen,
     /// the page on it is his and its words are kept. Kept, the old ones had the next fold put back the page he had left
     /// (#1472: an open Duo folded and unfolded on the book's cover, a jump into Chapter XVIII having landed 1.1 s after a
@@ -3931,7 +3933,9 @@ final class ReaderModel {
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
             // Looked for in the text itself: Readium can name the next chapter with his words still on screen.
             let looked = shown.verdict(for: ReadingAnchor(href: shown.href, progression: kept.progression, text: kept.text))
-            guard looked == .lost || looked == .wordless || (looked == .unread && turnedOrJumped) else {
+            // A jump made under the reflow whose words were read since: they are his, and the layout moved the page off them.
+            let jumpsWords = turnedOrJumped && movesNow == self.movesAsReflowSettled && kept.text != self.wordsAsReflowSettled
+            guard !jumpsWords, looked == .lost || looked == .wordless || (looked == .unread && turnedOrJumped) else {
                 // Never after a touch: the old words would be put back over the page he is swiping to.
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
                 return
