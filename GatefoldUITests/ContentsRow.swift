@@ -68,7 +68,8 @@ enum ContentsHeader {
     static func pullStart(_ header: XCUIElement) -> XCUICoordinate? {
         let tabs = header.segmentedControls.firstMatch
         guard tabs.exists else { XCTFail("Contents' tabs, in its header"); return nil }
-        let blank = tabs.frame.minX - XCUIApplication().windows.firstMatch.frame.minX
+        // Contents' list runs from side to side of the sheet, which on an iPad is narrower than the window.
+        let blank = tabs.frame.minX - XCUIApplication().collectionViews.firstMatch.frame.minX
         guard blank >= 12 else {
             XCTFail("the header has no blank strip left of its tabs to pull from (\(Int(blank)) pt)")
             return nil
