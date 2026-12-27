@@ -306,13 +306,14 @@ chmod +x "$real/bin/"*
 # real_case <name> <hanging bootstatus calls> <devices that never boot> <expected UDID> <expected log text> \
 #   <text the log must not have> [a line the fake's call log must have]. $FAKE_LIST_HANGS: device listings that hang.
 # Under /bin/bash, macOS's 3.2, unless $BOOT_SIM_BASH names another (Linux's bash 5 in the job `CI scripts, offline`).
-# A case where no bootstatus hangs sets CASE_LIMIT=30, which costs nothing there: a busy Mac can miss the 2 s (anyhoo#1506).
+# A case where no bootstatus hangs sets CASE_LIMIT=30, and one where no other call hangs CASE_CALLS=30, which costs nothing
+# there: a busy Mac can miss the 2 s (anyhoo#1506).
 real_case() {
   local d="$real/$(echo "$1" | tr -c 'a-zA-Z0-9\n' -)"; mkdir -p "$d/fake"
   local began got code took; began=$(date +%s)
   got="$(PATH="$real/bin:$PATH" FAKE="$d/fake" FAKE_HANGS="$2" FAKE_NO_BOOT="$3" BOOT_SIM_BOOTSTATUS_LIMIT="${CASE_LIMIT:-2}" \
-    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT=2 \
-    BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
+    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT="${CASE_CALLS:-2}" \
+    BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT="${CASE_CALLS:-2}" BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
     BOOT_SIM_DEVICES="$d/devices" "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$d/err")"; code=$?
   took=$(( $(date +%s) - began ))
   # The script's last background process is gone once it returns (nothing of a watchdog left to act).
@@ -377,17 +378,17 @@ CASE_LIMIT=4 CASE_SLICE=1 CASE_NOBOOT=1 real_case "no room for the early listing
 # none for this device type and runtime, a clone that fails, or a boot that doesn't finish in its short limit, the job
 # boots a new device exactly as it does with no cache: a cache miss never fails the boot.
 warm_set() { mkdir -p "$real/warm-$1/W1"; echo "W1 $2" > "$real/warm-$1/warm.txt"; echo "$real/warm-$1"; }
-CASE_LIMIT=30 CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
   "" "" warm1 "warm: warm1 booted" "a new device" "set clone W1 into $real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/devices"
 [ ! -e "$real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/fake/created" ] \
   && echo "ok   boot-sim.sh: a warm device that boots creates no other" || { echo "FAIL boot-sim.sh: a warm device that booted still created one"; fails=$((fails + 1)); }
-CASE_LIMIT=30 CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
   "" "" dev1 "warm: $real/warm-other holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
   "" "" dev1 "warm: cloning W1 failed" "warm1"
 # The clone boots as any device does (gatefold#198). One never listed (gone at the 180 s listing) is deleted and a new
 # device boots.
@@ -421,7 +422,7 @@ for hang in "" 1; do
     tail -6 "$d/err"; fails=$((fails + 1)); fi
 done
 # A clone that printed more than its UDID made a device anyway: it is deleted, and a new device boots.
-CASE_LIMIT=30 FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
+CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
   "" "" dev1 "warm: cloning W1 failed" "cloned as" "delete 0A1B2C3D-0000-4000-8000-00000000000F"
 # A limit override: a fraction is rounded down, not a crash; one that is not a number is refused.
 fr="$real/fraction"; mkdir -p "$fr/fake"
@@ -436,7 +437,7 @@ if [ "$code" = 2 ] && grep -q "a limit must be a number of seconds, not 'soon'" 
   echo "ok   boot-sim.sh: a limit override that is not a number is refused before any device is made"
 else echo "FAIL boot-sim.sh: a non-number limit override: exit $code (want 2)"; tail -3 "$fr/bad/err"; fails=$((fails + 1)); fi
 # The watchdog of a bootstatus that finished must not wake: the old one logged a false hang on most boots.
-for n in 1 2 3 4 5; do CASE_LIMIT=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
+for n in 1 2 3 4 5; do CASE_LIMIT=30 CASE_CALLS=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
 
 # Every boot keeps quiet-sim.labels' first-boot jobs from starting (gatefold#404): one --disabledJob per label.
 labels="$here/../.github/scripts/quiet-sim.labels"
@@ -447,7 +448,7 @@ if [ "$want_jobs" -gt 0 ] && [ "$(head -1 "$boots" 2>/dev/null | grep -o -- '--d
   echo "ok   boot-sim.sh: the boot disables all $want_jobs first-boot jobs (gatefold#404)"
 else echo "FAIL boot-sim.sh: the boot did not disable the $want_jobs first-boot jobs: $(head -1 "$boots" 2>/dev/null | cut -c1-200)"; fails=$((fails + 1)); fi
 nl="$real/no-labels"; mkdir -p "$nl/fake"
-if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none" BOOT_SIM_BOOTSTATUS_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 \
+if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none" BOOT_SIM_BOOTSTATUS_LIMIT=30 BOOT_SIM_LIST_LIMIT=30 \
    "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$nl/err")" \
    && [ "$got" = dev1 ] && [ "$(head -1 "$nl/fake/boots")" = "simctl boot dev1" ] && grep -qF "every first-boot job starts" "$nl/err"; then
   echo "ok   boot-sim.sh: with no labels file it still boots, plainly, and says so"
