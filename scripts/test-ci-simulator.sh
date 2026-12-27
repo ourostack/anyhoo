@@ -9,13 +9,13 @@ mkdir -p "$work/bin"
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 # Fake xcrun. Runtime listing number N (1-based) shows iOS 27.1 unavailable when N is in $FAKE_UNAVAIL_CALLS.
-# ci-simulator.py waits 1 s for a listing here (CI_SIMULATOR_LIST_TIMEOUT), so a hanging one times out.
+# ci-simulator.py waits 1 to 5 s for a listing here (CI_SIMULATOR_LIST_TIMEOUT), so a hanging one times out.
 case "$*" in
   "--sdk iphonesimulator --show-sdk-version") echo 27.1 ;;
   "simctl list runtimes -j")
     n=$(( $(cat "$FAKE/runtime-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/runtime-calls"
     # Listing N hangs, then gives up with no answer, when N is in $FAKE_HANG_CALLS.
-    for u in ${FAKE_HANG_CALLS:-}; do [ "$u" = "$n" ] && { sleep 3; exit 1; }; done
+    for u in ${FAKE_HANG_CALLS:-}; do [ "$u" = "$n" ] && { sleep 10; exit 1; }; done
     avail=true; for u in $FAKE_UNAVAIL_CALLS; do [ "$u" = "$n" ] && avail=false; done
     echo "{\"runtimes\":[{\"platform\":\"iOS\",\"isAvailable\":$avail,\"version\":\"27.1\",\"identifier\":\"iOS-27-1\",\"supportedDeviceTypes\":[{\"name\":\"iPad Pro 13-inch (M5)\",\"identifier\":\"iPad-Pro-13\"}]}]}" ;;
   "simctl runtime list -j")
@@ -55,20 +55,21 @@ case "$*" in
     # Every spawn hangs when $FAKE_SPAWN_HANGS is set (a starved simulator).
     [ -z "${FAKE_SPAWN_HANGS:-}" ] || exec /bin/sleep 5
     # Every spawn takes $FAKE_SPAWN_SLOW seconds and then works (a loaded simulator: 3 to 9 s each on CI).
-    [ -z "${FAKE_SPAWN_SLOW:-}" ] || /bin/sleep "$FAKE_SPAWN_SLOW"
+    # Its start and end are logged, so a test can count how many ran at once.
+    [ -z "${FAKE_SPAWN_SLOW:-}" ] || { echo 1 >> "$FAKE/running"; /bin/sleep "$FAKE_SPAWN_SLOW"; echo -1 >> "$FAKE/running"; }
     # Removing a job in $FAKE_SPAWN_FAIL fails; one in $FAKE_SPAWN_HANG_ON hangs.
     for u in ${FAKE_SPAWN_FAIL:-}; do [ "$u" = "${@: -1}" ] && { echo "Could not find service \"$u\" in domain" >&2; exit 3; }; done
-    for u in ${FAKE_SPAWN_HANG_ON:-}; do [ "$u" = "${@: -1}" ] && exec /bin/sleep 5; done
+    for u in ${FAKE_SPAWN_HANG_ON:-}; do [ "$u" = "${@: -1}" ] && exec /bin/sleep 15; done
     # Removing a job in $FAKE_SPAWN_HANG_ONCE hangs the first time only (a simulator too loaded to answer, then not).
     for u in ${FAKE_SPAWN_HANG_ONCE:-}; do
-      [ "$u" = "${@: -1}" ] && [ ! -e "$FAKE/hung-$u" ] && { : > "$FAKE/hung-$u"; exec /bin/sleep 5; }
+      [ "$u" = "${@: -1}" ] && [ ! -e "$FAKE/hung-$u" ] && { : > "$FAKE/hung-$u"; exec /bin/sleep 15; }
     done
     # Removing a job in $FAKE_SPAWN_GONE_AFTER_HANG gets no answer the first time, yet removes it: the next try finds
     # no such job (exit 3), as 24 retries did in run 46222142166.
     for u in ${FAKE_SPAWN_GONE_AFTER_HANG:-}; do
       [ "$u" = "${@: -1}" ] || continue
       [ -e "$FAKE/hung-$u" ] && { echo "Could not find service \"$u\" in domain" >&2; exit 3; }
-      : > "$FAKE/hung-$u"; exec /bin/sleep 5
+      : > "$FAKE/hung-$u"; exec /bin/sleep 15
     done; true ;;
   *) echo "fake xcrun: unexpected $*" >&2; exit 64 ;;
 esac
@@ -81,7 +82,7 @@ echo "booting $1 ($2 on $3)" >&2
 # Boot N hangs, holding a child (as bootstatus and the watchdog are), when N is $FAKE_BOOT_HANG_ON.
 if [ "$n" = "${FAKE_BOOT_HANG_ON:-}" ]; then /bin/sleep 60 & echo $! > "$FAKE/child"; wait; fi
 # Like the real one's watchdog: a sleep that outlives this script holding stderr (only the subshell is killed).
-( sleep 20; echo "watchdog" >&2 ) >/dev/null & w=$!; sleep 1; kill "$w"
+( sleep 120; echo "watchdog" >&2 ) >/dev/null & w=$!; sleep 1; kill "$w"
 [ "${FAKE_BOOT_EXIT:-0}" = 0 ] || exit "$FAKE_BOOT_EXIT"
 echo "dev$n" >> "$FAKE/udids"; echo "dev$n"
 FAKE
@@ -95,15 +96,16 @@ check() {
   : > "$case_dir/env"
   out="$(PATH="$work/bin:$PATH" FAKE="$case_dir/fake" FAKE_UNAVAIL_CALLS="$2" FAKE_BOOT_EXIT="$3" \
     CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$case_dir/tmp" GITHUB_ENV="$case_dir/env" \
-    bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 30' "$here" 2>&1)"
+    bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 90' "$here" 2>&1)"
   local code=$?
   local took=$(( $(date +%s) - began ))
   local got; got="$(sed -n 's/^UDID=//p' "$case_dir/env")"
-  # Well under the fake watchdog's 20 s: nothing waits on a process boot-sim.sh left behind.
-  if [ "$code" = "$4" ] && [ "${got:--}" = "$5" ] && grep -qF -- "$6" <<<"$out" && [ "$took" -lt 15 ]; then
+  # Under the fake watchdog's 120 s: nothing waits on a process boot-sim.sh left behind. Both are long, so a busy Mac's
+  # slow starts aren't taken for that wait (anyhoo#1506).
+  if [ "$code" = "$4" ] && [ "${got:--}" = "$5" ] && grep -qF -- "$6" <<<"$out" && [ "$took" -lt 100 ]; then
     echo "ok   $1"
   else
-    echo "FAIL $1: exit $code (want $4), UDID ${got:--} (want $5), text '$6', took ${took}s (want under 15)"; echo "$out" | tail -15; fails=$((fails + 1))
+    echo "FAIL $1: exit $code (want $4), UDID ${got:--} (want $5), text '$6', took ${took}s (want under 100)"; echo "$out" | tail -15; fails=$((fails + 1))
   fi
 }
 check "booted and its runtime is there" "" 0 0 dev1 "booted, and its runtime is available"
@@ -117,13 +119,13 @@ else echo "FAIL wait: an unsettled runtime was booted"; fails=$((fails + 1)); fi
 # `wait`'s check of a booted device: runtime listing 1 is `start`'s pick; 2 is the check (3, its second try).
 FAKE_HANG_CALLS="2 3" CI_SIMULATOR_LIST_TIMEOUT=1 check "the check's listing times out on a healthy device, kept, not replaced (run 42502520118)" \
   "" 0 0 dev1 "simctl list did not answer in 2 tries; keeping dev1"
-FAKE_HANG_CALLS="2" CI_SIMULATOR_LIST_TIMEOUT=1 check "one listing times out, the next answers, and the answer decides" \
+FAKE_HANG_CALLS="2" CI_SIMULATOR_LIST_TIMEOUT=5 check "one listing times out, the next answers, and the answer decides" \
   "3" 0 0 dev2 "Booted, but its runtime iOS-27-1 is no longer available"
-# The step's budget (CI_SIMULATOR_BUDGET, less ci-simulator.py's 30 s margin) is a few seconds: never killed by the step.
+# The step's budget (CI_SIMULATOR_BUDGET, less ci-simulator.py's 30 s margin) is 2 s, then 60 s: never killed by the step.
 # Out of time, the step fails with its own warning unless the device was last seen ready (it never is by then).
 FAKE_HANG_CALLS="2 3" CI_SIMULATOR_LIST_TIMEOUT=1 CI_SIMULATOR_BUDGET=32 check "the step's time runs out mid-check, and it fails with its own warning" \
   "" 0 1 - "Simulator check out of time::The step's time ran out while checking it"
-CI_SIMULATOR_BUDGET=40 check "the runtime went but no time is left for a fresh device, and it fails with its own warning" \
+CI_SIMULATOR_BUDGET=90 check "the runtime went but no time is left for a fresh device, and it fails with its own warning" \
   "2" 0 1 - "Simulator check out of time::The step's time ran out for a fresh device (booted, but its runtime"
 # A device that passed its check has its first-boot jobs removed (gatefold#209).
 labels="$here/../.github/scripts/quiet-sim.labels"
@@ -139,25 +141,33 @@ else echo "FAIL wait: the fresh device was not quieted"; fails=$((fails + 1)); f
 if ! grep -q "launchctl remove" "$work/the boot fails/fake/simctl" 2>/dev/null; then
   echo "ok   wait: a device that failed is never quieted"
 else echo "FAIL wait: a failed device was quieted"; fails=$((fails + 1)); fi
+# The limit for a test that isn't about the limit, only a guard against a hang: at 20 s, a busy Mac couldn't start the 72
+# fake removals in time, and the test failed with nothing wrong (anyhoo#1506). For the same reason a removal's own bound
+# is 5 s where one of them hangs (for 15 s), not 1.
+roomy=240
 # Every spawn hangs: quieting stops at its limit and the device still passes.
 qd="$work/quiet-hangs"; mkdir -p "$qd/fake" "$qd/tmp"; : > "$qd/env"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 FAKE_SPAWN_HANGS=1 CI_SIMULATOR_QUIET_LIMIT=3 \
   CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$qd/tmp" GITHUB_ENV="$qd/env" \
-  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 30' "$here" 2>&1)"; code=$?
+  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 90' "$here" 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -q "^UDID=dev1$" "$qd/env" && grep -qF "stopped at its limit" <<<"$out"; then
   echo "ok   wait: quieting that hangs stops at its limit, and the device still passes"
 else echo "FAIL wait: hanging quieting: exit $code"; echo "$out" | tail -5; fails=$((fails + 1)); fi
 # Every spawn is slow but works: all the jobs are still removed inside the limit, since the removals run side by side.
-# One at a time, 72 removals of 1 s each would stop at a 30 s limit after about 30, and the jobs it never reached run
+# One at a time, 72 removals of 1 s each would stop at a 60 s limit after about 60, and the jobs it never reached run
 # through the tests (in 10% of shards on CI, which then ran at a load over 400 in 42% of cases; gatefold#404). This is
 # the path when the one bootout can't be used (no runtime root here).
 qd="$work/quiet-slow"; mkdir -p "$qd/fake" "$qd/tmp"; : > "$qd/env"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 FAKE_SPAWN_SLOW=1 CI_SIMULATOR_QUIET_LIMIT=30 \
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 FAKE_SPAWN_SLOW=1 CI_SIMULATOR_QUIET_LIMIT=60 \
   CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$qd/tmp" GITHUB_ENV="$qd/env" \
-  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 70' "$here" 2>&1)"; code=$?
+  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 120' "$here" 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" && ! grep -qF "stopped at its limit" <<<"$out"; then
   echo "ok   wait: on a slow simulator every first-boot job is still removed, inside the limit"
 else echo "FAIL wait: slow quieting: exit $code"; echo "$out" | grep -E "quiet" | tail -3; fails=$((fails + 1)); fi
+# Counted, not timed: a time limit loose enough for a busy Mac would let 2 at a time pass.
+most=$(awk '{ n += $1; if (n > m) m = n } END { print m + 0 }' "$qd/fake/running")
+if [ "$most" = 4 ]; then echo "ok   wait: 4 removals run side by side"
+else echo "FAIL wait: at most $most removals ran at once, not 4"; fails=$((fails + 1)); fi
 # The labels go in the file's order, so a removal stopped at its limit has still removed the first ones: the four that
 # hold nearly all the memory (probe 46210758525). With 4 side by side, the first 4 asked are the file's first 4.
 first=$(grep -vE '^[[:space:]]*(#|$)' "$labels" | head -4 | sort | tr '\n' ' ')
@@ -169,22 +179,22 @@ else echo "FAIL wait: first removals were '$asked', not '$first'"; fails=$((fail
 # One removal fails and one hangs past its own bound: the rest are removed, and the log names both and says why.
 qd="$work/quiet-some-fail"; mkdir -p "$qd/fake" "$qd/tmp"; : > "$qd/env"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 FAKE_SPAWN_FAIL=com.apple.PosterBoard \
-  FAKE_SPAWN_HANG_ON=com.apple.mediaanalysisd CI_SIMULATOR_QUIET_CALL=1 CI_SIMULATOR_QUIET_RETRY_CALL=1 \
-  CI_SIMULATOR_QUIET_LIMIT=20 \
+  FAKE_SPAWN_HANG_ON=com.apple.mediaanalysisd CI_SIMULATOR_QUIET_CALL=5 CI_SIMULATOR_QUIET_RETRY_CALL=5 \
+  CI_SIMULATOR_QUIET_LIMIT=$roomy \
   CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$qd/tmp" GITHUB_ENV="$qd/env" \
-  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 60' "$here" 2>&1)"; code=$?
+  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 300' "$here" 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $((want - 2)) of $want first-boot jobs" <<<"$out" \
    && grep -qF 'not removed from dev1, exit 3 (Could not find service "com.apple.PosterBoard" in domain): 1 (com.apple.PosterBoard)' <<<"$out" \
-   && grep -qF "not removed from dev1, no answer in 1 s, then none in 1 s: 1 (com.apple.mediaanalysisd)" <<<"$out" \
+   && grep -qF "not removed from dev1, no answer in 5 s, then none in 5 s: 1 (com.apple.mediaanalysisd)" <<<"$out" \
    && grep -qF "retried on dev1 after no answer: 1, removed 0 (com.apple.mediaanalysisd)" <<<"$out"; then
   echo "ok   wait: a removal that fails or hangs is named with its reason, and the rest are removed"
 else echo "FAIL wait: failed removals: exit $code"; echo "$out" | grep -E "quiet|removed" | tail -4; fails=$((fails + 1)); fi
 # A removal that gets no answer once is tried again after the others, with a longer bound, and removes the job.
 qd="$work/quiet-retry"; mkdir -p "$qd/fake" "$qd/tmp"; : > "$qd/env"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 \
-  FAKE_SPAWN_HANG_ONCE="com.apple.homed com.apple.managedassetsd" CI_SIMULATOR_QUIET_CALL=1 CI_SIMULATOR_QUIET_LIMIT=20 \
+  FAKE_SPAWN_HANG_ONCE="com.apple.homed com.apple.managedassetsd" CI_SIMULATOR_QUIET_CALL=5 CI_SIMULATOR_QUIET_LIMIT=$roomy \
   CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$qd/tmp" GITHUB_ENV="$qd/env" \
-  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 60' "$here" 2>&1)"; code=$?
+  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 300' "$here" 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
    && grep -qE "retried on dev1 after no answer: 2, removed 2 \((com.apple.homed, com.apple.managedassetsd|com.apple.managedassetsd, com.apple.homed)\)" <<<"$out" \
    && [ "$(grep -c 'launchctl remove com.apple.homed$' "$qd/fake/simctl")" = 2 ] && ! grep -qF "not removed" <<<"$out"; then
@@ -194,9 +204,9 @@ else echo "FAIL wait: retried removals: exit $code"; echo "$out" | grep -E "quie
 qd="$work/quiet-gone"; mkdir -p "$qd/fake" "$qd/tmp"; : > "$qd/env"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_UNAVAIL_CALLS="" FAKE_BOOT_EXIT=0 \
   FAKE_SPAWN_GONE_AFTER_HANG="com.apple.weatherd" FAKE_SPAWN_FAIL=com.apple.PosterBoard \
-  CI_SIMULATOR_QUIET_CALL=1 CI_SIMULATOR_QUIET_LIMIT=20 \
+  CI_SIMULATOR_QUIET_CALL=5 CI_SIMULATOR_QUIET_LIMIT=$roomy \
   CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" RUNNER_TEMP="$qd/tmp" GITHUB_ENV="$qd/env" \
-  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 60' "$here" 2>&1)"; code=$?
+  bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 300' "$here" 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $((want - 1)) of $want first-boot jobs" <<<"$out" \
    && grep -qF "retried on dev1 after no answer: 1, removed 0 (com.apple.weatherd); already gone 1 (com.apple.weatherd)" <<<"$out" \
    && grep -qF 'not removed from dev1, exit 3 (Could not find service "com.apple.PosterBoard" in domain): 1 (com.apple.PosterBoard)' <<<"$out" \
@@ -228,10 +238,10 @@ gone() {
 fresh_case() {
   local d="$work/fresh-$1"; mkdir -p "$d/fake" "$d/tmp"; : > "$d/env"
   local out code
-  out="$(PATH="$work/bin:$PATH" FAKE="$d/fake" FAKE_UNAVAIL_CALLS="2" FAKE_BOOT_HANG_ON=2 CI_SIMULATOR_BUDGET=42 \
+  out="$(PATH="$work/bin:$PATH" FAKE="$d/fake" FAKE_UNAVAIL_CALLS="2" FAKE_BOOT_HANG_ON=2 CI_SIMULATOR_BUDGET=60 \
     CI_SIMULATOR_RETRY_RESERVE=5 CI_SIMULATOR_BOOT_ATTEMPT="$2" CI_SIMULATOR_BOOT_SIM="$work/boot-sim.sh" \
     RUNNER_TEMP="$d/tmp" GITHUB_ENV="$d/env" bash -c 'python3 -I "$0/ci-simulator.py" start gatefold-ipad "iPad Pro 13-inch" \
-    && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 30' "$here" 2>&1)"; code=$?
+    && python3 -I "$0/ci-simulator.py" wait gatefold-ipad "iPad Pro 13-inch" 90' "$here" 2>&1)"; code=$?
   local alive=no; [ -s "$d/fake/child" ] && ! gone "$(cat "$d/fake/child")" && alive=yes
   if [ "$code" = 1 ] && grep -qE -- "$3" <<<"$out" && [ "$alive" = no ]; then echo "ok   wait: $1"; else
     echo "FAIL wait: $1: exit $code (want 1), text /$3/, its child still running: $alive"; echo "$out" | tail -6; fails=$((fails + 1)); fi
@@ -296,12 +306,14 @@ chmod +x "$real/bin/"*
 # real_case <name> <hanging bootstatus calls> <devices that never boot> <expected UDID> <expected log text> \
 #   <text the log must not have> [a line the fake's call log must have]. $FAKE_LIST_HANGS: device listings that hang.
 # Under /bin/bash, macOS's 3.2, unless $BOOT_SIM_BASH names another (Linux's bash 5 in the job `CI scripts, offline`).
+# A case where no bootstatus hangs sets CASE_LIMIT=30, and one where no other call hangs CASE_CALLS=30, which costs nothing
+# there: a busy Mac can miss the 2 s (anyhoo#1506).
 real_case() {
   local d="$real/$(echo "$1" | tr -c 'a-zA-Z0-9\n' -)"; mkdir -p "$d/fake"
   local began got code took; began=$(date +%s)
   got="$(PATH="$real/bin:$PATH" FAKE="$d/fake" FAKE_HANGS="$2" FAKE_NO_BOOT="$3" BOOT_SIM_BOOTSTATUS_LIMIT="${CASE_LIMIT:-2}" \
-    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT=2 \
-    BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
+    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT="${CASE_CALLS:-2}" \
+    BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT="${CASE_CALLS:-2}" BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
     BOOT_SIM_DEVICES="$d/devices" "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$d/err")"; code=$?
   took=$(( $(date +%s) - began ))
   # The script's last background process is gone once it returns (nothing of a watchdog left to act).
@@ -323,7 +335,7 @@ real_case "bootstatus hangs on a device that never booted: shut down, the next a
   "1" "dev1" dev2 "dev1 never booted" "dev1 is booted" "shutdown dev1"
 # A device listing that does not answer (run 42502520118): after a clean bootstatus it does not throw the device away;
 # after a hang it is asked once more, and if it still does not answer the device is taken as not booted.
-FAKE_LIST_HANGS="1" real_case "a clean bootstatus, then the listing hangs: that device, and it says so" \
+CASE_LIMIT=30 FAKE_LIST_HANGS="1" real_case "a clean bootstatus, then the listing hangs: that device, and it says so" \
   "" "" dev1 "dev1: bootstatus finished clean; the device listing did not answer" "did not boot"
 FAKE_LIST_HANGS="1" real_case "bootstatus hangs, the listing hangs once, then answers Booted: rechecked, that device" \
   "1" "" dev1 "dev1 is booted; its second bootstatus finished" "state unknown"
@@ -331,14 +343,14 @@ FAKE_LIST_HANGS="1 2" real_case "bootstatus hangs, the listing hangs twice: stat
   "1" "" dev2 "dev1: state unknown (the device listing did not answer twice); taken as not booted" "dev1 never booted" "shutdown dev1"
 # Bootstatus exits non-zero (no "Failed") and the listing does not answer, as when CoreSimulatorService is failing:
 # not trusted, so not that device.
-FAKE_BOOTSTATUS_EXITS="1" FAKE_LIST_HANGS="1" real_case "bootstatus exits 1, then the listing hangs: not that device" \
+CASE_LIMIT=30 FAKE_BOOTSTATUS_EXITS="1" FAKE_LIST_HANGS="1" real_case "bootstatus exits 1, then the listing hangs: not that device" \
   "" "" dev2 "dev1: bootstatus exited 1 and the device listing did not answer; taken as not booted" "dev1: bootstatus finished clean"
 # bootstatus missed the end of the boot (7 of 41 slow boots on 2026-11-11 waited out 420 s on a ready device): asked
 # again after one slice, it answers, so that device, without the hung-device path's second bootstatus.
 CASE_LIMIT=8 CASE_SLICE=1 real_case "bootstatus gives no answer in its first slice, the next answers: that device, no recheck" \
   "1" "" dev1 "dev1: bootstatus gave no answer in a 1 s slice" "second bootstatus"
 # Only the first ask boots (-b); the next only waits, so it can't boot again a device whose first boot failed.
-CASE_LIMIT=8 CASE_SLICE=1 real_case "only the first slice passes -b; a slice that answered logs how long bootstatus took" \
+CASE_LIMIT=30 CASE_SLICE=5 real_case "only the first slice passes -b; a slice that answered logs how long bootstatus took" \
   "1" "" dev1 "dev1: bootstatus finished after" "second bootstatus" "bootstatus dev1"
 [ "$(head -1 "$real/only-the-first-slice-passes--b--a-slice-that-answered-logs-how-long-bootstatus-took/fake/calls" 2>/dev/null)" = "bootstatus dev1 -b" ] \
   && echo "ok   boot-sim.sh: the first ask passes -b" || { echo "FAIL boot-sim.sh: the first ask did not pass -b"; fails=$((fails + 1)); }
@@ -366,17 +378,17 @@ CASE_LIMIT=4 CASE_SLICE=1 CASE_NOBOOT=1 real_case "no room for the early listing
 # none for this device type and runtime, a clone that fails, or a boot that doesn't finish in its short limit, the job
 # boots a new device exactly as it does with no cache: a cache miss never fails the boot.
 warm_set() { mkdir -p "$real/warm-$1/W1"; echo "W1 $2" > "$real/warm-$1/warm.txt"; echo "$real/warm-$1"; }
-CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
   "" "" warm1 "warm: warm1 booted" "a new device" "set clone W1 into $real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/devices"
 [ ! -e "$real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/fake/created" ] \
   && echo "ok   boot-sim.sh: a warm device that boots creates no other" || { echo "FAIL boot-sim.sh: a warm device that booted still created one"; fails=$((fails + 1)); }
-CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
   "" "" dev1 "warm: $real/warm-other holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
   "" "" dev1 "warm: cloning W1 failed" "warm1"
 # The clone boots as any device does (gatefold#198). One never listed (gone at the 180 s listing) is deleted and a new
 # device boots.
@@ -410,7 +422,7 @@ for hang in "" 1; do
     tail -6 "$d/err"; fails=$((fails + 1)); fi
 done
 # A clone that printed more than its UDID made a device anyway: it is deleted, and a new device boots.
-FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
+CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
   "" "" dev1 "warm: cloning W1 failed" "cloned as" "delete 0A1B2C3D-0000-4000-8000-00000000000F"
 # A limit override: a fraction is rounded down, not a crash; one that is not a number is refused.
 fr="$real/fraction"; mkdir -p "$fr/fake"
@@ -425,7 +437,7 @@ if [ "$code" = 2 ] && grep -q "a limit must be a number of seconds, not 'soon'" 
   echo "ok   boot-sim.sh: a limit override that is not a number is refused before any device is made"
 else echo "FAIL boot-sim.sh: a non-number limit override: exit $code (want 2)"; tail -3 "$fr/bad/err"; fails=$((fails + 1)); fi
 # The watchdog of a bootstatus that finished must not wake: the old one logged a false hang on most boots.
-for n in 1 2 3 4 5; do real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
+for n in 1 2 3 4 5; do CASE_LIMIT=30 CASE_CALLS=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
 
 # Every boot keeps quiet-sim.labels' first-boot jobs from starting (gatefold#404): one --disabledJob per label.
 labels="$here/../.github/scripts/quiet-sim.labels"
@@ -436,7 +448,7 @@ if [ "$want_jobs" -gt 0 ] && [ "$(head -1 "$boots" 2>/dev/null | grep -o -- '--d
   echo "ok   boot-sim.sh: the boot disables all $want_jobs first-boot jobs (gatefold#404)"
 else echo "FAIL boot-sim.sh: the boot did not disable the $want_jobs first-boot jobs: $(head -1 "$boots" 2>/dev/null | cut -c1-200)"; fails=$((fails + 1)); fi
 nl="$real/no-labels"; mkdir -p "$nl/fake"
-if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none" BOOT_SIM_BOOTSTATUS_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 \
+if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none" BOOT_SIM_BOOTSTATUS_LIMIT=30 BOOT_SIM_LIST_LIMIT=30 \
    "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$nl/err")" \
    && [ "$got" = dev1 ] && [ "$(head -1 "$nl/fake/boots")" = "simctl boot dev1" ] && grep -qF "every first-boot job starts" "$nl/err"; then
   echo "ok   boot-sim.sh: with no labels file it still boots, plainly, and says so"
@@ -456,7 +468,7 @@ else echo "FAIL empty overrides: $(tail -1 "$work/empty-err")"; fails=$((fails +
 # removed; `--disabledJob` at boot doesn't keep them off (run 46371783539: suggestd, homed, passd and 40 more ran at
 # every place).
 qd="$work/quiet-alone"; mkdir -p "$qd/fake"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" CI_SIMULATOR_QUIET_LIMIT=20 python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" CI_SIMULATOR_QUIET_LIMIT=$roomy python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
    && [ "$(grep -c '^simctl spawn devQ launchctl remove ' "$qd/fake/simctl")" = "$want" ]; then
   echo "ok   quiet: a device booted elsewhere has its $want first-boot jobs removed"
@@ -479,7 +491,7 @@ grep -vE '^[[:space:]]*(#|$)' "$labels" | sed 's/#.*//; s/[[:space:]]*$//' | whi
 done
 printf 'not a plist' > "$root/System/Library/LaunchDaemons/broken.plist"
 qd="$work/quiet-batch"; mkdir -p "$qd/fake"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=20 \
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=$roomy \
   python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
    && grep -qF "$((want - 1)) of them in one bootout" <<<"$out" \
@@ -492,7 +504,7 @@ else echo "FAIL quiet: batch: exit $code"; echo "$out" | tail -4; fails=$((fails
 # The bootout gets no answer: every job still loaded is removed one by one, as before, inside the limit.
 qd="$work/quiet-batch-hangs"; mkdir -p "$qd/fake"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" FAKE_BOOTOUT_HANGS=1 \
-  CI_SIMULATOR_QUIET_BATCH_CALL=1 CI_SIMULATOR_QUIET_LIMIT=20 python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
+  CI_SIMULATOR_QUIET_BATCH_CALL=1 CI_SIMULATOR_QUIET_LIMIT=$roomy python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" && grep -qF "bootout got no answer" <<<"$out" \
    && [ "$(grep -c '^simctl spawn devQ launchctl remove ' "$qd/fake/simctl")" = "$want" ]; then
   echo "ok   quiet: a bootout with no answer falls back to removing each job"
@@ -500,7 +512,7 @@ else echo "FAIL quiet: batch hangs: exit $code"; echo "$out" | tail -4; fails=$(
 # A bootout that answered (exit 0) for every plist it found needs no `launchctl list` after it: in #899's canary
 # (run 46806118534, duo-pagenumber) the list got no answer and cost up to 20 s of a 53 s step.
 qd="$work/quiet-batch-trusted"; mkdir -p "$qd/fake"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=20 \
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=$roomy \
   python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
    && ! grep -q "launchctl list" "$qd/fake/simctl"; then
@@ -509,15 +521,15 @@ else echo "FAIL quiet: trusted bootout: exit $code, list calls $(grep -c 'launch
 # A bootout that failed is not trusted: launchd's list says which jobs are left, and those go one by one.
 qd="$work/quiet-batch-failed"; mkdir -p "$qd/fake"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" FAKE_BOOTOUT_HANGS=1 \
-  CI_SIMULATOR_QUIET_BATCH_CALL=1 CI_SIMULATOR_QUIET_LIMIT=20 python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
+  CI_SIMULATOR_QUIET_BATCH_CALL=1 CI_SIMULATOR_QUIET_LIMIT=$roomy python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -q "launchctl list" "$qd/fake/simctl" && grep -qF "removed $want of $want first-boot jobs" <<<"$out"; then
   echo "ok   quiet: a bootout with no answer is checked against launchd's list"
 else echo "FAIL quiet: failed bootout unchecked: exit $code"; fails=$((fails + 1)); fi
 # The jobs with no plist (PosterBoard) are removed while the bootout runs, not after it: in #899's canary its removal
 # got no answer in 20 s after the bootout, then went on a retry.
 qd="$work/quiet-batch-overlap"; mkdir -p "$qd/fake"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" FAKE_BOOTOUT_SLOW=2 \
-  CI_SIMULATOR_QUIET_LIMIT=20 python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" FAKE_BOOTOUT_SLOW=8 \
+  CI_SIMULATOR_QUIET_LIMIT=$roomy python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 first_remove=$(grep -n "launchctl remove com.apple.PosterBoard" "$qd/fake/simctl" | head -1 | cut -d: -f1)
 ended=$(grep -n "^bootout ended" "$qd/fake/simctl" | head -1 | cut -d: -f1)
 if [ "$code" = 0 ] && [ -n "$first_remove" ] && [ -n "$ended" ] && [ "$first_remove" -lt "$ended" ] \
@@ -533,7 +545,7 @@ else echo "FAIL quiet: parts untimed:"; echo "$out" | grep quieted; fails=$((fai
 # probe's second call did), only the removals one by one.
 empty="$work/runtime-empty"; mkdir -p "$empty/System/Library/LaunchDaemons"
 qd="$work/quiet-batch-none"; mkdir -p "$qd/fake"
-out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$empty" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=20 \
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$empty" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=$roomy \
   python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && ! grep -q "launchctl bootout" "$qd/fake/simctl" && grep -qF "removed $want of $want first-boot jobs" <<<"$out"; then
   echo "ok   quiet: no plist found, no bootout: each job is removed on its own"
