@@ -18,9 +18,6 @@ final class DriftingPage: ReaderPage {
         self.words = words
     }
 
-    /// Where the page's script reads its first words, when that isn't where Readium names the page.
-    var wordsReadAt: Locator?
-
     /// Whether Readium's loading sign is up.
     var loadingChapter = false
     var showsLoadingSign: Bool { loadingChapter }
@@ -37,7 +34,7 @@ final class DriftingPage: ReaderPage {
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
 
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
-        guard let here = wordsReadAt ?? currentLocation else { return nil }
+        guard let here = currentLocation else { return nil }
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words))
         return (anchor, here.copy(text: { $0 = Locator.Text(highlight: self.words) }))
     }
@@ -218,13 +215,14 @@ final class DriftingPage: ReaderPage {
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
         for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
-        // And it is the page a reopen comes back to.
+        // Where a move like this saves its page, that is still the one a reopen comes back to.
+        let saves = [.turns, .jumps, .opensFromContents].contains(move)
         func savedHere() -> Bool {
             let saved = f.model.keptPlace
             return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
         }
-        for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(savedHere(), "\(move): the place saved isn't the page he moved to")
+        for _ in 0..<40 where saves && !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!saves || savedHere(), "\(move): the place saved isn't the page he moved to")
         // The layout names another boundary, his new words still on screen: nothing of his changes. (A turn looks again at
         // the page after 700 ms, and would take this one.)
         if move != .turns {
@@ -232,7 +230,7 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) + 0.01) })
             await f.model.locationDidChange(f.page.currentLocation!)
             try await Task.sleep(for: .milliseconds(200))
-            #expect(savedHere(), "\(move): the layout's page was saved over his")
+            #expect(!saves || savedHere(), "\(move): the layout's page was saved over his")
             #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the layout's page took the place of his words")
         }
         // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
@@ -262,31 +260,9 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
-    /// A chapter opened just after a fold, saved by its landing, and the page's script then reads its first words at the
-    /// chapter's start: the place saved stays the one he went to.
-    @Test func wordsReadElsewhereAfterAMoveAreNotSavedOverIt() async throws {
-        let f = try await Self.open()
-        f.model.reflowReportWindow = 60
-        f.model.keeper.reflowWillBegin(.posture)
-        f.model.reflowDidBegin()
-        f.model.keeper.restoreDidComplete()
-        f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        await f.model.go(toProgression: 0.7, rememberBack: true)
-        let here = try #require(f.page.currentLocation)
-        f.page.words = Self.nextWords
-        f.page.wordsReadAt = here.copy(locations: { $0.progression = 0 })
-        await f.model.locationDidChange(here)
-        for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) { try await Task.sleep(for: .milliseconds(25)) }
-        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the new page's words were never read")
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(f.model.keptPlace?.href.string == here.href.string && f.model.keptPlace?.locations.progression == here.locations.progression,
-                "the chapter's start was saved over the place he went to")
-        f.model.close()
-    }
-
-    /// He swipes just after a fold, and the layout then moves the page off his new words: the page saved, and the words
-    /// kept, stay those of the page he swiped to.
-    @Test func aLayoutReportJustAfterASwipeIsNotSaved() async throws {
+    /// He swipes just after a fold, and the layout then moves the page off his new words: the words kept stay
+    /// those of the page he swiped to.
+    @Test func aLayoutReportJustAfterASwipeLeavesItsWordsKept() async throws {
         let f = try await Self.open()
         f.model.setPreferences { $0.pageTurn = .slide }
         f.model.reflowReportWindow = 60
@@ -300,21 +276,19 @@ final class DriftingPage: ReaderPage {
         f.page.words = Self.nextWords
         f.page.currentLocation = here
         await f.model.locationDidChange(here)
-        for _ in 0..<40 where f.model.keptPlace?.href.string != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
-        try #require(f.model.keptPlace?.href.string == here.href.string, "the swipe's page was never saved")
+        for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the swipe's words were never kept")
         f.page.words = "words the layout put on the page in the new columns"
         f.page.currentLocation = here.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 })
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
-        #expect(f.model.keptPlace?.locations.progression == here.locations.progression, "the layout's page was saved over the one he swiped to")
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his words")
         f.model.close()
     }
 
     /// He takes the Cloud's place just after a fold, and the layout then moves the page off its words: that is no move of
-    /// his, and the place saved stays the one he was taken to.
-    @Test(arguments: [false, true]) func aLayoutReportJustAfterALandingOfOursIsNotSaved(afterADrag: Bool) async throws {
+    /// his, and the words kept stay those he was taken to.
+    @Test func aLayoutReportJustAfterALandingOfOursLeavesItsWordsKept() async throws {
         let f = try await ReaderSyncTests.make(remote: { pub, mapper in
             try await ReaderSyncTests.inkPadPlace(pub, mapper, index: 12, percent: 40)
         }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
@@ -325,21 +299,17 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        if afterADrag {
-            f.model.setPreferences { $0.pageTurn = .slide }
-            f.model.noteInteraction()
-            f.model.noteDrag()
-        }
         await f.model.acceptSuggestion()
         try await Task.sleep(for: .milliseconds(300))
-        let saved = try #require(f.model.keptPlace, "the landing saved no place")
+        f.page.setWords("the words at the place he was taken to")
+        _ = await f.model.captureAnchor()
+        let landed = try #require(f.model.keeper.anchor, "the landing kept no words")
         f.page.setWords("words the layout put on the page in the new columns")
         let here = try #require(f.page.currentLocation)
         f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.1) })
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
-        #expect(f.model.keptPlace?.href.string == saved.href.string && f.model.keptPlace?.locations.progression == saved.locations.progression,
-                "the layout's page was saved over the place he was taken to")
+        #expect(f.model.keeper.anchor == landed, "the layout's page took the place of the words he was taken to")
         f.model.close()
     }
 

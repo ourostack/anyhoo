@@ -3920,13 +3920,12 @@ final class ReaderModel {
     /// He moved just after a reflow, while reports are still the restore's: once the words kept for him are off the screen,
     /// the page on it is his and its words are kept. Kept, the old ones had the next fold put back the page he had left
     /// (#1472: an open Duo folded and unfolded on the book's cover, a jump into Chapter XVIII having landed 1.1 s after a
-    /// rotation). Beside the report, which waits for none of this and saves his place as ever. Where it saved none (a book's
-    /// first swipe; a jump made as the reflow laid out), this page is saved.
+    /// rotation). Beside the report, which waits for none of this and saves his place as ever.
     /// `turnedOrJumped`: a page whose words can't be read (a picture) is his too, as it is at any other time; after a drag
     /// it may not have moved.
     /// `given`: a place given to be kept (`asGiven`) stands as it is, with its own words when it has them.
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, given: Locator?, recheck: Bool) {
-        let movesNow = moves, reflow = reflowCount, writes = turnedOrJumped ? placeWrites : placeWritesAtDrag
+        let movesNow = moves, reflow = reflowCount
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
@@ -3937,8 +3936,6 @@ final class ReaderModel {
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
                 return
             }
-            // One drag, one page: the next report is the layout's, unless he drags again or his scroll is coasting.
-            if !self.touchedSinceLocation, self.pageTurn != .scroll { self.draggedSinceReflow = false }
             if let given, let text = given.text.highlight {
                 self.keeper.userSettled(on: ReadingAnchor(href: given.href.string, progression: given.locations.progression ?? 0,
                                                           text: ReaderJS.normalize(text)))
@@ -3946,14 +3943,11 @@ final class ReaderModel {
             } else {
                 guard await self.captureAnchor() != nil, self.moves == movesNow else { return }
             }
+            // One drag, one page: the next report is the layout's, unless he drags again or his scroll is coasting.
+            if !self.touchedSinceLocation, self.pageTurn != .scroll { self.draggedSinceReflow = false }
             guard let words = given ?? self.anchorLocator else { return }
             self.location = words
             readerLog.notice("location after reflow; he moved, the words of his new page taken at \(Self.placeTag(words), privacy: .public)")
-            // Only where nothing was saved since he moved: a place saved by this report, or by a second swipe's, stands.
-            guard !self.touchedSinceLocation, self.placeWrites == writes else { return }
-            self.hasMoved = true
-            self.layoutOnly = false
-            await self.locationDidChange(words, hisMove: true, placeOnly: true)
         }
     }
 
@@ -4388,7 +4382,6 @@ final class ReaderModel {
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         dragsSinceLocation += 1
         draggedSinceReflow = true
-        placeWritesAtDrag = placeWrites
         // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
         if touchLetGo {
             touchLetGo = false
@@ -4410,8 +4403,6 @@ final class ReaderModel {
     /// A drag since the last reflow began and his last move could have moved the page, and the words of the page it brought
     /// aren't taken yet (`takeWordsOfThePageHeMovedTo`).
     @ObservationIgnored private var draggedSinceReflow = false
-    /// The writes of his place as he last dragged the page: another since has saved where the drag took him.
-    @ObservationIgnored private var placeWritesAtDrag = 0
 
     /// His scroll's words, read as the device turned before Readium reported it: the place the turn's restore puts
     /// back, as a turn's page is (`takeTurnUnderReflow`), not the place from before the scroll.
