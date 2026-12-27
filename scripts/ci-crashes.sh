@@ -11,8 +11,8 @@
 #                         ci-bootstrap.py crash), the error says the runner failed, so rerun-runner.yml reruns the
 #                         shard. So does a report from within 30 s of the simulator's iOS runtime disk disappearing
 #                         (simdiskimaged.log in the result bundle's diagnostics, kept beside the reports; ci-bootstrap.py
-#                         lost; gatefold#440), and one from Apple's accessibility image monitor crashing on its own
-#                         queue with no app frame (ci-bootstrap.py crash; gatefold#695). One report of any other kind
+#                         lost; gatefold#440), and one from either of Apple's accessibility image monitors crashing on its
+#                         own queue with no app frame (ci-bootstrap.py crash; gatefold#695, #1434). One report of any other kind
 #                         keeps them all the app's
 set -eu
 mark="$RUNNER_TEMP/crash-mark"
