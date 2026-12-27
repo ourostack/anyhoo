@@ -92,12 +92,16 @@ def disk_fault(report):
 # The queue Apple's accessibility runtime scans the process's loaded images on, and its code.
 MONITOR_QUEUE = "AXBinaryMonitorQueue"
 MONITOR = "AXBinaryMonitor"
+# Its other image monitor's queue. Its one report (gatefold#1434) has a damaged trace, with none of the monitor's own code
+# in it, so what it is known by there is the exception it threw: the same scan's, off the end of an image's path.
+DYLD_QUEUE = "_AXDyldImageMonitor"
+OFF_THE_END = "characterAtIndex:"
 
 
 def accessibility_fault(report):
-    """The reason, when a crash report is Apple's accessibility image monitor crashing on its own queue: the crashing
-    thread is on AXBinaryMonitorQueue, runs AXBinaryMonitor's code, and neither it nor the exception it threw has a frame
-    in the app (gatefold#695). It reads dyld's image paths without copying them and scans them on that queue, and the
+    """The reason, when a crash report is one of Apple's accessibility image monitors crashing on its own queue, and
+    neither the crashing thread nor the exception it threw has a frame in the app: AXBinaryMonitorQueue running
+    AXBinaryMonitor's code (gatefold#695), or _AXDyldImageMonitor throwing from characterAtIndex: (gatefold#1434). It reads dyld's image paths without copying them and scans them on that queue, and the
     images changed under it: an NSRangeException from characterAtIndex: (run 46175055588) or a wild pointer in CFRetain
     (run 43737992755). It runs only with accessibility on, as XCUITest keeps it. Any other crash is None: it stays the
     app's."""
@@ -107,7 +111,8 @@ def accessibility_fault(report):
         thread = next(t for t in d.get("threads") or [] if t.get("triggered"))
     except (IndexError, ValueError, StopIteration, AttributeError):
         return None
-    if thread.get("queue") != MONITOR_QUEUE:
+    monitor, code = {MONITOR_QUEUE: (MONITOR, MONITOR), DYLD_QUEUE: (DYLD_QUEUE, OFF_THE_END)}.get(thread.get("queue"), (None, None))
+    if not monitor:
         return None
     frames = (thread.get("frames") or []) + (d.get("lastExceptionBacktrace") or [])
 
@@ -116,9 +121,9 @@ def accessibility_fault(report):
         return (images[i].get("name") or "") if isinstance(i, int) and 0 <= i < len(images) else ""
     if any(image(f).startswith("Gatefold") for f in frames):
         return None
-    if not any(MONITOR in (f.get("symbol") or "") for f in frames):
+    if not any(code in (f.get("symbol") or "") for f in frames):
         return None
-    return f"Apple's accessibility code ({MONITOR}) crashed on its own queue, with no app frame"
+    return f"Apple's accessibility code ({monitor}) crashed on its own queue, with no app frame"
 
 
 # simdiskimaged's line when a mounted runtime image goes away without being asked to (an unmount it was asked for
@@ -328,7 +333,15 @@ def selftest():
     # Gatefold-2026-11-15-173605.ips, run 43737992755: a wild pointer in the same block.
     wild = [("CoreFoundation", "CFRetain"), ("CoreFoundation", "CFStringCreateMutableWithExternalCharactersNoCopy"),
             ("Foundation", "-[NSString commonPrefixWithString:options:]"), block, drain]
+    # Gatefold-2026-12-26-033632.ips, run 51857737284: the other monitor, its trace damaged below the exception.
+    tagged = ("CoreFoundation", "-[NSTaggedPointerString characterAtIndex:]")
+    dyld = [("libc++abi.dylib", "__cxa_throw"), ("libobjc.A.dylib", "objc_exception_throw"), tagged, (None, None)]
     monitors = [
+        (monitor("_AXDyldImageMonitor", dyld, thrown=dyld[1:]), True),
+        (monitor("_AXDyldImageMonitor", dyld[:3] + [("Gatefold.debug.dylib", "ReaderModel.captureAnchor()")]), False),
+        (monitor("_AXDyldImageMonitor", dyld, thrown=[tagged, ("Gatefold.debug.dylib", "ReaderModel.load()")]), False),
+        (monitor("_AXDyldImageMonitor", [("libsystem_c.dylib", "abort")]), False),  # its queue, another crash
+        (monitor("com.apple.main-thread", dyld), False),  # the exception, but not on its queue
         (monitor("AXBinaryMonitorQueue", [("libc++abi.dylib", "__cxa_throw")] + ranged, thrown=ranged), True),
         (monitor("AXBinaryMonitorQueue", wild), True),
         (monitor("AXBinaryMonitorQueue", [(None, None)] + wild), True),  # an unsymbolicated Apple frame

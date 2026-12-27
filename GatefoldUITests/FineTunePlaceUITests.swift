@@ -115,6 +115,9 @@ final class FineTunePlaceUITests: XCTestCase {
     private func changesKeepHisPage(at: String, fineTune: Bool,
                                     _ steps: [(String, () -> XCUIElement)]) {
         let before = open(at: at)
+        // A dead app has no words: `settle` has said it died, and an assertion beside that would call it a fault of the page
+        // (gatefold#1434).
+        if before.isEmpty, app.state == .notRunning { return }
         // The first word can be the end of one begun on the page before: his first whole words follow it.
         let his = Array(words(before).dropFirst().prefix(6))
         XCTAssertFalse(his.isEmpty, "\(at): the page had words")
