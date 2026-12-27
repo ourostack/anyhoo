@@ -1291,6 +1291,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         navigator = next.navigator
         frontPage += 1
         endedSpreads = []
+        endedTries = 0
+        // Another's page took the dead one's place (a jump's reload, say): its taps are in no report of a rebuild.
+        if rebuildingAt == nil { endedPageTaps = (0, 0) }
         // Its own page in front now: a last resort's is gone with the navigator it stood on.
         lastResortPage = nil
         wire(navigator)
@@ -3328,14 +3331,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         replies.cancel()
         let old = navigator, page = frontPage
-        makeStandby(at: place)
+        // Never after a wait for rest (`launchMustWait`): put off, the page was made later and nothing swapped it in, and
+        // the dead one stayed in front.
+        prepareStandby(at: place, rested: true, launch: EPUBNavigatorViewController.hasWarmWebView ? nil : launchingNow("page built again"))
         guard standby?.locator == place else {
             readerLog.notice("page: couldn't be built again (\(cause.rawValue, privacy: .public)): no page could be made")
             return
         }
         rebuildingAt = place
         pageRebuilds += 1
-        let phase = Self.phaseName
+        if cause == .processEnded { endedTries += 1 }
+        let tries = endedTries, steps = weakModel?.hisSteps
         readerLog.notice("page: built again (\(cause.rawValue, privacy: .public)) at \(Self.fileName(place.href.string), privacy: .public) @\(place.locations.progression ?? -1, privacy: .public)")
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -3343,18 +3349,21 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             await self.holdRebuildForTest()
             #endif
             // Still wanted while the old page is the one in front: a page that answered after all and settled its reflow
-            // meanwhile is kept, but a page whose process ended never comes back.
+            // meanwhile is kept, but a page whose process ended never comes back. That one is built where he was: once he
+            // has moved (on from a live page beside the dead chapter, or by a jump) it would take him back.
             let wanted = { [weak self] in
                 guard let self else { return false }
-                return !self.closed && self.navigator === old && (cause == .processEnded || self.settledGeneration != self.reflowGeneration)
+                return !self.closed && self.navigator === old && (cause == .processEnded ? self.weakModel?.hisSteps == steps : self.settledGeneration != self.reflowGeneration)
             }
             let promotion = await self.promote(for: place, within: self.reloadLimit, stillWanted: wanted)
             self.rebuildingAt = nil
-            // Counts and fixed names only: why the page was built again, how that ended, the app's phase as it began and as
-            // it ended, the reflow's restarts by then, and the taps meanwhile on a page whose process had ended.
+            // Counts and fixed names only: why the page was built again, how that ended and at which try, the app's phase as
+            // the process ended and now, the reflow's restarts by then, and the taps meanwhile on a page whose process had
+            // ended.
             GatefoldTelemetry.shared.capture("gatefold_silent_page", properties: [
                 "cause": .string(cause.rawValue), "rebuilt": .bool(promotion == .swapped), "restarts": .int(self.reflowRetries),
-                "outcome": .string(promotion.rawValue), "phase": .string(phase), "phase_after": .string(Self.phaseName),
+                "outcome": .string(promotion.rawValue), "try": .int(tries), "phase_ended": .string(cause == .processEnded ? self.endedPhase : "none"),
+                "phase_now": .string(Self.phaseName),
                 "taps_answered": .int(self.endedPageTaps.answered), "taps_no_page": .int(self.endedPageTaps.noPage),
             ])
             self.endedPageTaps = (0, 0)
@@ -3370,7 +3379,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     return
                 }
                 if self.standby?.locator == place { self.dropStandbyPage() }
-                self.rebuildEndedPage()
+                if promotion == .unwanted { self.rebuildEndedPageAfterHisMove() } else { self.rebuildEndedPage() }
                 return
             }
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
@@ -3383,10 +3392,29 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Builds the page in front again while a chapter in it still has no process: nothing else brings one back. After a
     /// rebuild whose page never loaded, and as he comes back to the app: iOS ends pages while he is away, and the wait on
     /// the new one runs out there too, so its page was dropped and the dead one stayed for good (gatefold#1452). Not while
-    /// he is away, where it would only run out again. Each try waits up to `reloadLimit`, so tries never pile up.
-    private func rebuildEndedPage() {
-        guard !loadsPaused, hasEndedSpread, let place = hisPlace() else { return }
+    /// he is away, where it would only run out again. Each try waits up to `reloadLimit`, and after `endedTriesAtMost`
+    /// the next waits for him: his return to the app, or his tap at the edge.
+    private func rebuildEndedPage(asked: Bool = false) {
+        // Before the guard: one under way as he comes back may yet run out, and the tries after it are his too.
+        if asked { endedTries = 0 }
+        guard rebuildingAt == nil, !loadsPaused, hasEndedSpread, let place = hisPlace() else { return }
+        guard endedTries < Self.endedTriesAtMost else {
+            readerLog.notice("page: not built again after \(self.endedTries, privacy: .public) tries, until he comes back to the app or taps")
+            return
+        }
         rebuildPage(.processEnded, at: place)
+    }
+
+    /// He moved while the page was built again, so it is due at his new place: once his jump has landed, for until then his
+    /// place is still the one he left. At most 60 s, past any jump's own end.
+    private func rebuildEndedPageAfterHisMove() {
+        guard hasEndedSpread else { return }
+        // Loaded, so not a try that failed.
+        endedTries = 0
+        Task { @MainActor [weak self] in
+            for _ in 0..<240 where self?.jumpUnderWay == true { try? await Task.sleep(for: .milliseconds(250)) }
+            self?.rebuildEndedPage()
+        }
     }
 
     /// Waits until the page's web view has taken the new layout's size, and its script sees that size, twice running
@@ -5045,13 +5073,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Catches a tap the page can't hear: a reflow hides it, or its process has ended (`PageTap.hostCatches`).
     private weak var hiddenPageTaps: UITapGestureRecognizer?
 
-    /// The page whose web content process ended, by its number (`frontPage`): it hears no tap until it is replaced.
-    private var endedPage: Int?
-    private var pageEnded: Bool { endedPage == frontPage }
+    /// The chapter in view's web content process ended: it hears no tap until it is replaced.
+    private var pageEnded: Bool { !endedSpreads.isEmpty && spreadInView.map { endedSpreads.contains($0.id) } == true }
     /// The loads in the page in front whose web content process ended (`SpreadLoad.id`), in view or beside it. A load
     /// made again has an id of its own.
     private var endedSpreads: Set<Int> = []
     private var hasEndedSpread: Bool { !endedSpreads.isEmpty && navigator.spreadLoads.contains { endedSpreads.contains($0.id) } }
+    /// Rebuilds of an ended page in a row with none swapped in, and how many come before the next waits for him.
+    private var endedTries = 0
+    private static let endedTriesAtMost = 3
+    /// The app's phase as the last process ended.
+    private var endedPhase = "none"
     /// Taps on a page whose process had ended since the last report: the controls answered, or there was no page to turn.
     private var endedPageTaps = (answered: 0, noPage: 0)
 
@@ -5074,7 +5106,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let point = tap.location(in: navigator.view)
             let needsPage = tapAnswer(in: tapZone(at: point)).needsPage
             readerLog.notice("tap: on a page whose process ended; \(needsPage ? "no page to turn" : "answered as the page's", privacy: .public)")
-            if needsPage { endedPageTaps.noPage += 1 } else {
+            if needsPage {
+                endedPageTaps.noPage += 1
+                rebuildEndedPage(asked: true)
+            } else {
                 endedPageTaps.answered += 1
                 _ = handleTap(at: point)
             }
@@ -8099,7 +8134,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     self.chapterLoads.restartStillTime(ms: ReaderModel.ms(since: self.loadsClock))
                     self.standbyLoads.restartStillTime(ms: ReaderModel.ms(since: self.loadsClock))
                     self.lookSoon()
-                    self.rebuildEndedPage()
+                    self.rebuildEndedPage(asked: true)
                 }
             },
         ]
@@ -8336,11 +8371,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // whatever the missed replies' allowance (`silentRebuilds`): the end is a fact, not a timeout.
         case .terminated:
             endedSpreads.insert(load.id)
+            endedPhase = Self.phaseName
             // The chapter in view can't hear his taps any more; one beside it leaves the page he sees alive.
-            if spreadInView?.id == load.id {
-                endedPage = frontPage
-                markForTest("reader.pageProcess", "ended")
-            }
+            if pageEnded { markForTest("reader.pageProcess", "ended") }
             if let place = hisPlace() { rebuildPage(.processEnded, at: place) }
         // The wait begins once the request is at the server: one the server never answers stands still too (run
         // 46790996619). An answer to a request already waited on keeps that wait.

@@ -327,7 +327,7 @@ final class ReaderModel {
     @ObservationIgnored private(set) var hisMoves = 0 { didSet { if hisMoves > oldValue { hisSteps += 1 } } }
     /// Every move of his, a swipe too (which counts no move): a jump that outlived its veil gives way
     /// only to one of these, never to a landing of ours (gatefold#173).
-    @ObservationIgnored private var hisSteps = 0 {
+    @ObservationIgnored private(set) var hisSteps = 0 {
         // Any move of his since: a jump that gave up is no longer the one he wants, and the pill's try again goes.
         didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() } }
     }
