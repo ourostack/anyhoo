@@ -13,10 +13,15 @@ final class PagesUITests: XCTestCase {
         func save(_ page: String, once id: String) {
             guard el(id).waitForExistence(timeout: 120) else { return XCTFail("\(page) never came up (\(id)), so it was not saved") }
             if id != "library.grid", el("reader.page").exists, !bookIsReady() { return XCTFail("\(page): the book never settled, so it was not saved") }
+            // The e-reader's offer to catch up folds into a tab over the page. Saved half way, it would look like a page that grew.
+            if ["Main job 2: Reading", "Your Page", "Fine-Tune"].contains(page) {
+                XCTAssertTrue(el("banner.tab").waitForExistence(timeout: 120), "\(page): the e-reader's offer never folded into its tab")
+            }
             feel.expect(feel.savePage(page))
         }
         let base = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES"]
-        let shelf = base + ["-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "curl"]
+        let shelf = base + ["-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "curl",
+                            "-GatefoldOfferFoldSeconds", "0"]
         let book = "gutenberg-pride-and-prejudice"
 
         // What people open Anyhoo to do, a page at a time, so the review can count the taps.
