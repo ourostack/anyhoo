@@ -9,7 +9,7 @@ import WebKit
 /// A book's pages ask the web for nothing (gatefold#1192): a server named by an image in a chapter would learn when the
 /// book is open. Each server here is a listener on this device that counts who connects and hangs up. The addresses are
 /// `https`, so App Transport Security lets the page try them; the connection is the leak, whatever would follow it.
-@MainActor @Suite(.serialized) struct BookWebBlockTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct BookWebBlockTests {
     final class Server: Sendable {
         let port: UInt16
         private let listener: NWListener
@@ -76,6 +76,18 @@ import WebKit
         """
     }
 
+    /// On the screen, as a book's page is: a web view in no window counts as hidden, and WebKit holds a hidden page's video.
+    private static func shown(_ web: WKWebView) throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        web.frame = host.view.bounds
+        host.view.addSubview(web)
+        return window
+    }
+
     private static func silent(_ servers: [String: Server]) -> [String] { kinds.filter { servers[$0]?.connections == 0 } }
 
     /// Plays the page's video once the page has one, as he would: an iPhone's web view fetches none of a video until it
@@ -99,7 +111,8 @@ import WebKit
         defer { open.values.forEach { $0.stop() } }
         // Both pages stay up for the whole test: a web view let go stops asking.
         let plain = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
-        defer { withExtendedLifetime(plain) {} }
+        let plainWindow = try Self.shown(plain)
+        defer { plainWindow.isHidden = true }
         let began = ContinuousClock.now
         plain.loadHTMLString(Self.page(open), baseURL: nil)
         try await Self.playVideo(in: plain)
@@ -114,7 +127,8 @@ import WebKit
         let config = WKWebViewConfiguration()
         BookWebBlock.guardPage(config.userContentController)
         let guarded = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: config)
-        defer { withExtendedLifetime(guarded) {} }
+        let guardedWindow = try Self.shown(guarded)
+        defer { guardedWindow.isHidden = true }
         guarded.loadHTMLString(Self.page(blocked), baseURL: nil)
         try await Self.playVideo(in: guarded)
         // The page's last request has failed, then as long again as the open page took to ask for everything.
