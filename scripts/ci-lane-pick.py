@@ -136,9 +136,11 @@ HISTORY = 5
 FULL_RUN = 20
 
 
-def history(api, deadline=None, warn=print):
+def history(api, deadline=None, warn=print, names=None):
     """({shard: median minutes}, [run ids used]) over main's last HISTORY full push runs of App: each shard's passing
-    Tests jobs, a retry's too. A run it can't read is skipped; past `deadline` (a time.monotonic()) it stops."""
+    Tests jobs, a retry's too. A run it can't read is skipped, and so is one with a shard outside `names` (this run's):
+    its shards were merged or renamed since, so a name they share may hold other tests (#1494 merged 58 into 26).
+    Past `deadline` (a time.monotonic()) it stops."""
     times, used = {}, []
     for run in api("actions/workflows/app.yml/runs?branch=main&event=push&status=completed&per_page=30", "workflow_runs"):
         if len(used) == HISTORY or (deadline is not None and time.monotonic() > deadline):
@@ -150,7 +152,7 @@ def history(api, deadline=None, warn=print):
             continue
         ran = [(m.group("shard"), j) for j in jobs or [] for m in [SHARD_JOB.match(j.get("name", ""))]
                if m and j.get("started_at") and j.get("completed_at") and j.get("conclusion") in ("success", "failure", "cancelled")]
-        if len(ran) < FULL_RUN:
+        if len(ran) < FULL_RUN or names is not None and any(s not in names for s, _ in ran):
             continue
         used.append(run["id"])
         for shard, j in ran:
@@ -255,7 +257,7 @@ def run_pick(text, api, env, now, out, limits=None):
         # Main's lanes are its own and its runs go one at a time: nothing else is in them. Every shard runs on main.
         others, full = [], "true"
         try:
-            weights, used = history(api, time.monotonic() + READ_FOR, out)
+            weights, used = history(api, time.monotonic() + READ_FOR, out, {e["shard"] for e in shards})
         except Exception as err:  # noqa: BLE001 - main's history unreadable: lay out by limits, as before
             out(f"::warning::Could not read main's shard times ({type(err).__name__}); laying out by each shard's limit.")
     else:
@@ -418,7 +420,7 @@ def selftest():
 
     text = open(APP, encoding="utf-8").read()
     shards = entries(text, repo_limits())
-    check(len(shards) > 40 and all(1 <= e["lane"] <= 18 for e in shards), f"app.yml's {len(shards)} shards each have a matrix lane")
+    check(len(shards) > FULL_RUN and all(1 <= e["lane"] <= 18 for e in shards), f"app.yml's {len(shards)} shards each have a matrix lane")
     check(all(e["timeout"] >= 30 for e in shards), "each weighs its limit, derived from scripts/ci-shards/")
     check(env_limits({"TIMEOUTS": '{"a":150}'}) == {"a": 150} and env_limits({}) is None
           and env_limits({"TIMEOUTS": "[1]"}) is None, "it weighs this run's own limits when changes passes them")
@@ -491,6 +493,11 @@ def selftest():
     check(medians.get("a") == 30 and medians.get("f0") == 1, f"each shard's median over them, a retry's pass too: {medians}")
     check("b" not in medians and "c" not in medians and "d" not in medians,
           f"a failed or cancelled try, or a job that isn't the tests, isn't a time: {sorted(medians)}")
+    now_names = {"a", "b", "c", *(f"f{i}" for i in range(FULL_RUN))}
+    medians, used = history(hist_api, names=now_names | {"new"})
+    check(used == [1, 2, 3, 5, 6], f"a shard added since leaves the history as it is: {used}")
+    medians, used = history(hist_api, names=now_names - {"b"})
+    check(used == [1, 2, 5, 6, 7], f"a run with a shard since merged into another isn't read: its names held other tests: {used}")
     hist_jobs[2] = None
     warned = []  # its warning kept, not printed: that would be a real annotation on every run (ci-quiet-selftests.py)
     medians, used = history(lambda p, k: (_ for _ in ()).throw(RuntimeError("502")) if p == "actions/runs/2/jobs?filter=latest&per_page=50" else hist_api(p, k), warn=warned.append)
@@ -516,7 +523,9 @@ def selftest():
     check(any(f"0 of {len(shards)} shards by their median time" in l for l in lines), f"with no history it says so: {lines[-3:]}")
     longest = max(shards, key=lambda e: e["timeout"])["shard"]
     shortest = min(shards, key=lambda e: e["timeout"])["shard"]
-    hist_jobs.update({n: full(J(f"Duo shard ({shortest}) / Tests", 400), J(f"Duo shard ({longest}) / Tests", 2)) for n in hist_jobs})
+    # Today's shards by name (another layout's runs aren't read); cancelled, so only the two below have a time.
+    today = [J(f"Duo shard ({e['shard']}) / Tests", 1, "cancelled") for e in shards if e["shard"] not in (longest, shortest)]
+    hist_jobs.update({n: today + [J(f"Duo shard ({shortest}) / Tests", 400), J(f"Duo shard ({longest}) / Tests", 2)] for n in hist_jobs})
     lines = []
     picked = json.loads(run_pick(text, hist_api, {"EVENT": "push", "FULL": "true", "RUN_ID": "7"}, now, lines.append))
     alone = [s_ for s_, n in picked.items() if n == picked[shortest]]
