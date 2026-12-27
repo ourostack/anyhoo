@@ -36,7 +36,9 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 # full-list pull request's) ends with the job "Full suite passed on tree <tree>". A push to main whose tree such a run
 # already passed runs no shard: each required check reports success by that proof and names its run, so TestFlight
 # publishes right after the merge. Anything else on main (a push no such run passed, another tree, a red newest run,
-# an unreadable API) runs the full suite.
+# an unreadable API) runs the full suite. So does a push to main, except one that changed only files neither the app, its
+# tests nor these jobs read (changelog notes, docs, a version record) since main's last finished run, when that run
+# passed in full: it reports that run (`ci-proof.py --same-app`), and only the Linux checks run (#1494).
 #
 # A pull request that changes only Markdown still gets every required check: `changes` says so, the test shards skip,
 # and each gate job (`iPad (...)`, `Duo (the reviewers' checks)`, `Build and unit-test the app`) reports success
@@ -193,6 +195,8 @@ jobs:
       tree: ${{ steps.tree.outputs.tree }}
       proven: ${{ steps.proof.outputs.proven }}
       proof: ${{ steps.proof.outputs.proof }}
+      # Proven by an earlier main run of the same app, not of this very tree: the CI scripts' offline tests still run.
+      same-app: ${{ steps.proof.outputs.same-app }}
       # A pull request that moves to another Ouro UI for Apple (`kit-feel`).
       kit: ${{ steps.kit.outputs.kit }}
       # A CI pull request's full suite runs after its canary (`staged`, job `canary`): the shards the canary ran in full
@@ -248,7 +252,11 @@ jobs:
           # The merge queue: another group's run that passed on this very tree (a re-enqueue after a runner fault).
           if [ "$EVENT" = merge_group ]; then where=(--tree "$TREE" --run "$GITHUB_RUN_ID"); else where=(--sha "$GITHUB_SHA"); fi
           python3 -I scripts/ci-proof.py "${where[@]}" --workflow app.yml --prefix "Full suite passed on tree " \
-            > proof.txt 2>&1 || echo "Not proven: the full suite runs." >> proof.txt
+            > proof.txt 2>&1 || {
+            # A main push of another tree: did main's last finished run already pass this very app (#1494)?
+            [ "$EVENT" = push ] && python3 -I scripts/ci-proof.py --same-app --sha "$GITHUB_SHA" --run "$GITHUB_RUN_ID" \
+              --workflow app.yml --prefix "Full suite passed on tree " >> proof.txt 2>&1
+          } || echo "Not proven: the full suite runs." >> proof.txt
           cat proof.txt | tee -a "$GITHUB_STEP_SUMMARY"
       # Per shard, in the merge queue: a shard that passed on this very tree in another group's run reports "Passed on
       # this tree" instead of running again, so a group re-enqueued after a runner fault reruns only what hasn't passed
@@ -448,8 +456,14 @@ jobs:
           BASE: ${{ github.event.before }}
           HEAD: ${{ github.event.after }}
           GH_TOKEN: ${{ github.token }}
+          SAME_APP: ${{ steps.proof.outputs.same-app }}
         run: |
           set -eu
+          # An earlier main run passed this very app in full, its unfolds with it (step `proof`).
+          if [ "$SAME_APP" = true ]; then
+            echo "::notice::An earlier run on main passed this app: Real unfold reports success without unfolding."
+            echo "reader=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" = workflow_dispatch ] || [ -z "${BASE//0/}" ] || ! git diff --name-only "$BASE...$HEAD" > reader.txt; then echo "reader=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # A main push skips only when the push before it passed Real unfold (its job "Real unfold", the required
           # check, ended success in a push run there: this workflow's, or real-unfold.yml's before Real unfold moved
@@ -711,7 +725,7 @@ jobs:
         if: needs.changes.outputs.proven == 'true'
         env:
           PROOF: ${{ needs.changes.outputs.proof }}
-        run: echo "::notice::GatefoldCore tests and the CI scripts passed on this tree in $PROOF; not run again."
+        run: echo "::notice::GatefoldCore tests passed on this tree, or on one with the same app, in $PROOF; not run again."
       - uses: actions/checkout@v4
         if: needs.changes.outputs.proven != 'true'
         with:
@@ -723,7 +737,7 @@ jobs:
         if: needs.changes.outputs.proven != 'true'
         run: swift test --package-path Packages/GatefoldCore
       - name: The CI scripts' offline tests passed (job "CI scripts, offline"; gatefold#241)
-        if: ${{ !cancelled() && needs.changes.outputs.proven != 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.proven != 'true' || needs.changes.outputs.same-app == 'true') }}
         env:
           RESULT: ${{ needs.ci-scripts.result }}
         run: |
@@ -738,7 +752,7 @@ jobs:
   ci-scripts:
     name: CI scripts, offline
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && (needs.changes.outputs.proven != 'true' || needs.changes.outputs.same-app == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -2245,7 +2259,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2277,7 +2291,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2309,7 +2323,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2342,7 +2356,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2374,7 +2388,7 @@ jobs:
         run: |
           if [ "$NATIVE" = false ]; then echo "The macOS checks run on main after the merge, not on a pull request or in the merge queue."; exit 0; fi
           if [ "$APP" = false ]; then echo "Only Markdown changed; nothing to test."; exit 0; fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: every shard passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           # A CI pull request's full suite runs after its canary (job `canary`), and not at all when the canary didn't pass.
           if [ "$STAGED" = true ]; then
             [ "$CANARY" = success ] || { echo "::error::Full suite: after canary. The canary (each device's smoke shard) ended ${CANARY:-unrun}, so the full suite didn't run: rerun the failed jobs, or push a fix."; exit 1; }
@@ -2724,7 +2738,7 @@ jobs:
             fi
             exit 0
           fi
-          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: the Release build and the unit tests passed on this tree in $PROOF"; exit 0; fi
+          if [ "$PROVEN" = true ]; then echo "::notice::Passed by proof: the Release build and the unit tests passed on this tree, or on one with the same app, in $PROOF"; exit 0; fi
           echo "Release build: $RELEASE; unit tests: $UNIT"
           [ "$RELEASE" = success ] && [ "$UNIT" = success ]
 

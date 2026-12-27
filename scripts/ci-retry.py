@@ -1749,6 +1749,11 @@ def selftest():
           and not job_runs(text, "unit", {}, proven, "push"),
           "a main push the proof passed still builds and unfolds when it touches the reader (nobody else unfolds)")
     check(not job_runs(text, "build", {}, {**proven, "reader": "false"}, "push"), "a proven push off the reader builds nothing")
+    same = {**proven, "reader": "false", "same-app": "true"}  # an earlier main run passed this app (#1494)
+    check(not any(job_runs(text, j, {}, same, "push") for j in ("build", "unit", "release", "unfold", "ipad-place", "ipad-undo", "ipad-taps", "ipad-reviewer", "duo")),
+          "a main push whose app an earlier main run passed asks for no Mac")
+    check(job_runs(text, "ci-scripts", {}, same, "push") and not job_runs(text, "ci-scripts", {}, proven, "push"),
+          "...but still runs the CI scripts' offline tests, which an identical tree doesn't")
     only = {"app": "false", "native": "true", "reader": "true"}
     check(job_runs(text, "build", {}, only, "workflow_dispatch") and not job_runs(text, "core", {}, only, "workflow_dispatch"),
           "an unfold-only dispatch builds and unfolds, and runs nothing else")

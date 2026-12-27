@@ -8,6 +8,7 @@ commit. Equal trees are equal files, so the workflows, the test lists and the ap
 
     python3 -I scripts/ci-proof.py --sha <main commit> --workflow app.yml --prefix "Full suite passed on tree "
     python3 -I scripts/ci-proof.py --tree <tree> --run <this run id> --workflow app.yml --prefix "Full suite passed on tree "
+    python3 -I scripts/ci-proof.py --same-app --sha <main commit> --run <this run id> --workflow app.yml --prefix "Full suite passed on tree "
     python3 -I scripts/ci-proof.py --shards --tree <tree> --run <this run id> --workflow app.yml
     python3 -I scripts/ci-proof.py --selftest
 
@@ -32,6 +33,15 @@ only when every shard has passed on this tree, here or before. A shard counts on
 Tests" that ended success, in any attempt of a run whose own commit has this tree. Any trouble reading GitHub writes
 an empty list, and every shard runs.
 
+The same app (--same-app, a main push whose tree nothing proved): an earlier main push's run that passed in full stands
+for this one when every file that differs between the two commits is one no macOS job, app target or test target reads
+(INERT below). Main's full run costs about 23 Mac-hours, and from 2026-12-24 to 12-26 eight of them tested an app the
+green run just before had passed: only .github/ouro-hx-installed.json, changelog.d, docs or distribution had changed
+(run 51995732265 for one JSON file; #1494). The newest finished main run with the same app decides: a red one takes the
+proof back, so a failure is never hidden by an older green. A changed file outside INERT is a different app. It
+compares with git, so it needs the history, and writes `same-app=true` beside `proven=true`: the Linux checks, which do
+read those files, still run.
+
 Exit 0 and `proven=true`, `proof=<run url>` in $GITHUB_OUTPUT when one run proves the main commit's tree; exit 1 and
 `proven=false` otherwise: a push no such run passed, a tree that differs, a red or unfinished run, a proof job that skipped. Exit 2
 and `proven=false` when GitHub can't be read. Anything but 0 runs the full suite: it fails closed.
@@ -39,10 +49,15 @@ and `proven=false` when GitHub can't be read. Anything but 0 runs the full suite
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.request
 
 EVENTS = {"pull_request", "merge_group"}
+# Files no macOS job of App, no app target and no test target reads. An allowlist: anything not named here is a
+# different app, and the full suite runs. The selftest holds it against project.yml and what those jobs run.
+INERT = re.compile(r"^([^/]+\.md|(docs|changelog\.d|distribution|screenshots)/.+"
+                   r"|\.github/(agents-md-budget|ouro-check|ouro-hx-installed)\.json)$")
 
 
 class Api:
@@ -67,6 +82,13 @@ class Api:
 
     def runs(self, workflow, head_sha):
         return self.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page=100")["workflow_runs"]
+
+    def main_runs(self, workflow):
+        """Main's finished push runs, green and red, newest first (cancelled ones say nothing either way)."""
+        out = []
+        for end in ("success", "failure", "timed_out"):
+            out += self.get(f"actions/workflows/{workflow}/runs?branch=main&event=push&status={end}&per_page={MAIN_LOOK}")["workflow_runs"]
+        return sorted(out, key=lambda r: r["id"], reverse=True)[:MAIN_LOOK]
 
     def all_group_runs(self, workflow):
         return self.get(f"actions/workflows/{workflow}/runs?event=merge_group&per_page=100")["workflow_runs"]
@@ -123,6 +145,53 @@ def prove(api, sha, workflow, prefix):
             lines.append(f"{where}: proves tree {tree[:12]}: {url}")
             return url, lines
     lines.append("no run proves this tree: the full suite runs")
+    return None, lines
+
+
+MAIN_LOOK = 20  # main's finished runs it compares with, newest first
+
+
+class Git:
+    def out(self, *args):
+        return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+    def tree(self, sha):
+        return self.out("rev-parse", sha + "^{tree}").strip()
+
+    def before(self, old, new):
+        """Is `old` an ancestor of `new`? Raises when git can't read either."""
+        done = subprocess.run(["git", "merge-base", "--is-ancestor", old, new], capture_output=True, text=True)
+        if done.returncode not in (0, 1):
+            raise OSError(done.stderr.strip())
+        return done.returncode == 0
+
+    def changed(self, old, new):
+        # --no-renames: a file moved out of the app shows as its deletion there too. -z: names as they are.
+        return [f for f in self.out("diff", "--name-only", "--no-renames", "-z", old, new).split("\0") if f]
+
+
+def prove_same_app(api, git, sha, run_id, workflow, prefix):
+    """(run url or None, lines): the newest finished main run whose app and tests are this commit's, if it passed in
+    full. Raises on API or git trouble; the caller fails closed."""
+    lines = [f"main commit {sha[:7]}: looking for a finished main run that tested the same app"]
+    for run in api.main_runs(workflow):
+        old = run["head_sha"]
+        if str(run["id"]) == str(run_id) or old == sha or run.get("event") != "push" or not git.before(old, sha):
+            continue
+        changed = git.changed(old, sha)
+        other = [f for f in changed if not INERT.match(f)]
+        where = f"run {run['id']} (push, {old[:7]})"
+        if other:
+            lines.append(f"{where}: another app: {', '.join(other[:3])}{' and more' if len(other) > 3 else ''}")
+            continue
+        url, line = proven_by(api, run, prefix + git.tree(old))
+        lines.append(line)
+        if url:
+            lines.append(f"nothing the app or its tests read changed since: {', '.join(changed) or 'no file'}")
+        else:
+            lines.append("it is the newest finished run of this app and didn't pass in full: the full suite runs")
+        return url, lines
+    lines.append("no finished main run tested this app: the full suite runs")
     return None, lines
 
 
@@ -343,14 +412,103 @@ def selftest():
         raise AssertionError("an unreadable API must raise")
     except OSError:
         pass
-    print(f"ci-proof selftest: {len(cases) + 1 + len(group) + 1 + len(shards) + 1} cases pass")
+    same = selftest_same_app(P)
+    print(f"ci-proof selftest: {len(cases) + 1 + len(group) + 1 + len(shards) + 1 + same} cases pass")
 
 
-def write(proven, proof=""):
+class FakeMain:
+    """Main's history for the selftest: commits oldest first, each with the files it changed and its run's end."""
+
+    def __init__(self, commits, broken=False):
+        self.commits, self.broken = commits, broken
+        self.order = [c[0] for c in commits]
+
+    def main_runs(self, workflow):
+        if self.broken:
+            raise OSError("HTTP 502")
+        return [{"id": i, "head_sha": c[0], "event": "push", "status": "completed", "conclusion": c[2],
+                 "html_url": f"https://example/runs/{i}"} for i, c in reversed(list(enumerate(self.commits))) if c[2]]
+
+    def jobs(self, run_id):
+        name, _files, _end, proof = self.commits[run_id]
+        return [{"name": "Full suite passed on tree t-" + name, "status": "completed", "conclusion": proof}] if proof else []
+
+    def tree(self, sha):
+        return "t-" + sha
+
+    def before(self, old, new):
+        return self.order.index(old) < self.order.index(new)
+
+    def changed(self, old, new):
+        a, b = self.order.index(old), self.order.index(new)
+        return sorted({f for c in self.commits[a + 1:b + 1] for f in c[1]})
+
+
+def selftest_same_app(prefix):
+    app, note, pin = "Gatefold/Reader/ReaderModel.swift", "changelog.d/a.md", ".github/ouro-hx-installed.json"
+    green, red, waiting = ("success", "success"), ("failure", "failure"), (None, None)
+    cases = {  # what: (main's commits, oldest first; the last is this push), the run that proves it
+        "only a version record and a changelog note since a green run":
+            ([("a", [app], *green), ("b", [pin, note], *waiting)], 0),
+        "the same over pushes whose runs were replaced":
+            ([("a", [app], *green), ("b", [note], *waiting), ("c", ["docs/index.html"], *waiting)], 0),
+        "a green run that itself stood on another":
+            ([("a", [app], *green), ("b", [note], *green), ("c", [pin], *waiting)], 1),
+        "an app change":
+            ([("a", [app], *green), ("b", [app], *waiting)], None),
+        "an app change in a push whose run was replaced":
+            ([("a", [app], *green), ("b", [app], *waiting), ("c", [note], *waiting)], None),
+        "a red run of the same app after a green one":
+            ([("a", [app], *green), ("b", [note], *red), ("c", [pin], *waiting)], None),
+        "a red run just before, whose app this is":
+            ([("a", [app], *red), ("b", [note], *waiting)], None),
+        "a green run that didn't run the full suite (its proof job skipped)":
+            ([("a", [app], "success", "skipped"), ("b", [note], *waiting)], None),
+        "a green run with no proof job":
+            ([("a", [app], "success", None), ("b", [note], *waiting)], None),
+        "no finished run":
+            ([("a", [app], *waiting), ("b", [note], *waiting)], None),
+    }
+    # Each of these is read by the app, its tests or a macOS job, so a change to it alone runs the full suite.
+    read = [app, "GatefoldTests/A.swift", "GatefoldUITests/A.swift", "Packages/GatefoldCore/Package.swift", "project.yml",
+            "Packages/GatefoldCloud/Package.resolved", "actions/generated/OuroActions.swift", "scripts/ci-shards/A/testA",
+            "scripts/ci-simulator.py", ".github/workflows/app.yml", ".github/workflows/ui-tests.yml",
+            ".github/actions/select-xcode/action.yml", ".github/scripts/boot-sim.sh", "Gatefold/Notes.md", "tools/a.mjs",
+            "a-new-folder/a", ".github/a-new-file.json"]
+    for f in read:
+        cases[f"a change to {f} alone"] = ([("a", [app], *green), ("b", [f], *waiting)], None)
+    for name, (commits, want) in cases.items():
+        fake = FakeMain(commits)
+        url, lines = prove_same_app(fake, fake, commits[-1][0], 99, "app.yml", prefix)
+        assert url == (None if want is None else f"https://example/runs/{want}"), f"{name}: got {url}\n  " + "\n  ".join(lines)
+    broken = FakeMain([("a", [app], *green), ("b", [note], *waiting)], broken=True)
+    try:
+        prove_same_app(broken, broken, "b", 99, "app.yml", prefix)
+        raise AssertionError("an unreadable API must raise")
+    except OSError:
+        pass
+    # No target in project.yml takes a source from an INERT folder, and nothing App's macOS jobs run or load is INERT.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "project.yml"), encoding="utf-8") as fh:
+        spec = [line.split(" #")[0] for line in fh if not line.lstrip().startswith("#")]
+    named = [n.strip() for line in spec for m in [re.search(r"\b(?:path|sources|INFOPLIST_FILE):\s*\[?([^\]\n]+)", line)]
+             if m for n in m[1].split(",")]
+    assert {"Gatefold", "GatefoldUITests"} <= set(named), f"project.yml's sources weren't read: {named}"
+    done = subprocess.run([sys.executable, "-I", os.path.join(here, "ci-orchestration.py"), "check"], capture_output=True, text=True)
+    loaded = [line.strip() for line in done.stdout.splitlines() if line.startswith("  ")]
+    assert ".github/workflows/ui-tests.yml" in loaded, f"what the macOS jobs load wasn't read: {done.stdout}{done.stderr}"
+    inert = [n for n in named + loaded if INERT.match(n) or INERT.match(n.rstrip("/") + "/x")]
+    assert not inert, f"the app or a macOS job reads files a same-app proof ignores: {inert}. Take them out of INERT."
+    return len(cases) + 2
+
+
+def write(proven, proof="", same_app=False):
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a") as fh:
             fh.write(f"proven={'true' if proven else 'false'}\nproof={proof}\n")
+            if proven and same_app:
+                fh.write("same-app=true\n")
 
 
 def write_shards(names):
@@ -385,7 +543,7 @@ def main(argv):
     if "--shards" in argv:
         return shards_main(arg("--tree"), arg("--run"), arg("--workflow"))
     sha, workflow, prefix = arg("--sha"), arg("--workflow"), arg("--prefix")
-    tree, run_id = arg("--tree"), arg("--run")
+    tree, run_id, same_app = arg("--tree"), arg("--run"), "--same-app" in argv
     repo, token = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_TOKEN", "")
     if not ((sha or (tree and run_id)) and workflow and prefix and repo and token):
         print("ci-proof: needs --sha (or --tree and --run), --workflow, --prefix, GITHUB_REPOSITORY and GITHUB_TOKEN",
@@ -393,16 +551,18 @@ def main(argv):
         write(False)
         return 2
     try:
-        if tree:
+        if same_app:
+            url, lines = prove_same_app(Api(repo, token), Git(), sha, run_id, workflow, prefix)
+        elif tree:
             url, lines = prove_tree(Api(repo, token), tree, run_id, workflow, prefix)
         else:
             url, lines = prove(Api(repo, token), sha, workflow, prefix)
-    except Exception as exc:  # GitHub unreadable: never guess proven
-        print(f"ci-proof: could not read GitHub ({exc}); the full suite runs", file=sys.stderr)
+    except Exception as exc:  # GitHub or git unreadable: never guess proven
+        print(f"ci-proof: could not read GitHub or git ({exc}); the full suite runs", file=sys.stderr)
         write(False)
         return 2
     print("\n".join(lines))
-    write(url is not None, url or "")
+    write(url is not None, url or "", same_app)
     return 0 if url else 1
 
 
