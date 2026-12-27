@@ -5294,7 +5294,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             Task {
                 let moved = await arrivalTurn { forward ? await self.navigator.goForward(options: .init(animated: true)) : await self.navigator.goBackward(options: .init(animated: true)) }
                 isTurning = false
-                if moved { weakModel?.userTurnedPage() } else if forward { weakModel?.reachedEnd() }
+                if moved { weakModel?.userTurnedPage() } else { turnNotMade(forward: forward) }
                 if moved, Self.probesLanding { let drawn = liveWebFrames(); Task { await reportLanding(drawn: drawn) } }
             }
         case .curl, .fade:
@@ -5427,7 +5427,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             isTurning = false
             // Past the last page there is no page: there is the end leaf.
-            if forward, let model = weakModel { model.reachedEnd() } else {
+            if !turnNotMade(forward: forward) {
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.4)
             }
             return false
@@ -5740,7 +5740,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard moved else {
             withAnimation(.easeOut(duration: 0.25)) { lifted.finger = lifted.corner }
             try? await Task.sleep(for: .milliseconds(270))
-            if forward { weakModel?.reachedEnd() }
+            turnNotMade(forward: forward)
             return false
         }
         // Readium is on the turn's page, beneath the leaf: leaving now leaves it.
@@ -6296,7 +6296,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                             : await self.navigator.goBackward(options: .init(animated: false))
                 }
                 isTurning = false
-                if moved { weakModel?.userTurnedPage() } else if forward { weakModel?.reachedEnd() }
+                if moved { weakModel?.userTurnedPage() } else { turnNotMade(forward: forward) }
             }
         case .cancelled, .failed:
             pullEdge = nil
@@ -8026,9 +8026,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// A turn, `go` its move: timed when it moves into another chapter.
     private func arrivalTurn(_ go: () async -> Bool) async -> Bool {
         askArrival(.turn)
+        noEndAtTurn = navigator.isNavigating || isLoadingChapter
         let moved = await go()
         if moved { arrivalMoved() } else { dropArrival() }
         return moved
+    }
+
+    /// Readium was busy as the last turn was sent, so it refused it, or the chapter was still loading, with no pages yet to
+    /// turn to (`arrivalTurn`): its false then says nothing of the book's end.
+    private var noEndAtTurn = false
+
+    /// A turn Readium answered false to: past the last page, the end leaf. True when it was the end.
+    @discardableResult private func turnNotMade(forward: Bool) -> Bool {
+        guard TurnGate.refusalIsTheEnd(forward: forward, busyOrLoading: noEndAtTurn) else {
+            if forward { readerLog.notice("turn: Readium was busy or its chapter loading, and it didn't turn; not the book's end") }
+            return false
+        }
+        weakModel?.reachedEnd()
+        return true
     }
 
     /// A jump from where he tapped for it, `body` its move. A Cloud place's landing goes, settles, then puts his words on
