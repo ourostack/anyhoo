@@ -215,14 +215,13 @@ final class DriftingPage: ReaderPage {
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
         for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
-        // Where a move like this saves its page, that is still the one a reopen comes back to.
-        let saves = [.turns, .jumps, .opensFromContents].contains(move)
+        // It is saved too: an app ended here reopens on it (anyhoo#1498).
         func savedHere() -> Bool {
             let saved = f.model.keptPlace
             return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
         }
-        for _ in 0..<40 where saves && !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(!saves || savedHere(), "\(move): the place saved isn't the page he moved to")
+        for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedHere(), "\(move): the place saved isn't the page he moved to")
         // The layout names another boundary, his new words still on screen: nothing of his changes. (A turn looks again at
         // the page after 700 ms, and would take this one.)
         if move != .turns {
@@ -230,7 +229,7 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) + 0.01) })
             await f.model.locationDidChange(f.page.currentLocation!)
             try await Task.sleep(for: .milliseconds(200))
-            #expect(!saves || savedHere(), "\(move): the layout's page was saved over his")
+            #expect(savedHere(), "\(move): the layout's page was saved over his")
             #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the layout's page took the place of his words")
         }
         // The next fold's restore asks for the page he moved to, already on screen: nothing to put back.
@@ -283,6 +282,91 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(f.page.currentLocation!)
         try await Task.sleep(for: .milliseconds(300))
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his words")
+        #expect(f.model.keptPlace?.href.string == here.href.string && f.model.keptPlace?.locations.progression == here.locations.progression,
+                "the place saved isn't the page he swiped to")
+        f.model.close()
+    }
+
+    /// A fold settles, then he drags in Slide; its report hasn't come yet.
+    private static func dragsJustAfterAReflow(movedBefore: Bool) async throws -> Fixture {
+        let f = try await open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        if movedBefore {
+            f.page.currentLocation = f.page.currentLocation?.copy(locations: { $0.progression = 0.5; $0.totalProgression = 0.31 })
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            await f.model.locationDidChange(f.page.currentLocation!)
+            try #require(f.model.keptPlace?.locations.progression == 0.5, "his swipe before the fold wasn't saved")
+        }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        return f
+    }
+
+    /// The layout's late report of the page he is leaving comes first and spends his touch: the page he swiped to is still
+    /// saved, in a book he had already moved in, and leaving the usual way keeps it (anyhoo#1498).
+    @Test(arguments: [false, true]) func aSwipeAfterALateReportIsSaved(movedBefore: Bool) async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: movedBefore)
+        await f.model.locationDidChange(f.page.currentLocation!)
+        let next = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        // As the app does when he leaves it.
+        if let owed = f.model.owedPlaceOnLeaving() { await f.model.keepOwedPlace(owed) } else { f.model.keepTurnNow() }
+        #expect(f.model.keptPlace?.href.string == next.href.string, "he swiped, left, and the place saved is the page before")
+        f.model.close()
+    }
+
+    /// He drags and the page springs back: the page named again is no move, and a book he hasn't moved in keeps no place.
+    @Test func aSwipeThatSpringsBackSavesNothing() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let saved = f.model.keptPlace?.locations.progression
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.locations.progression == saved, "a page he never left was saved as a move of his")
+        f.model.close()
+    }
+
+    /// He drags just after a fold, then jumps before the drag's page is reported: the layout's report that follows the
+    /// jump's isn't taken for the drag's.
+    @Test func aDragBeforeAJumpDoesntSaveTheLayoutsPage() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        await f.model.go(toProgression: 0.7, rememberBack: true)
+        let landing = try #require(f.page.currentLocation)
+        f.page.words = Self.nextWords
+        await f.model.locationDidChange(landing)
+        for _ in 0..<40 where f.model.keptPlace?.locations.progression != landing.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(f.model.keptPlace?.locations.progression == landing.locations.progression, "the jump's page was never saved")
+        f.page.currentLocation = landing.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.02 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.locations.progression == landing.locations.progression, "the layout's page was saved over his jump's")
+        f.model.close()
+    }
+
+    /// He drags as a fold is still laying the page out, and nothing has moved when it ends: the restore's own page, named
+    /// next, is no move of his.
+    @Test func aDragDuringAReflowDoesntSaveTheRestoresPage() async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let saved = f.model.keptPlace?.locations.progression
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        let here = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(here.copy(locations: { $0.progression = ($0.progression ?? 0) - 0.01 }))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keptPlace?.locations.progression == saved, "the restore's page was saved as a move of his")
         f.model.close()
     }
 
