@@ -1,0 +1,18 @@
+name: Probe Contents sits even
+on:
+  push:
+    branches: [probe/contents-sits-even]
+permissions: { contents: read }
+jobs:
+  feel:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests/testReaderSheets
+      phones: '["iPhone SE (3rd generation)"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
