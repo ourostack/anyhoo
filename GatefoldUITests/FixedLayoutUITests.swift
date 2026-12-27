@@ -133,7 +133,10 @@ final class FixedLayoutUITests: XCTestCase {
         // Ended and launched again: the place is in the library, not in memory.
         app.quit()
         launch([], arriving: false)
-        if !el("reader.page").waitForExistence(timeout: 30), cover.waitForExistence(timeout: 60) { cover.tap() }
+        if !el("reader.page").waitForExistence(timeout: 30), cover.waitForExistence(timeout: 60) {
+            say("RETRY: the launch showed the shelf, so the book was tapped")
+            cover.tap()
+        }
         let last = expect(with(5), "ended, launched and reopened")
         tapEdge(forward: true)
         expect(with(6), "a tap forward after the reopen")
@@ -160,7 +163,7 @@ final class FixedLayoutUITests: XCTestCase {
         // The iPad simulator loses the first 1.6 s of a pinch, on a plain scroll view too (run 52079838758), so a quick
         // one zooms nothing there: a slow one follows, and is said.
         if let still = look("pinched in", looks: 8, until: { $0.plate > before.plate * 1.4 }), still.plate < before.plate * 1.4 {
-            say("the quick pinch zoomed nothing; pinched slowly")
+            say("RETRY: the quick pinch zoomed nothing; pinched slowly")
             window.pinch(withScale: 4, velocity: 1)
         }
         let near = look("zoomed in", until: { $0.plate > before.plate * 1.4 })
@@ -184,7 +187,7 @@ final class FixedLayoutUITests: XCTestCase {
         func isBack(_ seen: Seen) -> Bool { seen.numbers == pages && abs(seen.plate - before.plate) < 0.02 }
         for again in 1...4 {
             guard let still = look("pinched out", looks: 8, until: isBack), !isBack(still) else { break }
-            say("the pinch out didn't reach the page; pinched again, \(again)")
+            say("RETRY: the pinch out didn't reach the page; pinched again, \(again)")
             let page = app.webViews.allElementsBoundByIndex.first { $0.isHittable } ?? window
             if again == 1 { page.pinch(withScale: 0.4, velocity: -2) } else { page.pinch(withScale: 0.25, velocity: -0.3) }
         }
@@ -215,7 +218,9 @@ final class FixedLayoutUITests: XCTestCase {
 
     /// Where a tap on the page brings the controls, clear of the open Duo's hinge down the middle.
     private func controls(up: Bool) {
-        for _ in 0..<4 where el("reader.close").exists != up {
+        for tap in 1...4 where el("reader.close").exists != up {
+            // A second tap is a tap the reader or the simulator lost: said, never silent.
+            if tap > 1 { say("RETRY: tap \(tap) for the controls \(up ? "up" : "away")") }
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap()
             for _ in 0..<20 where el("reader.close").exists != up { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
         }
