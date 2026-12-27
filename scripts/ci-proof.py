@@ -37,8 +37,8 @@ The same app (--same-app, a main push whose tree nothing proved): an earlier mai
 for this one when every file that differs between the two commits is one no macOS job, app target or test target reads
 (INERT below). Main's full run costs about 23 Mac-hours, and from 2026-12-24 to 12-26 eight of them tested an app the
 green run just before had passed: only .github/ouro-hx-installed.json, changelog.d, docs or distribution had changed
-(run 51995732265 for one JSON file; #1494). The newest finished main run with the same app decides: a red one takes the
-proof back, so a failure is never hidden by an older green. A changed file outside INERT is a different app. It
+(run 51995732265 for one JSON file; #1494). The newest main run with the same app that ended green or red decides: a
+red one, or one being rerun, takes the proof back, so an older green never hides it. A changed file outside INERT is a different app. It
 compares with git, so it needs the history, and writes `same-app=true` beside `proven=true`: the Linux checks, which do
 read those files, still run.
 
@@ -51,6 +51,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 EVENTS = {"pull_request", "merge_group"}
@@ -84,11 +85,12 @@ class Api:
         return self.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page=100")["workflow_runs"]
 
     def main_runs(self, workflow):
-        """Main's finished push runs, green and red, newest first (cancelled ones say nothing either way)."""
-        out = []
-        for end in ("success", "failure", "timed_out"):
-            out += self.get(f"actions/workflows/{workflow}/runs?branch=main&event=push&status={end}&per_page={MAIN_LOOK}")["workflow_runs"]
-        return sorted(out, key=lambda r: r["id"], reverse=True)[:MAIN_LOOK]
+        """Main's push runs that finished green or red, and those being rerun (red before, so not yet a pass), newest
+        first. A first try still going and a cancelled run say nothing either way."""
+        runs = self.get(f"actions/workflows/{workflow}/runs?branch=main&event=push&per_page=100")["workflow_runs"]
+        said = [r for r in runs if (r.get("conclusion") in ("success", "failure", "timed_out")
+                                    if r.get("status") == "completed" else (r.get("run_attempt") or 1) > 1)]
+        return sorted(said, key=lambda r: r["id"], reverse=True)[:MAIN_LOOK]
 
     def all_group_runs(self, workflow):
         return self.get(f"actions/workflows/{workflow}/runs?event=merge_group&per_page=100")["workflow_runs"]
@@ -152,15 +154,18 @@ MAIN_LOOK = 20  # main's finished runs it compares with, newest first
 
 
 class Git:
+    def __init__(self, root="."):
+        self.root = root
+
     def out(self, *args):
-        return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True, text=True).stdout
 
     def tree(self, sha):
         return self.out("rev-parse", sha + "^{tree}").strip()
 
     def before(self, old, new):
         """Is `old` an ancestor of `new`? Raises when git can't read either."""
-        done = subprocess.run(["git", "merge-base", "--is-ancestor", old, new], capture_output=True, text=True)
+        done = subprocess.run(["git", "-C", self.root, "merge-base", "--is-ancestor", old, new], capture_output=True, text=True)
         if done.returncode not in (0, 1):
             raise OSError(done.stderr.strip())
         return done.returncode == 0
@@ -474,13 +479,15 @@ def selftest_same_app(prefix):
             "Packages/GatefoldCloud/Package.resolved", "actions/generated/OuroActions.swift", "scripts/ci-shards/A/testA",
             "scripts/ci-simulator.py", ".github/workflows/app.yml", ".github/workflows/ui-tests.yml",
             ".github/actions/select-xcode/action.yml", ".github/scripts/boot-sim.sh", "Gatefold/Notes.md", "tools/a.mjs",
-            "a-new-folder/a", ".github/a-new-file.json"]
+            "a-new-folder/a", ".github/a-new-file.json", "ouro-current.json", ".github/required-checks.txt"]
     for f in read:
         cases[f"a change to {f} alone"] = ([("a", [app], *green), ("b", [f], *waiting)], None)
     for name, (commits, want) in cases.items():
         fake = FakeMain(commits)
         url, lines = prove_same_app(fake, fake, commits[-1][0], 99, "app.yml", prefix)
         assert url == (None if want is None else f"https://example/runs/{want}"), f"{name}: got {url}\n  " + "\n  ".join(lines)
+    selftest_main_runs()
+    selftest_git()
     broken = FakeMain([("a", [app], *green), ("b", [note], *waiting)], broken=True)
     try:
         prove_same_app(broken, broken, "b", 99, "app.yml", prefix)
@@ -499,7 +506,50 @@ def selftest_same_app(prefix):
     assert ".github/workflows/ui-tests.yml" in loaded, f"what the macOS jobs load wasn't read: {done.stdout}{done.stderr}"
     inert = [n for n in named + loaded if INERT.match(n) or INERT.match(n.rstrip("/") + "/x")]
     assert not inert, f"the app or a macOS job reads files a same-app proof ignores: {inert}. Take them out of INERT."
-    return len(cases) + 2
+    return len(cases) + 4
+
+
+def selftest_main_runs():
+    """The real `Api.main_runs`, over what GitHub answers for its one request."""
+    def run(n, status, conclusion=None, attempt=1):
+        return {"id": n, "status": status, "conclusion": conclusion, "run_attempt": attempt}
+    api, asked = Api("o/r", ""), []
+    api.get = lambda path: asked.append(path) or {"workflow_runs": [
+        run(3, "completed", "success"), run(9, "in_progress"), run(8, "queued", None, 2), run(7, "completed", "cancelled"),
+        run(6, "completed", "failure"), run(5, "completed", "timed_out"), run(4, "pending")]}
+    got = [r["id"] for r in api.main_runs("app.yml")]
+    assert got == [8, 6, 5, 3], f"main's runs that decide, newest first: {got}"
+    assert len(asked) == 1 and "branch=main&event=push" in asked[0], f"only main's own pushes count: {asked}"
+    url, line = proven_by(api, run(8, "queued", None, 2), "x")
+    assert url is None, f"a run being rerun proves nothing: {line}"
+
+
+def selftest_git():
+    """The real `Git`, in a repository of its own: a file moved out of the app shows there, and ancestry has a direction."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
+                                   "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        for folder in ("Gatefold", "docs"):
+            os.mkdir(os.path.join(root, folder))
+        with open(os.path.join(root, "Gatefold", "A.swift"), "w", encoding="utf-8") as fh:
+            fh.write("let a = 1\n" * 20)
+        git("add", "-A")
+        git("commit", "-q", "-m", "one")
+        old = git("rev-parse", "HEAD")
+        git("mv", "Gatefold/A.swift", "docs/A.swift")
+        git("commit", "-q", "-m", "two")
+        new = git("rev-parse", "HEAD")
+        real = Git(root)
+        assert sorted(real.changed(old, new)) == ["Gatefold/A.swift", "docs/A.swift"], real.changed(old, new)
+        assert real.before(old, new) and not real.before(new, old), "an ancestor comes before, never after"
+        assert real.tree(new) == git("rev-parse", "HEAD^{tree}") != real.tree(old)
+        try:
+            real.before("0" * 40, new)
+        except OSError:
+            return
+        raise AssertionError("a commit git can't read must raise")
 
 
 def write(proven, proof="", same_app=False):

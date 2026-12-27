@@ -1754,6 +1754,15 @@ def selftest():
           "a main push whose app an earlier main run passed asks for no Mac")
     check(job_runs(text, "ci-scripts", {}, same, "push") and not job_runs(text, "ci-scripts", {}, proven, "push"),
           "...but still runs the CI scripts' offline tests, which an identical tree doesn't")
+    # ...and `GatefoldCore tests` judges them: TestFlight's gate reads only the required checks.
+    judge = re.search(r"- name: The CI scripts' offline tests passed.*\n        if: \$\{\{ (.*) \}\}\n", text)
+    check(bool(judge) and evaluate(judge.group(1), _ctx({}, same, "push")) is True
+          and evaluate(judge.group(1), _ctx({}, proven, "push")) is False, "...whose failure still fails GatefoldCore tests")
+    proof = "\n".join(_shards().jobs(text)["changes"])
+    check(re.search(r'\[ "\$EVENT" = push \] && python3 -I scripts/ci-proof\.py --same-app', proof) is not None
+          and proof.count("--same-app") == 1, "only a main push looks for an earlier run of the same app")
+    check('if [ "$SAME_APP" = true ]; then' in proof and "SAME_APP: ${{ steps.proof.outputs.same-app }}" in proof,
+          "a push whose app an earlier run unfolded doesn't unfold again")
     only = {"app": "false", "native": "true", "reader": "true"}
     check(job_runs(text, "build", {}, only, "workflow_dispatch") and not job_runs(text, "core", {}, only, "workflow_dispatch"),
           "an unfold-only dispatch builds and unfolds, and runs nothing else")
