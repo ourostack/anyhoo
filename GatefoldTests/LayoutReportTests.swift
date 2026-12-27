@@ -206,12 +206,10 @@ final class DriftingPage: ReaderPage {
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
         for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
-        // And it is the page a reopen comes back to. (Not checked for a book's first swipe whose touch was used up: its place
-        // is saved at his next move.)
+        // And it is the page a reopen comes back to.
         func savedHere() -> Bool {
             let saved = f.model.keptPlace
-            return move == .swipesAfterALateReport
-                || (saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression)
+            return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
         }
         for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
         #expect(savedHere(), "\(move): the place saved isn't the page he moved to")

@@ -3920,7 +3920,8 @@ final class ReaderModel {
     /// He moved just after a reflow, while reports are still the restore's: once the words kept for him are off the screen,
     /// the page on it is his and its words are kept. Kept, the old ones had the next fold put back the page he had left
     /// (#1472: an open Duo folded and unfolded on the book's cover, a jump into Chapter XVIII having landed 1.1 s after a
-    /// rotation). Beside the report, which waits for none of this: his place is saved as ever.
+    /// rotation). Beside the report, which waits for none of this and saves his place as ever. Where it saved none (a book's
+    /// first swipe; a jump made as the reflow laid out), this page is saved.
     /// `turnedOrJumped`: a page whose words can't be read (a picture) is his too, as it is at any other time; after a drag
     /// it may not have moved.
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, recheck: Bool) {
@@ -3938,6 +3939,10 @@ final class ReaderModel {
             guard await self.captureAnchor() != nil, self.moves == movesNow, let words = self.anchorLocator else { return }
             self.location = words
             readerLog.notice("location after reflow; he moved, the words of his new page taken at \(Self.placeTag(words), privacy: .public)")
+            guard !self.touchedSinceLocation, self.keptPage.map({ Self.samePage($0, words) }) != true else { return }
+            self.hasMoved = true
+            self.layoutOnly = false
+            await self.locationDidChange(words, hisMove: true, placeOnly: true)
         }
     }
 
