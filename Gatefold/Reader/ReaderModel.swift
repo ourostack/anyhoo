@@ -4584,11 +4584,29 @@ final class ReaderModel {
 
     /// The place of his jump that a restore puts back (`takeJumpUnderReflow`), measured again in the page as laid out now:
     /// it was measured before the turn, and the same number in a spread can be the spread before (build 146's log: 0.77419
-    /// upright was 0.7778 on its side). Taken once two reads agree in the columns the page is to have, as
-    /// `land(on:inside:)` takes it. A jump with no element to measure by (a percent, Back) keeps its number, as the same
-    /// jump made after the turn would; so does one that couldn't be measured.
-    func measureJumpAgain(stillWanted: @MainActor () -> Bool) async {
+    /// upright was 0.7778 on its side). A read counts unless the page answers that it isn't in its new columns yet; one that
+    /// doesn't answer that is read as it is. The place is taken once two reads in a row agree. A jump with no element to
+    /// measure by (a percent, Back) keeps its number, as the same jump made after the turn would; so does one not measured
+    /// within `measureLimit`: a page that stops answering never answers its reads, and the restore goes on without them.
+    func measureJumpAgain(stillWanted: @escaping @MainActor () -> Bool) async {
         guard let jump = hisNewestJump, jump.isBack, let place = jump.place, let fragment = jump.fragment else { return }
+        let measuring = Measuring(), deadline = ContinuousClock.now + measureLimit
+        let reads = Task { [weak self] in
+            await self?.measure(jump, at: place, fragment: fragment) { !measuring.over && stillWanted() }
+            measuring.over = true
+        }
+        while !measuring.over, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        guard !measuring.over else { return }
+        measuring.over = true
+        reads.cancel()
+        readerLog.notice("reflow: his jump's place couldn't be measured again in time; the restore goes on with \(place.locations.progression ?? -1, privacy: .public)")
+    }
+    /// Its reads are over, or no longer waited for: a late answer changes nothing.
+    @MainActor private final class Measuring { var over = false }
+    /// How long a restore waits for its jump's place to be measured again: the reads' own 4 s, and their answers.
+    @ObservationIgnored var measureLimit: Duration = .seconds(6)
+
+    private func measure(_ jump: HisJump, at place: Locator, fragment: String, stillWanted: @MainActor () -> Bool) async {
         // Another jump, or his words taken since: this place is no longer the one put back.
         func current() -> Bool {
             stillWanted() && !isClosed && hisNewestJump?.count == jump.count && keeper.reflowing != nil && keeper.anchor?.text == nil
@@ -5073,6 +5091,8 @@ final class ReaderModel {
             if contentsJumpOnItsWay?.move == move { contentsJumpOnItsWay = nil }
             if contentsLeftMove == move { contentsLeftMove = nil }
         }
+        // Noted before the send: a turn while the chapter loads is one too.
+        var layout = reflowSerial, turned = false, columnWaits = 0
         let sent = await page?.go(his: link, path: .contents, limit: refusedJumpLimit) ?? .taken
         // Replaced, dropped or given up while held, it never lands. Refused with Readium idle, the reads below send it
         // again, as they do a send a load lost, and it lands as before.
@@ -5094,12 +5114,11 @@ final class ReaderModel {
         // Landed by the screen, but its words couldn't be read there: nothing is written from it.
         var byScreenUnread = false
         // Turned, folded or resized under it, its place is another in the new layout: it is measured there and gone to again.
-        var layout = reflowSerial, turns = 0, columnWaits = 0
         repeat {
             if layout != reflowSerial {
                 readerLog.notice("contents: the page was laid out again under the jump to \(fragment, privacy: .public); its place (\(target ?? -1, privacy: .public)) is measured again")
                 layout = reflowSerial
-                turns += 1
+                turned = true
                 (target, lastRead, landed, byScreen, byScreenUnread) = (nil, nil, false, nil, false)
             }
             while target == nil, !absent, wanted(), budget.take(loading: loading()) {
@@ -5117,7 +5136,7 @@ final class ReaderModel {
                     // another (CI run 42852464361 took 0 for a place 0.79 into its file).
                     // Turned since, it can still be in its old columns.
                     var laidOut = true
-                    if turns > 0, columnWaits < Self.columnReads, await page?.inItsColumns() == false { laidOut = false; columnWaits += 1 }
+                    if turned, columnWaits < Self.columnReads, await page?.inItsColumns() == false { laidOut = false; columnWaits += 1 }
                     if laidOut, let p = await page?.progression(ofFragment: fragment) {
                         if p < 0 { absent = true } else if let last = lastRead, abs(last - p) < 0.001 {
                             target = p

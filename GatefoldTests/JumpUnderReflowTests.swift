@@ -16,12 +16,30 @@ private final class HeldJumpPage: ReaderPage {
 
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator)
+        if landsAtOnce { currentLocation = locator; return true }
         return await withCheckedContinuation { held.append($0) }
     }
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
         await go(to: locator) ? .taken : .refused
     }
     func go(to link: ReadiumShared.Link) async {}
+    /// Later sends land at once, with no `land`.
+    var landsAtOnce = false
+    func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
+        await withCheckedContinuation { held.append($0) } ? .taken : .refused
+    }
+    /// Where a Contents entry's element is on the page as laid out now, and whether that is in the reader's columns yet.
+    var element: Double?
+    var inColumns = true
+    /// The page has stopped answering: a read of the element never comes back until the test ends.
+    var silent = false
+    private(set) var unanswered: [CheckedContinuation<Void, Never>] = []
+    func answerAll() { silent = false; unanswered.forEach { $0.resume() }; unanswered = [] }
+    func progression(ofFragment id: String) async -> Double? {
+        if silent { await withCheckedContinuation { unanswered.append($0) } }
+        return element
+    }
+    func inItsColumns() async -> Bool? { inColumns }
     /// Its chapter has loaded: the jump comes back on its place.
     func land(naming here: Locator? = nil) {
         currentLocation = here ?? sent.last
@@ -281,6 +299,61 @@ private final class HeldJumpPage: ReaderPage {
         await jump.value
         model.takeScrollUnderTurn(old.copy(text: { $0 = Locator.Text(highlight: "the words on the page he was leaving") }), jumpsBack: read)
         #expect(startRestore(model)?.href == target.href.string, "the restore puts back the page he left")
+    }
+
+    /// A Contents entry in another file, with the file it is in.
+    private func entry(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (TOCEntry, Locator) {
+        let here = try #require(page.currentLocation).href.string
+        let entry = try #require(model.toc.first {
+            $0.link.url().fragment != nil && !ContentsIndex.sameResource($0.link.url().removingFragment().string, here)
+        }, "setup: a Contents entry inside another file")
+        let file = try #require(AnyURL(string: entry.link.url().removingFragment().string))
+        return (entry, Locator(href: file, mediaType: .xhtml, locations: .init(progression: 0.05)))
+    }
+
+    /// He turns the iPad while the chapter's first send is still out: its place is measured only once the page is in its
+    /// new columns, never in the old ones the chapter can come up in.
+    @Test(.timeLimit(.minutes(1))) func aTurnDuringTheFirstSendWaitsForTheNewColumns() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        let jump = Task { await model.go(to: entry) }
+        try await until { page.out == 1 }
+        beginReflow(model)
+        #expect(startRestore(model) == nil)
+        (page.element, page.inColumns, page.landsAtOnce) = (0.2, false, true)
+        page.land(naming: file)
+        try await Task.sleep(for: .milliseconds(1200))
+        (page.element, page.inColumns) = (0.4, true)
+        await jump.value
+        #expect(!page.sent.contains { $0.locations.progression == 0.2 }, "the page was sent to the chapter's place in the old columns")
+        #expect(page.sent.last?.locations.progression == 0.4)
+    }
+
+    /// The page stops answering as the restore measures his jump's place again: the restore goes on with the place it had,
+    /// and an answer that comes later changes nothing.
+    @Test(.timeLimit(.minutes(1))) func aPageThatStopsAnsweringDoesNotHoldTheRestore() async throws {
+        let (model, page, _) = try await open()
+        defer { page.answerAll(); model.close() }
+        let (entry, file) = try await entry(model, page)
+        (page.element, page.landsAtOnce) = (0.2, true)
+        model.measureLimit = .milliseconds(300)
+        model.jumpBackForTest = { _ in if model.keeper.reflowing == nil { self.beginReflow(model) } }
+        let jump = Task { await model.go(to: entry) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        await jump.value
+        try #require(startRestore(model)?.progression == 0.2, "setup: the restore puts back the jump's place")
+        page.silent = true
+        page.element = 0.4
+        var over = false
+        let measured = Task { await model.measureJumpAgain(stillWanted: { true }); over = true }
+        try await until { over }
+        #expect(over, "the restore waits on a page that doesn't answer")
+        page.answerAll()
+        await measured.value
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.keeper.anchor?.progression == 0.2, "an answer after the limit moved the place put back")
     }
 
     /// A page swapped in for the jump lands it before its place in the file is known: the place found later is the one put back.
