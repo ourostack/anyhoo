@@ -108,8 +108,8 @@ import WebKit
                 "the page built again is at \(shown.locations.progression ?? -1) of its chapter, not his \(place.locations.progression ?? -1)")
         // Asked again until it turns: a turn asked while Readium is busy is refused.
         func at() -> String { rig.host.navigator.currentLocation.map { "\($0.href) \($0.locations.progression ?? -1)" } ?? "none" }
-        let before = at()
-        while at() == before, ContinuousClock.now < guardEnds {
+        let before = at(), turnEnds = ContinuousClock.now + .seconds(60)
+        while at() == before, ContinuousClock.now < turnEnds {
             _ = rig.host.turn(forward: true)
             try await Task.sleep(for: .milliseconds(500))
         }
@@ -158,11 +158,21 @@ import WebKit
         let left = try #require(rig.model.keeper.anchor.flatMap { rig.model.locator(for: $0) } ?? old.currentLocation, "he has a place")
         let web = try #require(Self.webView(in: old.view), "the page has a web view")
         let delegate = try #require(web.navigationDelegate, "the page's web view has a navigation delegate")
+        // Held until his jump has landed, so the page built at the place he left is ready only after it.
+        rig.host.rebuildHeldForTest = true
+        defer { rig.host.rebuildHeldForTest = false }
         delegate.webViewWebContentProcessDidTerminate?(web)
         try #require(rig.host.rebuildingAt != nil, "the page wasn't being built again")
         await rig.model.go(to: rig.entry)
-
         let guardEnds = ContinuousClock.now + .seconds(90)
+        while rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string, ContinuousClock.now < guardEnds {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        rig.host.rebuildHeldForTest = false
+        while rig.host.rebuildOutcomesForTest.isEmpty, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        let first = try #require(rig.host.rebuildOutcomesForTest.first, "the page built at the place he left never ended")
+        #expect(first != .swapped, "the page built at the place he left was put in front of him")
+
         while rig.host.rebuildingAt != nil || rig.host.jumpUnderWay || rig.model.keeper.anchor?.href == left.href.string,
               ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
         let shown = try #require(rig.host.navigator.currentLocation, "the page in front has a place")
