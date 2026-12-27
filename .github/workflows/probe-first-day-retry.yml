@@ -1,0 +1,16 @@
+name: "Probe: first-day work cleared on a slow Mac"
+on: { push: { branches: ["probe/first-day-retry"] } }
+permissions: { contents: read }
+jobs:
+  feel:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@arimendelow/first-day-jobs-go-on-slow-macs
+    with:
+      name: Anyhoo
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
