@@ -3579,6 +3579,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
         guard current() else { return }
+        // A jump's place put back is a number from the layout before (anyhoo#1476).
+        _ = await model.measureJumpAgain(stillWanted: current)
+        guard current() else { return }
         var after = visible
         var action = visible.map { model.keeper.reflowDidSettle(visible: $0) } ?? RestoreAction.none
         // No words held: the open's saved place, if the page settled elsewhere (gatefold#250).
@@ -3720,6 +3723,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let finished = await model.finishRestore(visible: after) { [weak self] in
             guard let self else { return nil }
             let late = await self.columnsLandedLate(generation: generation)
+            // Measured above in the old columns, a jump's place is measured again in these, and gone to if it is off the page.
+            if late, current(), let place = await model.measureJumpAgain(stillWanted: current), let anchor = model.keeper.anchor,
+               let shown = await self.liveVisibleRange(), !shown.contains(anchor), current() {
+                _ = await self.navigator.go(to: place, options: .init(animated: false))
+            }
             return current() && !Task.isCancelled ? late : nil
         }
         guard finished, generation == reflowGeneration, !Task.isCancelled else { return }
