@@ -3901,7 +3901,8 @@ final class ReaderModel {
     /// `locator` is the start of the file his newest jump is bound for, with the jump's place further in and
     /// its move not yet kept: the first of a two-step jump's reports (gatefold#450).
     private func isJumpsFileStart(_ locator: Locator) -> Bool {
-        guard let jump = jumpOnItsWay, jump.move == moves, recordedMoves != moves,
+        // A fixed-layout page is whole on screen: its start is where a jump inside it lands.
+        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, recordedMoves != moves,
               ContentsIndex.sameResource(locator.href.string, jump.target.href.string), (locator.locations.progression ?? 1) == 0,
               (jump.target.locations.progression ?? 0) > 0 else { return false }
         return true
@@ -4515,6 +4516,7 @@ final class ReaderModel {
 
     /// A turn landed or sprang back: take the place from where the navigator is now.
     func userTurnedPage() {
+        host?.pairTurned()
         if LaunchOptions.lateLayout != nil || LaunchOptions.lateParagraphs != nil { BookOpener.lateLayoutArmed.withLock { $0 = true } }
         // The turn counts itself; its tap or swipe is no second move under a reflow.
         reflowTouches = 0
@@ -6197,7 +6199,8 @@ final class ReaderModel {
         // chapter's start under his page until his next move, and a range from there held every bookmark before his
         // page, so his tap removed them, unseen, and marked nothing. The same rule as the stand-in's (`placeAsShown`).
         var onHisPage: ClosedRange<Double>? = visible.start ... max(visible.start, anchor.progression + 0.0001)
-        if let screen = page.screenNow() {
+        // A fixed-layout page is its whole file, and a pair's web view holds neither page's file by name.
+        if isReflowable, let screen = page.screenNow() {
             let inFile = ScreenPageGeometry.document(screen.path, isChapter: visible.href), end = anchor.progression + 0.0001
             if let down = screen.down {
                 onHisPage = down.rangeShown(named: visible.start, end: end, inShownFile: inFile)

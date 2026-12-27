@@ -8,7 +8,7 @@ import WebKit
 @testable import Gatefold
 
 /// gatefold#75: a fixed-layout book, shown two pages at a time in a window wider than it is tall, on the real reader.
-/// Readium names only the left page of a pair, and the app's own scripts never ran on either.
+/// Readium names only the first page of a pair, and the app's own scripts never ran on either.
 @MainActor @Suite(.serialized, .oneHostAtATime) struct FixedLayoutTests {
     @MainActor private struct Shown {
         let window: UIWindow
@@ -21,6 +21,9 @@ import WebKit
         func anchor(_ n: Int, at progression: Double = 0) throws -> ReadingAnchor {
             ReadingAnchor(href: try page(n).href.string, progression: progression, text: nil)
         }
+        /// The page kept for the next open, as its file.
+        var saved: String? { model.keptPlace?.href.string }
+        var pages: [String] { host.navigator.viewport?.resources.map(\.href.string) ?? [] }
         func end() {
             model.close()
             host.willMove(toParent: nil)
@@ -33,9 +36,9 @@ import WebKit
     /// The searches Contents jumps have started for their entry's place inside the file.
     @MainActor private final class Searches { var count = 0 }
 
-    private func shown(_ size: CGSize) async throws -> Shown {
+    private func shown(_ size: CGSize, rightToLeft: Bool = false, leftAt saved: Locator? = nil) async throws -> Shown {
         let file = URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString).epub")
-        try FixedLayoutBook.epub().write(to: file)
+        try FixedLayoutBook.epub(rightToLeft: rightToLeft).write(to: file)
         let publication = try await BookOpener.shared.open(file)
         try #require(publication.metadata.layout == .fixed)
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -46,6 +49,10 @@ import WebKit
         window.isHidden = false
         let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString)"))
         await app.library.merge([CloudBook(fastHash: "fixed", name: "fixed.epub", title: "Fixed")])
+        if let saved {
+            let json = try saved.jsonString()
+            app.library.update("fixed") { $0.locatorJSON = json }
+        }
         let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app)
         let host = try #require(model.hostController)
         root.addChild(host)
@@ -87,10 +94,11 @@ import WebKit
         defer { shown.end() }
         try await go(shown, to: 5)
         let range = try await range(shown, holding: shown.anchor(5))
-        let named = shown.host.currentLocation?.href.string
+        let named = shown.host.navigator.currentLocation?.href.string, his = shown.host.currentLocation?.href.string
         let (three, four, five, six) = (try shown.anchor(3), try shown.anchor(4), try shown.anchor(5), try shown.anchor(6))
         let inside = try shown.anchor(5, at: 0.6)
         #expect(named == four.href, "Readium names the left page")
+        #expect(his == five.href, "his page is the one the jump landed on")
         #expect(range?.contains(five) == true, "the right-hand page, \(String(describing: range))")
         #expect(range?.contains(inside) == true, "a place inside the right-hand page")
         #expect(range?.contains(four) == true, "the left-hand page")
@@ -229,6 +237,140 @@ import WebKit
         #expect(loaded == wanted)
     }
 
+    // MARK: Which page of a pair is his
+
+    private static let side = CGSize(width: 1200, height: 800), upright = CGSize(width: 800, height: 1200)
+
+    /// `shown`, laid out as the reader's screen does it, with Contents read and the opening layout settled.
+    private func settled(_ size: CGSize, rightToLeft: Bool = false, leftAt saved: Locator? = nil) async throws -> Shown {
+        let shown = try await shown(size, rightToLeft: rightToLeft, leftAt: saved)
+        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
+        await shown.model.load()
+        let opened = HangGuard()
+        while shown.model.keeper.reflowing != nil || shown.model.toc.isEmpty, !opened.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+        try #require(shown.model.keeper.reflowing == nil && !shown.model.toc.isEmpty, "the opening layout settled")
+        return shown
+    }
+
+    /// The page kept, once it is `page`'s, or as it stands after 60 looks: a place is written a beat after its move.
+    private func saved(_ shown: Shown, reaching page: Int) async throws -> String? {
+        let wanted = try shown.page(page).href.string
+        for _ in 0..<60 where shown.saved != wanted { try await Task.sleep(for: .milliseconds(100)) }
+        return shown.saved
+    }
+
+    private func pick(_ page: Int, in shown: Shown) async throws {
+        let file = try shown.page(page).href.string
+        await shown.model.go(to: try #require(shown.model.toc.first { $0.link.url().string == file }))
+    }
+
+    enum Way: CaseIterable { case contents, link, bookmark, scrubber, back }
+
+    private func jump(_ way: Way, to page: Int, in shown: Shown) async throws {
+        let link = shown.model.publication.readingOrder[page - 1]
+        switch way {
+        case .contents: try await pick(page, in: shown)
+        case .link: await shown.model.follow(link)
+        case .bookmark:
+            var marks = BookmarkList()
+            _ = marks.toggle(at: try shown.anchor(page), visible: VisibleRange(href: link.url().string, start: 0, end: 1), title: "", totalProgression: Double(page - 1) / 8)
+            await shown.model.go(to: try #require(marks.items.first))
+        case .scrubber: await shown.model.go(toProgression: (Double(page) - 0.5) / 8, rememberBack: true)
+        case .back:
+            try await pick(page, in: shown)
+            _ = try await saved(shown, reaching: page)
+            try await pick(1, in: shown)
+            _ = try await saved(shown, reaching: 1)
+            await shown.model.goBack()
+        }
+    }
+
+    /// Whatever sent him to the second page of a pair, that page is kept: the first was (run 52142178468). A later report of
+    /// the same pair, which names the first, changes nothing.
+    @Test(arguments: Way.allCases, [false, true]) func aJumpToAPairsSecondPageKeepsThatPage(way: Way, rightToLeft: Bool) async throws {
+        let shown = try await settled(Self.side, rightToLeft: rightToLeft)
+        defer { shown.end() }
+        try await jump(way, to: 5, in: shown)
+        let (four, five) = (try shown.page(4).href.string, try shown.page(5).href.string)
+        let kept = try await saved(shown, reaching: 5)
+        #expect(kept == five)
+        #expect(shown.pages == [four, five], "the pair is on screen")
+        #expect(shown.model.keeper.anchor?.href == five, "the next layout puts back his page")
+        let named = try #require(shown.host.navigator.currentLocation)
+        #expect(named.href.string == four, "setup: Readium names the first")
+        shown.host.navigator(shown.host.navigator, locationDidChange: named)
+        try await Task.sleep(for: .seconds(1))
+        #expect(shown.saved == five, "after the pair is reported again")
+    }
+
+    /// Readium reports nothing for a jump to the other page of the pair on screen.
+    @Test func aJumpWithinThePairOnScreenKeepsItsPage() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        for page in [4, 5, 4] {
+            try await jump(.link, to: page, in: shown)
+            let (kept, wanted) = (try await saved(shown, reaching: page), try shown.page(page).href.string)
+            #expect(kept == wanted)
+        }
+    }
+
+    /// He turns on and back: he reads the pair from its first page again.
+    @Test(arguments: [false, true]) func aTurnOnAndBackKeepsThePairsFirstPage(rightToLeft: Bool) async throws {
+        let shown = try await settled(Self.side, rightToLeft: rightToLeft)
+        defer { shown.end() }
+        try await pick(5, in: shown)
+        let (jumped, five) = (try await saved(shown, reaching: 5), try shown.page(5).href.string)
+        #expect(jumped == five)
+        for (forward, page) in [(true, 6), (false, 4)] {
+            let ready = HangGuard()
+            while !shown.host.turn(forward: forward), !ready.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
+            let (kept, wanted) = (try await saved(shown, reaching: page), try shown.page(page).href.string)
+            #expect(kept == wanted, "turned \(forward ? "on" : "back")")
+        }
+    }
+
+    /// Left on page 5 of a pair, the book opens on page 5: alone upright, and still his in the pair.
+    @Test(arguments: [false, true]) func aBookLeftOnAPairsSecondPageOpensThere(onItsSide: Bool) async throws {
+        let first = try await settled(Self.side)
+        try await pick(5, in: first)
+        _ = try await saved(first, reaching: 5)
+        let kept = first.model.keptPlace
+        first.end()
+        let again = try await settled(onItsSide ? Self.side : Self.upright, leftAt: try #require(kept))
+        defer { again.end() }
+        let (four, five) = (try again.page(4).href.string, try again.page(5).href.string)
+        #expect(again.pages == (onItsSide ? [four, five] : [five]))
+        #expect(again.host.currentLocation?.href.string == five)
+        #expect(again.saved == five)
+    }
+
+    /// A bookmark set on a pair marks his page, and the page opens there. No page of a pair is named by its web view, so none
+    /// was set.
+    @Test func aBookmarkOnAPairMarksHisPage() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        try await pick(5, in: shown)
+        _ = try await saved(shown, reaching: 5)
+        await shown.model.toggleBookmark()
+        let five = try shown.page(5).href.string
+        #expect(shown.model.bookmarks.items.map(\.anchor.href) == [five])
+        #expect(shown.model.bookmarks.items.first?.totalProgression == 0.5)
+        await shown.model.toggleBookmark()
+        #expect(shown.model.bookmarks.items.isEmpty)
+    }
+
+    /// Readium answers no script for a pair, so its words are never read: a restore waited 3 s for them, and 4 s more after
+    /// its jump, until the 12 s watchdog began it again (22 s and 33 s to turn a book, run 52142178468).
+    @Test func noRestoreWaitsForWordsAPairNeverGives() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        try await pick(5, in: shown)
+        let five = try shown.anchor(5), began = ContinuousClock.now
+        let range = await shown.host.laidOutRange(within: .seconds(20))
+        #expect(ContinuousClock.now - began < .seconds(15))
+        #expect(range?.contains(five) == true)
+    }
+
     @MainActor private final class Jumped { var landed = false }
 
     /// The reader picks page 5 from Contents just after the window turns on its side: the turn's restore gives way to him.
@@ -293,7 +435,9 @@ import WebKit
         // is the UI test's (`testAJumpAsItTurns`).
         #expect(pages.contains(try shown.page(5).href.string), "on screen: \(pages)")
         let kept = shown.model.keeper.anchor?.href
-        #expect(kept.map(pages.contains) == true, "the next turn would put back \(kept ?? "nothing")")
+        let five = try shown.page(5).href.string
+        #expect(kept == five, "the next turn would put back \(kept ?? "nothing")")
+        #expect(shown.saved == five, "kept for the next open: \(shown.saved ?? "nothing")")
         await jump.value
     }
 

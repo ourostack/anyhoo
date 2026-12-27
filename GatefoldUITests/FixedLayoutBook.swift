@@ -31,7 +31,8 @@ enum FixedLayoutBook {
         page == 1 || page == pages ? [page] : page % 2 == 0 ? [page, page + 1] : [page - 1, page]
     }
 
-    static func epub() -> Data {
+    /// `rightToLeft`: a book read as manga is, page 2 on the right of page 3.
+    static func epub(rightToLeft: Bool = false) -> Data {
         var files: [(name: String, text: String)] = [
             ("mimetype", "application/epub+zip"),
             ("META-INF/container.xml", """
@@ -45,7 +46,7 @@ enum FixedLayoutBook {
         // Page 1 is a cover: it names no side, as many covers don't.
         let spine = numbers.map { n in
             n == 1 ? #"<itemref idref="p1"/>"#
-                : #"<itemref idref="p\#(n)" properties="page-spread-\#(n % 2 == 0 ? "left" : "right")"/>"#
+                : #"<itemref idref="p\#(n)" properties="page-spread-\#((n % 2 == 0) != rightToLeft ? "left" : "right")"/>"#
         }
         files.append(("OEBPS/book.opf", """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -60,7 +61,7 @@ enum FixedLayoutBook {
         </metadata>
         <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
         \(items.joined(separator: "\n"))</manifest>
-        <spine>\(spine.joined(separator: "\n"))</spine></package>
+        <spine page-progression-direction="\(rightToLeft ? "rtl" : "ltr")">\(spine.joined(separator: "\n"))</spine></package>
         """))
         files.append(("OEBPS/nav.xhtml", """
         <?xml version="1.0" encoding="UTF-8"?>

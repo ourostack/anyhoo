@@ -24,7 +24,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var noticer: TouchNoticer?
     /// When a tap last brought the controls up, so a tap's log line says how soon after it came (gatefold#614).
     private var controlsUpAt: Date?
-    var currentLocation: Locator? { navigator.currentLocation }
+    var currentLocation: Locator? { navigator.currentLocation.map(hisPage) }
+    var filesInView: [String] { navigator.viewport?.resources.map { $0.href.string } ?? [] }
     private(set) weak var weakModel: ReaderModel?
     /// The reader outlives this controller in every path but a mid-turn close; callers in tasks guard `weakModel`.
     private var model: ReaderModel { weakModel! }
@@ -671,6 +672,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         self.preferences = preferences
         counterLimit = Self.countersInTests ?? LaunchOptions.counters ?? Self.counters
         navigator = try Self.makeNavigator(publication: publication, at: initialLocation, preferences: preferences)
+        pairLanding = PairLanding(opened: initialLocation?.href.removingFragment().string)
         super.init(nibName: nil, bundle: nil)
         OpenScriptStall.arm()
         MoveAfterLoad.watch()
@@ -1307,6 +1309,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         AnimationCensus.tag(next.navigator.view, "open book")
         #endif
         navigator = next.navigator
+        pairLanding = PairLanding(opened: next.locator.href.removingFragment().string)
         frontPage += 1
         endedSpreads = []
         endedTries = 0
@@ -3354,7 +3357,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// His place: his anchor's, or the page's own when he has none.
     private func hisPlace() -> Locator? {
         guard let model = weakModel, !model.isClosed else { return nil }
-        return model.keeper.anchor.flatMap { model.locator(for: $0) } ?? navigator.currentLocation
+        return model.keeper.anchor.flatMap { model.locator(for: $0) } ?? currentLocation
     }
 
     /// Why the page is built again (`rebuildPage`): a reflow's script had no reply in time (`replies`), or WebKit ended
@@ -3576,7 +3579,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Readium names it, then by its first words once the page answers (that may be the very script the
     /// restore is waiting on), so a leave before the restore ends keeps it (gatefold#133).
     private func noteShownUnsettled() {
-        guard let model = weakModel, let named = navigator.currentLocation else { return }
+        guard let model = weakModel, let named = currentLocation else { return }
         // Under the opening cover (a reopen's held for his place, gatefold#310) or the reopen's picture of his page he
         // sees no live page: none is noted, so a leave before it lifts keeps his saved place, not one he never saw
         // (gatefold#366).
@@ -3595,7 +3598,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard let found = await self?.currentAnchor(), let self, let model = self.weakModel, found.0.text != nil else { return }
             // The words are read after the location: a restore that moved the page meanwhile, inside the same
             // spread, would pair them with the page before. Only words from the page still named are kept.
-            guard let now = self.navigator.currentLocation, now.href == found.1.href,
+            guard let now = self.currentLocation, now.href == found.1.href,
                   now.locations.progression == found.1.locations.progression else {
                 readerLog.notice("reflow: the page shown unsettled moved while its words were read; words dropped")
                 return
@@ -3679,20 +3682,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             while current(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
             return
         }
-        // A slow device may still be paginating: judge the page only once it shows text. Each
-        // phase has its own budget, because a picture-only page never shows text; one that says so (`wordless`, a
-        // book's cover) is laid out at once: its 3 s wait kept the page hidden under the opening cover (gatefold#964).
-        func laidOutRange(within budget: Duration) async -> VisibleRange? {
-            let deadline = ContinuousClock.now + budget
-            var range = await visibleRange()
-            while let r = range, r.text == nil, ContinuousClock.now < deadline,
-                  !Task.isCancelled, current(), !(await pageIsWordless()) {
-                try? await Task.sleep(for: .milliseconds(250))
-                range = await visibleRange()
-            }
-            return range
-        }
-        let visible = await laidOutRange(within: .seconds(3))
+        let visible = await laidOutRange(within: .seconds(3), stillWanted: current)
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
         guard current() else { return }
@@ -3704,7 +3694,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A place with no words is judged by the page's own columns, both ends, as a bare one is below: Readium can still
         // name the page from before the turn, and a range from there to this page's end held a heading pages back.
         func ownRange(_ text: String?) async -> VisibleRange? {
-            await pageRange().map { VisibleRange(href: $0.href, start: $0.start, end: $0.end, text: text) }
+            await pageRange().map { VisibleRange(href: $0.href, start: $0.start, end: $0.end, text: text, alongside: $0.alongside) }
         }
         var after = visible
         var action = visible.map { model.keeper.reflowDidSettle(visible: $0) } ?? RestoreAction.none
@@ -3757,7 +3747,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     }
                 },
                 read: {
-                    let read = await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now))
+                    let read = await laidOutRange(within: max(.zero, jumpBudget - ContinuousClock.now), stillWanted: current)
                     guard anchor.text == nil, reapplied == nil else { return read }
                     return await ownRange(read?.text)
                 },
@@ -4653,7 +4643,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return await Self.onSpread {
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
-            guard let location = navigator.currentLocation else { return nil }
+            guard let location = self.currentLocation else { return nil }
             if self.isFixedLayout { return self.wholePages(at: location) }
             guard let json = try await navigator.answer(ReaderJS.pageRange) as? String,
                   let data = json.data(using: .utf8) else { return nil }
@@ -4688,11 +4678,33 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return isZoomedIn(scroll) || !ownsSwipes && scroll.isScrollEnabled
     }
 
+    private var pairLanding = PairLanding()
+    func pairTurned() { pairLanding.turned() }
+
+    /// `named` by Readium, or the other page of its pair when his jump landed there.
+    private func hisPage(_ named: Locator) -> Locator {
+        guard isFixedLayout, let file = pairLanding.page(of: filesInView), file != named.href.string,
+              let index = publication.readingOrder.firstIndex(where: { $0.url().removingFragment().string == file }) else { return named }
+        let link = publication.readingOrder[index]
+        // One position a page, as Readium gives a fixed layout.
+        return Locator(href: link.url().removingFragment(), mediaType: link.mediaType ?? .xhtml,
+                       locations: .init(progression: 0, totalProgression: Double(index) / Double(publication.readingOrder.count), position: index + 1))
+    }
+
+    func navigator(_ navigator: Navigator, didJumpTo locator: Locator) {
+        guard navigator === self.navigator, isFixedLayout else { return }
+        let before = currentLocation
+        pairLanding.jumped(to: locator.href.removingFragment().string)
+        // Within the pair in view Readium's place stays the same, and it reports nothing.
+        guard let now = self.navigator.currentLocation, hisPage(now).href != before?.href else { return }
+        self.navigator(navigator, locationDidChange: now)
+    }
+
     /// A fixed-layout book's screen: each page on it is a whole file, one or a pair. Readium's location names only the
-    /// left page of a pair, so a jump to the right one never counted as landed; its viewport names both (gatefold#75).
+    /// first page of a pair, so a jump to the second never counted as landed; its viewport names both (gatefold#75).
     private func wholePages(at location: Locator, text: String? = nil) -> VisibleRange {
         let named = location.href.string
-        let shown = navigator.viewport?.resources.map(\.href.string) ?? []
+        let shown = filesInView
         return VisibleRange(href: named, start: 0, end: 1, text: text,
                             alongside: shown.contains(named) ? shown.filter { $0 != named } : [])
     }
@@ -4702,7 +4714,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return await Self.onSpread {
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
-            guard let location = navigator.currentLocation else { return nil }
+            guard let location = self.currentLocation else { return nil }
             let text = try await navigator.answer(ReaderJS.visibleText) as? String
             if self.isFixedLayout { return self.wholePages(at: location, text: text) }
             let start = location.locations.progression ?? 0
@@ -4710,6 +4722,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let end = try await navigator.answer(ReaderJS.pageEnd) as? Double
             return VisibleRange(href: location.href.string, start: start, end: max(start, min(1, end ?? start + 0.0001)), text: held ?? text)
         }
+    }
+
+    /// What's on screen once it is laid out. A slow device may still be paginating: judge the page only once it shows
+    /// text. Each phase has its own budget, because a picture-only page never shows text; one that says so (`wordless`, a
+    /// book's cover) is laid out at once: its 3 s wait kept the page hidden under the opening cover (gatefold#964).
+    /// So is a fixed-layout page, whose place is its file. Readium answers no script for a pair, so each turn onto its side
+    /// waited 3 s for words here and 4 s after its jump, past the 12 s watchdog, which began it all again (run 52142178468).
+    func laidOutRange(within budget: Duration, stillWanted: () -> Bool = { true }) async -> VisibleRange? {
+        let deadline = ContinuousClock.now + budget
+        var range = await visibleRange()
+        while !isFixedLayout, let r = range, r.text == nil, ContinuousClock.now < deadline,
+              !Task.isCancelled, stillWanted(), !(await pageIsWordless()) {
+            try? await Task.sleep(for: .milliseconds(250))
+            range = await visibleRange()
+        }
+        return range
     }
 
     /// The page on screen has loaded and its document has no words at all, only pictures (`ReaderJS.wordless`); false
@@ -4841,7 +4869,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// under a falling leaf, which isn't his page yet).
     private func readAnchor(publish: Bool = true) async throws -> (ReadingAnchor, Locator)? {
         _ = try await navigator.answer(ReaderJS.install)
-        guard let location = navigator.currentLocation else { return nil }
+        guard let location = currentLocation else { return nil }
         let anchors = weakModel?.contents.fragments(in: location.href.string) ?? []
         let screenBefore = screenNow()
         let json = try await navigator.answer(ReaderJS.anchorWithGeometry(column: 0, contentsAnchors: anchors)) as? String
@@ -4866,7 +4894,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // `spreadNotLoaded`, and a read begun on the cover finished on the chapter, found no words and was kept as the
         // cover's, over his place (gatefold#1287). Readium naming another file now, or no words read on a page the script
         // says is another file (Readium's report still to come): read again on the page shown.
-        if navigator.currentLocation?.href.string != location.href.string { throw SpreadChanged() }
+        if currentLocation?.href.string != location.href.string { throw SpreadChanged() }
         if found == nil, let doc = read?.g?.doc, !ScreenPageGeometry.document(doc, isChapter: location.href.string) {
             throw SpreadChanged()
         }
@@ -5008,8 +5036,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return false
     }
 
-    func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+    func navigator(_ navigator: Navigator, locationDidChange named: Locator) {
         guard let model = weakModel else { return }
+        // A leaf laid back shows the page beneath for a moment, and a reflow the page its restore moves on from.
+        if navigator === self.navigator { pairLanding.shown(filesInView, standing: !isTurning && model.keeper.reflowing == nil) }
+        let locator = navigator === self.navigator ? hisPage(named) : named
         if navigator === self.navigator { staleReportArrived?(locator); signMayChange() }
         if navigator === self.navigator, let asked = askedAgainAt {
             askedAgainAt = nil
@@ -8792,7 +8823,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         Task { @MainActor [weak self] in
             guard let self else { return }
             // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's start.
-            var target = jumpTarget ?? self.navigator.currentLocation
+            var target = jumpTarget ?? self.currentLocation
             if jumpTarget == nil, inView, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
                let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
                 nonisolated(unsafe) let publication = self.publication
