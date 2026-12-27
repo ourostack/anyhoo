@@ -128,6 +128,24 @@ import WebKit
         #expect(ContinuousClock.now - began < .seconds(15))
     }
 
+    /// The app's own swipe turns the pages, so the page's scroll view has no pan, until he zooms in: then the pan is its
+    /// own, and a drag looks round the page (it did nothing, run 52060351634).
+    @Test func aZoomedPageHasItsPanUntilHeZoomsOut() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { shown.end() }
+        let scroll = try #require(ReaderHostController.webViewOnScreen(in: shown.host.navigator.view)).scrollView
+        shown.host.disablePanningIfNeeded()
+        #expect(!scroll.panGestureRecognizer.isEnabled)
+        scroll.setZoomScale(scroll.minimumZoomScale * 2, animated: false)
+        shown.host.pageZoomed(scroll)
+        #expect(scroll.panGestureRecognizer.isEnabled)
+        shown.host.disablePanningIfNeeded()
+        #expect(scroll.panGestureRecognizer.isEnabled, "a look at every page's pan leaves the zoomed one's")
+        scroll.setZoomScale(scroll.minimumZoomScale, animated: false)
+        shown.host.pageZoomed(scroll)
+        #expect(!scroll.panGestureRecognizer.isEnabled)
+    }
+
     /// The page files loaded now, on screen and beside it, read from the web views themselves.
     private func loadedPages(_ shown: Shown) async -> [Int] {
         var pages: [Int] = []

@@ -159,6 +159,7 @@ final class FixedLayoutUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let dragged = look("zoomed in and dragged", until: { $0.plate > before.plate * 1.4 })
         XCTAssertTrue(Set(dragged?.numbers ?? [0]).isSubset(of: pages), "a drag on a zoomed page turned it: \(dragged?.numbers ?? [])")
+        XCTAssertGreaterThan(abs((dragged?.plateAcross ?? 0) - (near?.plateAcross ?? 0)), 0.05, "a drag on a zoomed page moves it")
         window.pinch(withScale: 0.3, velocity: -2)
         let far = expect(pages, "zoomed out again")
         XCTAssertEqual(far?.plate ?? 0, before.plate, accuracy: 0.02, "zoomed out, the page is as it was")
@@ -212,6 +213,8 @@ final class FixedLayoutUITests: XCTestCase {
         var pages: [(page: Int, box: CGRect)]
         /// The tallest dark plate on screen, in fractions of the screen's height.
         var plate: Double
+        /// How far across the screen the plates' darkness is centred, 0 to 1.
+        var plateAcross: Double
         var numbers: [Int] { pages.map(\.page) }
     }
 
@@ -239,7 +242,7 @@ final class FixedLayoutUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         say("\(step): \(same >= 2 ? "as it should be" : "NOT") after \(String(format: "%.1f", Date().timeIntervalSince(start))) s, \(path.joined(separator: " ")), "
-            + "boxes \((last?.pages ?? []).map { "\($0.page) \(Self.text($0.box))" }), plate \(String(format: "%.3f", last?.plate ?? 0)), "
+            + "boxes \((last?.pages ?? []).map { "\($0.page) \(Self.text($0.box))" }), plate \(String(format: "%.3f", last?.plate ?? 0)) at \(String(format: "%.2f", last?.plateAcross ?? 0)), "
             + "ready \(value("reader.pageReady")) shown \(value("reader.shownPlace")) saved \(value("reader.savedPlace")) number \(value("reader.number")) head \(el("reader.runningHead").exists)")
         shoot(step)
         return last
@@ -304,13 +307,14 @@ final class FixedLayoutUITests: XCTestCase {
             UIGraphicsPopContext()
         }
         var boxes = [Int: (n: Int, x0: Int, x1: Int, y0: Int, y1: Int)]()
-        var plate = 0
+        var plate = 0, dark = (n: 0, x: 0)
         for x in 0..<w {
             var run = 0
             for y in 0..<h {
                 let i = (y * w + x) * 4
                 let (r, g, b) = (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
                 run = abs(r - 16) < 14 && abs(g - 16) < 14 && abs(b - 28) < 14 ? run + 1 : 0
+                if run > 0 { dark = (dark.n + 1, dark.x + x) }
                 plate = max(plate, run)
                 guard let page = FixedLayoutBook.papers.firstIndex(where: { abs(r - $0.red) < 16 && abs(g - $0.green) < 16 && abs(b - $0.blue) < 16 })
                 else { continue }
@@ -323,7 +327,8 @@ final class FixedLayoutUITests: XCTestCase {
             (page: page, box: CGRect(x: Double(b.x0) / Double(w), y: Double(b.y0) / Double(h),
                                      width: Double(b.x1 - b.x0 + 1) / Double(w), height: Double(b.y1 - b.y0 + 1) / Double(h)))
         }
-        return Seen(pages: shown.sorted { $0.box.minX < $1.box.minX }, plate: Double(plate) / Double(h))
+        return Seen(pages: shown.sorted { $0.box.minX < $1.box.minX }, plate: Double(plate) / Double(h),
+                    plateAcross: Double(dark.x) / Double(max(1, dark.n) * w))
     }
 
     // MARK: The app
