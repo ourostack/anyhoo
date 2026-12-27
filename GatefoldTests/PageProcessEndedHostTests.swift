@@ -202,7 +202,7 @@ import WebKit
 
     /// His jump's chapter is still loading, its veil long let go, when WebKit ends that chapter's process: its go never comes
     /// back, and the page is built again where he was going, not at the page he left (anyhoo#1502). The process is really
-    /// ended (`_killWebContentProcess`), so nothing of the old page can finish loading.
+    /// ended, so nothing of the old page can finish loading.
     @Test(.timeLimit(.minutes(5)), .noPageCount) func aPageThatEndsUnderAJumpIsBuiltAgainWhereTheJumpGoes() async throws {
         let rig = try await LastResortHostTests.rig("process-ended-jump")
         defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
@@ -221,9 +221,11 @@ import WebKit
             try await Task.sleep(for: .milliseconds(50))
         }
         try #require(rig.model.jumpsPastTheVeil == 1 && !host.jumpUnderWay && host.navigator === old, "setup: the jump is past its veil, on its first page")
-        let web = try #require(loading(old.view), "setup: his chapter is loading"), kill = Selector(("_killWebContentProcess"))
-        try #require(web.responds(to: kill))
-        web.perform(kill)
+        // By its process id: WebKit's own `_killWebContentProcess` is refused on some runs ("Client not entitled", run
+        // 52145777975), and the page then lives on.
+        let web = try #require(loading(old.view), "setup: his chapter is loading")
+        let process = try #require(web.value(forKey: "_webProcessIdentifier") as? pid_t, "setup: his chapter has a process")
+        try #require(process > 0 && kill(process, SIGKILL) == 0, "setup: the chapter's process \(process) wasn't ended")
         guardEnds = ContinuousClock.now + .seconds(20)
         while host.rebuildingAt == nil, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
         let at = try #require(host.rebuildingAt, "the page wasn't being built again once its process ended")
