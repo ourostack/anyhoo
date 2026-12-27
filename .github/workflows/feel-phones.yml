@@ -29,7 +29,7 @@ jobs:
                   if not n.startswith('edge'): continue
                   f, o = 'att/' + a['exportedFileName'], 'out/' + n[:5] + '.png'
                   w = subprocess.run(['sips', '-g', 'pixelWidth', f], capture_output=True, text=True).stdout.split()[-1]
-                  subprocess.run(['sips', '-c', '700', w, '--cropOffset', '0', '0', f, '--out', o], check=True)
+                  subprocess.run(['sips', '-c', '700', w, '--cropOffset', '1', '0', f, '--out', o], check=True)
                   subprocess.run(['sips', '-Z', '603', o], check=True)
           P
           ls -l out
