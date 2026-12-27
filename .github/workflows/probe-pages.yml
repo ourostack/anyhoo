@@ -1,0 +1,19 @@
+name: Probe the pages review
+on:
+  push:
+    branches: [probe/slugger-mini-pages]
+permissions: { contents: read, issues: write, actions: read }
+jobs:
+  pages:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo probe pages
+      pages-only: true
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/PagesUITests
+      phones: '["iPhone 17"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
