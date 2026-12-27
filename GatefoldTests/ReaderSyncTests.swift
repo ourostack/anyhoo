@@ -1683,7 +1683,8 @@ final class ScriptedPage: ReaderPage {
         store.recordPlace(bookID: emma.id, locatorJSON: "{}", totalProgression: 0.2, progression: 0.2)
         store.recordPlace(bookID: emma.id, locatorJSON: "{}", totalProgression: 0.21, progression: 0.2)
         #expect(store.pushesInFlight == 1)
-        try await Task.sleep(for: .milliseconds(900))
+        // Counted in sleeps, not seconds: a busy runner stretches them along with the push (#1520).
+        for _ in 0..<600 where store.pushesInFlight > 0 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(store.pushesInFlight == 0)
         #expect(try await sync.remotePosition(for: try #require(emma.cloud))?.totalProgression == 0.21)
     }
