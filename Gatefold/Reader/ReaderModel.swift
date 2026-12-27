@@ -4955,6 +4955,7 @@ final class ReaderModel {
     /// How its first send ended (`RefusedJumps`): one Readium refused and never took is not landed, and nothing is read.
     private func land(on link: ReadiumShared.Link, inside fragment: String, placed: Double?, move: Int, jump: Int) async -> RefusedJumps.Outcome {
         fragmentJumpMove = move
+        entrySearchForTest?()
         let href = link.url().removingFragment().string
         // His page from the moment he takes it: a turn (a new move), or, with no veil over the page (one
         // that let go, or a jump that ran unveiled), a touch or Contents. The chapter's place arriving
@@ -5166,6 +5167,9 @@ final class ReaderModel {
     @ObservationIgnored private var contentsJumpOnItsWay: ContentsJumpOnItsWay?
     /// The contents jump whose target was written as he left.
     @ObservationIgnored private var contentsLeftMove: Int?
+    /// Tests only: runs as a Contents jump starts to look for its entry's place inside the file (the reads, and the waits
+    /// for the page's columns, are all in that search).
+    @ObservationIgnored var entrySearchForTest: (@MainActor () -> Void)?
     /// Tests only: runs once the leave's write has returned, so a landing can be made to come inside it.
     @ObservationIgnored var afterLeaveWrite: (@MainActor () async -> Void)?
     /// Tests only: runs as a landing left on its way starts its write, so another report can come during it.

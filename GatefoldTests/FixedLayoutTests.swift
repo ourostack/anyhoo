@@ -30,10 +30,10 @@ import WebKit
         }
     }
 
-    /// The waits a jump has made between its reads of the page.
-    @MainActor private final class Beats { var count = 0 }
+    /// The searches Contents jumps have started for their entry's place inside the file.
+    @MainActor private final class Searches { var count = 0 }
 
-    private func shown(_ size: CGSize, beats: Beats? = nil) async throws -> Shown {
+    private func shown(_ size: CGSize) async throws -> Shown {
         let file = URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString).epub")
         try FixedLayoutBook.epub().write(to: file)
         let publication = try await BookOpener.shared.open(file)
@@ -46,10 +46,7 @@ import WebKit
         window.isHidden = false
         let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "fixed-\(UUID().uuidString)"))
         await app.library.merge([CloudBook(fastHash: "fixed", name: "fixed.epub", title: "Fixed")])
-        let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app, jumpBeat: {
-            beats?.count += 1
-            try? await Task.sleep(for: .milliseconds(200))
-        })
+        let model = ReaderModel(book: try #require(app.library.book("fixed")), publication: publication, app: app)
         let host = try #require(model.hostController)
         root.addChild(host)
         host.view.frame = root.view.bounds
@@ -104,16 +101,15 @@ import WebKit
     /// An entry inside a painted page is that page, on screen as soon as it is up. The jump looked for the entry's place in
     /// the page Readium names, the left one, so to a right-hand page it searched until its reads ran out.
     @Test(arguments: [false, true]) func aContentsEntryInsideAPageIsThatPage(onItsSide: Bool) async throws {
-        let beats = Beats()
-        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200), beats: beats)
+        let shown = try await shown(onItsSide ? CGSize(width: 1200, height: 800) : CGSize(width: 800, height: 1200))
         defer { shown.end() }
-        beats.count = 0
+        let searches = Searches()
+        shown.model.entrySearchForTest = { searches.count += 1 }
         await shown.model.go(to: entry(shown, inside: 5))
-        let waited = beats.count
         let range = try await range(shown, holding: shown.anchor(5))
         let five = try shown.anchor(5)
         #expect(range?.contains(five) == true, "on screen: \(String(describing: range))")
-        #expect(waited < 5, "the jump waited \(waited) times for a place in the page")
+        #expect(searches.count == 0, "the jump looked for a place in the page")
     }
 
     /// One page at a time, a page holds its own places and its partner's is off screen.
