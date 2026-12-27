@@ -5057,7 +5057,7 @@ final class ReaderModel {
             }
             return went
         }
-        if !named { landed(steps, at: here) }
+        if !named { self.landed(steps, at: here) }
         layoutOnly = false
         if leftOnItsWay {
             if owedJumpTarget?.1 == move { owedJumpTarget = nil }
