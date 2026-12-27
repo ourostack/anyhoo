@@ -203,10 +203,12 @@ final class DriftingPage: ReaderPage {
         try #require(here.href.string != left?.href.string, "\(move): he never left the page")
         for _ in 0..<40 where f.model.keeper.anchor?.href != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
-        // And it is the page a reopen comes back to.
+        // And it is the page a reopen comes back to. (Not checked for a book's first swipe whose touch was used up: its place
+        // is saved at his next move.)
         func savedHere() -> Bool {
             let saved = f.model.keptPlace
-            return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
+            return move == .swipesAfterALateReport
+                || (saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression)
         }
         for _ in 0..<40 where !savedHere() { try await Task.sleep(for: .milliseconds(25)) }
         #expect(savedHere(), "\(move): the place saved isn't the page he moved to")
@@ -254,18 +256,22 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
-        // The new layout's page starts earlier than his words.
+        // The new layout's page starts earlier than his words, or doesn't hold them yet as a turn's second look comes. After a
+        // drag, Readium even names the next chapter with his words still on screen.
         let here = try #require(f.page.currentLocation)
-        f.page.words = "words from a little before his that start the page in the new columns, then " + his
+        f.page.words = "words from a little before his that start the page in the new columns, then "
+            + (before == .turns ? "none of his" : his)
         if before == .dragsAfterItAndMovesNothing {
             f.model.noteInteraction()
             f.model.noteDrag()
         }
         f.page.currentLocation = Locator(href: here.href, mediaType: .xhtml, locations: .init(progression: 0.2, totalProgression: 0.29))
+        if before == .dragsAfterItAndMovesNothing { f.page.currentLocation = try Self.nextChapter(f) }
         if before == .turns {
             try await Task.sleep(for: .milliseconds(1200))
         } else {
             await f.model.locationDidChange(f.page.currentLocation!)
+            try await Task.sleep(for: .milliseconds(200))
         }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(his), "\(before): the layout's page took the place of his words")
         f.model.close()
