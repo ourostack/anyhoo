@@ -6,18 +6,32 @@ import Testing
     /// Main's App run 46568767335 (ipad-taps-rest at 7ee879a1): a tap 1 to 2 s into the open's reflow, the page hidden
     /// under its cover, reached no page and got no answer. The reader's own view takes it.
     @Test func aTapThatReachedNoPageWhileAReflowHidesItIsCaught() {
-        #expect(PageTap.hostCatches(landedOnPage: false, pageHidden: true), "a tap while a reflow hid the page went to nothing")
+        #expect(PageTap.hostCatches(landedOnPage: false, pageHidden: true, pageEnded: false), "a tap while a reflow hid the page went to nothing")
     }
 
     /// A tap the page took is the page's: caught again, it would be answered twice.
     @Test func aTapThePageTookIsThePagesOwn() {
-        #expect(!PageTap.hostCatches(landedOnPage: true, pageHidden: false))
-        #expect(!PageTap.hostCatches(landedOnPage: true, pageHidden: true))
+        #expect(!PageTap.hostCatches(landedOnPage: true, pageHidden: false, pageEnded: false))
+        #expect(!PageTap.hostCatches(landedOnPage: true, pageHidden: true, pageEnded: false))
     }
 
     /// A touch on no page while the page shows (the controls, the margins beside the page) has its own answer.
     @Test func aTouchBesideAPageInViewIsNotCaught() {
-        #expect(!PageTap.hostCatches(landedOnPage: false, pageHidden: false))
+        #expect(!PageTap.hostCatches(landedOnPage: false, pageHidden: false, pageEnded: false))
+        #expect(!PageTap.hostCatches(landedOnPage: false, pageHidden: false, pageEnded: true))
+    }
+
+    /// App run 51923795964 (ipad-reviewer-rest): the page's process crashed, and a tap on the page still on screen,
+    /// 5 s before the page built again was in, got no answer. The reader's own view takes it (gatefold#1441).
+    @Test func aTapOnAPageWhoseProcessEndedIsCaught() {
+        #expect(PageTap.hostCatches(landedOnPage: true, pageHidden: false, pageEnded: true), "a tap on a dead page went to nothing")
+    }
+
+    /// The controls and a veil can be answered without a page; a turn can't.
+    @Test func onlyATurnNeedsThePage() {
+        #expect(PageTap.Answer.turn(forward: true).needsPage)
+        #expect(!PageTap.Answer.controls(up: false).needsPage)
+        #expect(!PageTap.Answer.veil.needsPage)
     }
 
     /// A caught tap is answered as any tap: the middle brings the controls...

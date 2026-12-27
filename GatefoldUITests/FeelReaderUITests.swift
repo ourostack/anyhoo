@@ -116,7 +116,8 @@ final class FeelReaderUITests: XCTestCase {
     /// A tap on the page, then waits (in reads) until the controls are up, or away; fails if they never
     /// get there, so the checks after it never judge the wrong screen.
     private func controls(up: Bool, _ at: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        app.coordinate(withNormalizedOffset: CGVector(dx: Self.onThePage.x, dy: Self.onThePage.y)).tap()
+        // Aimed at the window, not the app: on the open Duo a tap aimed at the app never reached it (anyhoo#418).
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: Self.onThePage.x, dy: Self.onThePage.y)).tap()
         let close = el("reader.close")
         let guardUntil = Date().addingTimeInterval(HangGuard.seconds(reads: 40))
         var came = false
@@ -135,20 +136,7 @@ final class FeelReaderUITests: XCTestCase {
     /// Reds the app still has, each with its issue: `what` and where (`at`) to the issue and whether a pass must fail
     /// (strict). A strict mark fails once the check passes, so the fix removes it here; a mark seen only once is not
     /// strict, so a lucky pass doesn't turn main red. Never a skip.
-    private static let known: [String: (issue: String, strict: Bool)] = {
-        let headOverText = (issue: "https://github.com/ourostack/anyhoo/issues/417", strict: true)
-        let noControls = (issue: "https://github.com/ourostack/anyhoo/issues/418", strict: true)
-        var marks = [
-            "the running heads cover no text|closed, scroll": headOverText,
-            "the running heads cover no text|open, portrait, scroll": headOverText,
-            "the running heads cover no text|open, on its side, scroll": headOverText,
-            "still while idle, reading|open, portrait, scroll": (issue: "https://github.com/ourostack/anyhoo/issues/419", strict: false),
-        ]
-        for posture in ["open, portrait", "open, on its side"] {
-            for mode in ["scroll", "paged"] { marks["the controls come up|\(posture), \(mode)"] = noControls }
-        }
-        return marks
-    }()
+    private static let known: [String: (issue: String, strict: Bool)] = [:]
 
     /// Fails the test on a red, unless it is a known red (``known``), which is expected and named with its issue.
     private func judge(_ passed: Bool, _ what: String, _ at: String, _ detail: String, file: StaticString, line: UInt) {
@@ -196,9 +184,12 @@ final class FeelReaderUITests: XCTestCase {
     /// `mode`. False, with the test failed, when the book never opened or its page never settled.
     private func launch(_ mode: Mode, also: [String] = []) -> Bool {
         app = XCUIApplication()
+        // Past the fake Cloud's place in this book, 18%, so no offer to read on comes: the page slides down under an
+        // open offer and back as it folds, 10 s after the page shows, by design. From 12% one sometimes came, and its
+        // fold read as a page moving by itself (gatefold#419).
         app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
                                "-GatefoldSignedIn", "YES", "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES",
-                               "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", Self.book, "-GatefoldGoTo", "0.12",
+                               "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", Self.book, "-GatefoldGoTo", "0.27",
                                "-GatefoldPageTurn", mode.rawValue] + also
         app.launch()
         feel = OuroFeel(app)

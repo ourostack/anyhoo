@@ -13,7 +13,7 @@ import WebKit
 /// pt across). Every read of the screen off the scroll view (`screenNow`), and so the open's lift check and a jump's or
 /// landing's check of the screen (`ReaderModel.placeAsShown`), would take that size as the chapter's and name the wrong
 /// place. A screen is read off the scroll view only once its content is the document's length.
-@MainActor @Suite(.serialized) struct ScreenWaitsForTheDocumentsSizeTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct ScreenWaitsForTheDocumentsSizeTests {
     private static func webViews(in view: UIView) -> [WKWebView] {
         if let web = view as? WKWebView { return [web] }
         return view.subviews.flatMap(webViews)

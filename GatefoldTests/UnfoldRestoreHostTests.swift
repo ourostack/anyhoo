@@ -9,7 +9,7 @@ import WebKit
 /// it. On Real unfold (main runs 47602411844, 47661572439 and 47667449232) the late look brought the scroll view to his
 /// words' spread, and the page, which had not heard of the move, put its own old scroll back: the scroll view followed it
 /// to the spread before his, and the restore called the page placed there, his words off the screen.
-@MainActor @Suite(.serialized) struct UnfoldRestoreHostTests {
+@MainActor @Suite(.serialized, .oneHostAtATime) struct UnfoldRestoreHostTests {
     private static func waitFor(_ seconds: Int, _ done: () async -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
