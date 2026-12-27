@@ -1,0 +1,53 @@
+name: Changes waiting for TestFlight
+
+# Every hour: when changes to the app have waited over 8 hours for a TestFlight build, one open issue says since when and
+# what for; it closes once none has waited that long (scripts/ci-testflight-waiting.py, gatefold#1433). Linux only.
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/ci-testflight-waiting.py"
+      - ".github/workflows/testflight-waiting.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-waiting-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  look:
+    name: Have changes waited too long for a build?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - name: The check passes its selftest
+        run: python3 -I scripts/ci-testflight-waiting.py --selftest
+      - name: Each published build is tagged testflight/build-N in this clone
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wait in 10 30 0; do
+            python3 -I scripts/ci-testflight-builds.py tags && exit 0
+            sleep "$wait"
+          done
+          exit 1
+      # A pull request only looks; main opens, rewrites and closes the issue.
+      - name: Look, and keep the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTFLIGHT_HOLD: ${{ vars.TESTFLIGHT_HOLD }}
+          ACT: ${{ github.ref == 'refs/heads/main' && '--act' || '' }}
+        run: |
+          set -o pipefail
+          python3 -I scripts/ci-testflight-waiting.py check ${ACT:+"$ACT"} | tee -a "$GITHUB_STEP_SUMMARY"
