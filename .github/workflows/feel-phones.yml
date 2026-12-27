@@ -29,7 +29,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A TestFlight run's own head is main's tip as it started, not the commit it published: that one is in its record.
+  # A TestFlight run's own head is main's tip as it started, not the commit it published: that one is in its record. A
+  # green run with no record published nothing (GitHub wouldn't cancel it), so nothing is walked.
   which:
     name: Which commit to walk
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
@@ -40,6 +41,7 @@ jobs:
       deployments: read
     outputs:
       ref: ${{ steps.ref.outputs.ref }}
+      walk: ${{ steps.ref.outputs.walk }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -47,20 +49,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          SINCE: ${{ github.event.workflow_run.created_at }}
+          PUBLISHER: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           ref=""
           if [[ "$EVENT" == workflow_run ]]; then
-            ref="$(python3 -I scripts/ci-testflight-builds.py since "$SINCE")"
-            [[ -n "$ref" ]] || { echo "::error::TestFlight's run passed, but no build has been recorded since it began ($SINCE)."; exit 1; }
+            ref="$(python3 -I scripts/ci-testflight-builds.py of-run "$PUBLISHER")"
+            [[ -n "$ref" ]] || { echo "TestFlight run $PUBLISHER published no build, so there is nothing to walk." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
             echo "Walking the build published from ${ref:0:7}." >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          { echo "ref=$ref"; echo "walk=true"; } >> "$GITHUB_OUTPUT"
 
   feel:
     name: Ouro Feel
     needs: which
+    if: needs.which.outputs.walk == 'true'
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo

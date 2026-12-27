@@ -428,14 +428,16 @@ jobs:
             exit 1; }
 
   # A run can't be renamed once it has begun, so its mark on the Actions page says how it ended: green when a build went
-  # out, red when one should have and didn't, grey (cancelled) when there was nothing to publish (gatefold#1433). A run
+  # out, red when one should have and didn't, grey (cancelled) when there was nothing to publish, or it was stopped
+  # or ran out of time (gatefold#1433). A run
   # GitHub won't cancel stays green, and its summary still says so. By hand, asking for what can't go out is an error.
   nothing:
     name: Nothing to publish (this run ends cancelled)
-    needs: [gate, held, publish]
+    needs: [gate, held, feel-first, publish]
     if: >-
       always() && github.event_name == 'workflow_run' && needs.gate.result == 'success' &&
       (needs.gate.outputs.publish != 'true' || needs.held.result == 'success' ||
+      (needs.feel-first.result == 'success' && needs.publish.result == 'skipped') ||
       (needs.publish.result == 'success' && needs.publish.outputs.build == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
