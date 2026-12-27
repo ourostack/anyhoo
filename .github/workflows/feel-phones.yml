@@ -83,10 +83,12 @@ jobs:
   # iPad and the Duo have it in app.yml's shards.
   fixed-layout:
     name: Fixed-layout book
+    needs: which
+    if: needs.which.outputs.walk == 'true'
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo fixed layout
-      app-ref: ${{ inputs.ref }}
+      app-ref: ${{ needs.which.outputs.ref }}
       project: Gatefold.xcodeproj
       scheme: Gatefold
       only-testing: >-
