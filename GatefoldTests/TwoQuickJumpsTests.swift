@@ -1,7 +1,9 @@
 import Foundation
+import GatefoldCloud
 import GatefoldCore
 import ReadiumShared
 import Testing
+import UIKit
 @testable import Gatefold
 
 /// A page whose jumps come back when the test says, and whose reports the test sends: Readium names a chapter only once
@@ -19,11 +21,25 @@ final class LateReportPage: ReaderPage {
     var isHolding: Bool { !held.isEmpty }
     func release() { let all = held; held = []; holds = false; all.forEach { $0.resume() } }
 
+    /// The files in view, when they aren't only the one Readium names.
+    var spread: [String]?
+    var filesInView: [String] { spread ?? currentLocation.map { [$0.href.string] } ?? [] }
+    /// A jump moves the page to where it was sent as it comes back.
+    var landsWhereSent = false
+    /// Reads of the first words wait here until released.
+    var holdsWords = false
+    private var reads: [CheckedContinuation<Void, Never>] = []
+    var isReading: Bool { !reads.isEmpty }
+    func releaseWords() { let all = reads; reads = []; holdsWords = false; all.forEach { $0.resume() } }
+    /// Where the words looked for are found.
+    var found: Double?
+
     init(at location: Locator) { currentLocation = location }
 
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator.href.string)
         if holds { await withCheckedContinuation { held.append($0) } }
+        if landsWhereSent { currentLocation = locator.copy(text: { $0 = Locator.Text() }) }
         return takes
     }
     func go(to link: ReadiumShared.Link) async {
@@ -40,9 +56,10 @@ final class LateReportPage: ReaderPage {
         return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: Self.words(on: here))
     }
     func pageRange() async -> VisibleRange? { await visibleRange() }
-    func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
+    func progression(of quote: String) async -> Double? { found ?? currentLocation?.locations.progression }
     func progression(ofFragment id: String) async -> Double? { 0.5 }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        if holdsWords { await withCheckedContinuation { reads.append($0) } }
         guard let here = currentLocation else { return nil }
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: Self.words(on: here)), here)
     }
@@ -245,5 +262,255 @@ final class LateReportPage: ReaderPage {
         o.page.release()
         try await jump.value
         try await o.expectSaved(place, "the jump's file start was kept as his place")
+    }
+
+    // MARK: Facing pages of a fixed layout
+
+    /// Readium names two facing pages by the first one's file, and his jump goes to the second: that spread is its page,
+    /// whether or not the page already says which files it shows as the report comes.
+    @Test(arguments: [true, false]) func aJumpToTheSecondOfTwoFacingPagesIsSaved(filesKnownAtOnce: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(10, 0), second = try o.place(11, 0)
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: second, rememberBack: true) }
+        try await o.untilHeld()
+        let files = [first.href.string, second.href.string]
+        o.page.spread = filesKnownAtOnce ? files : []
+        await o.reports(first)
+        o.page.spread = files
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(first, "the facing pages he jumped to weren't kept")
+        #expect(o.model.location?.href == first.href, "the running head and the scrubber stay on \(o.model.location?.href.string ?? "nothing")")
+    }
+
+    // MARK: A layout change while the jumps are out
+
+    private func beginReflow(_ o: Opened) {
+        o.model.keeper.reflowWillBegin(.rotation, move: o.model.reflowMove())
+        o.model.reflowDidBegin()
+    }
+    /// As the host's restore starts and ends: it gives way to a jump still out, or puts his page back.
+    private func endReflow(_ o: Opened) async {
+        o.model.takeTurnUnderReflow()
+        if o.model.keeper.restoreMayMove(move: o.model.hisMoves) {
+            o.model.keeper.restoreDidComplete()
+            o.model.reflowDidFinish(visible: await o.page.visibleRange())
+        } else {
+            o.model.keeper.restoreGaveWay()
+            o.model.reflowDidFinish(visible: nil)
+        }
+    }
+
+    /// He turns the iPad with both jumps out, and the second never goes: he is on the first one's page, and it is saved.
+    @Test func aRotationUnderASecondJumpThatNeverGoesLeavesTheFirstsPlace() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        beginReflow(o)
+        let first = try o.place(14, 0.17)
+        await o.reports(first)
+        await endReflow(o)
+        o.page.takes = false
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(first, "the page he is on wasn't kept")
+        // From here on a report with no move of his is the layout's again.
+        o.model.reflowReportWindow = 0
+        await o.reports(try o.place(14, 0.1))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(o.isSaved(first), "a later page of the layout's was kept as his")
+    }
+
+    /// The same with one jump, or with a first that never moved the page: the page Readium names is the one he never left,
+    /// laid out anew, and it is never saved as a move of his. The layout change ends before the jump does, or after.
+    @Test(arguments: [true, false], [true, false]) func aRotationUnderAJumpThatNeverGoesSavesNothingOfTheLayouts(endsFirst: Bool, two: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        // His page kept, as reading leaves it.
+        o.page.currentLocation = try o.place(5, 0.42)
+        o.model.userTurnedPage()
+        let his = try o.place(5, 0.42)
+        try await o.expectSaved(his, "setup: his page wasn't kept")
+        if two { await o.model.go(to: try o.place(14, 0.2), rememberBack: true) }
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        beginReflow(o)
+        await o.reports(try o.place(5, 0.38))
+        if endsFirst { await endReflow(o) }
+        o.page.takes = false
+        o.page.release()
+        try await jump.value
+        if !endsFirst { await endReflow(o) }
+        try await Task.sleep(for: .milliseconds(700))
+        let saved = o.saved()
+        #expect(saved?.href == his.href && saved?.locations.progression == 0.42,
+                "the layout's page was kept as his: \(saved?.href.string ?? "nothing") @\(saved?.locations.progression ?? -1)")
+    }
+
+    // MARK: The app goes inactive with the second jump on its way
+
+    enum LeaveCase: String, CaseIterable, CustomTestStringConvertible {
+        case otherFile, sameFile, ownReportMeanwhile
+        var testDescription: String { rawValue }
+    }
+    /// The first jump's page is reported while the leave still writes the second's target: it isn't the second's page, whose
+    /// own report, then or after, is saved.
+    @Test(arguments: LeaveCase.allCases) func theFirstsReportDuringALeavesWriteIsNotTheSeconds(which: LeaveCase) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let file = which == .sameFile ? 10 : 14
+        await o.model.go(to: try o.place(file, 0.2), rememberBack: true)
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        let gate = LeaveGate()
+        o.model.placeWriteWait = { await gate.wait() }
+        let owed = try #require(o.model.owedPlaceOnLeaving(), "setup: leaving owed no place")
+        let leave = Task { await o.model.keepOwedPlace(owed) }
+        for _ in 0..<200 where await gate.waiters < 1 { try await Task.sleep(for: .milliseconds(10)) }
+        let writing = await gate.waiters
+        try #require(writing == 1, "setup: the leave's write isn't waiting")
+        let first = try o.place(file, 0.19), second = try o.place(10, 0.79)
+        // Never awaited here: taken for the second's page, it waits at the gate too.
+        let late = Task { await o.reports(first) }
+        try await Task.sleep(for: .milliseconds(300))
+        let after = await gate.waiters
+        #expect(after == 1, "the first jump's late page started a write as the second's")
+        var own: Task<Void, Never>?
+        if which == .ownReportMeanwhile {
+            own = Task { await o.reports(second) }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await gate.open()
+        await leave.value
+        await late.value
+        await own?.value
+        if own == nil { await o.reports(second) }
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(second, "the first jump's place was kept over the second's")
+    }
+
+    // MARK: A search result in the file he is reading
+
+    /// The jump lands where the result was looked for, and that page's report is still reading its words when the result is
+    /// found nearer the page he left: the page it is on is saved, not the one passed through.
+    @Test func aSearchResultFoundNearerThePageHeLeftIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        o.page.holds = true
+        o.page.landsWhereSent = true
+        o.page.found = 0.45
+        let result = try o.place(5, 0.6).copy(text: { $0 = Locator.Text(highlight: "the words of the result he picked") })
+        let jump = Task { await o.model.go(to: result, rememberBack: true, markingTheMatch: true) }
+        try await o.untilHeld()
+        o.page.holdsWords = true
+        let passed = try o.place(5, 0.59)
+        let report = Task { await o.reports(passed) }
+        for _ in 0..<200 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.isReading, "setup: the first report never read its words")
+        o.page.release()
+        for _ in 0..<400 where o.page.currentLocation?.locations.progression != 0.45 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.currentLocation?.locations.progression == 0.45, "setup: the page never went to the result")
+        let place = try o.place(5, 0.45)
+        await o.model.locationDidChange(place)
+        o.page.releaseWords()
+        await report.value
+        await jump.value
+        try await Task.sleep(for: .milliseconds(300))
+        let saved = o.saved()
+        #expect(saved?.href == place.href && saved?.locations.progression == 0.45,
+                "the page passed through was kept: \(saved?.href.string ?? "nothing") @\(saved?.locations.progression ?? -1)")
+    }
+}
+
+/// The same fault in a real fixed-layout book, whose pages Readium shows two at a time on an iPad on its side.
+@MainActor @Suite(.serialized, .oneHostAtATime) struct FacingPagesJumpHostTests {
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func aJumpToTheRightHandPageIsSaved() async throws {
+        let publication = try await BookOpener.shared.open(try FacingPagesBook.write())
+        try #require(publication.metadata.layout == .fixed, "setup: the book isn't a fixed layout")
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "facing-\(UUID().uuidString)"))
+        await app.library.merge([CloudBook(fastHash: "facing", name: "facing.epub", title: "Facing pages")])
+        let model = ReaderModel(book: try #require(app.library.book("facing")), publication: publication, app: app)
+        let host = try #require(model.hostController)
+        root.addChild(host)
+        host.view.frame = root.view.bounds
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        defer {
+            model.close()
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            window.isHidden = true
+        }
+        Task { await model.load() }
+        // A hang guard, not a bar.
+        func until(_ seconds: Int = 60, _ done: () -> Bool) async throws {
+            let ends = ContinuousClock.now + .seconds(seconds)
+            while !done(), ContinuousClock.now < ends { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        try await until { model.pageReady }
+        try #require(model.pageReady, "setup: the book never opened")
+        func file(_ i: Int) -> String { publication.readingOrder[i].url().string }
+        func saved() -> String? { app.library.book("facing")?.locatorJSON.flatMap { try? Locator(jsonString: $0) }?.href.string }
+        // The cover stands alone, so 3 and 4 face each other, and 7 and 8.
+        for (left, right) in [(3, 4), (7, 8)] {
+            let target = Locator(href: try #require(AnyURL(string: file(right))), mediaType: .xhtml,
+                                 locations: .init(progression: 0, totalProgression: Double(right) / Double(publication.readingOrder.count)))
+            await model.go(to: target, rememberBack: true)
+            try await until(20) { saved() == file(left) || saved() == file(right) }
+            print("FACING jumped to \(file(right)): Readium names \(host.currentLocation?.href.string ?? "nothing"), in view \(host.filesInView), saved \(saved() ?? "nothing"), head \(model.location?.href.string ?? "nothing")")
+            #expect(host.currentLocation?.href.string == file(left), "Readium doesn't name facing pages by the first")
+            #expect(host.filesInView == [file(left), file(right)], "the files in view are \(host.filesInView)")
+            #expect(saved() == file(left), "his place is \(saved() ?? "nothing"), not the facing pages he jumped to")
+            #expect(model.location?.href.string == file(left), "the head stays on \(model.location?.href.string ?? "nothing")")
+        }
+    }
+}
+
+/// A synthetic picture book of ten fixed pages.
+private enum FacingPagesBook {
+    static func write() throws -> URL {
+        let pages = 0..<10
+        func page(_ body: String, viewport: Bool = true) -> String {
+            """
+            <?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\
+            <head><title>Page</title>\(viewport ? "<meta name=\"viewport\" content=\"width=600, height=800\"/>" : "")</head><body>\(body)</body></html>
+            """
+        }
+        var files: [(name: String, data: Data)] = []
+        func add(_ name: String, _ text: String) { files.append((name, Data(text.utf8))) }
+        add("mimetype", "application/epub+zip")
+        add("META-INF/container.xml", """
+        <?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>\
+        <rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>
+        """)
+        add("book.opf", """
+        <?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">\
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">anyhoo-facing</dc:identifier>\
+        <dc:title>Facing pages</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>\
+        <meta property="rendition:layout">pre-paginated</meta></metadata>\
+        <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\
+        \(pages.map { "<item id=\"p\($0)\" href=\"p\($0).xhtml\" media-type=\"application/xhtml+xml\"/>" }.joined())</manifest>\
+        <spine>\(pages.map { "<itemref idref=\"p\($0)\"/>" }.joined())</spine></package>
+        """)
+        add("nav.xhtml", page("<nav epub:type=\"toc\"><ol><li><a href=\"p0.xhtml\">Start</a></li></ol></nav>", viewport: false))
+        for i in pages { add("p\(i).xhtml", page("<p>The picture on page \(i), and a line of words under it.</p>")) }
+        let url = URL.temporaryDirectory.appending(path: "facing-\(UUID().uuidString).epub")
+        try RightToLeftBook.stored(files).write(to: url)
+        return url
     }
 }

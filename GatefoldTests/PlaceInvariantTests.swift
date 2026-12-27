@@ -2400,7 +2400,8 @@ import Testing
         f.page.reportsBeforeReturn = true
         f.page.holdsJumps = true
         f.page.loadingChapter = true
-        let first = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        let firstEnded = Ended()
+        let first = Task { await f.model.go(toProgression: 0.7, rememberBack: true); firstEnded.yet = true }
         await Self.settle { f.model.jumpsPastTheVeil == 1 }
         let second = Task { await f.model.go(toProgression: 0.5, rememberBack: true) }
         await Self.settle { f.model.jumpsPastTheVeil == 2 }
@@ -2423,9 +2424,12 @@ import Testing
         // Only the first jump's load comes in: the second is still out. Its late report starts no write.
         try #require(f.page.heldJumps == 2, "both jumps weren't still out (\(f.page.heldJumps) held)")
         f.page.releaseOldestJump()
+        // Never awaited before the gate is checked: a write of its report would hold it there.
+        await Self.settle { firstEnded.yet || gate.held != nil }
+        try #require(gate.calls == 0, "the overtaken jump's late report started a write as the second jump's")
+        try #require(firstEnded.yet, "the first jump never came back")
         await first.value
         try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 1, "the first jump's page wasn't the one Readium names")
-        #expect(gate.calls == 0, "the overtaken jump's late report started a write as the second jump's")
         let half = await S.locate(f.publication, 0.5)
         let target = try #require(half)
         let slow = Task { await Self.namesAnotherPage(of: target, f) }
@@ -2516,7 +2520,8 @@ import Testing
         f.page.reportsBeforeReturn = true
         f.page.holdsJumps = true
         f.page.loadingChapter = true
-        let a = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        let oldestEnded = Ended()
+        let a = Task { await f.model.go(toProgression: 0.7, rememberBack: true); oldestEnded.yet = true }
         await Self.settle { f.model.jumpsPastTheVeil == 1 }
         let b = Task { await f.model.go(toProgression: 0.3, rememberBack: true) }
         await Self.settle { f.model.jumpsPastTheVeil == 2 }
@@ -2536,9 +2541,12 @@ import Testing
         f.page.holdsJumps = false
         // The oldest jump's load comes in: its late report starts no write.
         f.page.releaseOldestJump()
+        // Never awaited before the gate is checked: a write of its report would hold it there.
+        await Self.settle { oldestEnded.yet || gate.held != nil }
+        try #require(gate.calls == 0, "the oldest jump's late report started a write as the newest jump's")
+        try #require(oldestEnded.yet, "the oldest jump never came back")
         await a.value
         try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 2, "the oldest jump's page wasn't the one Readium names")
-        #expect(gate.calls == 0, "the oldest jump's late report started a write as the newest jump's")
         let half = await S.locate(f.publication, 0.5)
         let target = try #require(half)
         let slow = Task { await Self.namesAnotherPage(of: target, f) }
@@ -2956,11 +2964,11 @@ import Testing
         await f.model.locationDidChange(other)
     }
 
-    /// The place kept is `place`, to a tenth of its file.
+    /// The place kept is `place`: the page that holds it starts up to 0.02 of its file before it (`pageStartsBefore`).
     private static func keeps(_ place: Locator, _ f: S.Fixture) -> Bool {
         guard let kept = f.app.library.book(S.frankenstein.fastHash)?.locatorJSON.flatMap({ try? Locator(jsonString: $0) }),
               let at = kept.locations.progression, let wanted = place.locations.progression else { return false }
-        return kept.href == place.href && abs(at - wanted) < 0.1
+        return kept.href == place.href && abs(at - wanted) < 0.03
     }
 
     /// The place kept for the book, as a total progression.
@@ -3008,6 +3016,9 @@ import Testing
         try? await Task.sleep(for: .milliseconds(100))
     }
 }
+
+/// Whether a task a test must not wait on has ended.
+@MainActor private final class Ended { var yet = false }
 
 /// Holds whoever waits on it until it is opened, and says whether anyone is waiting.
 @MainActor private final class PictureGate {
