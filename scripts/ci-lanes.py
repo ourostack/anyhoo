@@ -672,7 +672,7 @@ RETRY_CALLER = """
 
 
 def spread():
-    """A shard caller with one 30-minute shard in each of the 18 lanes."""
+    """A shard caller with one 30-minute shard in each matrix lane."""
     return GOOD_CALLER.replace("          - shard: duo-a\n            lane: 3\n", "".join(
         f"          - shard: duo-{i}\n            lane: {i}\n" for i in range(1, SHARD_LANES + 1)))
 

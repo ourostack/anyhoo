@@ -573,7 +573,7 @@ jobs:
       # (annotation "Lanes picked") for the runs after this one. A main push lays its shards over main's own 16 lanes,
       # longest first, reading no other run. If it can't, the callers fall back to `matrix.lane`. A CI-only pull
       # request's full suite (`ci-only`) picks from the pool's last 4 lanes only (CI_LANES there), so product pull
-      # requests and canaries, which pick from them all, always have 14 lanes no CI-only full suite waits in.
+      # requests and canaries, which pick from them all, always have 11 lanes no CI-only full suite waits in.
       - id: lanes
         name: Pick each shard's lane from the ones free now
         if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.diff.outputs.native != 'false' && steps.diff.outputs.app != 'false'

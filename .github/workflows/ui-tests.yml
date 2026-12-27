@@ -128,7 +128,7 @@ jobs:
     if: ${{ (inputs.full != 'false' || (inputs.pr_tests != 'none' && contains(format(' {0} ', inputs.fired), format(' {0} ', inputs.pr_when)))) && !contains(format(' {0} ', inputs.passed), format(' {0} ', inputs.shard)) }}
     runs-on: xcode-27
     # Lane (gatefold#286): on a pull request, one of 16 shard lanes every pull request shares, the one of 15 `changes`
-    # picked from those free when the run began, or the 19th for a retry; on a main push, one of main's own 16, laid out
+    # picked from those free when the run began, or the 16th for a retry; on a main push, one of main's own 16, laid out
     # longest first (scripts/ci-lane-pick.py; the matrix `lane`, 1 to 15, if it couldn't). See "macOS lanes" at the top
     # of app.yml.
     # Never cancel-in-progress.
