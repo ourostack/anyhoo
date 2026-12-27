@@ -22,6 +22,8 @@ import UIKit
         while !host.navigator.isNavigating, ContinuousClock.now < busy { await Task.yield() }
         try #require(host.navigator.isNavigating, "Readium was never busy: the test proves nothing")
 
+        // Nothing of the app's own holds the turn off: only Readium refuses it.
+        try #require(!host.jumpUnderWay && !host.isTurning, "the app held the turn off itself: the test proves nothing")
         let leaf = CurlModel()
         leaf.size = host.navigator.view.bounds.size
         let turned = await host.landLiftedTurn(forward: true, curl: leaf)
