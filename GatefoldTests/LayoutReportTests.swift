@@ -284,9 +284,37 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// He swipes just after a fold, and the layout then moves the page off his new words: the page saved, and the words
+    /// kept, stay those of the page he swiped to.
+    @Test func aLayoutReportJustAfterASwipeIsNotSaved() async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        let here = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = here
+        await f.model.locationDidChange(here)
+        for _ in 0..<40 where f.model.keptPlace?.href.string != here.href.string { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(f.model.keptPlace?.href.string == here.href.string, "the swipe's page was never saved")
+        try #require(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the swipe's words were never kept")
+        f.page.words = "words the layout put on the page in the new columns"
+        f.page.currentLocation = here.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.model.keptPlace?.locations.progression == here.locations.progression, "the layout's page was saved over the one he swiped to")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's page took the place of his words")
+        f.model.close()
+    }
+
     /// He takes the Cloud's place just after a fold, and the layout then moves the page off its words: that is no move of
     /// his, and the place saved stays the one he was taken to.
-    @Test func aLayoutReportJustAfterALandingOfOursIsNotSaved() async throws {
+    @Test(arguments: [false, true]) func aLayoutReportJustAfterALandingOfOursIsNotSaved(afterADrag: Bool) async throws {
         let f = try await ReaderSyncTests.make(remote: { pub, mapper in
             try await ReaderSyncTests.inkPadPlace(pub, mapper, index: 12, percent: 40)
         }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
@@ -297,6 +325,11 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        if afterADrag {
+            f.model.setPreferences { $0.pageTurn = .slide }
+            f.model.noteInteraction()
+            f.model.noteDrag()
+        }
         await f.model.acceptSuggestion()
         try await Task.sleep(for: .milliseconds(300))
         let saved = try #require(f.model.keptPlace, "the landing saved no place")
