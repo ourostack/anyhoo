@@ -138,9 +138,9 @@ FULL_RUN = 20
 
 def history(api, deadline=None, warn=print, names=None):
     """({shard: median minutes}, [run ids used]) over main's last HISTORY full push runs of App: each shard's passing
-    Tests jobs, a retry's too. A run it can't read is skipped, and so is one with a shard outside `names` (this run's):
-    its shards were merged or renamed since, so a name they share may hold other tests (#1494 merged 58 into 26).
-    Past `deadline` (a time.monotonic()) it stops."""
+    Tests jobs, a retry's too. A run it can't read is skipped. It stops at one with a shard outside `names` (this run's):
+    its shards were merged or renamed since, so a name they share may hold other tests (#1494 merged 58 into 26), there
+    and in every older run. Past `deadline` (a time.monotonic()) it stops."""
     times, used = {}, []
     for run in api("actions/workflows/app.yml/runs?branch=main&event=push&status=completed&per_page=30", "workflow_runs"):
         if len(used) == HISTORY or (deadline is not None and time.monotonic() > deadline):
@@ -152,8 +152,10 @@ def history(api, deadline=None, warn=print, names=None):
             continue
         ran = [(m.group("shard"), j) for j in jobs or [] for m in [SHARD_JOB.match(j.get("name", ""))]
                if m and j.get("started_at") and j.get("completed_at") and j.get("conclusion") in ("success", "failure", "cancelled")]
-        if len(ran) < FULL_RUN or names is not None and any(s not in names for s, _ in ran):
+        if len(ran) < FULL_RUN:
             continue
+        if names is not None and any(s not in names for s, _ in ran):
+            break
         used.append(run["id"])
         for shard, j in ran:
             if j["conclusion"] == "success":
@@ -497,7 +499,7 @@ def selftest():
     medians, used = history(hist_api, names=now_names | {"new"})
     check(used == [1, 2, 3, 5, 6], f"a shard added since leaves the history as it is: {used}")
     medians, used = history(hist_api, names=now_names - {"b"})
-    check(used == [1, 2, 5, 6, 7], f"a run with a shard since merged into another isn't read: its names held other tests: {used}")
+    check(used == [1, 2], f"a run with a shard since merged into another, and any older, isn't read: its names held other tests: {used}")
     hist_jobs[2] = None
     warned = []  # its warning kept, not printed: that would be a real annotation on every run (ci-quiet-selftests.py)
     medians, used = history(lambda p, k: (_ for _ in ()).throw(RuntimeError("502")) if p == "actions/runs/2/jobs?filter=latest&per_page=50" else hist_api(p, k), warn=warned.append)
