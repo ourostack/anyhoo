@@ -405,6 +405,23 @@ import Testing
         #expect(left.text.highlight == his, "the place kept lost his words")
     }
 
+    /// In Scroll the chapter comes up at its start with the restore still to come, and its first words are noted with that
+    /// start. Nothing can measure the page there, so the place his turn kept stands (gatefold#1477).
+    @Test func leavingScrollAsTheChapterComesUpKeepsThePlaceSavedBefore() async throws {
+        let (model, read, his, saved) = try await stalledAfterATurn("scroll-coming-up")
+        model.setPreferences { $0.pageTurn = .scroll }
+        let start = read.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        try #require(read.locations.progression != 0, "his page is the chapter's start, so nothing is tested")
+        let note = try #require(model.reflowShownUnsettled(start))
+        let named = start.copy(text: { $0 = Locator.Text(highlight: "the chapter's first words") })
+        try #require(model.reflowShownUnsettled(named, wordsFor: note) != nil, "the words noted for the page shown")
+        model.close()
+        for _ in 0..<50 { await Task.yield() }
+        let left = try #require(saved(), "leaving kept no place")
+        #expect(left.locations.progression == read.locations.progression, "kept at \(left.locations.progression ?? -1), the chapter's start")
+        #expect(left.text.highlight == his, "the place kept lost his words")
+    }
+
     /// The app going inactive, then the book closed: the first leave reads the screen, and the second keeps
     /// that same place, never reading it again nor giving it his words.
     @Test func aSecondLeaveKeepsThePlaceTheFirstReadFromTheScreen() async throws {

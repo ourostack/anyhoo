@@ -125,6 +125,34 @@ import Testing
         o.model.close()
     }
 
+    /// Leaving a page nothing can read, his turn's place kept but its chapter still being read for its position: that place
+    /// stands, never the chapter's start Readium names (gatefold#1477).
+    @Test func aPlaceKeptBeforeItIsMappedStandsAsHeLeavesAPageNothingCanRead() async throws {
+        let o = try await open()
+        _ = try await turnAndKeep(o, to: 0.12)
+        let held = LeaveGate()
+        o.model.mappingWait = { await held.wait() }
+        o.model.unmappedPlaceWait = .milliseconds(20)
+        let found = await ReaderSyncTests.locate(o.publication, 0.31)
+        let turned = try #require(found)
+        try #require((turned.locations.progression ?? 0) > 0, "his page is the chapter's start, so nothing is tested")
+        o.page.currentLocation = turned
+        o.model.userTurnedPage()
+        try await o.untilWaiting(at: held)
+        // A hang guard only: the save comes 20 ms after the wait began.
+        for _ in 0..<400 where o.saved()?.locations.progression != turned.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(o.saved()?.locations.progression == turned.locations.progression, "his page was never kept")
+        o.model.keeper.reflowWillBegin(.typography)
+        o.model.reflowDidBegin()
+        let start = turned.copy(locations: { $0.progression = 0; $0.position = nil }, text: { $0 = Locator.Text() })
+        try #require(o.model.reflowShownUnsettled(start) != nil)
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved()?.locations.progression == turned.locations.progression,
+                "kept at \(o.saved()?.locations.progression ?? -1), Readium's unread name")
+        await held.open()
+    }
+
     /// The leaf is still falling (Readium is already on the page beneath; the turn counts when it lands) when
     /// the app goes inactive: that page is written at once, with the words read while it fell. The landing
     /// then keeps it, with its own read of his words.
