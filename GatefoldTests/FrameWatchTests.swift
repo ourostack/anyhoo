@@ -7,10 +7,13 @@ import Testing
 @MainActor @Suite(.serialized) struct FrameWatchTests {
     /// A turn that ends stops its watch, and the watch hands back the turn's longest frame.
     @Test func aWatchStopsWhenItsTurnEnds() async {
-        let watch = FrameWatch()
+        // Its cap past the guard's 2 min, so a slow first frame can't stop it.
+        let watch = FrameWatch(cap: 200)
         watch.start()
         #expect(watch.isRunning)
-        try? await Task.sleep(for: .milliseconds(200))
+        // Until it has counted one: a busy runner can hold frames back past any fixed wait (200 ms was one, run 52074373147).
+        let guarded = HangGuard()
+        while watch.frames == 0, !guarded.hasPassed { try? await Task.sleep(for: .milliseconds(20)) }
         let longest = watch.stop(counting: false)
         #expect(!watch.isRunning)
         #expect(longest != nil, "frames came while it ran")
