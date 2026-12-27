@@ -55,6 +55,10 @@ private final class HeldJumpPage: ReaderPage {
     }
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
+    /// Where words asked for are on the page as laid out now, and the words asked for, in order.
+    var wordsAt: [Double] = []
+    private(set) var quotes: [String] = []
+    func progressions(of quote: String) async -> [Double]? { quotes.append(quote); return wordsAt }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         guard let here = currentLocation else { return nil }
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
@@ -368,6 +372,93 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == target.locations.progression, "the place found after the swap was ignored")
     }
 
+    nonisolated enum Kind: String, CaseIterable { case back, bookmark, highlight, link, swapped }
+
+    /// The words he jumped to, or the element, are a little further on in the layout he turned to: the restore puts back
+    /// the page they are on, not the number they had before (anyhoo#1503).
+    @Test(.timeLimit(.minutes(1)), arguments: Kind.allCases) func aTurnRightAfterAJumpFindsItsPlaceAgain(_ kind: Kind) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let first = try #require(page.currentLocation), firstWords = try #require(model.keeper.anchor?.text)
+        if kind == .back {
+            let (jump, target) = try await jump(model, page)
+            page.land()
+            await model.locationDidChange(target)
+            await jump.value
+        }
+        // The layout change begins as the jump comes back, before its words are taken.
+        model.jumpBackForTest = { _ in if model.keeper.reflowing == nil { self.beginReflow(model) } }
+        page.landsAtOnce = true
+        let said = "the words he marked further on in the book"
+        var words: String?
+        switch kind {
+        case .back:
+            words = firstWords
+            await model.goBack()
+        case .bookmark:
+            words = said
+            await model.go(to: try bookmark(saying: said))
+        case .highlight:
+            words = said
+            await model.go(to: first.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text(highlight: said) }), rememberBack: true)
+        case .link:
+            let (entry, file) = try await entry(model, page)
+            let jump = Task { await model.follow(entry.link) }
+            try await until { page.out == 1 }
+            page.land(naming: file)
+            await jump.value
+        case .swapped:
+            let (jump, target) = try await heldJump(model, page)
+            model.landedBySwap(at: target, fragment: "the-heading")
+            page.land()
+            await jump.value
+        }
+        let number = try #require(startRestore(model)?.progression, "setup: the restore puts back the jump's place")
+        // A place a little on, within the page beside it.
+        (page.element, page.wordsAt) = kind == .link || kind == .swapped ? (number + 0.02, []) : (nil, [number + 0.02])
+        await model.measureJumpAgain(stillWanted: { true })
+        #expect(model.keeper.anchor?.progression == number + 0.02, "the restore puts back the number from the layout before")
+        if let words { #expect(page.quotes.last == ReaderJS.normalize(words)) }
+        // The same words far off in the chapter are not his place, and of two near it neither is surely his.
+        if words != nil {
+            for others in [{ [$0 > 0.5 ? $0 - 0.4 : $0 + 0.4] }, { [$0 - 0.01, $0 + 0.01] }] as [(Double) -> [Double]] {
+                beginReflow(model)
+                _ = startRestore(model)
+                let at = try #require(model.keeper.anchor?.progression)
+                page.wordsAt = others(at)
+                await model.measureJumpAgain(stillWanted: { true })
+                #expect(model.keeper.anchor?.progression == at, "the restore puts back the same words elsewhere in the chapter")
+            }
+        }
+    }
+
+    /// The scrubber's place is a number, and stays it.
+    @Test(.timeLimit(.minutes(1))) func aTurnRightAfterTheScrubberKeepsItsNumber() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (jump, target) = try await jump(model, page)
+        beginReflow(model)
+        page.land()
+        await jump.value
+        page.wordsAt = [target.locations.progression.map { $0 + 0.02 } ?? 0]
+        #expect(startRestore(model)?.progression == target.locations.progression)
+        await model.measureJumpAgain(stillWanted: { true })
+        #expect(model.keeper.anchor?.progression == target.locations.progression)
+        #expect(page.quotes.isEmpty)
+    }
+
+    private func heldJump(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (Task<Void, Never>, Locator) {
+        page.landsAtOnce = false
+        return try await jump(model, page)
+    }
+
+    private func bookmark(saying words: String) throws -> Bookmark {
+        var list = BookmarkList()
+        _ = list.toggle(at: ReadingAnchor(href: "elsewhere.xhtml", progression: 0.5, text: words),
+                        visible: VisibleRange(href: "elsewhere.xhtml", start: 0.5, end: 0.53), title: "", totalProgression: 0.6)
+        return try #require(list.items.first)
+    }
+
     /// The jump never lands (its chapter never loads) and he leaves: the chapter he chose is kept, as with no layout change.
     @Test(.timeLimit(.minutes(1))) func leavingAJumpThatNeverLandsAfterTheRestoreGaveWayKeepsItsTarget() async throws {
         let (model, page, app) = try await open()
@@ -511,5 +602,129 @@ private final class HeldJumpPage: ReaderPage {
         #expect(saved.href.string.hasSuffix("909196632077550380_1342-h-9.htm.html"), "the place kept is in \(saved.href.string)")
         let kept = try #require(model.keeper.anchor), range = await host.pageRange(), shown = try #require(range)
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
+    }
+
+    /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
+    private struct Marked: Decodable { var at: Int; var words: String; var kind: String }
+    /// Where a place is as laid out now, the page on screen, and one page's (or spread's) share of the chapter.
+    private struct Now: Decodable { var p: Double; var s: Double; var e: Double; var page: Double { e - s } }
+
+    /// The chapter's letters, and where one is drawn. The test's own, so that it never asks the code under test.
+    private static let letters = """
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = []; let text = "";
+    while (walker.nextNode()) { nodes.push([walker.currentNode, text.length]); text += walker.currentNode.data; }
+    const se = document.scrollingElement;
+    function place(i) {
+      let lo = 0, hi = nodes.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nodes[mid][1] <= i) { lo = mid; } else { hi = mid - 1; } }
+      const r = document.createRange(), o = i - nodes[lo][1];
+      r.setStart(nodes[lo][0], o); r.setEnd(nodes[lo][0], o + 1);
+      const b = r.getBoundingClientRect();
+      return b.width || b.height ? (b.left + Math.abs(se.scrollLeft)) / se.scrollWidth : -1;
+    }
+    """
+
+    /// Places to try: `spread` evenly through the chapter, some whose words cross onto the next page, and some whose four
+    /// words are also a page to three pages away.
+    private static func marks(spread: Int, crossing: Int, repeated: Int) -> String {
+        """
+        (function(){ \(letters)
+          const page = window.innerWidth / se.scrollWidth, out = [], words = [], re = /\\S+/g; let m;
+          while ((m = re.exec(text))) { words.push([m.index, m[0]]); }
+          function said(k, n) { return words.slice(k, k + n).map(function (w) { return w[1]; }).join(" "); }
+          function add(k, n, kind) { out.push({ at: words[k][0], words: said(k, n), kind: kind }); }
+          const from = Math.floor(words.length * 0.1), to = Math.floor(words.length * 0.9);
+          for (let i = 0; i < \(spread); i++) { add(from + Math.floor((to - from) * i / \(spread)), 10, "even"); }
+          let left = \(crossing);
+          for (let k = from; k < to && left > 0; k++) {
+            const a = place(words[k][0]), b = place(words[k + 7][0]);
+            if (a > 0 && b > 0 && Math.floor(a / page + 0.001) !== Math.floor(b / page + 0.001)) {
+              add(k, 10, "crossing"); left -= 1; k += Math.floor((to - from) / \(max(1, crossing + 1)));
+            }
+          }
+          const seen = new Map(); left = \(repeated);
+          for (let k = from; k < to && left > 0; k++) {
+            const four = said(k, 4), before = seen.get(four); seen.set(four, k);
+            if (before === undefined) { continue; }
+            const a = place(words[before][0]), b = place(words[k][0]);
+            if (a > 0 && b > 0 && b - a > page && b - a < 3 * page) { add(k, 4, "repeated"); left -= 1; k += 300; }
+          }
+          return JSON.stringify(out);
+        })()
+        """
+    }
+
+    /// He lands on a place and turns the iPad before the page's words are taken, at places all through a real chapter, from
+    /// one page to a spread and back. The page he ends on holds the words he jumped to, and is never further from them than
+    /// the place's old number would have taken him (anyhoo#1503).
+    @Test(.timeLimit(.minutes(12)), .noPageCount) func aTurnRightAfterAJumpEndsOnItsWords() async throws {
+        let rig = try await LastResortHostTests.rig("jump-words")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+        }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .milliseconds(1500))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        func ask<T: Decodable>(_ script: String, _ type: T.Type) async throws -> T {
+            let web = try #require(host.webOnScreenForTest)
+            let json = try await web.evaluateJavaScript(script) as? String
+            return try JSONDecoder().decode(type, from: Data(try #require(json, "the page answered").utf8))
+        }
+        // `s` and `e` from the scroll view, what the screen shows.
+        func now(_ mark: Marked) async throws -> Now {
+            var now = try await ask("(function(){ \(Self.letters) return JSON.stringify({ p: place(\(mark.at)), s: 0, e: 0 }); })()", Now.self)
+            let scroll = try #require(host.webOnScreenForTest).scrollView
+            now.s = Double(scroll.contentOffset.x / scroll.contentSize.width)
+            now.e = now.s + Double(scroll.bounds.width / scroll.contentSize.width)
+            return now
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        let sizes = [Self.upright, CGSize(width: 951, height: 607)]
+        let marks = try await ask(Self.marks(spread: 16, crossing: 4, repeated: 4), [Marked].self)
+        try #require(marks.filter { $0.kind == "even" }.count == 16 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" },
+                     "setup: the chapter gave \(marks.map(\.kind))")
+        // How many pages lie between a page and the place, 0 when it is on it.
+        func off(_ start: Double, _ now: Now) -> Double {
+            if now.p >= start - 0.0005, now.p < start + now.page - 0.0005 { return 0 }
+            return max(1, (abs(now.p - start) / now.page).rounded(.down))
+        }
+        var missed = 0, byNumber = 0, worse = 0, tried = 0, side = 0
+        for mark in marks {
+            for _ in 0..<2 {
+                let before = try await now(mark)
+                try #require(before.p > 0, "the place is drawn")
+                let file = try #require(host.navigator.currentLocation)
+                let place = Locator(href: file.href, mediaType: file.mediaType, locations: .init(progression: before.p), text: .init(highlight: mark.words))
+                var turned = false
+                model.jumpBackForTest = { _ in
+                    guard !turned else { return }
+                    turned = true
+                    side = 1 - side
+                    turn(to: sizes[side])
+                }
+                await model.go(to: place, rememberBack: true)
+                try #require(turned, "setup: the page turned as the jump came back")
+                try await settled()
+                let after = try await now(mark)
+                let ended = off(after.s, after), number = off((before.p / after.page + 0.0005).rounded(.down) * after.page, after)
+                tried += 1
+                if ended > 0 { missed += 1 }
+                if number > 0 { byNumber += 1 }
+                if ended > number { worse += 1 }
+                print("JUMPWORDS \(mark.kind) to \(Int(sizes[side].width)): was \(before.p), now \(after.p), page \(after.s)..\(after.e): \(ended) pages off, its number alone \(number)")
+            }
+        }
+        print("JUMPWORDS total: \(missed) of \(tried) ended off his words' page; by its number alone \(byNumber); further than that number \(worse)")
+        #expect(missed == 0, "\(missed) of \(tried) turns ended off the page with the words he jumped to")
+        #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
     }
 }
