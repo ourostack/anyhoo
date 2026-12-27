@@ -319,6 +319,8 @@ struct GlassIconButton: View {
                 .foregroundStyle(tint ?? .primary)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: Self.side, height: Self.side)
+                // The whole 44 pt takes the tap, with glass of its own or without.
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .readerGlass(glassTint, interactive: true, in: Capsule(style: .continuous))
