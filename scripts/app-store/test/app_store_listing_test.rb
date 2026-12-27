@@ -53,7 +53,7 @@ class AppStoreListingTest < Minitest::Test
     bad = JSON.parse(JSON.generate(listing))
     bad["localizations"]["en-US"]["subtitle"] = "x" * 31
     bad["localizations"]["en-US"]["keywords"] = ("word," * 30).chomp(",")
-    bad["localizations"]["en-US"]["supportUrl"] = "http://ouroboros.bot/anyhoo/support/"
+    bad["localizations"]["en-US"]["supportUrl"] = "http://mendelow.me/anyhoo/support/"
     bad["review"]["notes"] = "n" * 4001
     errors = with_screenshots { |dir| AppStoreListing.validate(bad, dir) }
     assert(errors.any? { |e| e.include?("subtitle is 31 characters") })
