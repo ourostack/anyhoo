@@ -200,6 +200,53 @@ import WebKit
         rig.window.isHidden = true
     }
 
+    /// His jump's chapter is still loading, its veil long let go, when WebKit ends that chapter's process: its go never comes
+    /// back, and the page is built again where he was going, not at the page he left (anyhoo#1502). The process is really
+    /// ended (`_killWebContentProcess`), so nothing of the old page can finish loading.
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func aPageThatEndsUnderAJumpIsBuiltAgainWhereTheJumpGoes() async throws {
+        let rig = try await LastResortHostTests.rig("process-ended-jump")
+        defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, old = host.navigator, file = "909196632077550380_1342-h-9.htm.html"
+        _ = await rig.model.captureAnchor()
+        let left = try #require(rig.model.keeper.anchor, "he has a place")
+        try #require(!left.href.hasSuffix(file))
+        BookOpener.holdStylesheets()
+        Task { await rig.model.go(to: rig.entry) }
+        func loading(_ view: UIView) -> WKWebView? {
+            if let web = view as? WKWebView { return web.url?.lastPathComponent == file ? web : nil }
+            return view.subviews.lazy.compactMap(loading).first
+        }
+        var guardEnds = ContinuousClock.now + .seconds(60)
+        while rig.model.jumpsPastTheVeil == 0 || host.jumpUnderWay || loading(old.view) == nil, ContinuousClock.now < guardEnds {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(rig.model.jumpsPastTheVeil == 1 && !host.jumpUnderWay && host.navigator === old, "setup: the jump is past its veil, on its first page")
+        let web = try #require(loading(old.view), "setup: his chapter is loading"), kill = Selector(("_killWebContentProcess"))
+        try #require(web.responds(to: kill))
+        web.perform(kill)
+        guardEnds = ContinuousClock.now + .seconds(20)
+        while host.rebuildingAt == nil, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        let at = try #require(host.rebuildingAt, "the page wasn't being built again once its process ended")
+        print("ENDEDJUMP built again at \(at.href) \(at.locations.progression ?? -1); he left \(left.href)")
+        #expect(at.href.string.contains(file), "built again at \(at.href), not the chapter he chose")
+        BookOpener.releaseStylesheets()
+        guardEnds = ContinuousClock.now + .seconds(60)
+        while host.navigator === old || rig.model.keptPlace?.href.string.hasSuffix(file) != true, ContinuousClock.now < guardEnds {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        // Long enough for anything still on its way to have moved the page once more.
+        try await Task.sleep(for: .seconds(4))
+        #expect(host.navigator !== old, "the page whose process ended is still in front")
+        #expect(host.screenNow()?.path.hasSuffix(file) == true, "he ended on \(host.screenNow()?.path ?? "nothing"), not the chapter he chose")
+        let kept = rig.model.keptPlace
+        print("ENDEDJUMP ended on \(host.screenNow()?.path ?? "nothing"), kept \(kept?.href.string ?? "nothing") \(kept?.locations.progression ?? -1)")
+        #expect(kept?.href.string.hasSuffix(file) == true, "the place kept is in \(kept?.href.string ?? "nothing")")
+        #expect(rig.model.keeper.anchor?.href.hasSuffix(file) == true, "his place is in \(rig.model.keeper.anchor?.href ?? "nothing")")
+        let range = await host.pageRange(), heading = await host.progression(ofFragment: "pgepubid00295")
+        let shown = try #require(range), place = try #require(heading)
+        #expect(shown.contains(ReadingAnchor(href: shown.href, progression: place, text: nil)), "his chapter's heading, at \(place), is off the page (\(shown.start)..\(shown.end))")
+    }
+
     /// He jumps by Contents while the page is built again at the place he left: it doesn't take him back there.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageBuiltAgainNeverTakesHimBackFromWhereHeWent() async throws {
         let rig = try await LastResortHostTests.rig("process-ended-moved")
