@@ -449,6 +449,8 @@ private final class HeldJumpPage: ReaderPage {
         let (model, page, _) = try await open()
         defer { model.close() }
         let (entry, loaded) = try await entry(model, page)
+        // Else a page named only at its file's start is read after two seconds anyway.
+        model.linksPlaceGraceLooks = .max
         let file = arrival == .namedAtItsStart ? loaded.copy(locations: { $0.progression = 0 }) : loaded
         page.showsTwoPages = true
         let jump = Task { await model.follow(entry.link) }
@@ -464,8 +466,7 @@ private final class HeldJumpPage: ReaderPage {
         page.element = 0.2
         let readsBefore = page.elementReads
         await model.locationDidChange(file)
-        // Well inside the two seconds after which a page named only at its file's start is read anyway.
-        for _ in 0..<50 where page.elementReads == readsBefore { try await Task.sleep(for: .milliseconds(20)) }
+        try await until { page.elementReads > readsBefore }
         try #require(page.elementReads > readsBefore, "the chapter's words weren't taken as it was named")
         for _ in 0..<20 { await Task.yield() }
         try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
@@ -857,12 +858,13 @@ private final class HeldJumpPage: ReaderPage {
         return (jump, target)
     }
 
-    /// The same for a link to a spot near the start of his chapter (anyhoo#1561).
-    private func aHungLinkInHisChapter(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (Task<Void, Never>, Locator) {
+    /// The same for a link to a spot at or near the start of his chapter (anyhoo#1561).
+    private func aHungLinkInHisChapter(_ model: ReaderModel, _ page: HeldJumpPage, landingAt landing: Double) async throws -> (Task<Void, Never>, Locator) {
         let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
         try #require((old.locations.progression ?? 0) > 0.5, "setup: he is well past the link's spot")
-        let target = old.copy(locations: { $0.progression = 0.05; $0.position = nil })
-        page.element = 0.05
+        let target = old.copy(locations: { $0.progression = landing; $0.position = nil })
+        page.element = landing
+        model.linksPlaceGraceLooks = 0
         let jump = Task { await model.follow(ReadiumShared.Link(href: "\(old.href.string)#chap04", mediaType: .xhtml)) }
         try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
         try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the link's jump is past its veil")
@@ -873,13 +875,18 @@ private final class HeldJumpPage: ReaderPage {
     /// It hangs, a layout change ends and names his page by its new boundary, and then it lands, Readium's report of it
     /// coming before its go returns or after. The boundary is never his place; the jump's is, and the next layout change
     /// keeps that page.
-    @Test(.timeLimit(.minutes(1)), arguments: Report.allCases, [false, true])
-    func aHungJumpThatLandsAfterALayoutChangeIsKept(_ report: Report, byALink: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: Report.allCases, [nil, 0.05, 0] as [Double?])
+    func aHungJumpThatLandsAfterALayoutChangeIsKept(_ report: Report, linkLandsAt: Double?) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
         model.reflowReportWindow = 0
         let words = try #require(model.keeper.anchor), savedBefore = savedPlace(app)?.locations.progression
-        let (jump, target) = try await (byALink ? aHungLinkInHisChapter(model, page) : aHungJumpInHisChapter(model, page))
+        let jump: Task<Void, Never>, target: Locator
+        if let linkLandsAt {
+            (jump, target) = try await aHungLinkInHisChapter(model, page, landingAt: linkLandsAt)
+        } else {
+            (jump, target) = try await aHungJumpInHisChapter(model, page)
+        }
         beginReflow(model)
         let putsBack = startRestore(model)
         #expect(putsBack == words, "the layout change didn't put his words back")

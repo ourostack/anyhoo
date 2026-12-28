@@ -4547,7 +4547,14 @@ final class ReaderModel {
             if placeCheckedForMove == jumpOnItsWay?.move { Task { await keepPlaceNeverReportedOnceLoaded() } }
             return
         }
-        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLinksFileStart(locator) {
+        // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
+        // look for the words he left and take the page back to them. A link's too, at the start of the chapter he is in:
+        // only a chapter still loading names its start on the way.
+        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isAHungJumpLanding(locator), let jump = hisNewestJump {
+            readerLog.notice("place: a jump that hung landed after all, at \(Self.placeTag(locator), privacy: .public)")
+            layoutOnly = false
+            hisJumpIsBack(jump.count, went: true)
+        } else if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLinksFileStart(locator) {
             // The page is kept by the wait below. Should his next jump end that wait and then never go, he is on it still.
             if awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
             readerLog.notice("place: the file's start on a link's way into \(locator.href.string, privacy: .public); not his move, nothing kept")
@@ -4559,13 +4566,6 @@ final class ReaderModel {
             }
             Task { await keepLinksPageOnceShown() }
             return
-        }
-        // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
-        // look for the words he left and take the page back to them.
-        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isAHungJumpLanding(locator), let jump = hisNewestJump {
-            readerLog.notice("place: a jump that hung landed after all, at \(Self.placeTag(locator), privacy: .public)")
-            layoutOnly = false
-            hisJumpIsBack(jump.count, went: true)
         }
         // A landing records its place once it has settled; the steps on the way are not places. So does a
         // test's launch jump: a report on its way (its file's first page) could finish after the landing and
