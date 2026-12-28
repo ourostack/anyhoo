@@ -666,6 +666,36 @@ private final class HeldJumpPage: ReaderPage {
         await jump.value
     }
 
+    /// The same with the swipe not even reported as he asks for the jump: its page is kept all the same, its late report
+    /// changes nothing, and the jump is kept too if it lands after all.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aSwipeNotYetReportedOutlivesAHungJumpAndALayoutChange(reportedLate: Bool) async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        page.currentLocation = next
+        model.noteInteraction()
+        model.noteDrag()
+        let (jump, target) = try await aHungJumpInHisChapter(model, page)
+        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
+        if reportedLate { await model.locationDidChange(next) }
+        beginReflow(model)
+        let putsBack = startRestore(model)
+        #expect(putsBack?.progression == next.locations.progression, "the layout change didn't put back the page he swiped to")
+        if putsBack != nil {
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
+        page.land()
+        await jump.value
+        try await until { savedPlace(app)?.locations.progression == target.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
+    }
+
     /// He taps to turn, which leaves a touch pending, and asks for a jump before the page is kept: the hung jump keeps it all
     /// the same. Then he turns again while that page is being saved: the new page's words are read, and the next layout
     /// change puts them back.
