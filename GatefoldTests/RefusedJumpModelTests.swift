@@ -946,19 +946,24 @@ final class RefusingPage: ReaderPage {
         await going.value
     }
 
-    /// Back's page is on the screen as its reads run out, while Readium still names the chapter's first page: his place.
-    @Test(.timeLimit(.minutes(1))) func aBackOnTheScreenThatReadiumHasNotNamedStaysHisPlace() async throws {
+    /// Back's page is on the screen as its reads run out, and Readium has named only the chapter's first page: closing the
+    /// book keeps Back's page, whether or not the app went inactive on the way.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aBackOnTheScreenThatReadiumHasNotNamedIsHisPlace(_ wentInactive: Bool) async throws {
         let o = try await open()
         o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
         let (going, held) = try await goBackSlowly(o)
-        await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving()))
-        o.page.currentLocation = place(o, 0, total: 0.27)
+        if wentInactive { await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving())) }
+        let first = place(o, 0, total: 0.27)
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
         // The 41st of the chapter's 100 pages.
         o.page.screen = ScreenNow(path: "/" + o.start.href.string, scrollLeft: 16_000, scrollWidth: 40_000, viewportWidth: 400)
         o.model.backBeat = { await Task.yield() }
         while o.model.isGoingBack { await Task.yield() }
-        #expect(o.saved?.href.string == o.start.href.string, "the page Back put on the screen was given up")
-        #expect(o.saved?.locations.progression == 0.4)
+        o.model.close()
+        #expect(o.saved?.href.string == o.start.href.string, "the book reopens at the page he left with Back")
+        #expect(o.saved?.locations.progression == 0.4, "closing the book kept a step on Back's way")
         await held.open()
         await going.value
     }

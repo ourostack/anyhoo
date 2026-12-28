@@ -2969,8 +2969,10 @@ final class ReaderModel {
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
         // A Back still out can have named its chapter's start already, a step on the way. Not once he has swiped on from it.
+        // Out of reads with its page on the screen (`backsPageIsHere`), it is still out.
         if let (target, move, _) = jumpOnItsWay, move == moves, !touchedSinceLocation,
-           recordedMoves != moves || (move == backMove && goingBack != nil && swipedInMove != move), fragmentJumpMove != moves {
+           recordedMoves != moves || (move == backMove && (goingBack != nil || strayBack?.jump == steps) && swipedInMove != move),
+           fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
             noteTargetLeftFor(target)
             owedJumpTarget = (target, move)
