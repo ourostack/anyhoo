@@ -320,7 +320,7 @@ final class ReaderModel {
     /// Counts every move of the page (a turn, a jump, a landing, the close). A settle or a landing
     /// that started before the latest move has been overtaken and must not move or record anything.
     /// Every move of his counts a step too (see `steps`).
-    private var moves = 0 { didSet { layoutOnly = false; draggedSinceReflow = false; reportedAsItStands = nil; tappedTOCEntryID = nil; if moves > oldValue { steps += 1 } } }
+    private var moves = 0 { didSet { layoutOnly = false; draggedSinceReflow = false; reportedAsItStands = nil; tappedTOCEntryID = nil; touchesBeforeMove = touchesSinceLocation; if moves > oldValue { steps += 1 } } }
     /// His own moves only (his turns, the jumps and links he chose, the offer he took): never the app's (a
     /// launch jump, a Cloud landing, the close). A restore gives way once this has changed since its reflow
     /// began; a restore's own moves go straight to the navigator and are not counted at all.
@@ -2843,7 +2843,7 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
-        if let (target, move, _) = jumpOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
+        if let (target, move, _) = jumpOnItsWay, move == moves, recordedMoves != moves, !touchedSinceMove,
            fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
             noteTargetLeftFor(target)
@@ -2887,7 +2887,7 @@ final class ReaderModel {
             if leavingOnShownPage == nil { keepSwipeNow() }
             return leavingOnShownPage
         }
-        return owedJumpTarget.flatMap { $0.1 == moves && !touchedSinceLocation ? $0.0 : nil } ?? page?.currentLocation
+        return owedJumpTarget.flatMap { $0.1 == moves && !touchedSinceMove ? $0.0 : nil } ?? page?.currentLocation
     }
 
     /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
@@ -4099,7 +4099,12 @@ final class ReaderModel {
             readerLog.notice("place: a late report of a page an overtaken jump landed on (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
             return
         }
-        if pageReady, !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isOfThePageHisJumpLeaves(locator) {
+        if pageReady, !hisMove, !duringTurn, !leaving, !touchedSinceMove, isOfThePageHisJumpLeaves(locator) {
+            // His swipe from just before the jump, reported only now: his place again should the jump never go.
+            if touchedSinceLocation, Self.pageMoved(lastReported, locator) {
+                swipeUnkept = (locator, moves - 1, report)
+                touchesSinceLocation = 0
+            }
             readerLog.notice("place: a report of the page his jump is leaving (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
             return
         }
@@ -4566,8 +4571,15 @@ final class ReaderModel {
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.
     @ObservationIgnored private var touchesSinceLocation = 0 {
-        didSet { if touchesSinceLocation == 0 { dragsSinceLocation = 0 } }
+        didSet {
+            if touchesSinceLocation == 0 { dragsSinceLocation = 0 }
+            touchesBeforeMove = min(touchesBeforeMove, touchesSinceLocation)
+        }
     }
+    /// How many of those touches came before the latest move. A swipe whose page is still being read as he jumps never
+    /// makes the page the jump leaves his (anyhoo#1546).
+    @ObservationIgnored private var touchesBeforeMove = 0
+    private var touchedSinceMove: Bool { touchesSinceLocation > touchesBeforeMove }
     /// Drags on the page since the last location report: a touch without one is a tap.
     @ObservationIgnored private var dragsSinceLocation = 0
     /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).
@@ -5595,7 +5607,7 @@ final class ReaderModel {
     /// taken the page from it: its target (gatefold#259).
     private func contentsJumpTargetOnLeaving() -> Locator? {
         guard let jump = contentsJumpOnItsWay, jump.move == moves, fragmentJumpMove == moves,
-              unveiledInputs == jump.inputsAtStart, !touchedSinceLocation else { return nil }
+              unveiledInputs == jump.inputsAtStart, !touchedSinceMove else { return nil }
         return contentsJumpTarget(jump)
     }
 
