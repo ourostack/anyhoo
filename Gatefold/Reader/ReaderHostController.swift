@@ -3483,7 +3483,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
             // Built where his jump goes: this is its landing, as a reload's swap is. Its own go went to the page replaced.
             if jumps, self.weakModel?.hisSteps == steps, Self.sameJump(self.hisJumpsTarget, place) {
-                self.weakModel?.landedBySwap(at: place)
+                self.weakModel?.landedBySwap(at: place, fragment: Self.anchorID(of: place))
                 self.watchPlacement(toward: place, reloads: false)
             }
             if cause == .processEnded { self.markForTest("reader.pageProcess", "built again") }
@@ -4842,6 +4842,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
             return try await navigator.answer(ReaderJS.progressionOf(quote)) as? Double
+        }
+    }
+
+    func progressions(of quote: String) async -> [Double]? {
+        await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            return try await navigator.answer(ReaderJS.progressionsOf(quote)) as? [Double]
         }
     }
 
@@ -6590,6 +6598,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         await sendHis(path, limit: limit) { await self.goLink(link) }
     }
 
+    var holdsHisJump: Bool { refusedJumps.isHolding }
+
     /// A move of his, or the book closing: a held jump of his is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop) {
         refusedJumps.drop(why)
@@ -7095,7 +7105,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         markForTest("reader.neverPlaced", "reloaded \(file)")
         reloadedForTest = file
         // His jump's own go may have given up before this swap and landed where the old page stood: this is its landing.
-        weakModel?.landedBySwap(at: target)
+        weakModel?.landedBySwap(at: target, fragment: Self.anchorID(of: target))
         markReloadShown(target)
         reloadedAnchorForTest = Self.anchorID(of: target)
         // Watched again only while no newer watch began meanwhile.

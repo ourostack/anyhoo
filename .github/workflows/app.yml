@@ -2253,7 +2253,8 @@ jobs:
     permissions:
       contents: read
       actions: write
-    # `launch` is true when the tests failed before any test started, for a reason in the machine, or when our own stop
+    # `launch` is true when the job gave its Mac back to a build still queued for one, when the tests failed before any
+    # test started, for a reason in the machine, or when our own stop
     # ended them at the step's time limit with no test failed: `unit-retry` then runs the same steps once more on a
     # fresh runner.
     outputs:
@@ -2273,6 +2274,8 @@ jobs:
         id: artifact
         timeout-minutes: 36
         uses: ./.github/actions/await-build
+        with:
+          queued-limit: "1320" # the UI shards'; `unit-retry` then runs the tests once the build has passed
       - id: fetch
         # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
         # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.
@@ -2355,8 +2358,11 @@ jobs:
       # Any test that failed or crashed keeps the failure the tests', never retried.
       - name: Did the tests fail, or only never start or run out of time? (those run once more, on a fresh runner)
         id: launch
-        if: failure() && steps.tests.outcome == 'failure'
+        if: failure() && (steps.tests.outcome == 'failure' || env.BUILD_QUEUED == 'true')
         run: |
+          # This job gave its Mac back to a build still queued for one (await-build). Pull request run 52214982768 held a
+          # Mac for 36 min that way, went red, and nothing ran its tests again.
+          if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if why=$(python3 -I scripts/ci-bootstrap.py why "$RUNNER_TEMP/unit.log"); then
             echo "launch=true" >> "$GITHUB_OUTPUT"
             echo "::error title=The runner, not the app::No test started: $why. No app code ran; rerun it on a fresh runner (gatefold#135)."
@@ -2393,14 +2399,15 @@ jobs:
       - if: failure() && github.event_name == 'merge_group'
         uses: ./.github/actions/fail-fast
 
-  # Unit tests once more, on a fresh runner, only when the first try's tests never started for a reason in the machine,
+  # Unit tests once more, on a fresh runner and only once the build has passed, when the first try gave its Mac back to
+  # that build, or its tests never started for a reason in the machine,
   # or our own stop ended them at the time limit with no test failed (`launch`, from scripts/ci-bootstrap.py). A test
   # that failed or crashed is never retried, and a retry is never retried; rerun-runner.yml still reruns the run's failed jobs once after it ends if every failure was the runner's.
   # The same steps as `unit` (its anchor), so the two never drift.
   unit-retry:
     name: Unit tests (iPhone Duo), once more
-    needs: [changes, unit]
-    if: ${{ !cancelled() && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}
+    needs: [changes, build, unit]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}
     runs-on: xcode-27
     # Unit tests' lanes, which it shares: it runs only after `unit` ended (see "macOS lanes" at the top of app.yml).
     # Never cancel-in-progress.
