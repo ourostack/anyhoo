@@ -46,10 +46,14 @@ final class DriftingPage: ReaderPage {
 
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
 
+    /// Runs once the first words are read and before they are answered, as a slow page's answer would come.
+    var beforeAnchor: (() async -> Void)?
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         guard let here = currentLocation else { return nil }
+        let words = self.words
+        await beforeAnchor?()
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words))
-        return (anchor, here.copy(text: { $0 = Locator.Text(highlight: self.words) }))
+        return (anchor, here.copy(text: { $0 = Locator.Text(highlight: words) }))
     }
 
     /// The words the model asked the page to look for again after a late layout (`keepWordsOnPage`).
@@ -466,6 +470,87 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// The layout names a boundary off the screen while his swipe's page, named before it, still coasts: the swipe's page is
+    /// saved once it rests.
+    @Test func aBoundaryNamedAsASwipeCoastsDoesNotLoseIt() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let left = try #require(f.page.currentLocation)
+        let next = try Self.nextChapter(f)
+        f.page.underHisHand = true
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        await f.model.locationDidChange(left.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 }))
+        f.page.underHisHand = false
+        let rested = try await Self.saves(f, next)
+        #expect(rested, "the page he swiped to was lost to a boundary the layout named")
+        f.model.close()
+    }
+
+    /// The layout has the page off his words as its text is read, and back on them as it is measured: no swipe.
+    @Test func aPageThatMovesBetweenItsTwoReadsIsNoSwipe() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let saved = f.model.keptPlace?.locations.progression
+        let here = try #require(f.page.currentLocation)
+        f.page.words = "words the layout put on the page in the new columns"
+        f.page.beforeRange = { [page = f.page] in page.words = "a line or two from before them, then " + Self.hisWords }
+        f.page.currentLocation = here.copy(locations: { $0.progression = ($0.progression ?? 0) - 0.01 })
+        await f.model.locationDidChange(f.page.currentLocation!)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.model.keptPlace?.locations.progression == saved, "the layout's boundary was saved as his swipe")
+        f.model.close()
+    }
+
+    /// He closes the book as his swipe's page is saved, its words not read yet: the page is kept.
+    @Test(arguments: [false, true]) func closingAsASwipeIsSavedKeepsItsPage(movedBefore: Bool) async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: movedBefore)
+        await f.model.locationDidChange(f.page.currentLocation!)
+        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+        f.page.beforeAnchor = { for await _ in answers {} }
+        let next = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(f.model.keptPlace?.href.string != next.href.string, "the page was saved before its words were read")
+        f.model.close()
+        answer.finish()
+        let saved = try await Self.saves(f, next)
+        #expect(saved, "he swiped, closed, and the place saved is the page before")
+    }
+
+    /// A read of the layout's words that ends after his swipe is saved, begun before the swipe's page came or as it was being
+    /// saved: the words the next fold puts back are his swipe's.
+    @Test(arguments: [false, true]) func aLateReadOfTheLayoutsWordsNeverReplacesASwipes(begunAsItIsSaved: Bool) async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
+        let here = try #require(f.page.currentLocation)
+        let next = try Self.nextChapter(f)
+        let (layoutAnswers, layoutAnswer) = AsyncStream.makeStream(of: Void.self)
+        let (swipeAnswers, swipeAnswer) = AsyncStream.makeStream(of: Void.self)
+        func theLayoutNamesAPage() async throws {
+            f.page.beforeAnchor = { for await _ in layoutAnswers {} }
+            f.page.rangeOnScreen = VisibleRange(href: here.href.string, start: 0.8, end: 0.83, text: nil)
+            try await Self.theLayoutMovesThePage(f)
+            f.page.rangeOnScreen = nil
+        }
+        if !begunAsItIsSaved { try await theLayoutNamesAPage() }
+        f.page.beforeAnchor = begunAsItIsSaved ? { for await _ in swipeAnswers {} } : nil
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        if begunAsItIsSaved {
+            try await Task.sleep(for: .milliseconds(300))
+            try await theLayoutNamesAPage()
+            swipeAnswer.finish()
+        }
+        let saved = try await Self.saves(f, next)
+        #expect(saved, "the page he swiped to was never saved")
+        layoutAnswer.finish()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the layout's words took the place of his swipe's")
+        f.model.close()
+    }
+
     /// The page's text still answers with the words he left as Readium names the next page: looked at again, it is saved.
     @Test func aSwipeWhoseTextAnswersLateIsSaved() async throws {
         let f = try await Self.dragsJustAfterAReflow(movedBefore: false)
@@ -524,10 +609,11 @@ final class DriftingPage: ReaderPage {
         await f.model.acceptSuggestion()
         try #require(dragged, "the landing was never recorded")
         let landed = try #require(f.page.currentLocation)
+        try await Task.sleep(for: .milliseconds(300))
+        let kept = try #require(f.model.keptPlace?.locations.progression)
         // Readium names the landing's page again, which spends the drag's touch.
         await f.model.locationDidChange(landed)
         try await Task.sleep(for: .milliseconds(300))
-        let kept = try #require(f.model.keptPlace?.locations.progression)
         f.page.anchorText = "words the layout put on the page in the new columns"
         f.page.setWords("words the layout put on the page in the new columns")
         f.page.currentLocation = landed.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.1 })
