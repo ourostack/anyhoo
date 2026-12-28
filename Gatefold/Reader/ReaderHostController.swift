@@ -8937,6 +8937,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         hideLoadMessage()
         watchSign()
         markForTest("reader.stalledLoad", "trying again")
+        if LaunchOptions.isUITest { FrozenPicture.triedAgain() }
         readerLog.notice("chapter load: he tapped Try again on load \(id, privacy: .public); its chapter loads in a new page (gatefold#858)")
         let started = ContinuousClock.now
         let watched = navigator
