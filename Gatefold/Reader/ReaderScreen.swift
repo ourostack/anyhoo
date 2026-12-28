@@ -105,7 +105,9 @@ struct ReaderScreen: View {
             // also keeps below the status bar's room as last seen in portrait.
             let slipWidth = min(proxy.size.width - 32 - clearance.leading - clearance.trailing, 460)
             let slipX = layout.gutter.map { g in g.maxX + (proxy.size.width - g.maxX - slipWidth) / 2 } ?? (proxy.size.width - slipWidth) / 2
-            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(safeTop, size: proxy.size), occlusions: occlusions(in: proxy), span: slipX...(slipX + max(1, slipWidth)))
+            // From the report as it comes: an iPad's strip is there with the status bar hidden too, and would push the
+            // page down for nothing.
+            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(safeTop, size: proxy.size), occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), span: slipX...(slipX + max(1, slipWidth)))
             let push: CGFloat = aheadOpen
                 ? max(0, slipTop + slipHeight + 14 - (layout.pageFrame.minY + pageTopClearance(layout, clearance: clearance)))
                 : 0

@@ -240,6 +240,7 @@ final class ControlsOverPageUITests: XCTestCase {
             for (button, frame) in zip(["Close", "the ribbon"], frames) {
                 XCTAssertGreaterThanOrEqual(frame.minY, 32, "\(name): \(button) at \(frame) is below the status bar")
             }
+            XCTAssertEqual(el("reader.statusBar").label, "shown", "\(name): the time is there with the controls")
             // The same gap from each side: no strip is kept clear down the side.
             XCTAssertEqual(frames[0].minX, app.frame.maxX - frames[1].maxX, accuracy: 1, "\(name): Close and the ribbon stand as far in")
             let before = ribbon.label
