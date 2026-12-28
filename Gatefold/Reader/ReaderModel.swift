@@ -5481,9 +5481,9 @@ final class ReaderModel {
         layoutOnly = false
         if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
         if moveOfAJumpNeverLanded == moves { moveOfAJumpNeverLanded = nil }
-        // A restore begun while it hung would still put back the page he asked from. If he has moved on since, it is for his
-        // newer page, and goes ahead.
-        if hisNewestJump?.count == count, keeper.restoreMayMove(move: hisMoves) { keeper.turnUnderReflowUnread() }
+        // A restore begun while it hung would still put back the page he asked from. If he has moved on since, or a turn of his
+        // is under way, it is for his newer page, and goes ahead.
+        if hisNewestJump?.count == count, jump.turns == beneathTurns, keeper.restoreMayMove(move: hisMoves) { keeper.turnUnderReflowUnread() }
     }
 
     /// The page isn't the one his words were read on, or, laid out again since, the one last reported. A layout change moves
