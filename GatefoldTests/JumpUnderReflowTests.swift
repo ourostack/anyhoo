@@ -69,7 +69,12 @@ private final class HeldJumpPage: ReaderPage {
     var wordsAt: [Double] = []
     private(set) var quotes: [String] = []
     func progressions(of quote: String) async -> [Double]? { quotes.append(quote); return wordsAt }
+    /// The page's first words are slow to be read, until `answerWords`.
+    var holdWords = false
+    private(set) var wordsHeld: [CheckedContinuation<Void, Never>] = []
+    func answerWords() { holdWords = false; wordsHeld.forEach { $0.resume() }; wordsHeld = [] }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
         guard let here = currentLocation else { return nil }
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
@@ -518,6 +523,29 @@ private final class HeldJumpPage: ReaderPage {
         page.element = 0.7
         await jump.value
         #expect(model.backLocator != nil, "the way back went as the link was placed")
+    }
+
+    /// He goes Back as the words of the link's page are read: they are never his place, or the next layout change went there.
+    @Test(.timeLimit(.minutes(1))) func wordsOfALinksPageReadAsHeGoesBackAreNotTaken() async throws {
+        let (model, page, _) = try await open()
+        defer { page.answerWords(); model.close() }
+        let (entry, file) = try await entry(model, page)
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        try await until { page.elementReads >= 2 }
+        page.holdWords = true
+        page.element = 0.7
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the words of the link's page are being read")
+        let back = Task { await model.goBack() }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: Back is on its way")
+        page.answerWords()
+        await jump.value
+        #expect(model.keeper.anchor?.href != file.href.string, "the words of the page Back is leaving were taken")
+        page.land()
+        await back.value
     }
 
     /// Scrolled, a page never says where an element is: the restore doesn't wait for it.

@@ -5240,10 +5240,10 @@ final class ReaderModel {
     /// putting the open's place with no words back (`bareStillOwed`): then it is taken once the cover lifts.
     /// Returns the anchor taken, nil when none was.
     @discardableResult
-    func captureAnchor() async -> ReadingAnchor? {
+    func captureAnchor(forMove move: Int? = nil) async -> ReadingAnchor? {
         guard keeper.reflowing == nil, !deferAnchorWhileBareOwed() else { return nil }
         guard let (anchor, anchorLoc) = await page?.currentAnchor(), keeper.reflowing == nil,
-              !deferAnchorWhileBareOwed() else { return nil }
+              !deferAnchorWhileBareOwed(), move == nil || move == moves else { return nil }
         // Kept, the words of the page his jump left would pass for the jump's own, and the next layout change put them back.
         // Not once he touches that page: a swipe on it, the jump never arrived, is his page, with its words.
         if !touchedSinceLocation, isOfAFileHisJumpLeftUnderAReflow(anchorLoc) {
@@ -5848,7 +5848,8 @@ final class ReaderModel {
         back = nil
         await awaitedJumpEnded(move)
         await placeLink(link, jump: asked)
-        await captureAnchor()
+        // He can go Back meanwhile, before this read or during it: the page is Back's by then.
+        if moves == move { await captureAnchor(forMove: move) }
     }
 
     /// Where a link to an element landed, by the element, to find it again in another layout (anyhoo#1503). Readium's own
