@@ -12,6 +12,8 @@ final class RefusingPage: ReaderPage {
     var outcomes: [RefusedJumps.Outcome] = []
     private(set) var paths: [RefusedJumpCounts.Path] = []
     private(set) var drops: [RefusedJumps.Drop] = []
+    /// The places his jumps were sent to.
+    private(set) var sent: [Locator] = []
     /// Reads of a match's words: a search's settle on its match.
     private(set) var wordReads = 0
 
@@ -28,6 +30,7 @@ final class RefusingPage: ReaderPage {
     }
     func go(to link: ReadiumShared.Link) async {}
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
+        sent.append(locator)
         let outcome = next(path)
         await jumpWait?()
         if outcome.went { currentLocation = locator }
@@ -507,6 +510,75 @@ final class RefusingPage: ReaderPage {
         for _ in 0..<50 { await Task.yield() }
         #expect(o.saved?.href.string == swiped.href.string)
         #expect(o.saved?.locations.progression == 0.5, "closing the book lost his swipe")
+    }
+
+    /// The same with the book left open: the page he swiped to is where he is, so a fold keeps it.
+    @Test(.timeLimit(.minutes(1))) func aSwipeReportedDuringAJumpThatNeverWentIsWhereHeIs() async throws {
+        let o = try await open()
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.outcomes = [.gaveUp]
+        let swiped = place(o, 0.5, total: 0.32)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        let going = Task { try await make(.highlight, o) }
+        await held.arrival()
+        await o.model.locationDidChange(swiped)
+        await held.open()
+        try await going.value
+        for _ in 0..<200 where o.saved?.locations.progression != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(o.saved?.locations.progression == 0.5, "his swipe wasn't kept once the jump gave up")
+        #expect(o.model.keeper.anchor?.progression == 0.5, "a fold would put back the page before his swipe")
+        o.model.close()
+    }
+
+    /// The swipe's page can be read at once, but its report comes only after the jump began: it is never the jump's place.
+    @Test(.timeLimit(.minutes(1))) func aSwipeReportedDuringASlowJumpIsNeverTheJumpsPlace() async throws {
+        let o = try await open()
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.model.noteInteraction()
+        let swiped = place(o, 0.5, total: 0.32)
+        o.page.currentLocation = swiped
+        let going = Task { try await make(.highlight, o) }
+        await held.arrival()
+        await o.model.locationDidChange(swiped)
+        o.model.close()
+        #expect(o.saved?.href.string == o.publication.readingOrder[14].url().string, "the book reopens at his swipe")
+        await held.open()
+        try await going.value
+    }
+
+    /// A jump into a chapter not loaded yet names the file's start on its way: with a swipe just before it, closing there
+    /// still keeps where he asked to go.
+    @Test(.timeLimit(.minutes(1)), arguments: [Jump.highlight, .bookmark, .scrubber])
+    func aFilesStartOnTheWayOfAJumpAfterASwipeIsNeverHisPlace(_ jump: Jump) async throws {
+        let o = try await open()
+        let words = LeaveGate(), held = LeaveGate()
+        o.page.wordsWait = { [page = o.page] in
+            page.wordsWait = nil
+            await words.wait()
+        }
+        o.page.jumpWait = { await held.wait() }
+        let swiped = place(o, 0.5, total: 0.32)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        let report = Task { await o.model.locationDidChange(swiped) }
+        await words.arrival()
+        let going = Task { try await make(jump, o) }
+        await held.arrival()
+        await words.open()
+        await report.value
+        let target = try #require(o.page.sent.last)
+        try #require((target.locations.progression ?? 0) > 0, "setup: the jump goes partway into its file")
+        let start = target.copy(locations: { $0.progression = 0 }, text: { $0 = Locator.Text() })
+        o.page.currentLocation = start
+        await o.model.locationDidChange(start)
+        o.model.close()
+        #expect(o.saved?.href.string == target.href.string)
+        #expect(o.saved?.locations.progression == target.locations.progression, "the book reopens at the chapter's start")
+        await held.open()
+        try await going.value
     }
 
     /// Two quick swipes: the first one's page being kept never drops the second's, whose words are still being read.
