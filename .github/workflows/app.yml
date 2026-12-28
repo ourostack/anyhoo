@@ -881,8 +881,10 @@ jobs:
   # main's full run to a median 87 min and a full-list pull request to about 2 h, and they guarded a pool that main's
   # duplicate full runs kept busy. Main now runs nothing a merge queue or pull request already proved
   # (scripts/ci-proof.py), and a pull request's shards still wait in their lanes ("macOS lanes" above), which bound
-  # pull requests on their own. Measured 2026-11-15 to 11-17: the organization's macOS jobs peaked at 82 at once. On main each shard holds about
-  # 5 min of tests by its median pass on main (eight runs, 42605267361 to 42905906538). On a pull request a shard runs
+  # pull requests on their own. Measured 2026-11-15 to 11-17: the organization's macOS jobs peaked at 82 at once. On main each shard holds
+  # about 25 to 45 min of tests by its median pass there (13 runs, 51583192181 to 51995732265; #1494): getting a Mac
+  # ready takes about 9 min a job, so 56 shards of 4 to 40 min spent about 9 of a run's 23 Mac-hours on that, and main
+  # has 16 shard lanes, so more shards than lanes only wait. On a pull request a shard runs
   # its `pr_tests` only when its `pr_when` group is in `changes`' `fired`; every other shard reports from a no-op job.
   # Each shard's limit is 30 min of setup (the simulator wait step's own limit; gatefold#198), plus twice the sum of its
   # tests' slowest passes (the tests' budget), plus 5 for the test run's start and its stop's grace, plus 12 for the
@@ -918,7 +920,7 @@ jobs:
               RotationRepro/testRotateThenLeaveWhileTheRestoreWaitsOnHisKeptPlaceWithoutItsWords
             pr_tests: none
             cold: true
-            lane: 6
+            lane: 9
           - shard: ipad-rotate-midturn
             # Rotation: 182 + 160, then on main the ordinary rotate-then-leave, 545. It doesn't need to follow the
             # mid-turn tests: what guards #133 is ipad-rotate-restore's test that stalls the restore itself (#193).
@@ -934,7 +936,7 @@ jobs:
             # On a pull request: Place kept through a jump and a rotation (#130), on place changes (359 s).
             pr_when: place-jumps
             cold: true
-            lane: 1
+            lane: 12
           - shard: ipad-rotate-chapter-start
             # Main only, like ipad-rotate-stalled (gatefold#250), and the two leaves whose span is read late
             # (gatefold#346; the ordinary-reopen one is here for the budget, ipad-rotate-restore is full)
@@ -945,7 +947,7 @@ jobs:
             skip: ""
             pr_tests: none
             cold: true
-            lane: 4
+            lane: 8
           - shard: ipad-rotate-contents
             # Rotation, on this job's new iPad: 237, and the frames of a turn and back (gatefold#537), 150 estimated
             # from 44 locally; and a tap's turn then a rotation with the page he turned to answering late, 250 estimated
@@ -956,77 +958,46 @@ jobs:
             skip: ""
             pr_tests: none
             cold: true
-            lane: 8
-          - shard: ipad-place-portrait
-            # 299 s median
-            tests: >-
-              NavigationPlaceUITests/testReadInPortraitRotatedThenLeftKeepsHisFirstWords
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 3
-          - shard: ipad-place-numbers
-            # 303, and a turn whose chapter loads for 3 minutes after it lands, 361 (gatefold#94; here, not in
-            # ipad-taps-rest with its class, which would put lane 16 over its share)
-            tests: >-
-              NavigationPlaceUITests/testWithPageNumbersOnReadInPortraitRotatedThenLeftKeepsHisFirstWords
-              PageResponderUITests/testATurnSettlesOnceItsSlowChapterComes
-            skip: ""
-            pr_tests: none
-            cold: false
             lane: 6
-          - shard: ipad-place-loading
-            # 264 + 68
+          - shard: ipad-place-jumps
+            # 180 + 165, and a Contents jump into a chapter that stands still, answered and never answered: 120 each,
+            # estimated
+            # From ipad-place-justify-more: Main only: the other two of Justify's places, and the catch-all for new Justify tests
             tests: >-
-              NavigationPlaceUITests/testAJumpFromAPageStillLoadingStartsAtOnce CountingPlaceholderUITests/testAFreshOpenOnItsSideNeverLeavesTheNumbersSlotBlank
+              JumpStalledLoadUITests JustifyPlaceUITests NavigationPlaceUITests/testAContentsJumpKeepsThePlace NavigationPlaceUITests/testScrolledAfterTheLaunchReflowThenLeftKeepsWhereHeScrolled
+            skip: >-
+              JustifyPlaceUITests/testJustifyKeepsHisPageAtAnEighth JustifyPlaceUITests/testJustifyKeepsHisPageAtAThird
+            pr_tests: none
+            cold: false
+            lane: 11
+          - shard: ipad-place-scroll-stalled
+            # The switch to Scroll under a stalled reflow (gatefold#342), with its first script stalled, and with its page
+            # silent after the watchdog's restart (gatefold#1037): 280 + 280 + 200 (estimates) on CI; and the first turn after launch
+            # against the turns after it over three cold launches, 480 estimated. Those launches clear the app's shader cache, and classes run by name, so a class
+            # after F with short waits goes in another shard
+            # From ipad-place-numbers: 303, and a turn whose chapter loads for 3 minutes after it lands, 361 (gatefold#94)
+            # From ipad-place-loading: 264 + 68
+            tests: >-
+              PageStoppedAnsweringUITests FirstTurnUITests NavigationPlaceUITests/testScrolledAfterAStalledSwitchToScrollKeepsWhereHeScrolled NavigationPlaceUITests/testScrolledAfterASwitchToScrollWhoseScriptStalledKeepsWhereHeScrolled NavigationPlaceUITests/testWithPageNumbersOnReadInPortraitRotatedThenLeftKeepsHisFirstWords PageResponderUITests/testATurnSettlesOnceItsSlowChapterComes NavigationPlaceUITests/testAJumpFromAPageStillLoadingStartsAtOnce CountingPlaceholderUITests/testAFreshOpenOnItsSideNeverLeavesTheNumbersSlotBlank
             skip: ""
             pr_tests: none
             cold: false
             lane: 14
-          - shard: ipad-place-jumps
-            # 180 + 165, and a Contents jump into a chapter that stands still, answered and never answered: 120 each,
-            # estimated
+          - shard: ipad-place-shelf
+            # 155 + 155; and nothing moves out of sight: under the reader, after a count, on the shelf at rest (2026-11-29,
+            # estimates until main has run them)
+            # From ipad-place-finetune-more: Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
+            # From ipad-landing-more: Main only: a reopen lands on his page across a chapter opening, on a spread after two turns and on a spread whose left page opens a chapter (gatefold#197). Its tests are in scripts/ci-shards/
+            # From ipad-place-justify: Main only: Justify on and off keeps the page he was reading (build 47), two of its four places. Estimates
+            # until CI has run them, from 157 s locally each
+            # From ipad-place-finetune: Main only: Fine-Tune's font and text size keep the page he was reading (FineTunePlaceUITests). Estimates
+            # until CI has run them, from Justify's 270 on the iPad
             tests: >-
-              NavigationPlaceUITests/testAContentsJumpKeepsThePlace NavigationPlaceUITests/testScrolledAfterTheLaunchReflowThenLeftKeepsWhereHeScrolled
-              JumpStalledLoadUITests
+              NothingAnimatesUnseenUITests FineTunePlaceUITests NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace PositionUITests/testEveryPostureKeepsThePlace ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening JustifyPlaceUITests/testJustifyKeepsHisPageAtAnEighth JustifyPlaceUITests/testJustifyKeepsHisPageAtAThird
             skip: ""
             pr_tests: none
             cold: false
             lane: 1
-          - shard: ipad-place-scroll-stalled
-            # The switch to Scroll under a stalled reflow (gatefold#342), with its first script stalled, and with its page
-            # silent after the watchdog's restart (gatefold#1037): 280 + 280 + 200 (estimates) on CI, their own job so
-            # place-rest keeps its budget; and the first turn after launch against the turns after it over three cold
-            # launches, 480 estimated
-            tests: >-
-              NavigationPlaceUITests/testScrolledAfterAStalledSwitchToScrollKeepsWhereHeScrolled
-              NavigationPlaceUITests/testScrolledAfterASwitchToScrollWhoseScriptStalledKeepsWhereHeScrolled
-              PageStoppedAnsweringUITests
-              FirstTurnUITests
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 9
-          - shard: ipad-place-shelf
-            # 155 + 155; and nothing moves out of sight: under the reader, after a count, on the shelf at rest (2026-11-29,
-            # estimates until main has run them)
-            tests: >-
-              NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace PositionUITests/testEveryPostureKeepsThePlace
-              NothingAnimatesUnseenUITests
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 12
-          - shard: ipad-place-counting
-            # The catch-all for new placeholder tests: 85 + 40; and a change of posture plays a leaf only as the book
-            # opens or shuts, never half open to flat or scrolling (2026-11-27, estimates until CI has run them)
-            tests: >-
-              CountingPlaceholderUITests NavigationPlaceUITests/testTheOpeningCoverLetsTheControlsThrough PostureLeafUITests
-            skip: >-
-              CountingPlaceholderUITests/testAFreshOpenOnItsSideNeverLeavesTheNumbersSlotBlank
-            pr_tests: none
-            cold: false
-            lane: 8
           - shard: ipad-place-rest
             # The catch-all for new place tests: 200 + 200 + 244 + 224. The quick leave (gatefold#301) runs in ipad-place-late.
             tests: >-
@@ -1035,15 +1006,20 @@ jobs:
               NavigationPlaceUITests/testReadInPortraitRotatedThenLeftKeepsHisFirstWords NavigationPlaceUITests/testWithPageNumbersOnReadInPortraitRotatedThenLeftKeepsHisFirstWords NavigationPlaceUITests/testAJumpFromAPageStillLoadingStartsAtOnce NavigationPlaceUITests/testAContentsJumpKeepsThePlace NavigationPlaceUITests/testScrolledAfterTheLaunchReflowThenLeftKeepsWhereHeScrolled NavigationPlaceUITests/testScrolledAfterAStalledSwitchToScrollKeepsWhereHeScrolled NavigationPlaceUITests/testScrolledAfterASwitchToScrollWhoseScriptStalledKeepsWhereHeScrolled NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace NavigationPlaceUITests/testTheOpeningCoverLetsTheControlsThrough NavigationPlaceUITests/testAScrubberJumpLeftWhileItsChapterLoadsKeepsItsTarget NavigationPlaceUITests/testNoWordsAreReadUnderTheOpeningCover NavigationPlaceUITests/testTheCloudsOfferOverTheOpeningCoverTakesHisTap
             pr_tests: none
             cold: false
-            lane: 8
+            lane: 6
           - shard: ipad-place-late
             # Main only: the other half of what ipad-place-rest ran, 239 + 150 + 175 + 200 + 117 + 150
+            # From ipad-place-counting: The catch-all for new placeholder tests: 85 + 40; and a change of posture plays a leaf only as the book
+            # opens or shuts, never half open to flat or scrolling (2026-11-27, estimates until CI has run them)
+            # From ipad-place-portrait: 299 s median
+            # From ipad-landing: Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
             tests: >-
-              NavigationPlaceUITests/testAScrubberJumpLeftWhileItsChapterLoadsKeepsItsTarget NavigationPlaceUITests/testNoWordsAreReadUnderTheOpeningCover NavigationPlaceUITests/testTheCloudsOfferOverTheOpeningCoverTakesHisTap QuickLeaveUITests/testALeaveUnderTheReopensCoverAfterTheWatchdogKeepsHisPlace QuickLeaveUITests/testTurnsThenAQuickLeaveReopenOnTheLastTurnsPage QuickLeaveUITests/testAQuickLeaveWhileATurnLandsReopensOnItsPage
-            skip: ""
+              CountingPlaceholderUITests PostureLeafUITests NavigationPlaceUITests/testAScrubberJumpLeftWhileItsChapterLoadsKeepsItsTarget NavigationPlaceUITests/testNoWordsAreReadUnderTheOpeningCover NavigationPlaceUITests/testTheCloudsOfferOverTheOpeningCoverTakesHisTap QuickLeaveUITests/testALeaveUnderTheReopensCoverAfterTheWatchdogKeepsHisPlace QuickLeaveUITests/testTurnsThenAQuickLeaveReopenOnTheLastTurnsPage QuickLeaveUITests/testAQuickLeaveWhileATurnLandsReopensOnItsPage NavigationPlaceUITests/testTheOpeningCoverLetsTheControlsThrough NavigationPlaceUITests/testReadInPortraitRotatedThenLeftKeepsHisFirstWords ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
+            skip: >-
+              CountingPlaceholderUITests/testAFreshOpenOnItsSideNeverLeavesTheNumbersSlotBlank
             pr_tests: none
             cold: false
-            lane: 9
+            lane: 10
           - shard: ipad-rotate-stalled
             # Main only: 470 (#266's probe 43110085155, the slowest of 3 passes)
             tests: >-
@@ -1058,59 +1034,7 @@ jobs:
               RotationRepro/testRotateThenLeaveWhileTheRestoreWaitsWithItsSpanReadLate
             pr_tests: none
             cold: true
-            lane: 10
-          - shard: ipad-place-justify
-            # Main only: Justify on and off keeps the page he was reading (build 47), two of its four places. Estimates
-            # until CI has run them, from 157 s locally each
-            tests: >-
-              JustifyPlaceUITests/testJustifyKeepsHisPageAtAnEighth JustifyPlaceUITests/testJustifyKeepsHisPageAtAThird
-            skip: ""
-            pr_tests: none
-            cold: false
             lane: 5
-          - shard: ipad-place-justify-more
-            # Main only: the other two of Justify's places, and the catch-all for new Justify tests
-            tests: >-
-              JustifyPlaceUITests
-            skip: >-
-              JustifyPlaceUITests/testJustifyKeepsHisPageAtAnEighth JustifyPlaceUITests/testJustifyKeepsHisPageAtAThird
-            pr_tests: none
-            cold: false
-            lane: 3
-          - shard: ipad-place-finetune
-            # Main only: Fine-Tune's font and text size keep the page he was reading (FineTunePlaceUITests). Estimates
-            # until CI has run them, from Justify's 270 on the iPad
-            tests: >-
-              FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 7
-          - shard: ipad-landing
-            # Main only: a reopen lands on his page after a quick leave, mid chapter and with no turn (gatefold#197). Its tests are in scripts/ci-shards/
-            tests: >-
-              ReopenLandingUITests/testReopensOnHisPageAfterAQuickLeave
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 4
-          - shard: ipad-landing-more
-            # Main only: a reopen lands on his page across a chapter opening, on a spread after two turns and on a spread whose left page opens a chapter (gatefold#197). Its tests are in scripts/ci-shards/
-            tests: >-
-              ReopenLandingUITests/testReopensOnHisPageAcrossAChapterOpening
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 7
-          - shard: ipad-place-finetune-more
-            # Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
-            tests: >-
-              FineTunePlaceUITests
-            skip: >-
-              FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage
-            pr_tests: none
-            cold: false
-            lane: 4
     permissions:
       contents: read
       actions: write
@@ -1139,26 +1063,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: ipad-undo-underway
-            # 224 + 98
-            tests: >-
-              PlaceUndoUITests/testATapWhileAJumpIsUnderWayLandsWhereHeChose PlaceUndoUITests/testATapAboveYourPageClosesItAndKeepsThePage
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 15
-          - shard: ipad-undo-chapter
-            # 173 + 127
-            tests: >-
-              PlaceUndoUITests/testAChaptersFirstPageTurnsBackByTapAndBySwipe PlaceUndoUITests/testAJumpIsOneTapToUndoWithTheControlsHidden
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 14
           - shard: ipad-undo-edge
             # 128 + 110
+            # From ipad-undo-underway: 224 + 98
+            # From ipad-undo-chapter: 173 + 127
             tests: >-
-              PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter
+              PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter PlaceUndoUITests/testATapWhileAJumpIsUnderWayLandsWhereHeChose PlaceUndoUITests/testATapAboveYourPageClosesItAndKeepsThePage PlaceUndoUITests/testAChaptersFirstPageTurnsBackByTapAndBySwipe PlaceUndoUITests/testAJumpIsOneTapToUndoWithTheControlsHidden
             skip: ""
             pr_tests: >-
               PlaceUndoUITests/testATouchOnTheScrubberNeverJumps
@@ -1167,7 +1077,7 @@ jobs:
             # On a pull request: Place, no accidental jumps and one-tap undo, on place and launch changes (339 s; the undo test is noisy, #196).
             pr_when: place-undo
             cold: false
-            lane: 9
+            lane: 15
           - shard: ipad-undo-rest
             # The catch-all for new undo tests: 94, the spread's left edge, and the jumps whose veil lets go (9.8 min: the slowest passes, 190 s, 179 s, 124 s and 95 s)
             tests: >-
@@ -1176,7 +1086,7 @@ jobs:
               PlaceUndoUITests/testATapWhileAJumpIsUnderWayLandsWhereHeChose PlaceUndoUITests/testATapAboveYourPageClosesItAndKeepsThePage PlaceUndoUITests/testAChaptersFirstPageTurnsBackByTapAndBySwipe PlaceUndoUITests/testAJumpIsOneTapToUndoWithTheControlsHidden PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter
             pr_tests: none
             cold: false
-            lane: 15
+            lane: 10
     permissions:
       contents: read
       actions: write
@@ -1207,8 +1117,11 @@ jobs:
         include:
           - shard: ipad-taps-quick
             # 202 + 83
+            # From ipad-taps-furniture: 130 + 129 + 86;
+            # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): a quick touch in landscape, a
+            # key's turn after a slow chapter, a late long press, a long press heard late, and a standby two seconds in
             tests: >-
-              FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch
+              PageFurnitureUITests FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnceInLandscape PageResponderUITests/testAKeysTurnLandsAfterASlowChapter PageResponderUITests/testALateLongPressOffersOneMenu PageResponderUITests/testALongPressHeardLateIsNeverATap PageResponderUITests/testTheFirstKeyTurnsWithAStandbyTwoSecondsIn
             skip: ""
             pr_tests: >-
               FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce
@@ -1217,88 +1130,51 @@ jobs:
             # On a pull request: Page and taps: quick touches (#175), a row name, spread turns, on chrome, curl and settings changes (334 s).
             pr_when: taps
             cold: false
-            lane: 8
+            lane: 11
           - shard: ipad-taps-rest
             # Keys and a long press (swift-toolkit#9), and turn-zone taps caught before WebKit's. With Fine-Tune's,
             # margin and swallowed taps it ran 103 min at the median and 110 at most on main (9 runs, 2026-12-06 to
-            # 12-07) and set the length of every main run, so most of its tests went to the four ipad-taps shards
-            # below with the most room, by their measured times: each shard's slowest run would have been about 39 min.
+            # 12-07) and set the length of every main run, so most of its tests went to other ipad-taps shards
+            # with the most room, by their measured times.
+            # From ipad-taps-landscape-more: Main only, every tap (#200): 165 + 146;
+            # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): a fresh spread's margin taps,
+            # long presses never a tap or left without a menu, a standby that appears again, and a turn-zone tap turning
+            # once
             tests: >-
-              PageResponderUITests TurnZoneTapUITests
+              PageResponderUITests TurnZoneTapUITests FineTuneTapUITests/testEveryTapFlipsPageNumbersLandscape FineTuneTapUITests/testEveryTapFlipsPositionLabelLandscape MarginTapUITests/testEveryMarginTapOnAFreshSpreadTurns
             skip: >-
-              PageResponderUITests/testATurnSettlesOnceItsSlowChapterComes
-              PageResponderUITests/testALongPressIsNeverATap PageResponderUITests/testALongPressLeftWithoutAMenuIsOfferedOneAtTheLastLook PageResponderUITests/testTheFirstKeyTurnsWithAStandbyThatAppearsAgain TurnZoneTapUITests/testATurnZoneTapTurnsOnceAndIsCaught PageResponderUITests/testASelectionKeepsItsKeys PageResponderUITests/testAStalledChapterSaysWhereItStands PageResponderUITests/testATapForTheControlsLeavesTheKeysWithTheReader TurnZoneTapUITests/testTheWayPastTheCoverWaitsOutASlowChapter PageResponderUITests/testAKeysTurnLandsAfterASlowChapter PageResponderUITests/testALateLongPressOffersOneMenu PageResponderUITests/testALongPressHeardLateIsNeverATap PageResponderUITests/testTheFirstKeyTurnsWithAStandbyTwoSecondsIn PageResponderUITests/testAChapterStillAfterItsAnswerIsLoadedAgainAndShows PageResponderUITests/testKeysTurnAfterATapsTurn PageResponderUITests/testTheFirstKeyTurnsWithAStandbyFiveSecondsIn PageResponderUITests/testThePageAnswersKeysSelectionAndVoiceOverThroughTurns PageResponderUITests/testTypingKeepsItsKeys
+              PageResponderUITests/testATurnSettlesOnceItsSlowChapterComes PageResponderUITests/testASelectionKeepsItsKeys PageResponderUITests/testAStalledChapterSaysWhereItStands PageResponderUITests/testATapForTheControlsLeavesTheKeysWithTheReader TurnZoneTapUITests/testTheWayPastTheCoverWaitsOutASlowChapter PageResponderUITests/testAKeysTurnLandsAfterASlowChapter PageResponderUITests/testALateLongPressOffersOneMenu PageResponderUITests/testALongPressHeardLateIsNeverATap PageResponderUITests/testTheFirstKeyTurnsWithAStandbyTwoSecondsIn PageResponderUITests/testAChapterStillAfterItsAnswerIsLoadedAgainAndShows PageResponderUITests/testKeysTurnAfterATapsTurn PageResponderUITests/testTheFirstKeyTurnsWithAStandbyFiveSecondsIn PageResponderUITests/testThePageAnswersKeysSelectionAndVoiceOverThroughTurns PageResponderUITests/testTypingKeepsItsKeys
             pr_tests: none
             cold: false
-            lane: 7
-          - shard: ipad-taps-edges
-            # Main only: a 20-pt brush turns nothing and taps at 3% and 97% of the window turn, both ways up
-            # (gatefold#536; estimates until CI has timed them), and a brush whose lay-back goes unreported keeps the
-            # place on his page (run 46302878010), and one whose scroll view comes back late leaves his page's words
-            # and bookmark (gatefold#855), also when the page's own script comes back after the scroll view
-            # (run 46805826419)
-            tests: >-
-              MarginTapUITests/testABrushNeverTurnsInPortrait MarginTapUITests/testABrushNeverTurnsOnItsSide MarginTapUITests/testABrushWhoseLayBackGoesUnreportedKeepsThePlaceOnHisPage MarginTapUITests/testABrushWhoseScrollComesBackLateLeavesThePagesWordsAndBookmark MarginTapUITests/testABrushWhosePageComesBackAfterItsScrollViewLeavesThePagesWordsAndBookmark MarginTapUITests/testAnEdgeTapAlwaysTurnsInPortrait MarginTapUITests/testAnEdgeTapAlwaysTurnsOnItsSide
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 13
-          - shard: ipad-taps-furniture
-            # 130 + 129 + 86;
-            # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): a quick touch in landscape, a
-            # key's turn after a slow chapter, a late long press, a long press heard late, and a standby two seconds in
-            tests: >-
-              PageFurnitureUITests
-              FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnceInLandscape PageResponderUITests/testAKeysTurnLandsAfterASlowChapter PageResponderUITests/testALateLongPressOffersOneMenu PageResponderUITests/testALongPressHeardLateIsNeverATap PageResponderUITests/testTheFirstKeyTurnsWithAStandbyTwoSecondsIn
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 11
-          - shard: ipad-taps-portrait
-            # Main only, every tap, one switch each (#200): 168 + 135
-            tests: >-
-              FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 1
+            lane: 8
           - shard: ipad-taps-portrait-more
             # Main only, every tap (#200): 120 + 129 + 149;
             # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): a selection keeping its keys, a
             # stalled chapter saying so, a tap for the controls leaving the keys, taps after swipes, a jump and a
             # reflow, and the way past the cover
+            # From ipad-taps-portrait: Main only, every tap, one switch each (#200): 168 + 135
             tests: >-
-              FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftLandscape
-              PageResponderUITests/testASelectionKeepsItsKeys PageResponderUITests/testAStalledChapterSaysWhereItStands PageResponderUITests/testATapForTheControlsLeavesTheKeysWithTheReader SwallowedTapUITests/testATapWhileAReflowHidesThePageIsAnswered SwallowedTapUITests/testTapsAfterSwipesAndAJumpAreAnswered TurnZoneTapUITests/testTheWayPastTheCoverWaitsOutASlowChapter
+              FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftLandscape PageResponderUITests/testASelectionKeepsItsKeys PageResponderUITests/testAStalledChapterSaysWhereItStands PageResponderUITests/testATapForTheControlsLeavesTheKeysWithTheReader SwallowedTapUITests/testATapWhileAReflowHidesThePageIsAnswered SwallowedTapUITests/testTapsAfterSwipesAndAJumpAreAnswered TurnZoneTapUITests/testTheWayPastTheCoverWaitsOutASlowChapter FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait
             skip: ""
             pr_tests: none
             cold: false
-            lane: 7
+            lane: 15
           - shard: ipad-taps-landscape
             # Main only, every tap (#200): 295; and the controls settle each time they come up, 160 estimated;
             # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): Fine-Tune's words whole, a
             # chapter loaded again, keys after a tap's turn, a standby five seconds in, VoiceOver through turns, and
             # typing
+            # From ipad-taps-edges: Main only: a 20-pt brush turns nothing and taps at 3% and 97% of the window turn, both ways up
+            # (gatefold#536; estimates until CI has timed them), and a brush whose lay-back goes unreported keeps the
+            # place on his page (run 46302878010), and one whose scroll view comes back late leaves his page's words
+            # and bookmark (gatefold#855), also when the page's own script comes back after the scroll view
+            # (run 46805826419)
             tests: >-
-              FineTuneTapUITests/testEveryTapFlipsJustifyLandscape
-              ControlsSettleUITests
-              FineTuneTapUITests/testFineTuneShowsEveryWordWhole PageResponderUITests/testAChapterStillAfterItsAnswerIsLoadedAgainAndShows PageResponderUITests/testKeysTurnAfterATapsTurn PageResponderUITests/testTheFirstKeyTurnsWithAStandbyFiveSecondsIn PageResponderUITests/testThePageAnswersKeysSelectionAndVoiceOverThroughTurns PageResponderUITests/testTypingKeepsItsKeys
+              ControlsSettleUITests FineTuneTapUITests/testEveryTapFlipsJustifyLandscape FineTuneTapUITests/testFineTuneShowsEveryWordWhole PageResponderUITests/testAChapterStillAfterItsAnswerIsLoadedAgainAndShows PageResponderUITests/testKeysTurnAfterATapsTurn PageResponderUITests/testTheFirstKeyTurnsWithAStandbyFiveSecondsIn PageResponderUITests/testThePageAnswersKeysSelectionAndVoiceOverThroughTurns PageResponderUITests/testTypingKeepsItsKeys MarginTapUITests/testABrushNeverTurnsInPortrait MarginTapUITests/testABrushNeverTurnsOnItsSide MarginTapUITests/testABrushWhoseLayBackGoesUnreportedKeepsThePlaceOnHisPage MarginTapUITests/testABrushWhoseScrollComesBackLateLeavesThePagesWordsAndBookmark MarginTapUITests/testABrushWhosePageComesBackAfterItsScrollViewLeavesThePagesWordsAndBookmark MarginTapUITests/testAnEdgeTapAlwaysTurnsInPortrait MarginTapUITests/testAnEdgeTapAlwaysTurnsOnItsSide
             skip: ""
             pr_tests: none
             cold: false
-            lane: 2
-          - shard: ipad-taps-landscape-more
-            # Main only, every tap (#200): 165 + 146;
-            # and from ipad-taps-rest, by measured time (main runs 2026-12-06 to 12-07): a fresh spread's margin taps,
-            # long presses never a tap or left without a menu, a standby that appears again, and a turn-zone tap turning
-            # once
-            tests: >-
-              FineTuneTapUITests/testEveryTapFlipsPageNumbersLandscape FineTuneTapUITests/testEveryTapFlipsPositionLabelLandscape
-              MarginTapUITests/testEveryMarginTapOnAFreshSpreadTurns PageResponderUITests/testALongPressIsNeverATap PageResponderUITests/testALongPressLeftWithoutAMenuIsOfferedOneAtTheLastLook PageResponderUITests/testTheFirstKeyTurnsWithAStandbyThatAppearsAgain TurnZoneTapUITests/testATurnZoneTapTurnsOnceAndIsCaught
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 12
+            lane: 13
     permissions:
       contents: read
       actions: write
@@ -1330,8 +1206,9 @@ jobs:
           - shard: ipad-reviewer-smoke
             # The PR smoke: the last page's number is the count (#30), and the reader fits its window: 169 + 80 + 77.
             # On main, App Review's path too: a fresh install with no account reads a bundled classic.
+            # From ipad-reviewer-spread: Main only: 358 + 99
             tests: >-
-              ReviewerChecksUITests/testTheLastPagesNumberIsTheCount WindowFitUITests NoAccountUITests
+              WindowFitUITests NoAccountUITests ReviewerChecksUITests/testTheLastPagesNumberIsTheCount PageNumberUITests/testOnASpreadEveryTurnMovesOnTwoPages SpreadTurnSettleUITests/testSpreadTurnsLandWithoutSliding
             skip: ""
             pr_tests: >-
               NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace
@@ -1339,44 +1216,7 @@ jobs:
             # On a pull request: iPad smoke, on every app change: open, leave and reopen on his page; a tap turns back (285 s).
             pr_when: smoke
             cold: false
-            lane: 6
-          - shard: ipad-reviewer-controls
-            # Main only: 900, the first two of five reopens (the other three are ipad-reviewer-controls-more), then one
-            # reopen whose columns come late
-            tests: >-
-              ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords1
-              ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords2
-              ReopenAfterControlsUITests/testAReturnWhoseColumnsComeLateShowsTheSameWords
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 10
-          - shard: ipad-reviewer-controls-more
-            # Main only: 1211, the other three reopens
-            tests: >-
-              ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords3
-              ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords4
-              ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords5
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 10
-          - shard: ipad-reviewer-numbers
-            # Main only: 926
-            tests: >-
-              ReviewerChecksUITests/testPageNumbersAreOnOrOffInEveryBook
-            skip: ""
-            pr_tests: none
-            cold: false
             lane: 13
-          - shard: ipad-reviewer-spread
-            # Main only: 358 + 99
-            tests: >-
-              PageNumberUITests/testOnASpreadEveryTurnMovesOnTwoPages SpreadTurnSettleUITests/testSpreadTurnsLandWithoutSliding
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 15
           - shard: ipad-reviewer-rest
             # Main only, the catch-all for new reviewer checks: 842 + 88, about 240 for one column on a portrait page (#303),
             # about 90 for the pages behind the shelf staying out of accessibility (#357), and about 20 for the shelf
@@ -1384,14 +1224,14 @@ jobs:
             # for the reader's sign-in slip (build 53), an estimated 135 for the arrival note covering nothing, an
             # estimated 120 for the asked-for book opening as it lands (#432), and an estimated 270 for one tap opening a
             # book in the Cloud, and 167 for our own work holding the shelf at most 100 ms after launch
+            # From ipad-reviewer-numbers: Main only: 926
             tests: >-
-              ReviewerChecksUITests SingleColumnUITests ShelfAccessibilityUITests ReaderVisibleTextUITests ControlsOverPageUITests
-              SignInPromptUITests ArrivalNoteUITests AskedBookOpensUITests OpenAfterDownloadUITests LaunchHoldUITests
+              ReviewerChecksUITests SingleColumnUITests ShelfAccessibilityUITests ReaderVisibleTextUITests ControlsOverPageUITests SignInPromptUITests ArrivalNoteUITests AskedBookOpensUITests OpenAfterDownloadUITests LaunchHoldUITests
             skip: >-
-              ReviewerChecksUITests/testTheLastPagesNumberIsTheCount ReviewerChecksUITests/testPageNumbersAreOnOrOffInEveryBook ReviewerChecksUITests/testEveryReopenReturnsTheSameWords
+              ReviewerChecksUITests/testTheLastPagesNumberIsTheCount ReviewerChecksUITests/testEveryReopenReturnsTheSameWords
             pr_tests: none
             cold: false
-            lane: 3
+            lane: 4
           - shard: ipad-reviewer-contents
             # Main only: Contents closes on a swipe down from its header or its list's top, and on a pull past the list's
             # top, and never on flicks through the list, and opens on a tap as the controls come up, and a jump to
@@ -1402,15 +1242,18 @@ jobs:
             skip: ""
             pr_tests: none
             cold: false
-            lane: 9
+            lane: 14
           - shard: ipad-reviewer-reopen
-            # Main only: 994, out of ipad-reviewer-rest, as duo-reviewer-reopen is on the Duo
+            # Main only: 994
+            # From ipad-reviewer-controls: Main only: 900, the first two of five reopens, then one
+            # reopen whose columns come late
+            # From ipad-reviewer-controls-more: Main only: 1211, the other three reopens
             tests: >-
-              ReviewerChecksUITests/testEveryReopenReturnsTheSameWords
+              ReviewerChecksUITests/testEveryReopenReturnsTheSameWords ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords1 ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords2 ReopenAfterControlsUITests/testAReturnWhoseColumnsComeLateShowsTheSameWords ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords3 ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords4 ReopenAfterControlsUITests/testAReturnAfterTheControlsAndNumbersShowsTheSameWords5
             skip: ""
             pr_tests: none
             cold: false
-            lane: 4
+            lane: 9
     permissions:
       contents: read
       actions: write
@@ -1441,56 +1284,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: duo-taps-portrait
-            # Every tap, alone: 374
-            tests: >-
-              FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 13
-          - shard: duo-taps-quick
-            # 176 + 64
-            tests: >-
-              FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 12
-          - shard: duo-taps-rest
-            # The catch-all for new Fine-Tune tests: 133, and the landscape every-tap test, which skips on the Duo
-            tests: >-
-              FineTuneTapUITests
-            skip: >-
-              FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch
-            pr_tests: none
-            cold: false
-            lane: 4
-          - shard: duo-position
-            # 151 + 137, and the tabletop deck floating over the page and going at a tap in every reading mode (estimates
-            # of 150 each until CI has run them: about 50, 40 and 40 s locally)
-            tests: >-
-              PositionUITests/testTabletopDeckTurnsAndResizes PositionUITests/testFontChangeKeepsThePlace TabletopDeckUITests
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 11
           - shard: duo-position-rest
             # The catch-all for new position tests: 66, rotation and posture, the quick leave (gatefold#301), and the
             # reader's layout holding still on the Duo (build 39)
-            tests: >-
-              PositionUITests QuickLeaveUITests DuoLayoutUITests
-            skip: >-
-              PositionUITests/testTabletopDeckTurnsAndResizes PositionUITests/testFontChangeKeepsThePlace
-            pr_tests: none
-            cold: false
-            lane: 2
-          - shard: duo-sheets
-            # A sheet closed without choosing keeps his place (gatefold#535): Contents pulled away or closed after a
+            # From duo-taps-portrait: every tap: 374
+            # From duo-sheets: A sheet closed without choosing keeps his place (gatefold#535): Contents pulled away or closed after a
             # scroll, Fine-Tune closed after Justify (estimates until CI has run them)
             tests: >-
-              SheetDismissPlaceUITests
-            skip: ""
+              PositionUITests QuickLeaveUITests DuoLayoutUITests SheetDismissPlaceUITests FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait
+            skip: >-
+              PositionUITests/testTabletopDeckTurnsAndResizes PositionUITests/testFontChangeKeepsThePlace
             pr_tests: none
             cold: false
             lane: 2
@@ -1498,95 +1301,66 @@ jobs:
             # Contents closes on a swipe down from its header or its list's top, and on a pull past the list's top, and
             # never on flicks through the list, and opens on a tap as the controls come up; a Contents jump's chapter that
             # never places its page is reloaded and shown (estimates until CI has run them)
+            # From duo-justify: Main only: Justify on and off keeps the page he was reading on the cover screen, where every new look
+            # reworked the margins the book opened with, and a reopen came back on other pages (build 47). Estimates
+            # until CI has run them, from 66 to 125 s locally
+            # From duo-position: 151 + 137, and the tabletop deck floating over the page and going at a tap in every reading mode (estimates
+            # of 150 each until CI has run them: about 50, 40 and 40 s locally)
+            # From duo-taps-quick: 176 + 64
             tests: >-
-              ContentsCloseUITests ControlsTapUITests ChapterNeverPlacedUITests
+              ContentsCloseUITests ControlsTapUITests ChapterNeverPlacedUITests JustifyPlaceUITests TabletopDeckUITests PositionUITests/testTabletopDeckTurnsAndResizes PositionUITests/testFontChangeKeepsThePlace FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch
             skip: ""
             pr_tests: none
             cold: false
-            lane: 5
+            lane: 3
           - shard: duo-scroll
             # Scroll mode keeps the place: a sideways swipe, a status-bar tap, a chapter's end and back, and a turn after
             # a scroll (gatefold#650); and the Back pill stands clear of every line, paged and scrolling (#1225)
             # (estimates until CI has run them)
+            # From duo-reviewer-reopen: Main only: 791
+            # From duo-feel-closed: Main only: Ouro Feel over the reader on the folded Duo, scroll and paged (FeelReaderUITests): an estimate
+            # of 300 each until CI has timed them, and an estimated 180 for a page that never comes up
             tests: >-
-              ScrollModeUITests BackPillClearOfTextUITests
+              ScrollModeUITests BackPillClearOfTextUITests ReviewerChecksUITests/testEveryReopenReturnsTheSameWords FeelReaderUITests/testClosedScroll FeelReaderUITests/testClosedPaged FeelReaderUITests/testAPageThatNeverComesUpFailsAsThat
             skip: ""
             # On a pull request: the turn after a scroll, on place changes.
             pr_tests: >-
               ScrollModeUITests/testATurnAfterAScrollKeepsTheScrolledPlace
             pr_when: place-jumps
             cold: false
-            lane: 14
+            lane: 12
           - shard: duo-pagenumber
             # A page a turn, and a reopen keeps the numbers: 295
+            # From duo-reviewer-rest: Main only, the catch-all for new reviewer checks: 964 + 204 (the default spread skips on the Duo), about
+            # 240 for one column on the cover screen (#303), about 60 for showing the controls moving no line (build 53),
+            # about 45 for a sideways drag in scroll moving no line (2026-11-27), and an estimated 135 for the arrival note
+            # covering nothing, and an estimated 200 for our own work holding the shelf at most 100 ms after launch
+            # From duo-reviewer-numbers: Main only: 1075, out of duo-reviewer-rest
+            # From duo-place-finetune: Main only: Fine-Tune's font and text size keep the page he was reading on the cover screen
+            # (FineTunePlaceUITests). Estimates until CI has run them, from Justify's 200 on the Duo
             tests: >-
-              PageNumberUITests/testEveryTurnMovesOnAPageAndAReopenKeepsTheNumbers
-            skip: ""
+              ReviewerChecksUITests SingleColumnUITests ControlsOverPageUITests SidewaysPanUITests ArrivalNoteUITests LaunchHoldUITests PageNumberUITests/testEveryTurnMovesOnAPageAndAReopenKeepsTheNumbers FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage
+            skip: >-
+              ReviewerChecksUITests/testEveryReopenReturnsTheSameWords
             pr_tests: >-
               PageNumberUITests/testEveryTurnMovesOnAPageAndAReopenKeepsTheNumbers
               PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly
             # On a pull request: Duo smoke, on every app change: turns, a reopen keeps the numbers, a tap turns back (358 s).
             pr_when: smoke
             cold: false
-            lane: 5
+            lane: 7
           - shard: duo-turnback
             # The folded Duo's turn checks (#61): within 12 reads and 24 looks, a TURNWAIT line each: 120 + 99, about
             # 600 for the listing's page scene reading ready 0 on eight opens, a link and a highlight in a turn zone
             # still open (the iPad's text never reaches one, so they run here), and the first turn after launch against the
-            # turns after it over three cold launches, 480 estimated
+            # turns after it over three cold launches, 480 estimated (they clear the shader cache: see
+            # ipad-place-scroll-stalled)
+            # From duo-place-finetune-more: Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
+            # From duo-taps-rest: The catch-all for new Fine-Tune tests: 133, and the landscape every-tap test, which skips on the Duo
             tests: >-
-              PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter
-              FirstLayoutAnchorUITests/testThePageSceneReadsReadyZeroOnEveryOpen
-              TurnZoneTapUITests/testALinkInATurnZoneStillOpens TurnZoneTapUITests/testAHighlightInATurnZoneStillOpens FirstTurnUITests
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 13
-          - shard: duo-reviewer-reopen
-            # Main only: 791
-            tests: >-
-              ReviewerChecksUITests/testEveryReopenReturnsTheSameWords
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 12
-          - shard: duo-reviewer-rest
-            # Main only, the catch-all for new reviewer checks: 964 + 204 (the default spread skips on the Duo), about
-            # 240 for one column on the cover screen (#303), about 60 for showing the controls moving no line (build 53),
-            # about 45 for a sideways drag in scroll moving no line (2026-11-27), and an estimated 135 for the arrival note
-            # covering nothing, and an estimated 200 for our own work holding the shelf at most 100 ms after launch
-            tests: >-
-              ReviewerChecksUITests SingleColumnUITests ControlsOverPageUITests SidewaysPanUITests ArrivalNoteUITests
-              LaunchHoldUITests
+              FirstTurnUITests FineTunePlaceUITests FineTuneTapUITests PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter FirstLayoutAnchorUITests/testThePageSceneReadsReadyZeroOnEveryOpen TurnZoneTapUITests/testALinkInATurnZoneStillOpens TurnZoneTapUITests/testAHighlightInATurnZoneStillOpens
             skip: >-
-              ReviewerChecksUITests/testEveryReopenReturnsTheSameWords ReviewerChecksUITests/testPageNumbersAreOnOrOffInEveryBook
-            pr_tests: none
-            cold: false
-            lane: 11
-          - shard: duo-reviewer-numbers
-            # Main only: 1075, out of duo-reviewer-rest
-            tests: >-
-              ReviewerChecksUITests/testPageNumbersAreOnOrOffInEveryBook
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 14
-          - shard: duo-justify
-            # Main only: Justify on and off keeps the page he was reading on the cover screen, where every new look
-            # reworked the margins the book opened with, and a reopen came back on other pages (build 47). Estimates
-            # until CI has run them, from 66 to 125 s locally
-            tests: >-
-              JustifyPlaceUITests
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 15
-          - shard: duo-feel-closed
-            # Main only: Ouro Feel over the reader on the folded Duo, scroll and paged (FeelReaderUITests): an estimate
-            # of 300 each until CI has timed them, and an estimated 180 for a page that never comes up
-            tests: >-
-              FeelReaderUITests/testClosedScroll FeelReaderUITests/testClosedPaged FeelReaderUITests/testAPageThatNeverComesUpFailsAsThat
-            skip: ""
+              FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage FineTuneTapUITests/testEveryTapFlipsJustifyPortrait FineTuneTapUITests/testEveryTapFlipsPageNumbersPortrait FineTuneTapUITests/testEveryTapFlipsPositionLabelPortrait FineTuneTapUITests/testEveryTapFlipsPagesLeftPortrait FineTuneTapUITests/testAQuickTouchChangesEverySwitchOnce FineTuneTapUITests/testATapOnTheRowsNameChangesItsSwitch
             pr_tests: none
             cold: false
             lane: 5
@@ -1600,25 +1374,7 @@ jobs:
             pr_tests: none
             cold: false
             hinge: true
-            lane: 6
-          - shard: duo-place-finetune
-            # Main only: Fine-Tune's font and text size keep the page he was reading on the cover screen
-            # (FineTunePlaceUITests). Estimates until CI has run them, from Justify's 200 on the Duo
-            tests: >-
-              FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage
-            skip: ""
-            pr_tests: none
-            cold: false
-            lane: 10
-          - shard: duo-place-finetune-more
-            # Main only: line spacing and margins, and the catch-all for new Fine-Tune place tests
-            tests: >-
-              FineTunePlaceUITests
-            skip: >-
-              FineTunePlaceUITests/testAFontChangeKeepsHisPage FineTunePlaceUITests/testATextSizeChangeKeepsHisPage
-            pr_tests: none
-            cold: false
-            lane: 11
+            lane: 7
     permissions:
       contents: read
       actions: write
