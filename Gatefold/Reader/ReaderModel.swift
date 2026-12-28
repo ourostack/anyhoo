@@ -2079,6 +2079,8 @@ final class ReaderModel {
         let progression: Double?
         var isBack = false
         var turnedOneAway = false
+        /// It has found its own page (a Contents entry inside a file), and names it itself.
+        var namesItsPage = false
         /// The page last reported as his before it, never an overtaken jump's.
         let from: Locator?
         /// He asked for it on a page he had just turned to, not kept yet.
@@ -2122,7 +2124,7 @@ final class ReaderModel {
     /// its spot, and the place read for it from the file's text can be a page off. No report there tells whose page it is,
     /// so the page on screen once it stands is kept (`keepPageOnceShown`, anyhoo#1573).
     private var sharesItsFileUnplaced: Bool {
-        guard let jump = awaitedJump, jump.move == moves, let href = jump.href else { return false }
+        guard let jump = awaitedJump, jump.move == moves, !jump.namesItsPage, let href = jump.href else { return false }
         let overtaken = overtakenTargets.filter { ContentsIndex.sameResource($0.href, href) }
         return !overtaken.isEmpty && (placeInItsFile(of: jump) == nil || overtaken.contains { $0.progression == nil })
     }
@@ -6136,6 +6138,7 @@ final class ReaderModel {
             }
             beforeLandingWrite?()
         }
+        if awaitedJump?.move == move { awaitedJump?.namesItsPage = true }
         await locationDidChange(here, hisMove: leftOnItsWay, asGiven: leftOnItsWay || !named)
         if leftOnItsWay {
             if landed, claimedMove == move { claimedMove = nil }

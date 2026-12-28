@@ -244,6 +244,25 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(second, "the link's place was kept over the jump's", looks: 400)
     }
 
+    /// A Contents entry inside the file finds its own page, so that page is kept as the jump ends: closing the book right
+    /// away loses nothing (anyhoo#1573).
+    @Test(arguments: [false, true]) func aContentsEntryInTheFileIsSavedAtOnce(afterALink: Bool) async throws {
+        let o = try await open()
+        let (link, file, at) = try await link(to: .found, in: o)
+        if afterALink { await o.model.follow(link) } else { await o.model.go(to: try o.place(file, at), rememberBack: true) }
+        o.page.holds = true
+        let entry = TOCEntry(id: 902, title: "Partway", level: 0, link: ReadiumShared.Link(href: "\(link.href.prefix { $0 != "#" })#partway", mediaType: link.mediaType), progression: 0.4)
+        let jump = Task { await o.model.go(to: entry) }
+        try await o.untilHeld()
+        // Where the page finds "partway" (`LateReportPage.progression(ofFragment:)`).
+        let shown = try o.place(file, 0.5)
+        o.page.currentLocation = shown
+        o.page.release()
+        await jump.value
+        o.model.close()
+        try await o.expectSaved(shown, "the entry's page wasn't kept as its jump ended")
+    }
+
     /// The two go to neighbouring pages. A page is named by its start and a jump by a place on it, so the first one's page
     /// can be nearer where the second goes than where it went itself (anyhoo#1573).
     @Test(arguments: [false, true]) func theSecondOfTwoNeighbouringPagesIsSaved(linkFirst: Bool) async throws {
