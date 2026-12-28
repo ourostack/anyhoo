@@ -422,8 +422,10 @@ import WebKit
         let shown = try await settled(Self.side)
         defer { shown.end() }
         let (four, five) = (try shown.page(4).href.string, try shown.page(5).href.string)
-        try await pick(4, in: shown)
-        _ = try await saved(shown, reaching: 4)
+        // Contents lists no page 4.
+        try await jump(.bookmark, to: 4, in: shown)
+        let first = try await saved(shown, reaching: 4)
+        try #require(first == four, "setup: page 4 is his")
         await shown.model.toggleBookmark()
         try await pick(5, in: shown)
         _ = try await saved(shown, reaching: 5)
@@ -445,12 +447,17 @@ import WebKit
         try #require(shown.host.currentLocation?.href.string == five, "setup: page 5 is his")
         for (forward, left) in [(true, 6), (false, 4)] {
             let wanted = try shown.page(left).href.string, there = HangGuard()
-            while shown.pages.first != wanted, !there.hasPassed {
-                _ = forward ? await shown.host.navigator.goForward(options: .init(animated: false))
+            // Asked again only when refused: Readium names the page once it has loaded, and a second ask goes past it.
+            while !there.hasPassed {
+                let taken = forward ? await shown.host.navigator.goForward(options: .init(animated: false))
                     : await shown.host.navigator.goBackward(options: .init(animated: false))
-                try await Task.sleep(for: .milliseconds(500))
+                if taken { break }
+                try await Task.sleep(for: .milliseconds(100))
             }
+            while shown.pages.first != wanted, !there.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
             try #require(shown.pages.first == wanted, "setup: the swipe \(forward ? "on" : "back") came")
+            // Its report has come too, before the swipe back.
+            if forward { _ = try await saved(shown, reaching: left) }
         }
         #expect(shown.host.currentLocation?.href.string == four)
     }
