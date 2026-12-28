@@ -53,7 +53,8 @@ private final class HeldJumpPage: ReaderPage {
     }
     func refuse() { held.removeFirst().resume(returning: false) }
 
-    private func words(_ here: Locator) -> String { "the words at \(here.href.string) \(here.locations.progression ?? -1)" }
+    /// The number first: words are found on a page by their opening ones, so two pages opening alike pass for one.
+    private func words(_ here: Locator) -> String { "\(here.locations.progression ?? -1) is where these words are in \(here.href.string)" }
     func visibleRange() async -> VisibleRange? {
         guard let here = currentLocation else { return nil }
         let start = here.locations.progression ?? 0
