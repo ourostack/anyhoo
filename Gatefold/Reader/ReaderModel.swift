@@ -3760,26 +3760,36 @@ final class ReaderModel {
                 // at its file's first page, the reopen came back pages early (main at 379fda7, iPad taps).
                 // Its landing's report records it; this waits as `keepMoveMadeBehindTheShelf` does.
                 await self.waitForLaunchJump()
-                // So is a jump of his the restore gave way to: until it is back, Readium still names the page he is
-                // leaving (anyhoo#1476). One he left on its way has its target owed already, and that is written.
-                while self.hisNewestJump?.isBack == false, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
-                      self.keeper.reflowing == nil { try? await Task.sleep(for: .milliseconds(100)) }
-                guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
-                // His jump is back and Readium still names a page it left (reported before he asked, it was owed): the
-                // jump's own report is still to come, and keeps its place.
-                if self.owedJumpTarget?.1 != self.moves, !self.touchedSinceLocation, let here = self.page?.currentLocation,
-                   self.isOfAFileHisJumpLeftUnderAReflow(here) {
-                    readerLog.notice("place: owed by a reflow, but Readium still names a page his jump left (\(Self.placeTag(here), privacy: .public)); left to the jump's report")
-                    self.placeOwed = false
-                    return
-                }
-                // The keeper ignored the move while the reflow ran, so its words are the page before it:
-                // take them from the page he is on now. Not a turn whose page the restore put back: its words,
-                // read in the layout he turned in, are the anchor, and the restored page can open a line or two
-                // before them (gatefold#534).
-                let turnWords = self.turnTakenByReflow?.turn == self.beneathTurns && self.turnLandedUnderReflow == self.moves
-                    && self.reflowTouches == 0 && self.anchorLocator?.text.highlight != nil ? self.anchorLocator : nil
-                if turnWords == nil { await self.captureAnchor() }
+                var turnWords: Locator?
+                var movesRead: Int
+                repeat {
+                    // So is a jump of his the restore gave way to: until it is back, Readium still names the page he is
+                    // leaving (anyhoo#1476). One he left on its way has its target owed already, and that is written.
+                    while self.hisNewestJump?.isBack == false, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
+                          self.keeper.reflowing == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                    guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
+                    // His jump is back and Readium still names a page it left (reported before he asked, it was owed): the
+                    // jump's own report is still to come, and keeps its place.
+                    if self.owedJumpTarget?.1 != self.moves, !self.touchedSinceLocation, let here = self.page?.currentLocation,
+                       self.isOfAFileHisJumpLeftUnderAReflow(here) {
+                        readerLog.notice("place: owed by a reflow, but Readium still names a page his jump left (\(Self.placeTag(here), privacy: .public)); left to the jump's report")
+                        self.placeOwed = false
+                        return
+                    }
+                    movesRead = self.moves
+                    // The keeper ignored the move while the reflow ran, so its words are the page before it:
+                    // take them from the page he is on now. Not a turn whose page the restore put back: its words,
+                    // read in the layout he turned in, are the anchor, and the restored page can open a line or two
+                    // before them (gatefold#534).
+                    turnWords = self.turnTakenByReflow?.turn == self.beneathTurns && self.turnLandedUnderReflow == self.moves
+                        && self.reflowTouches == 0 && self.anchorLocator?.text.highlight != nil ? self.anchorLocator : nil
+                    // Words are read at once: Readium's own report, coming in during the wait, would save the place without them.
+                    if turnWords == nil, await self.captureAnchor()?.text == nil {
+                        await self.waitUntilReadiumNamesThePageShown()
+                        await self.captureAnchor()
+                    }
+                    // A jump of his begun meanwhile is waited for in its turn.
+                } while self.moves != movesRead
                 // A turn that landed meanwhile recorded its own page and paid the debt.
                 // A jump that never landed owes where he was sent, not Readium's stale file start.
                 // A slide or scroll since (no move counted; a report under the reflow leaves the touch
@@ -3805,6 +3815,19 @@ final class ReaderModel {
                 let turnedAway = self.newestMoveIsOpen && self.awaitedJump.map { $0.move == movesNow && $0.turnedOneAway } == true
                 if self.moves == movesNow, !self.touchedSinceLocation, !turnedAway { self.layoutOnly = true }
             }
+        }
+    }
+    /// Readium can still name a place just before the page a reflow's end shows, until its own report some 30 ms later. A
+    /// jump there rounds down to the page before, so a page with no words, saved by that place alone, reopened a page back
+    /// (anyhoo#1519). At most 10 looks, 100 ms apart, while he makes no other move; not for a jump that never landed, whose own target is the place.
+    private func waitUntilReadiumNamesThePageShown() async {
+        let movesNow = moves
+        for _ in 0..<10 {
+            guard placeOwed, !isClosed, keeper.reflowing == nil, moves == movesNow, owedJumpTarget?.1 != moves,
+                  let shown = await page?.pageRange(), let named = page?.currentLocation, shown.href == named.href.string,
+                  !shown.contains(ReadingAnchor(href: shown.href, progression: named.locations.progression ?? 0, text: nil))
+            else { return }
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
     /// A move arrived while a reflow was under way; the reflow's end records it.
