@@ -763,7 +763,7 @@ private final class HeldJumpPage: ReaderPage {
         try await turn(second, to: spread)
         try await expectHeadingOnPage(second.host)
         let left = await second.host.currentAnchor()?.0.text, place = try Locator(jsonString: saved)
-        #expect(left == place?.text.highlight.map(ReaderJS.normalize), "the spread begins with other words")
+        #expect(left == place.text.highlight.map(ReaderJS.normalize), "the spread begins with other words")
         #expect(second.app.library.book(name)?.locatorJSON == saved, "opening it moved his place")
     }
 
