@@ -299,6 +299,58 @@ final class RefusingPage: ReaderPage {
         #expect(o.saved?.locations.progression == 0.5)
     }
 
+    /// The same, with the leave still reading the page as the jump gives up: its write of where the jump was bound never lands.
+    @Test(.timeLimit(.minutes(1)), arguments: [Jump.scrubber, .highlight])
+    func aLeaveStillReadingThePageNeverWritesARefusedJumpsTarget(_ jump: Jump) async throws {
+        let o = try await open()
+        let read = place(o, 0.5, total: 0.32)
+        o.page.currentLocation = read
+        o.model.userTurnedPage()
+        await o.model.locationDidChange(read)
+        await o.model.turnLook?.value
+        let held = LeaveGate(), words = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.outcomes = [.gaveUp]
+        let going = Task { try await make(jump, o) }
+        await held.arrival()
+        o.page.wordsWait = { [page = o.page] in
+            page.wordsWait = nil
+            await words.wait()
+        }
+        let owed = try #require(o.model.owedPlaceOnLeaving())
+        let leave = Task { await o.model.keepOwedPlace(owed) }
+        await words.arrival()
+        await held.open()
+        try await going.value
+        await words.open()
+        await leave.value
+        #expect(o.saved?.href.string == read.href.string, "the leave wrote where his refused \(jump) jump was bound")
+        #expect(o.saved?.locations.progression == 0.5)
+        o.model.close()
+        #expect(o.saved?.href.string == read.href.string)
+    }
+
+    /// He turns, and a jump that never goes ends the turn's write before its words are read: the page he turned to is kept.
+    @Test(.timeLimit(.minutes(1))) func aTurnBeforeAJumpThatNeverWentIsKeptWhenHeClosesTheBook() async throws {
+        let o = try await open()
+        let words = LeaveGate()
+        o.page.wordsWait = { [page = o.page] in
+            page.wordsWait = nil
+            await words.wait()
+        }
+        o.page.outcomes = [.gaveUp]
+        let turned = place(o, 0.5, total: 0.32)
+        o.page.currentLocation = turned
+        o.model.userTurnedPage()
+        await words.arrival()
+        try await make(.scrubber, o)
+        o.model.close()
+        #expect(o.saved?.locations.progression == 0.5, "closing the book lost his turn")
+        await words.open()
+        await o.model.turnLook?.value
+        #expect(o.saved?.locations.progression == 0.5)
+    }
+
     /// A jump to a heading inside a chapter that never goes, then a swipe: the page he swiped to is his place.
     @Test func aSwipeAfterAHeadingsJumpThatNeverWentIsKept() async throws {
         let o = try await open()

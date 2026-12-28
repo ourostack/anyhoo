@@ -2893,8 +2893,9 @@ final class ReaderModel {
     /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
     /// on, whatever write was still to come goes over it. A turn since the swipe is newer, and has its own (`keepTurnNow`).
     private func keepSwipeNow() {
-        guard let swipe = swipeUnkept, (lastTurnMove ?? -1) <= swipe.move else { return }
+        guard let swipe = moveUnkept else { return }
         swipeUnkept = nil
+        turnUnkept = nil
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
         // Writes from before the swipe, still on their way, give way to it.
         newestWrittenMove = max(newestWrittenMove, swipe.move)
@@ -2903,7 +2904,14 @@ final class ReaderModel {
         placeWrittenFor = max(placeWrittenFor, swipe.move)
         if let kept = keptPlace, Self.samePage(kept, place) { return }
         guard let json = try? place.jsonString() else { return }
-        writeAtOnce(place, json, as: "his swipe, on leaving")
+        writeAtOnce(place, json, as: "his swipe or turn, on leaving")
+    }
+
+    /// The page of his last swipe not yet written, or of a turn whose write a jump since has ended.
+    private var moveUnkept: (place: Locator, move: Int)? {
+        if let swipe = swipeUnkept, (lastTurnMove ?? -1) <= swipe.move { return (swipe.place, swipe.move) }
+        guard let turn = turnUnkept, turn.move < moves, max(placeWrittenFor, newestWrittenMove) < turn.move else { return nil }
+        return turn
     }
 
     private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
@@ -2923,9 +2931,8 @@ final class ReaderModel {
     @ObservationIgnored private var targetLeftFor: (target: Locator, move: Int, place: Locator?, reported: Locator?, recorded: Int, owed: Bool)?
     private func noteTargetLeftFor(_ target: Locator) {
         guard targetLeftFor?.move != moves else { return }
-        let swipe = swipeUnkept.flatMap { (lastTurnMove ?? -1) <= $0.move ? $0.place : nil }
         let turn = turnPlaceOnItsWay.flatMap { $0.move > placeWrittenFor ? $0.place : nil }
-        targetLeftFor = (target, moves, swipe ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
+        targetLeftFor = (target, moves, moveUnkept?.place ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
     }
 
     /// His jump of `move` never went, so where it was bound is never his place (anyhoo#1533): not on leaving from now, and
@@ -2936,6 +2943,7 @@ final class ReaderModel {
         if fragmentJumpMove == move { fragmentJumpMove = nil }
         guard let left = targetLeftFor, left.move == move, moves == move, !isClosed else { return }
         targetLeftFor = nil
+        targetNeverReached = (left.target, move)
         if let owed = owedJumpTarget, owed.1 == move { owedJumpTarget = nil; placeOwed = left.owed }
         recordedMoves = left.recorded
         if lastReported.map({ Self.samePage($0, left.target) }) == true { lastReported = left.reported }
@@ -2946,6 +2954,11 @@ final class ReaderModel {
               let json = try? before.jsonString() else { return }
         keptPage = before
         writeAtOnce(before, json, as: "the place before a jump that never went")
+    }
+    /// That target and its move: a leave's write of it that is still reading the page writes nothing.
+    @ObservationIgnored private var targetNeverReached: (target: Locator, move: Int)?
+    private func isTargetNeverReached(_ l: Locator) -> Bool {
+        targetNeverReached.map { $0.move == moves && Self.samePage($0.target, l) } == true
     }
 
     /// A jump's target, as he leaves it on its way (gatefold#309): written with no read of the page, which is
@@ -3676,6 +3689,8 @@ final class ReaderModel {
     /// The page his latest swipe or scroll reached, from its report (numbered `report`) until that report or a newer one
     /// is dealt with. A jump begun, or the book closed, while that page's words are read ends the swipe's own write.
     @ObservationIgnored private var swipeUnkept: (place: Locator, move: Int, report: Int)?
+    /// The page his latest turn landed on: a jump begun while its words are read ends the turn's write, as a swipe's.
+    @ObservationIgnored private var turnUnkept: (place: Locator, move: Int)?
     /// The latest report of the claimed move that was dropped for the claim.
     @ObservationIgnored private var contestingReport: Locator?
     /// Set when a reflow ends (or an owed place is kept) and cleared by a move of his, or a report his
@@ -4055,6 +4070,7 @@ final class ReaderModel {
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
+        if leaving, isTargetNeverReached(locator) { return }
         // Before anything below asks whether he touched the page.
         if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
@@ -4301,6 +4317,7 @@ final class ReaderModel {
         // before a launch jump, was written as the jump's move after it landed, and every reopen opened on
         // the cover); left to note this report, the move's own report read as the layout's and kept nothing.
         guard moves == judgedMove else { return noteOvertaken(locator) }
+        if leaving, isTargetNeverReached(locator) { return }
         // No turn or jump of ours since the last report: a page move his touch brought is Readium's own
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
@@ -4621,6 +4638,7 @@ final class ReaderModel {
         beneathOpen = false
         turnFalling = false
         lastTurnMove = moves
+        turnUnkept = keeper.reflowing == nil && putBack == nil ? page?.currentLocation.map { (placeAsShown(naming: $0) ?? $0, moves) } : nil
         let step = steps
         let movesAtTurn = moves
         turnLook = Task {
