@@ -124,7 +124,7 @@ enum RightToLeftBook {
     }
 
     /// A ZIP with every file stored as it is.
-    private static func stored(_ files: [(name: String, data: Data)]) -> Data {
+    static func stored(_ files: [(name: String, data: Data)]) -> Data {
         var out = Data(), directory = Data()
         func put16(_ v: Int, _ d: inout Data) { d.append(contentsOf: [UInt8(v & 0xff), UInt8(v >> 8 & 0xff)]) }
         func put32(_ v: Int, _ d: inout Data) { put16(v & 0xffff, &d); put16(v >> 16 & 0xffff, &d) }
