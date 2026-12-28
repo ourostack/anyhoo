@@ -145,7 +145,7 @@ final class LaunchHoldUITests: XCTestCase {
         // Printed as well: CI's log withholds an assertion's text.
         print("LAUNCHBEFORE \(launch): \(told)")
         first(told)
-        if relaunches, parts.count == 2, counted > bar {
+        if relaunches, counted != .max, counted > bar {
             app.quit()
             app.relaunch()
             ownWorkBeforeTheFirstFrameIsWithinTheBar(app, launch: launch + ", again after \(counted) ms")
