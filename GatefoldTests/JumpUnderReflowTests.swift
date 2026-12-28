@@ -1368,7 +1368,7 @@ private final class HeldJumpPage: ReaderPage {
         model.reflowReportWindow = 0
         let old = try #require(page.currentLocation)
         try await offerAPlaceAhead(of: old, exact: exact, model, sync)
-        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
         beginReflow(model)
         model.takeTurnUnderReflow()
         try #require(model.keeper.restoreMayMove(move: model.hisMoves), "setup: the restore is under way, for the page he is on")
@@ -1377,8 +1377,39 @@ private final class HeldJumpPage: ReaderPage {
         page.land()
         try await until { !page.wordsHeld.isEmpty || !model.keeper.restoreMayMove(move: model.hisMoves) }
         #expect(!model.keeper.restoreMayMove(move: model.hisMoves), "the restore would still put back the page he left")
-        #expect(startRestore(model) == nil, "the restore, started again, puts a page back")
+        model.keeper.restoreGaveWay()
+        model.reflowDidFinish(visible: nil)
         page.answerWords()
+        await taking.value
+        try await until { model.keeper.anchor?.progression == target.locations.progression }
+        #expect(model.keeper.anchor?.progression == target.locations.progression, "the late landing's words weren't taken")
+    }
+
+    /// He turned the page while the offer hung: a restore under way is for the page he turned to, and the offer, landing late,
+    /// doesn't stop it.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOfferHeMovedOnFromStopsNoRestore(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
+        page.currentLocation = next
+        model.userTurnedPage()
+        await model.locationDidChange(next)
+        try await until { model.keeper.anchor?.progression == next.locations.progression }
+        try #require(model.keeper.anchor?.progression == next.locations.progression, "setup: the page he turned to is his place")
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        try #require(model.keeper.restoreMayMove(move: model.hisMoves), "setup: the restore is under way, for that page")
+        page.landsAtOnce = true
+        page.land()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.keeper.restoreMayMove(move: model.hisMoves), "an offer he moved on from stopped the restore of his page")
+        model.keeper.restoreGaveWay()
+        model.reflowDidFinish(visible: nil)
         await taking.value
     }
 
