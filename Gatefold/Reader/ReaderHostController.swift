@@ -652,6 +652,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Readium (`panWaits`).
     private var dragging = false
     private var columns = 1
+    var showsTwoPages: Bool { columns == 2 }
 
     init(model: ReaderModel, publication: Publication, initialLocation: Locator?, preferences: EPUBPreferences) throws {
         self.weakModel = model
