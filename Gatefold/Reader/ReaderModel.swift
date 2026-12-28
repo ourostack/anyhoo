@@ -4682,8 +4682,9 @@ final class ReaderModel {
         // shows the controls.
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
         if swiped && noMoveOfOurs { readOnAfterJump() }
-        // A stale tap can make the start of Back's own chapter look swiped to.
-        let isBacksOwnStart = moves == backMove && (locator.locations.progression ?? 0) == 0
+        // A stale tap can make the start of Back's own chapter look swiped to. A drag there from further in that chapter is his.
+        let draggedInItsFile = swipeReported && reportedBefore.map { ContentsIndex.sameResource($0.href.string, locator.href.string) } == true
+        let isBacksOwnStart = moves == backMove && !draggedInItsFile && (locator.locations.progression ?? 0) == 0
             && jumpOnItsWay.map { ContentsIndex.sameResource($0.target.href.string, locator.href.string) } == true
         if swiped, !isBacksOwnStart { swipedInMove = moves }
         // A swipe is a move of the page too (a late Back after it puts the page back here). A Back freed
@@ -5587,6 +5588,15 @@ final class ReaderModel {
             guard ContentsIndex.sameResource(page.href.string, target.href.string), let left = page.locations.progression else { return true }
             return abs(at - to) < abs(at - left)
         }
+    }
+
+    /// Back's page is on screen, though its go is still out: Readium names its file, nearer its place than the page he left.
+    private func backsPageIsHere(_ back: Locator) -> Bool {
+        guard let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, back.href.string) else { return false }
+        guard let from = jumpOnItsWay?.from, ContentsIndex.sameResource(from.href.string, back.href.string),
+              let left = from.locations.progression else { return true }
+        let to = back.locations.progression ?? 0
+        return here.locations.progression.map { abs($0 - to) < abs($0 - left) } ?? false
     }
 
     /// The page he asked for the jump from is one he had just turned or swiped to, and its words were never read: the words kept
@@ -6748,7 +6758,8 @@ final class ReaderModel {
             readerLog.notice("back: trip \(trip, privacy: .public) ran out of reads (\(budget.spent, privacy: .public) read, \(budget.waited, privacy: .public) waiting on the load); Back is free again and says so")
             self.goingBack = nil
             self.strayBack = (jump, back)
-            self.jumpNeverWent(move)
+            // Its page can be here with only its go still out: then that is his place, and stays kept.
+            if !self.backsPageIsHere(back) { self.jumpNeverWent(move) }
             self.hisJumpHangs(asked)
             // Only this trip's own veil, or the one it was about to put up.
             self.host?.abandonVeil(jump: jump)
@@ -6780,7 +6791,10 @@ final class ReaderModel {
                 self.hisJumpGoes(asked)
                 let went = await self.page?.go(to: back) == true
                 if self.backGoOut == trip { self.backGoOut = nil }
+                let neverReached = self.targetNeverReached
                 self.hisJumpIsBack(asked, went: true, at: back)
+                // Refused, a leave's write of it still under way stays called off.
+                if !went { self.targetNeverReached = neverReached }
                 // Refused, he is still in the file he asked from, and its reports count.
                 if !went, self.moves == move { self.moveOfAJumpNeverLanded = move }
                 if !went { self.jumpNeverWent(move) }

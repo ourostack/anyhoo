@@ -26,11 +26,14 @@ final class RefusingPage: ReaderPage {
     private(set) var holdsHisJump = false
     /// Holds Back: its chapter is slow to load.
     var backWait: (@MainActor () async -> Void)?
+    /// Whether Readium takes Back.
+    var takesBack = true
 
     init(at location: Locator) { currentLocation = location }
 
     @discardableResult func go(to locator: Locator) async -> Bool {
         await backWait?()
+        guard takesBack else { return false }
         currentLocation = locator
         return true
     }
@@ -898,6 +901,82 @@ final class RefusingPage: ReaderPage {
         await going.value
         for _ in 0..<50 { await Task.yield() }
         #expect(o.saved?.locations.progression == 0.1)
+    }
+
+    /// Back's page comes and is reported, and only its go is still out as its reads run out: the page is his place, also when
+    /// the app went inactive on the way.
+    @Test(.timeLimit(.minutes(1))) func aBackWhosePageCameBeforeItsReadsRanOutStaysHisPlace() async throws {
+        let o = try await open()
+        o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
+        let (going, held) = try await goBackSlowly(o)
+        await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving()))
+        o.page.currentLocation = o.start
+        await o.model.locationDidChange(o.start)
+        o.model.backBeat = { await Task.yield() }
+        while o.model.isGoingBack { await Task.yield() }
+        o.model.close()
+        #expect(o.saved?.href.string == o.start.href.string, "the book reopens at the page he left with Back")
+        #expect(o.saved?.locations.progression == 0.4)
+        await held.open()
+        await going.value
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.locations.progression == 0.4)
+    }
+
+    /// Back to a chapter's start gives up and is then refused, with the leave's write of it still reading the page: that
+    /// write keeps nothing, and he is still where he asked from.
+    @Test(.timeLimit(.minutes(1))) func aRefusedBackToAChaptersStartIsNeverWrittenLate() async throws {
+        let o = try await open()
+        let first = place(o, 0, total: 0.27)
+        o.model.noteInteraction()
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
+        o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
+        o.page.takesBack = false
+        let (going, held) = try await goBackSlowly(o)
+        let left = try #require(o.page.currentLocation)
+        let owed = try #require(o.model.owedPlaceOnLeaving())
+        try #require(owed.href.string == first.href.string && owed.locations.progression == 0, "setup: Back goes to the chapter's start")
+        let words = LeaveGate()
+        o.page.wordsWait = { await words.wait() }
+        let writing = Task { await o.model.keepOwedPlace(owed) }
+        await words.arrival()
+        o.model.backBeat = { await Task.yield() }
+        while !o.model.backGaveUp { await Task.yield() }
+        try #require(o.saved?.href.string == left.href.string, "setup: giving up put his place back")
+        await held.open()
+        for _ in 0..<50 { await Task.yield() }
+        o.page.wordsWait = nil
+        await words.open()
+        await writing.value
+        await going.value
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == left.href.string, "a Back that was refused was written as his place")
+    }
+
+    /// Back is going to a page further on in the chapter he is reading, and he swipes to that chapter's first page: his.
+    @Test(.timeLimit(.minutes(1))) func aSwipeToTheChaptersStartDuringASlowBackIsHisPlace() async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = .slide }
+        let left = place(o, 0.03, total: 0.271), first = place(o, 0, total: 0.27)
+        await o.model.go(to: left, rememberBack: true)
+        await o.model.locationDidChange(left)
+        let held = LeaveGate()
+        o.page.backWait = { await held.wait() }
+        let going = Task { await o.model.goBack() }
+        await held.arrival()
+        o.model.noteInteraction()
+        o.model.noteDrag()
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
+        try #require(o.saved?.locations.progression == 0, "setup: his swipe wasn't kept")
+        o.model.close()
+        #expect(o.saved?.locations.progression == 0, "closing the book put Back's page over his swipe")
+        await held.open()
+        await going.value
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.locations.progression == 0)
     }
 
     /// Two jumps in one chapter: the first lands and is reported only while Readium holds the second, which never goes. He
