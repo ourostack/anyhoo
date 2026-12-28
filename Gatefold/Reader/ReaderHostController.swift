@@ -3343,10 +3343,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// His place: where his jump goes until the words there are his anchor (a page built again at the page he left took him back
-    /// there, anyhoo#1502), else his anchor's, or the page's own when he has none.
+    /// there, anyhoo#1502), else his anchor's, or the page's own when he has none, or has moved on since it was taken.
     private func hisPlace() -> Locator? {
         guard let model = weakModel, !model.isClosed else { return nil }
         if let target = hisJumpsTarget { return target }
+        if model.movedUnderTheReflow, let here = navigator.currentLocation { return here }
         return model.keeper.anchor.flatMap { model.locator(for: $0) } ?? navigator.currentLocation
     }
 
@@ -8988,6 +8989,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         hideLoadMessage()
         watchSign()
         markForTest("reader.stalledLoad", "trying again")
+        if LaunchOptions.isUITest { FrozenPicture.triedAgain() }
         readerLog.notice("chapter load: he tapped Try again on load \(id, privacy: .public); its chapter loads in a new page (gatefold#858)")
         let started = ContinuousClock.now
         let watched = navigator

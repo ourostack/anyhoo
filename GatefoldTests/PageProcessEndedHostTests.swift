@@ -317,6 +317,45 @@ import WebKit
         #expect(rig.model.keptPlace?.href.string.hasSuffix(file) == true, "the place kept is in \(rig.model.keptPlace?.href.string ?? "nothing")")
     }
 
+    /// The page goes silent in a layout change; his jump lands on it, and he turns a page. The words there can't be taken
+    /// until the layout is done, so his anchor is still the place he jumped from: the page built again isn't there.
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func aSilentPageIsBuiltAgainWhereHeTurnedToAfterAJump() async throws {
+        let rig = try await LastResortHostTests.rig("silent-jump-turn")
+        defer { rig.host.rebuildHeldForTest = false; rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, model = rig.model, old = host.navigator, file = "909196632077550380_1342-h-9.htm.html"
+        _ = await model.captureAnchor()
+        try #require(model.keeper.anchor?.href.hasSuffix(file) == false, "setup: he starts in another chapter")
+        host.rebuildHeldForTest = true
+        // A chapter that stands still past 3 s would have its fresh page hold the slot.
+        host.stalledLoadsStayForTest = true
+        model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
+        host.pageGoesSilentForTest()
+        try #require(host.rebuildingAt != nil, "setup: the silent page wasn't being built again")
+        Task { await model.go(to: rig.entry) }
+        let guardEnds = ContinuousClock.now + .seconds(150)
+        while host.jumpUnderWay || model.hisJumpsBack == 0 || old.currentLocation?.href.string.hasSuffix(file) != true, ContinuousClock.now < guardEnds {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        func at() -> Double { old.currentLocation?.locations.progression ?? -1 }
+        let landed = at(), steps = model.hisSteps
+        while model.hisSteps == steps, ContinuousClock.now < guardEnds {
+            if !host.isTurningForTest { _ = host.turn(forward: true) }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        while host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(100)) }
+        let turned = at()
+        try #require(turned > landed && model.keeper.reflowing != nil, "setup: he turned from \(landed) to \(turned) in the layout change")
+        try #require(model.keeper.anchor?.href.hasSuffix(file) == false, "setup: his anchor is still the place he jumped from")
+        host.rebuildHeldForTest = false
+        while host.rebuildOutcomesForTest.last != .swapped, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .seconds(4))
+        let range = await host.pageRange(), shown = try #require(range)
+        print("SILENTTURN outcomes \(host.rebuildOutcomesForTest), landed \(landed), turned to \(turned), on \(shown.href) \(shown.start)..\(shown.end)")
+        #expect(host.navigator !== old, "the silent page is still in front")
+        #expect(shown.href.hasSuffix(file), "he was taken back to \(shown.href)")
+        #expect(shown.contains(ReadingAnchor(href: shown.href, progression: turned, text: nil)), "he ended at \(shown.start)..\(shown.end), not \(turned), where he turned to")
+    }
+
     /// He jumps by Contents while the page is built again at the place he left: it doesn't take him back there.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageBuiltAgainNeverTakesHimBackFromWhereHeWent() async throws {
         let rig = try await LastResortHostTests.rig("process-ended-moved")
