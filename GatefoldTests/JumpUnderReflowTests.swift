@@ -31,11 +31,13 @@ private final class HeldJumpPage: ReaderPage {
     /// Where a Contents entry's element is on the page as laid out now, and whether that is in the reader's columns yet.
     var element: Double?
     var inColumns = true
+    private(set) var elementReads = 0
     /// The page has stopped answering: a read of the element never comes back until the test ends.
     var silent = false
     private(set) var unanswered: [CheckedContinuation<Void, Never>] = []
     func answerAll() { silent = false; unanswered.forEach { $0.resume() }; unanswered = [] }
     func progression(ofFragment id: String) async -> Double? {
+        elementReads += 1
         if silent { await withCheckedContinuation { unanswered.append($0) } }
         return element
     }
@@ -45,6 +47,8 @@ private final class HeldJumpPage: ReaderPage {
         currentLocation = here ?? sent.last
         held.removeFirst().resume(returning: true)
     }
+    /// As Readium's go returns: its location still names the page he left.
+    func landUnnamed() { held.removeFirst().resume(returning: true) }
     func refuse() { held.removeFirst().resume(returning: false) }
 
     private func words(_ here: Locator) -> String { "the words at \(here.href.string) \(here.locations.progression ?? -1)" }
@@ -387,7 +391,7 @@ private final class HeldJumpPage: ReaderPage {
             await jump.value
         }
         // The layout change begins as the jump comes back, before its words are taken.
-        model.jumpBackForTest = { _ in if model.keeper.reflowing == nil { self.beginReflow(model) } }
+        model.jumpBackForTest = { place in if place != nil, model.keeper.reflowing == nil { self.beginReflow(model) } }
         page.landsAtOnce = true
         let said = "the words he marked further on in the book"
         var words: String?
@@ -403,6 +407,7 @@ private final class HeldJumpPage: ReaderPage {
             await model.go(to: first.copy(locations: { $0.progression = 0.5; $0.position = nil }, text: { $0 = Locator.Text(highlight: said) }), rememberBack: true)
         case .link:
             let (entry, file) = try await entry(model, page)
+            page.element = 0.05
             let jump = Task { await model.follow(entry.link) }
             try await until { page.out == 1 }
             page.land(naming: file)
@@ -430,6 +435,44 @@ private final class HeldJumpPage: ReaderPage {
                 #expect(model.keeper.anchor?.progression == at, "the restore puts back the same words elsewhere in the chapter")
             }
         }
+    }
+
+    /// A link to a note in the chapter he is in, the page's own location still on the page he left as the link lands: the
+    /// restore puts back the note's place, or, with the note not found, nothing.
+    @Test(.timeLimit(.minutes(1)), arguments: [0.7, nil] as [Double?])
+    func aTurnRightAfterALinkNeverPutsBackThePageHeLeft(note: Double?) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let left = try #require(page.currentLocation)
+        try #require(left.locations.progression != note)
+        page.element = note
+        model.jumpBackForTest = { place in
+            if place?.locations.progression == note, model.keeper.reflowing == nil { self.beginReflow(model) }
+        }
+        let jump = Task { await model.follow(ReadiumShared.Link(href: left.href.string + "#note", mediaType: .xhtml)) }
+        try await until { page.out == 1 }
+        page.landUnnamed()
+        await jump.value
+        try #require(model.keeper.reflowing != nil, "setup: the turn began as the link came back")
+        let putsBack = startRestore(model)
+        #expect(putsBack?.progression == note, "the restore puts back \(putsBack?.progression ?? -1); he left \(left.locations.progression ?? -1)")
+    }
+
+    /// Scrolled, a page never says where an element is: the restore doesn't wait for it.
+    @Test(.timeLimit(.minutes(1))) func aTurnInScrollNeverWaitsForAnElement() async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        app.preferences.update(model.bookID) { $0.pageTurn = .scroll }
+        try #require(model.pageTurn == .scroll)
+        let (jump, target) = try await jump(model, page)
+        beginReflow(model)
+        model.landedBySwap(at: target, fragment: "the-heading")
+        page.land()
+        await jump.value
+        try #require(startRestore(model)?.progression == target.locations.progression, "setup: the restore puts back the jump's place")
+        let reads = page.elementReads
+        await model.measureJumpAgain(stillWanted: { true })
+        #expect(page.elementReads == reads, "the restore asked where the element is \(page.elementReads - reads) times")
     }
 
     /// The scrubber's place is a number, and stays it.
@@ -555,8 +598,9 @@ private final class HeldJumpPage: ReaderPage {
                 "the chapter's heading, at \(at), is off the page on screen (\(shown.start)..\(shown.end))")
     }
 
-    /// Where in the landing the page turns: once the chapter's place is measured, or once the jump has come back.
-    nonisolated enum Moment: String, CaseIterable { case measured, back }
+    /// Where in the landing the page turns: once the chapter's place is measured, or once the jump has come back; or once
+    /// a link to the chapter's heading, in place of the Contents entry, has its place (anyhoo#1503).
+    nonisolated enum Moment: String, CaseIterable { case measured, back, link }
     private nonisolated static let upright = CGSize(width: 466, height: 678)
     private nonisolated static let turns = [
         [upright, CGSize(width: 951, height: 607)], [upright, CGSize(width: 1180, height: 560)],
@@ -593,8 +637,12 @@ private final class HeldJumpPage: ReaderPage {
             print("JUMPREFLOW \(moment) \(Int(sizes[0].width)) to \(Int(sizes[1].width)): turned with the place at \(at ?? -1)")
             turn(to: sizes[1])
         }
-        if moment == .measured { model.jumpMeasuredForTest = turnOnce } else { model.jumpBackForTest = { turnOnce($0?.locations.progression) } }
-        await model.go(to: rig.entry)
+        switch moment {
+        case .measured: model.jumpMeasuredForTest = turnOnce
+        case .back: model.jumpBackForTest = { turnOnce($0?.locations.progression) }
+        case .link: model.jumpBackForTest = { if let at = $0?.locations.progression { turnOnce(at) } }
+        }
+        if moment == .link { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
         try #require(turned, "setup: the page turned during the landing")
         try await settled()
         try await expectHeadingOnPage(host)

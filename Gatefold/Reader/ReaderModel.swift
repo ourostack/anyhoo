@@ -4716,7 +4716,7 @@ final class ReaderModel {
     /// percent from the scrubber, keeps its number, as the same jump made after the turn would; so does one not measured
     /// within `measureLimit`: a page that stops answering never answers its reads, and the restore goes on without them.
     func measureJumpAgain(stillWanted: @escaping @MainActor () -> Bool) async {
-        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, jump.fragment != nil || jump.words != nil else { return }
+        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, element(of: jump) != nil || jump.words != nil else { return }
         let measuring = Measuring(), deadline = ContinuousClock.now + measureLimit
         let reads = Task { [weak self] in
             await self?.measure(jump, at: place) { !measuring.over && stillWanted() }
@@ -4733,6 +4733,10 @@ final class ReaderModel {
     /// How long a restore waits for its jump's place to be measured again: the reads' own 4 s, and their answers.
     @ObservationIgnored var measureLimit: Duration = .seconds(6)
 
+    /// The element to measure a jump by. Scrolled, a chapter taller than the screen never says where one is
+    /// (`progressionOfId`), and asking would only hold the restore.
+    private func element(of jump: HisJump) -> String? { pageTurn == .scroll ? nil : jump.fragment }
+
     private func measure(_ jump: HisJump, at place: Locator, stillWanted: @MainActor () -> Bool) async {
         // Another jump, or his words taken since: this place is no longer the one put back.
         func current() -> Bool {
@@ -4744,7 +4748,7 @@ final class ReaderModel {
             guard current(), let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, place.href.string) else { return }
             let laidOut = await page?.inItsColumns() != false
             var found: Double?
-            if laidOut, let fragment = jump.fragment {
+            if laidOut, let fragment = element(of: jump) {
                 found = await page?.progression(ofFragment: fragment)
             } else if laidOut, let words = jump.words, let was = place.locations.progression,
                       let shown = await page?.pageRange(), let all = await page?.progressions(of: words) {
@@ -5551,15 +5555,24 @@ final class ReaderModel {
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: link, path: .link, limit: self.refusedJumpLimit) ?? .taken
-            // A link to an element is where the page landed, found again by the element in another layout (anyhoo#1503).
-            let fragment = link.url().fragment?.removingPercentEncoding.flatMap { $0.isEmpty ? nil : $0 }
-            let landed = fragment == nil ? nil : self.page?.currentLocation.flatMap { ContentsIndex.sameResource($0.href.string, link.url().removingFragment().string) ? $0 : nil }
-            self.hisJumpIsBack(asked, went: outcome.went, at: landed, fragment: fragment)
+            self.hisJumpIsBack(asked, went: outcome.went)
         }
         if endedQuietly(jump, back: back) { return }
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
+        await placeLink(link, jump: asked)
         await captureAnchor()
+    }
+
+    /// Where a link to an element landed, by the element, to find it again in another layout (anyhoo#1503). Readium's own
+    /// location still names the page he left as its go returns. With no place found, a restore gives way to the jump.
+    private func placeLink(_ link: ReadiumShared.Link, jump count: Int) async {
+        guard pageTurn != .scroll, keeper.reflowing == nil,
+              let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty,
+              await page?.inItsColumns() != false,
+              let found = await page?.progression(ofFragment: fragment), found >= 0, keeper.reflowing == nil, !isClosed else { return }
+        let place = Locator(href: link.url().removingFragment(), mediaType: link.mediaType ?? .xhtml, locations: .init(progression: found))
+        hisJumpIsBack(count, went: true, at: place, fragment: fragment)
     }
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
