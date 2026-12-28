@@ -395,14 +395,14 @@ enum ReaderJS {
         // Where the element `id` (or old-style `name`) starts in this resource, as the progression that
         // puts its page on screen (paginated). Null until the resource has loaded and is laid out in
         // columns (a long file still one screen wide would give a place in the wrong layout); -1 once it
-        // is, and there is no such element.
+        // is, and there is no such element or it isn't drawn (`display: none`), so it has no place.
         progressionOfId: function (id) {
           if (document.readyState !== "complete") { return null; }
           const se = document.scrollingElement;
           const columns = se.scrollWidth > window.innerWidth + 1;
           if (!columns && se.scrollHeight > window.innerHeight + 1) { return null; }
           const el = document.getElementById(id) || document.getElementsByName(id)[0];
-          if (!el) { return -1; }
+          if (!el || !el.getClientRects().length) { return -1; }
           // Not in columns: only an element on the first screen is at the file's start. One past it is a
           // file not laid out yet (CI, run 42852464361: a jump took 0 for an anchor 0.79 into its file).
           if (!columns) {

@@ -505,6 +505,21 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == 0.7)
     }
 
+    /// The way back is up as soon as the link lands, while its place is still asked for.
+    @Test(.timeLimit(.minutes(1))) func theWayBackNeverWaitsForALinksPlace() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, _) = try await entry(model, page)
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.landUnnamed()
+        try await until { page.elementReads >= 2 }
+        #expect(model.backLocator != nil, "the way back waits for the link's place")
+        page.element = 0.7
+        await jump.value
+        #expect(model.backLocator != nil, "the way back went as the link was placed")
+    }
+
     /// Scrolled, a page never says where an element is: the restore doesn't wait for it.
     @Test(.timeLimit(.minutes(1))) func aTurnInScrollNeverWaitsForAnElement() async throws {
         let (model, page, app) = try await open()

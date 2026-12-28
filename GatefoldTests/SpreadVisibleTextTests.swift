@@ -86,6 +86,19 @@ struct SpreadVisibleTextTests {
         #expect(text?.hasPrefix("Heading Nineteen.") == true, "the words on screen start with the left page's")
     }
 
+    /// A link's element that isn't drawn has no place on any page, on a file of one page or of many: null, as while the
+    /// file still loads, had the link ask for it until its limit (anyhoo#1503). An empty anchor, as most books mark a
+    /// note with, is drawn.
+    @Test(arguments: [10, 400]) func anElementNotDrawnHasNoPlace(words: Int) async throws {
+        let html = Self.html(columns: 1, picture: false, words: words)
+            .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2><a id=\"empty\"></a>")
+        let (window, web) = try await load(html, columns: 1)
+        defer { window.isHidden = true }
+        #expect(await eval(web, ReaderJS.progressionOfId("hidden")) as? Double == -1)
+        let empty = try #require(await eval(web, ReaderJS.progressionOfId("empty")) as? Double, "the empty anchor has no place")
+        #expect(empty >= 0 && empty < 0.1, "the empty anchor is at \(empty)")
+    }
+
     /// A chapter's own web view, turned or jumped into on a spread before the reader has told it the
     /// page count: the layout's two columns are read as two pages all the same.
     @Test func aChapterNotYetToldItsPagesIsReadPageByPage() async throws {

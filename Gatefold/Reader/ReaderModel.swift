@@ -5600,7 +5600,7 @@ final class ReaderModel {
         hisMoves += 1
         hasMoved = true
         moves += 1
-        let back = rememberPlace()
+        var back = rememberPlace()
         defer { publishBack(back) }
         // The tap that followed the link is no swipe, as a tap for the controls isn't (`controlsTapped`): counted as one,
         // it made the page still on screen his, and leaving while the file loaded kept nothing (gatefold#284).
@@ -5618,6 +5618,9 @@ final class ReaderModel {
         if endedQuietly(jump, back: back) { return }
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
+        // Landed: the way back doesn't wait for the link's place.
+        publishBack(back)
+        back = nil
         await placeLink(link, jump: asked)
         await captureAnchor()
     }
@@ -5626,7 +5629,7 @@ final class ReaderModel {
     /// location still names the page he left as its go returns, and the link's chapter may not have loaded yet: it is asked
     /// until it has, for `linkPlaceLimit` at most. With no place found, a restore gives way to the jump.
     private func placeLink(_ link: ReadiumShared.Link, jump count: Int) async {
-        guard pageTurn != .scroll, let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return }
+        guard isReflowable, pageTurn != .scroll, let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return }
         let file = link.url().removingFragment()
         func current() -> Bool { !isClosed && keeper.reflowing == nil && hisNewestJump?.count == count }
         let ends = ContinuousClock.now + Self.linkPlaceLimit
@@ -5637,7 +5640,7 @@ final class ReaderModel {
             var found: Double?
             if there, await page?.inItsColumns() != false { found = await page?.progression(ofFragment: fragment) }
             guard current() else { return }
-            // Laid out, with no such element.
+            // Laid out, with no such element drawn.
             if let found, found < 0 { return }
             // A chapter only just loaded can still be settling: two reads agree.
             if let found, !waited || last.map({ abs($0 - found) < 0.001 }) == true {
