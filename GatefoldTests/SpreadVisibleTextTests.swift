@@ -94,8 +94,10 @@ struct SpreadVisibleTextTests {
             .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2><a id=\"empty\"></a>")
         let (window, web) = try await load(html, columns: 1)
         defer { window.isHidden = true }
-        #expect(await eval(web, ReaderJS.progressionOfId("hidden")) as? Double == -1)
-        let empty = try #require(await eval(web, ReaderJS.progressionOfId("empty")) as? Double, "the empty anchor has no place")
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
+        let found = await eval(web, ReaderJS.progressionOfId("empty")) as? Double
+        let empty = try #require(found, "the empty anchor has no place")
         #expect(empty >= 0 && empty < 0.1, "the empty anchor is at \(empty)")
     }
 
