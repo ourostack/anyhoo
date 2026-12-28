@@ -197,25 +197,24 @@ jobs:
           export BOOT_SIM_WARM_SET
           echo "Warm device: ${BOOT_SIM_WARM_SET:-none}"
           python3 -I scripts/ci-simulator.py start "${{ inputs.sim }}" "${{ inputs.device }}"
-      - name: Build ouro-devicehub, which moves the Duo's hinge (hinge shards)
+      # ouro-devicehub, which moves the Duo's hinge: compiled once by app.yml's build job on main and kept in the cache
+      # (scripts/ci-hinge-helper.sh says why). A miss compiles it here, as slow as ever.
+      - id: hinge-key
+        name: The hinge helper's source and cache key (hinge shards)
         if: inputs.hinge
-        run: |
-          set -euo pipefail
-          # The same Ouro UI for Apple the app resolves: a pinned `revision:`, or its `exactVersion:`.
-          read -r key value <<< "$(awk '/^  OuroUIApple:/ { f = 1; next } f && /^  [A-Za-z]/ { exit }
-            f && /(revision|exactVersion):/ { sub(":", "", $1); print $1, $2; exit }' project.yml)"
-          case "$key" in
-            revision) rev="$value" ;;
-            exactVersion) rev="v$value" ;;
-            *) rev="" ;;
-          esac
-          [ -n "$rev" ] || { echo "::error::could not read OuroUIApple's revision or exactVersion from project.yml"; exit 1; }
-          echo "ouro-devicehub from ourostack/ouro-ui-apple $rev"
-          git init -q "$RUNNER_TEMP/ouro-ui-apple"
-          git -C "$RUNNER_TEMP/ouro-ui-apple" fetch -q --depth 1 https://github.com/ourostack/ouro-ui-apple "$rev"
-          git -C "$RUNNER_TEMP/ouro-ui-apple" checkout -q FETCH_HEAD
-          (cd "$RUNNER_TEMP/ouro-ui-apple" && swift build -c release --product ouro-devicehub 2>&1 | tail -5 \
-            && echo "HUB=$(swift build -c release --show-bin-path)/ouro-devicehub" >> "$GITHUB_ENV")
+        run: scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+      - id: hinge-cache
+        name: Restore the hinge helper (hinge shards)
+        if: inputs.hinge
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
+      - name: Compile the hinge helper (hinge shards, not in the cache)
+        if: inputs.hinge && steps.hinge-cache.outputs.cache-hit != 'true'
+        run: scripts/ci-hinge-helper.sh compile
       - name: Sample the runner's load, and whose threads make it, every 20 s for the whole job (gatefold#39)
         run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
@@ -242,6 +241,7 @@ jobs:
         if: inputs.hinge
         run: |
           set -eu
+          HUB="$RUNNER_TEMP/hinge/ouro-devicehub"
           open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
           sleep 20
           "$HUB" dump | tail -20
