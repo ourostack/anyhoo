@@ -1,0 +1,124 @@
+name: Released fixes trial (scratch, never merged)
+# Tries the fixes listed in anyhoo#1524 on the commits TestFlight builds 147 (without them) and 148 (with them) came from.
+# Always ends green; the verdict is in each job's step summary and artifact.
+on:
+  push:
+    branches: ["probe/released-trial-1524*"]
+permissions:
+  contents: read
+concurrency:
+  group: released-trial-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build ${{ matrix.build }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: actions/checkout@v4
+        with: { path: .trial, sparse-checkout: "trial" }
+      - name: Add the trial's hooks, books and test, the same on each
+        run: |
+          python3 -I .trial/trial/patch.py
+          cp .trial/trial/TrialUITests.swift GatefoldUITests/
+          git add -N Gatefold GatefoldUITests; git diff --stat; git diff > "$RUNNER_TEMP/patch.diff"
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40 | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          grep -A30 "Resolved source packages" "$RUNNER_TEMP/build.log" | head -32
+          tar -C "$RUNNER_TEMP/dd/Build" -czf "$RUNNER_TEMP/products.tgz" Products
+      - uses: actions/upload-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}/products.tgz", retention-days: 7, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ matrix.build }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/patch.diff
+            ${{ runner.temp }}/build.log
+  trial:
+    name: Build ${{ matrix.build }}, ${{ matrix.group }}
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 300
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [147, 148]
+        group: [ends, ends more, places, links, back, dead pages, web and reports, phone places]
+        include:
+          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
+          - { group: ends, tests: "test1457TurnsWhileBusy test14573TheRealEnd", device: "iPad Pro 13-inch" }
+          - { group: ends more, tests: "test14572TurnsWhileBusyMore", device: "iPhone Duo" }
+          - { group: places, tests: "test128ATurnBackIntoTheChapterBefore test827AChapterThatNeverSaysItLoaded", device: "iPad Pro 13-inch" }
+          - { group: phone places, tests: "test128ATurnBackIntoTheChapterBefore test66AsThePictureLifts", device: "iPhone Duo" }
+          - { group: links, tests: "test284ATappedLink test2842ATappedLinkMore", device: "iPad Pro 13-inch" }
+          - { group: back, tests: "test63AfterAHungBack test66AsThePictureLifts", device: "iPad Pro 13-inch" }
+          - { group: dead pages, tests: "test1452AnEmptyPage test116ClosingWhileItCounts", device: "iPad Pro 13-inch" }
+          - { group: web and reports, tests: "test1192ABookThatAsksTheWeb test1418WhatAJumpReports test1456AnOpenFromTheBackground", device: "iPad Pro 13-inch" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/download-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}" }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build" && tar -C "$RUNNER_TEMP/dd/Build" -xzf "$RUNNER_TEMP/products.tgz"
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
+      - run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
+      - name: Boot a new simulator
+        timeout-minutes: 75
+        env: { CI_SIMULATOR_BUDGET: "1740" }
+        run: |
+          for go in 1 2; do
+            python3 -I scripts/ci-simulator.py start trial-$go "${{ matrix.device }}" || continue
+            python3 -I scripts/ci-simulator.py wait trial-$go "${{ matrix.device }}" 1200 && exit 0
+          done
+          exit 1
+      - name: Try it
+        timeout-minutes: 210
+        env:
+          TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 45
+          nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
+          for t in ${{ matrix.tests }}; do
+            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 80 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+              "-only-testing:GatefoldUITests/TrialUITests/$t" -resultBundlePath "$RUNNER_TEMP/r-$t.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+              | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+          done
+          sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
+          xcrun simctl shutdown "$UDID" || true
+      - name: What it saw
+        if: always()
+        run: |
+          { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$RUNNER_TEMP/logs/ui.log"; echo '```'; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.build }}-${{ matrix.group }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/verdict.md

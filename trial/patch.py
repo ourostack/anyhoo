@@ -1,0 +1,23 @@
+"""Adds the same test-only hooks to either build's commit. Every anchor must be there exactly once."""
+import re, subprocess, sys, os
+here = os.path.dirname(os.path.abspath(__file__))
+def sub(path, pattern, new):
+    s = open(path).read()
+    s2, n = re.subn(pattern, lambda m: new.replace("@@", m.group(0)), s, flags=re.M)
+    assert n == 1, f"{path}: {pattern!r} matched {n} times"
+    open(path, "w").write(s2)
+# Diagnostic reports go to a file on this machine and nowhere else.
+T = "Gatefold/Sync/GatefoldTelemetry.swift"
+sub(T, r"^    static func loadConfiguration\(bundle: Bundle = \.main\) -> Configuration\? \{$",
+    '''@@
+        if UserDefaults.standard.string(forKey: "TrialSink") != nil { return Configuration(apiKey: "trial", captureURL: URL(string: "http://127.0.0.1:9/")!) }''')
+sub(T, r"^    static let sendWithBackgroundTime: @Sendable \(URLRequest\) -> Void = \{ request in$",
+    '''@@
+        if let sink = UserDefaults.standard.string(forKey: "TrialSink") {
+            if !FileManager.default.fileExists(atPath: sink) { _ = FileManager.default.createFile(atPath: sink, contents: nil) }
+            if let h = FileHandle(forWritingAtPath: sink) { _ = try? h.seekToEnd(); try? h.write(contentsOf: (request.httpBody ?? Data()) + Data("\\n".utf8)); try? h.close() }
+            return
+        }''')
+sub("Gatefold/App/AppModel.swift", r"^        startCalled = true$", "@@\n        TrialCmd.start()")
+open("Gatefold/App/TrialHooks.swift", "w").write(open(os.path.join(here, "TrialHooks.swift")).read())
+subprocess.run([sys.executable, "-I", os.path.join(here, "books.py"), "Gatefold/Resources/SampleBooks"], check=True)
