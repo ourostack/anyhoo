@@ -61,7 +61,10 @@ final class LateReportPage: ReaderPage {
     }
     /// The page the screen shows, when Readium still names an earlier one.
     var onScreen: Locator?
+    /// Two facing pages of a fixed layout never answer.
+    var answersPageRange = true
     func pageRange() async -> VisibleRange? {
+        guard answersPageRange else { return nil }
         guard let onScreen else { return await visibleRange() }
         let start = onScreen.locations.progression ?? 0
         return VisibleRange(href: onScreen.href.string, start: start, end: min(1, start + 0.03))
@@ -319,6 +322,26 @@ final class LateReportPage: ReaderPage {
         try await jump.value
         try await o.expectSaved(first, "the facing pages he jumped to weren't kept")
         #expect(o.model.location?.href == first.href, "the running head and the scrubber stay on \(o.model.location?.href.string ?? "nothing")")
+    }
+
+    /// A jump lands on two facing pages, and he asks for the second of them before Readium has named them: they are his place.
+    @Test func aJumpWithinTwoFacingPagesNotNamedYetKeepsThem() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(10, 0), second = try o.place(11, 0)
+        o.page.answersPageRange = false
+        o.page.landsWhereSent = true
+        await o.model.go(to: first, rememberBack: true)
+        o.page.landsWhereSent = false
+        o.page.spread = [first.href.string, second.href.string]
+        o.page.holds = true
+        o.page.refusesWhileHeld = true
+        let jump = Task { await o.model.go(to: second, rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(first)
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(first, "the facing pages he is on weren't kept")
     }
 
     // MARK: A layout change while the jumps are out
