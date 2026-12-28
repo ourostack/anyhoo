@@ -81,8 +81,11 @@ import WebKit
         host.view.frame = root.view.bounds
         root.view.addSubview(host.view)
         host.didMove(toParent: root)
-        // A reopen keeps its cover until the window's layout has come and his place is on screen.
-        if saved != nil { model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture) }
+        // A reopen keeps its cover until the window's layout has come and his place is on screen, which waits for the load.
+        if saved != nil {
+            model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
+            Task { await model.load() }
+        }
         let up = HangGuard()
         while !model.pageReady, !up.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
         try #require(model.pageReady, "the book's first page came up")
@@ -269,7 +272,7 @@ import WebKit
     private func settled(_ size: CGSize, rightToLeft: Bool = false, leftAt saved: Locator? = nil) async throws -> Shown {
         let shown = try await shown(size, rightToLeft: rightToLeft, leftAt: saved)
         shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture)
-        await shown.model.load()
+        if saved == nil { await shown.model.load() }
         let opened = HangGuard()
         while shown.model.keeper.reflowing != nil || shown.model.toc.isEmpty, !opened.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
         try #require(shown.model.keeper.reflowing == nil && !shown.model.toc.isEmpty, "the opening layout settled")
