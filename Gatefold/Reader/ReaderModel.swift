@@ -2898,7 +2898,10 @@ final class ReaderModel {
             // write still follows.
             guard let place = writeStillToCome, keptPlace.map({ Self.samePage($0, place) }) != true,
                   let json = try? place.jsonString() else { return }
-            return writeAtOnce(place, json, as: "a place whose own write is under way, on leaving")
+            writeAtOnce(place, json, as: "a place whose own write is under way, on leaving")
+            // As its own early save counts it (`unmappedPlaceWait`), which now has nothing to do.
+            placeKeptUnmappedFor = max(placeKeptUnmappedFor, newestWrittenMove)
+            return
         }
         swipeUnkept = nil
         turnUnkept = nil
