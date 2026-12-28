@@ -3553,7 +3553,10 @@ final class ReaderModel {
                 // before them (gatefold#534).
                 let turnWords = self.turnTakenByReflow?.turn == self.beneathTurns && self.turnLandedUnderReflow == self.moves
                     && self.reflowTouches == 0 && self.anchorLocator?.text.highlight != nil ? self.anchorLocator : nil
-                if turnWords == nil { await self.captureAnchor() }
+                if turnWords == nil {
+                    await self.waitUntilReadiumNamesThePageShown()
+                    await self.captureAnchor()
+                }
                 // A turn that landed meanwhile recorded its own page and paid the debt.
                 // A jump that never landed owes where he was sent, not Readium's stale file start.
                 // A slide or scroll since (no move counted; a report under the reflow leaves the touch
@@ -3577,6 +3580,18 @@ final class ReaderModel {
                 // Kept: later reports with no move of his are the layout again.
                 if self.moves == movesNow, !self.touchedSinceLocation { self.layoutOnly = true }
             }
+        }
+    }
+    /// Readium can still name a place just before the page a reflow's end shows, until its own report some 30 ms later. A
+    /// jump there rounds down to the page before, so a page with no words, saved by that place alone, reopened a page back
+    /// (anyhoo#1519). At most 10 looks, 100 ms apart; not for a jump that never landed, whose own target is the place.
+    private func waitUntilReadiumNamesThePageShown() async {
+        for _ in 0..<10 {
+            guard placeOwed, !isClosed, keeper.reflowing == nil, owedJumpTarget?.1 != moves,
+                  let shown = await page?.pageRange(), let named = page?.currentLocation, shown.href == named.href.string,
+                  !shown.contains(ReadingAnchor(href: shown.href, progression: named.locations.progression ?? 0, text: nil))
+            else { return }
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
     /// A move arrived while a reflow was under way; the reflow's end records it.

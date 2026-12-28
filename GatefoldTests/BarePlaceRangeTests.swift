@@ -17,6 +17,8 @@ final class NamedApartPage: ReaderPage {
     /// The end the page's last read gave: its own end then, which may be a spread it has since left.
     var readEnd: Double
     private(set) var sent: [Locator] = []
+    /// Readium names the page shown once its range has been read this many more times.
+    var namesThePageAfterReads: Int?
     static let spread = 1.0 / 31
 
     init(named: Locator, pageAt: Double, readEnd: Double) {
@@ -37,6 +39,10 @@ final class NamedApartPage: ReaderPage {
 
     func pageRange() async -> VisibleRange? {
         guard let here = currentLocation else { return nil }
+        if let left = namesThePageAfterReads {
+            namesThePageAfterReads = left - 1
+            if left == 1 { currentLocation = here.copy(locations: { $0.progression = self.pageAt }) }
+        }
         return VisibleRange(href: here.href.string, start: pageAt, end: min(1, pageAt + Self.spread))
     }
 
@@ -60,6 +66,7 @@ final class NamedApartPage: ReaderPage {
         let model: ReaderModel
         let saved: Locator
         let page: NamedApartPage
+        let app: AppModel
     }
 
     func open(at progression: Double) async throws -> Opened {
@@ -81,7 +88,7 @@ final class NamedApartPage: ReaderPage {
         let page = NamedApartPage(named: fileStart, pageAt: 0, readEnd: 0.22581)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page)
         page.model = model
-        return Opened(model: model, saved: saved, page: page)
+        return Opened(model: model, saved: saved, page: page, app: app)
     }
 
     @Test func aPageAtItsFileStartWithAWideReadIsPutBackUnderTheCover() async throws {
@@ -99,5 +106,30 @@ final class NamedApartPage: ReaderPage {
         o.model.putBackBarePlaceUnderCover()
         try await Task.sleep(for: .milliseconds(400))
         #expect(o.page.sent.isEmpty, "a page on his spread was moved because Readium named the file's start")
+    }
+
+    /// anyhoo#1519: a turn made while a rotation lays out is saved at its end, with Readium still naming a place a little
+    /// before the page shown. A page with no words has only that number, and a jump to it opens the page before.
+    @Test func aMoveSavedAsALayoutEndsIsOnThePageShown() async throws {
+        let o = try await open(at: 0.5)
+        await o.model.load()
+        let named = o.saved.copy(locations: { $0.progression = 0.18182 })
+        o.model.keeper.reflowWillBegin(.rotation)
+        o.model.reflowDidBegin()
+        o.page.currentLocation = named
+        o.page.pageAt = 0.1875
+        o.model.userTurnedPage()
+        for _ in 0..<200 where !o.model.placeOwed { await Task.yield() }
+        try #require(o.model.placeOwed, "setup: the turn under the layout is owed")
+        o.page.namesThePageAfterReads = 2
+        o.model.keeper.restoreGaveWay()
+        o.model.reflowDidFinish(visible: nil)
+        func kept() -> Double? {
+            o.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        for _ in 0..<200 where kept() == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept() == 0.1875, "the place kept isn't on the page shown")
+        o.model.close()
     }
 }
