@@ -361,7 +361,7 @@ final class TrialUITests: XCTestCase {
         goes += [("link c8.xhtml", "h1", "a chapter opened at its start"), ("contents Sixth, third part", "#s3", "a Contents heading partway in")]
         for (r, go) in goes.enumerated() {
             if Date() > end { say("#1497: stopped at its time limit after \(r)"); break }
-            guard !openMade(own, ownTitle, args + ["-GatefoldLoseChapterLoad", "YES"]).isEmpty else { count(go.2, "NO RESULT"); say("#1497 \(r + 1) \(go.0): NO RESULT, not opened"); continue }
+            guard !openMade(own, ownTitle, args + ["-GatefoldLoseChapterLoad", "YES", "-TrialLoadsToLose", "2"]).isEmpty else { count(go.2, "NO RESULT"); say("#1497 \(r + 1) \(go.0): NO RESULT, not opened"); continue }
             pause(2); down()
             let before = fileOf(shown), began = Date()
             _ = command("do " + go.0)
@@ -379,9 +379,16 @@ final class TrialUITests: XCTestCase {
 
     // MARK: In Scroll, a touch that moves nothing after a chapter is loaded again (#152). Uses only what build 147's app has.
 
+    /// The first and last words on the screen, from the page itself, once they stay put.
+    private func onScreen(_ timeout: Double = 40) -> (Int, Int)? {
+        let end = Date().addingTimeInterval(timeout)
+        var last = ""
+        while Date() < end { let now = command("seen"); if now == last, let s = span(now) { return s }; last = now; pause(1.2) }
+        return span(last)
+    }
     func test152() {
         let end = Date().addingTimeInterval(80 * 60)
-        let preps = ["the page's process ended", "back into a chapter dropped from memory", "Readium never told of the move", "reopened, Readium never told"]
+        let preps = ["Readium never told of the move", "reopened, Readium never told"]
         let touches = ["tap", "hold", "slight drag", "small drag and back", "turning the iPad", "tap"]
         var r = 0
         outer: for prep in preps { for touch in touches {
@@ -406,7 +413,7 @@ final class TrialUITests: XCTestCase {
                 if prep.hasPrefix("the page's") { did = command("kill"); pause(3); _ = settled(90) }
                 if prep.hasPrefix("reopened") { leave(); _ = reopenMade(args); pause(2) }
             }
-            guard let page = span(settled(60)) else { bad("no words (\(did))"); continue }
+            _ = settled(60); guard let page = onScreen() else { bad("no words (\(did))"); continue }
             let before = saved
             guard page.0 % 2700 > 135 else { bad("on the chapter's first words, \(spot(page)), so a wrong place wouldn't show"); continue }
             let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -419,11 +426,11 @@ final class TrialUITests: XCTestCase {
             default: XCUIDevice.shared.orientation = .landscapeLeft; pause(3); XCUIDevice.shared.orientation = .portrait
             }
             pause(3)
-            guard let now = span(settled(60)) else { bad("no words after the touch"); continue }
+            _ = settled(60); guard let now = onScreen() else { bad("no words after the touch"); continue }
             let kept = saved, depth = Double(kept.split(separator: "@").last ?? "") ?? -1, real = Double(now.0 % 2700) / 2700
             let wrong = depth < 0 || abs(depth - real) > 0.08 || !fileOf(kept).hasSuffix("c\(now.0 / 2700 + 1).xhtml")
             leave()
-            let again = span(reopenMade(["-GatefoldPageTurn", "scroll"]))
+            _ = reopenMade(["-GatefoldPageTurn", "scroll"]); let again = onScreen()
             let opened = again.map { holds($0, now.0, 90) }
             let verdict = (wrong ? "WRONG PLACE SAVED" : "KEPT") + (opened == nil ? ", reopen no result" : opened! ? "" : ", REOPENED ELSEWHERE")
             count(prep, verdict); shot("152-\(r)")

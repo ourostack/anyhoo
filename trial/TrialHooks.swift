@@ -35,6 +35,7 @@ import WebKit
                     case let word where word.hasPrefix("do "): answer = act(String(word.dropFirst(3)))
                     case let word where word.hasPrefix("arm "): answer = arm(word)
                     case "tops": answer = await tops()
+                    case "seen": answer = await seen()
                     case let word where word.hasPrefix("where "): answer = await place(String(word.dropFirst(6)))
                     default: answer = "unknown"
                     }
@@ -143,6 +144,13 @@ import WebKit
     private static func bars(_ web: WKWebView) -> (y: CGFloat, top: CGFloat, bottom: CGFloat) {
         let y = web.convert(web.bounds, to: nil).minY, safe = web.window?.safeAreaInsets ?? .zero, inset = web.scrollView.adjustedContentInset
         return (y, max(y + inset.top, safe.top), min(y + web.bounds.height - inset.bottom, (web.window?.bounds.height ?? 0) - safe.bottom))
+    }
+    /// The numbers of the first and last words drawn on the screen, read from the page itself: the app's own marker for
+    /// UI tests stays on the page before when Readium isn't told of a move.
+    private static func seen() async -> String {
+        guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
+        let h = Int(web.bounds.height)
+        return await js(web, "(()=>{const h=\(h),out=[];for(const p of document.querySelectorAll('p')){const b=p.getBoundingClientRect();if(b.bottom<=0||b.top>=h)continue;const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let t;while(t=w.nextNode()){for(const m of t.data.matchAll(/\\d{6,7}/g)){const r=document.createRange();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);const q=r.getClientRects()[0];if(q&&q.top>=0&&q.bottom<=h)out.push(m[0])}}}return out.length?out[0]+' '+out[out.length-1]:'none'})()")
     }
     private static func tops() async -> String {
         guard let web = alive.allObjects.first(where: onScreen) else { return "none" }

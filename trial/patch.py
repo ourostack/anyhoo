@@ -21,6 +21,8 @@ sub(T, r"^    static let sendWithBackgroundTime: @Sendable \(URLRequest\) -> Voi
 sub("Gatefold/App/AppModel.swift", r"^        startCalled = true$", "@@\n        TrialCmd.start()")
 M = "Gatefold/Reader/ReaderModel.swift"
 sub(M, r"^        if LaunchOptions\.probeJumps != nil, !jumpProbeRan \{.*$", "        if !isWarming { TrialCmd.model = self }\n@@")
+# A chapter whose reload loses its load too, so the app has to place it itself (the last resort).
+sub("Gatefold/Reader/ReaderHostController.swift", r"^    var chapterLoadsToLose = 1$", '    var chapterLoadsToLose = max(1, UserDefaults.standard.integer(forKey: "TrialLoadsToLose"))')
 # A whole iPad page of the made-up book's long words is read, not its first 2400 letters.
 sub(M, r"String\(text\.prefix\(2400\)\)", "String(text.prefix(12000))")
 open("Gatefold/App/TrialHooks.swift", "w").write(open(os.path.join(here, "TrialHooks.swift")).read())

@@ -1,10 +1,10 @@
 name: Released fixes trial (scratch, never merged)
 # Tries the fixes listed in anyhoo#1576 on the commit TestFlight build 149 came from, against 148, the last without most
-# of them, and 147, the last without #152's Scroll part. 147's app is the one the trial for anyhoo#1524 built (run 52229868900).
+# of them, and 147, the last without #152's Scroll part. Second trial: only #1497 and #152, whose faults the first never reached.
 # Always ends green; the verdict is in each job's step summary and artifact.
 on:
   push:
-    branches: ["probe/released-trial-1576"]
+    branches: ["probe/released-trial-1576-b"]
 permissions:
   contents: read
   actions: read
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.build }}
-    outputs: { b148: "${{ steps.built.outputs.b148 }}", b149: "${{ steps.built.outputs.b149 }}" }
+    outputs: { b147: "${{ steps.built.outputs.b147 }}", b148: "${{ steps.built.outputs.b148 }}", b149: "${{ steps.built.outputs.b149 }}" }
     runs-on: xcode-27
     timeout-minutes: 90
     continue-on-error: true
@@ -22,6 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
           - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
     steps:
@@ -62,7 +63,7 @@ jobs:
   trial:
     name: Build ${{ matrix.build }}, ${{ matrix.group }}
     needs: build
-    if: needs.build.outputs.b148 == 'yes' && needs.build.outputs.b149 == 'yes'
+    if: always() && needs.build.outputs.b149 == 'yes'
     runs-on: xcode-27
     timeout-minutes: 300
     continue-on-error: true
@@ -70,31 +71,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, tools: 148, group: iPad, tests: "test1376 test1497 test1477 test1472Turning test1525Turning", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: iPad, tests: "test1376 test1497 test1477 test1472Turning test1525Turning", device: "iPad Pro 13-inch" }
-          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, tools: 148, group: Duo, ouro: v1.21.1, tests: "test1472Folding test1525Folding test1497Folded", device: "iPhone Duo", hinge: true }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: Duo, ouro: v1.23.0, tests: "test1472Folding test1525Folding test1497Folded", device: "iPhone Duo", hinge: true }
-          # 147's app under 148's test bundle: the tests touch the app only from outside.
-          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa, tools: 148, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, group: iPad, tests: "test1497", device: "iPad Pro 13-inch" }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: iPad, tests: "test1497", device: "iPad Pro 13-inch" }
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, group: Duo, ouro: v1.21.1, tests: "test1497Folded", device: "iPhone Duo", hinge: true }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Duo, ouro: v1.23.0, tests: "test1497Folded", device: "iPhone Duo", hinge: true }
+          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
       - uses: ./.github/actions/select-xcode
       - uses: actions/download-artifact@v4
-        with: { name: "products-${{ matrix.tools }}", path: "${{ runner.temp }}" }
-      - if: matrix.build == 147
-        uses: actions/download-artifact@v4
-        with: { name: products-147, path: "${{ runner.temp }}/old", run-id: "52229868900", github-token: "${{ github.token }}" }
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}" }
       - name: Put the app in place and say which it is
         run: |
           mkdir -p "$RUNNER_TEMP/dd/Build" && tar -C "$RUNNER_TEMP/dd/Build" -xzf "$RUNNER_TEMP/products.tgz"
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gatefold.app"
-          if [ "${{ matrix.build }}" = 147 ]; then
-            tar -C "$RUNNER_TEMP/old" -xzf "$RUNNER_TEMP/old/products.tgz"
-            mv "$APP" "$RUNNER_TEMP/app-of-148"
-            ditto "$RUNNER_TEMP/old/Products/Debug-iphonesimulator/Gatefold.app" "$APP"
-          fi
           test -d "$APP"
           { echo "TRIAL build ${{ matrix.build }} | this app is commit ${{ matrix.sha }}; its code's SHA-256:"; (cd "$APP" && shasum -a 256 Gatefold Gatefold.debug.dylib 2>/dev/null || true); } | tee "$RUNNER_TEMP/which.txt"
           echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
