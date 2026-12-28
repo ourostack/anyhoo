@@ -4283,13 +4283,13 @@ final class ReaderModel {
 
     /// His newest jump is back with no place known for it, and its page is still to be kept (`keepPageOnceShown`): the page on
     /// the screen. Leaving kept the page of the jump before it, the last one reported (anyhoo#1573). Not once he has turned or
-    /// swiped, which has its own write, nor at the file's start, which may be a step on the way.
+    /// swiped, which has its own write. The file's start counts: the entry can be there, and the wait would keep it too.
     private var pageOfAJumpNotReported: (target: Locator, move: Int, from: Locator?)? {
         guard let jump = awaitedJump, jump.isBack, sharesItsFileUnplaced, let href = jump.href, recordedMoves != moves || leaveWriteMove == moves,
-              page?.isLoadingChapter != true, page?.isUnderHisHand != true, !turnFalling, moveUnkept?.move != moves,
+              page?.isLoadingChapter != true, !turnFalling, moveUnkept?.move != moves,
               swipeBeingSaved?.move != moves, let named = page?.currentLocation,
-              let shown = placeAsShown(naming: named) ?? (screenShows(named) ? named : nil),
-              ContentsIndex.sameResource(shown.href.string, href), (shown.locations.progression ?? 0) > 0 else { return nil }
+              let shown = (page?.isUnderHisHand == true ? pageUnderHisHand(naming: named) : placeAsShown(naming: named)) ?? (screenShows(named) ? named : nil),
+              ContentsIndex.sameResource(shown.href.string, href) else { return nil }
         let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
         return (words ?? shown, jump.move, jump.from)
     }
