@@ -2843,9 +2843,9 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
-        // A Back still out can have named its chapter's start already, a step on the way.
+        // A Back still out can have named its chapter's start already, a step on the way. Not once he has swiped on from it.
         if let (target, move, _) = jumpOnItsWay, move == moves, !touchedSinceLocation,
-           recordedMoves != moves || (move == backMove && goingBack != nil), fragmentJumpMove != moves {
+           recordedMoves != moves || (move == backMove && goingBack != nil && swipedInMove != move), fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
             noteTargetLeftFor(target)
             owedJumpTarget = (target, move)
@@ -3692,6 +3692,8 @@ final class ReaderModel {
     @ObservationIgnored private var jumpOnItsWay: (target: Locator, move: Int, from: Locator?)?
     /// The move of his newest Back.
     @ObservationIgnored private var backMove: Int?
+    /// The move during which a swipe or scroll of his was last taken in as his place.
+    @ObservationIgnored private var swipedInMove: Int?
     /// A jump of his to a place is being sent to the page (a UI test's `-GatefoldHoldJumpSends` holds it).
     @ObservationIgnored private(set) var isJumpingToPlace = false
     /// The move whose jump target a leave is writing (`keepOwedPlace`), while that write waits.
@@ -4113,10 +4115,12 @@ final class ReaderModel {
             return
         }
         if pageReady, !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isOfThePageHisJumpLeaves(locator) {
-            // His swipe from just before the jump, reported only now: his place again should the jump never go.
-            if touchedBeforeJump?.jump == hisSteps, Self.pageMoved(lastReported, locator) {
+            // His swipe from just before the jump, or the page his last jump landed on, reported only now: his place again
+            // should this jump never go.
+            let touched = touchedBeforeJump?.jump == hisSteps
+            if touched || landedUnreportedBefore == hisSteps, Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
-                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps)
+                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched)
                 Task { await takeWordsOfTheSwipeInHisJump() }
             }
             readerLog.notice("place: a report of the page his jump is leaving (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
@@ -4363,6 +4367,10 @@ final class ReaderModel {
         // shows the controls.
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
         if swiped && noMoveOfOurs { readOnAfterJump() }
+        // A stale tap can make the start of Back's own chapter look swiped to.
+        let isBacksOwnStart = moves == backMove && (locator.locations.progression ?? 0) == 0
+            && jumpOnItsWay.map { ContentsIndex.sameResource($0.target.href.string, locator.href.string) } == true
+        if swiped, !isBacksOwnStart { swipedInMove = moves }
         // A swipe is a move of the page too (a late Back after it puts the page back here). A Back freed
         // by its count never reported its move, so with one out a swipe counts without a report since;
         // but not one on that trip's own page, which may be it landing (Readium reports before the jump
@@ -4912,6 +4920,8 @@ final class ReaderModel {
         if counted { noteJumpFiles(toward: toward) }
         // A jump of his still out, which this one takes the place of: a swipe from before it is still owed its page.
         let replaced = hisJump.flatMap { !$0.isBack && $0.count == hisSteps - 1 ? $0.count : nil }
+        let landedUnreported = hisJump.map { $0.isBack && $0.count == hisSteps - 1 } == true && recordedMoves < moves - 1
+        landedUnreportedBefore = counted && (landedUnreported || (replaced != nil && landedUnreportedBefore == replaced)) ? hisSteps : nil
         // An offer's landing waits for the page to open, whose reports are taken in as ever.
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward,
                           sent: !counted)
@@ -4920,16 +4930,20 @@ final class ReaderModel {
         let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
         let touches = touchesSinceLocation + (owed?.touches ?? 0), drags = dragsSinceLocation + (owed?.drags ?? 0)
         touchedBeforeJump = touches > 0 ? (hisSteps, touches, drags) : nil
-        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, words: $0.words) : nil }
+        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, touched: $0.touched, words: $0.words) : nil }
         touchesSinceLocation = 0
         return hisSteps
     }
     /// The jump (its `hisSteps`) begun with touches of his not yet reported, and how many of them were drags.
     @ObservationIgnored private var touchedBeforeJump: (jump: Int, touches: Int, drags: Int)?
-    /// That touch's page, reported while the jump (its `hisSteps`) was out, and the first words on it once read.
+    /// The jump (its `hisSteps`) begun with the one before it landed and its page not yet reported.
+    @ObservationIgnored private var landedUnreportedBefore: Int?
+    /// The page he was on as he asked for the jump (its `hisSteps`), reported while that was out, and the first words on it
+    /// once read. `touched`: a swipe of his brought it, not the jump before.
     private struct SwipeInJump {
         let place: Locator
         let jump: Int
+        let touched: Bool
         var words: Locator?
     }
     @ObservationIgnored private var swipeReportedInJump: SwipeInJump?
@@ -4997,7 +5011,7 @@ final class ReaderModel {
             Task { [weak self] in
                 guard let self, self.hisSteps == count, !self.isClosed,
                       self.page?.currentLocation.map({ Self.samePage($0, swipe.place) }) == true else { return }
-                self.touchesSinceLocation += 1
+                if swipe.touched { self.touchesSinceLocation += 1 }
                 await self.locationDidChange(swipe.place)
             }
         } else if let before = touchedBeforeJump, before.jump == count {

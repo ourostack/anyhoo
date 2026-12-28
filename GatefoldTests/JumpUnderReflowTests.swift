@@ -61,7 +61,10 @@ private final class HeldJumpPage: ReaderPage {
     }
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
+    /// Reads of the page's first words.
+    private(set) var wordReads = 0
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        wordReads += 1
         guard let here = currentLocation else { return nil }
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
@@ -307,8 +310,10 @@ private final class HeldJumpPage: ReaderPage {
         model.noteInteraction()
         page.currentLocation = swiped
         let (jump, _) = try await jump(model, page)
+        let readsBefore = page.wordReads
         await model.locationDidChange(swiped)
-        try await Task.sleep(for: .milliseconds(200))
+        try await until { page.wordReads > readsBefore }
+        for _ in 0..<20 { await Task.yield() }
         beginReflow(model)
         if restoreFirst { #expect(startRestore(model) == nil) }
         // The new layout's page starts a little before his words.

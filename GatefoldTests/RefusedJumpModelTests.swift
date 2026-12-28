@@ -846,4 +846,41 @@ final class RefusingPage: ReaderPage {
         await held.open()
         await going.value
     }
+
+    /// He swipes on while Back is still out: that page is his, and closing the book keeps it.
+    @Test(.timeLimit(.minutes(1))) func aSwipeDuringASlowBackIsHisPlace() async throws {
+        let o = try await open()
+        let (going, held) = try await goBackSlowly(o)
+        let swiped = place(o, 0.1, total: 0.28)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        await o.model.locationDidChange(swiped)
+        try #require(o.saved?.locations.progression == 0.1, "setup: his swipe wasn't kept")
+        o.model.close()
+        #expect(o.saved?.locations.progression == 0.1, "closing the book put Back's page over his swipe")
+        await held.open()
+        await going.value
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.locations.progression == 0.1)
+    }
+
+    /// Two jumps in one chapter: the first lands and is reported only while Readium holds the second, which never goes. He
+    /// is where the first took him.
+    @Test(.timeLimit(.minutes(1))) func aJumpReportedDuringASecondThatNeverGoesIsHisPlace() async throws {
+        let o = try await open()
+        let first = place(o, 0.6, total: 0.33)
+        o.page.outcomes = [.taken, .gaveUp]
+        await o.model.go(to: first, rememberBack: true)
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.refusesWhileHeld = true
+        let going = Task { await o.model.go(to: place(o, 0.8, total: 0.35), rememberBack: true) }
+        await held.arrival()
+        await o.model.locationDidChange(first)
+        await held.open()
+        await going.value
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.locations.progression == 0.6, "the book reopens before the jump that did go")
+    }
 }
