@@ -35,11 +35,16 @@ private final class HeldJumpPage: ReaderPage {
     var silent = false
     private(set) var unanswered: [CheckedContinuation<Void, Never>] = []
     func answerAll() { silent = false; unanswered.forEach { $0.resume() }; unanswered = [] }
+    private(set) var elementReads = 0
     func progression(ofFragment id: String) async -> Double? {
+        elementReads += 1
         if silent { await withCheckedContinuation { unanswered.append($0) } }
         return element
     }
     func inItsColumns() async -> Bool? { inColumns }
+    var showsTwoPages = false
+    /// Where the page's first words are, when the place Readium names is further on: the left page of a spread.
+    var firstWords: Double?
     /// The words the model asked the page to look for again.
     private(set) var lookedForWords: [ReadingAnchor] = []
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
@@ -62,7 +67,8 @@ private final class HeldJumpPage: ReaderPage {
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
-        guard let here = currentLocation else { return nil }
+        guard let named = currentLocation else { return nil }
+        let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
     }
@@ -385,6 +391,88 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor?.progression == 0.2, "an answer after the limit moved the place put back")
     }
 
+    /// He picks a heading that lands on the right-hand page of a spread. His words are the left page's.
+    private func landOnTheRightHandPage(_ model: ReaderModel, _ page: HeldJumpPage) async throws {
+        let (entry, file) = try await entry(model, page)
+        (page.element, page.landsAtOnce, page.showsTwoPages, page.firstWords) = (0.2, true, true, 0.15)
+        let jump = Task { await model.go(to: entry) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        await jump.value
+        try await until { model.keeper.anchor?.progression == 0.15 }
+        try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
+    }
+
+    /// anyhoo#1535: two pages become one, and the page put back is the one with the heading he picked, measured in the new
+    /// layout, not the page before it. That page is his place from then on.
+    @Test(.timeLimit(.minutes(1))) func aHeadingOnTheRightHandPageIsWhatOnePageShows() async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        try await landOnTheRightHandPage(model, page)
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.2, "folding puts back the page before the heading")
+        page.element = 0.22
+        await model.measureJumpAgain(stillWanted: { true })
+        #expect(model.keeper.anchor?.progression == 0.22)
+        page.firstWords = 0.21
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        try await until { savedPlace(app)?.locations.progression == 0.21 }
+        #expect(savedPlace(app)?.locations.progression == 0.21, "a reopen would show the page before the heading")
+        #expect(model.keeper.anchor?.progression == 0.21)
+        #expect(model.keeper.anchor?.text != nil)
+    }
+
+    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
+    /// A link's jump is back while its chapter still loads, or before the chapter is laid out: its heading is found once the
+    /// chapter is on the page, and folding shows it.
+    @Test(.timeLimit(.minutes(1)), arguments: Arrival.allCases) func aLinksHeadingInASlowChapterIsWhatOnePageShows(_ arrival: Arrival) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        page.showsTwoPages = true
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        if arrival == .notLaidOutYet { page.firstWords = 0.15 }
+        page.land(naming: arrival == .notLaidOutYet ? file : page.currentLocation)
+        await jump.value
+        if arrival == .notLaidOutYet {
+            try await until { page.elementReads > 0 }
+        } else {
+            for _ in 0..<20 { await Task.yield() }
+            try #require(page.elementReads == 0, "setup: the chapter hadn't loaded")
+            (page.currentLocation, page.firstWords) = (file, 0.15)
+        }
+        page.element = 0.2
+        let readsBefore = page.elementReads
+        await model.locationDidChange(file)
+        try await until { page.elementReads > readsBefore }
+        for _ in 0..<20 { await Task.yield() }
+        try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.2, "folding puts back the page before the heading")
+    }
+
+    nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
+    /// The spread laid out again as two pages keeps its left page's words, and once he turns on, the heading is behind him.
+    @Test(.timeLimit(.minutes(1)), arguments: Since.allCases) func hisWordsStandWhenTheHeadingIsNotWhatHeWouldLose(_ since: Since) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        try await landOnTheRightHandPage(model, page)
+        if since == .turned {
+            let here = try #require(page.currentLocation)
+            page.currentLocation = here.copy(locations: { $0.progression = 0.3 })
+            page.firstWords = 0.3
+            model.userTurnedPage()
+            await model.turnLook?.value
+            page.showsTwoPages = false
+        }
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == (since == .turned ? 0.3 : 0.15))
+    }
+
     /// A page swapped in for the jump lands it before its place in the file is known: the place found later is the one put back.
     @Test(.timeLimit(.minutes(1))) func aPlaceFoundAfterASwapLandedHisJumpIsPutBack() async throws {
         let (model, page, _) = try await open()
@@ -540,5 +628,40 @@ private final class HeldJumpPage: ReaderPage {
         #expect(saved.href.string.hasSuffix("909196632077550380_1342-h-9.htm.html"), "the place kept is in \(saved.href.string)")
         let kept = try #require(model.keeper.anchor), range = await host.pageRange(), shown = try #require(range)
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
+    }
+
+    /// anyhoo#1535: he picks the chapter on a spread, in Contents or by a link in the book, its heading on the right-hand page, and then goes to one page: that page
+    /// has the heading, and it is his place.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], [false, true])
+    func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, byLink: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("jump-spread-\(Int(spread.width))-\(byLink)")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) async throws {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        try await turn(to: spread)
+        try #require(host.showsTwoPages, "setup: two pages")
+        _ = await model.captureAnchor()
+        if byLink { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
+        try await Task.sleep(for: .seconds(3))
+        try await expectHeadingOnPage(host)
+        let found = await host.progression(ofFragment: "pgepubid00295"), heading = try #require(found)
+        let screen = try #require(host.screenNow())
+        try #require(heading >= (screen.scrollLeft + screen.viewportWidth / 2) / screen.scrollWidth, "setup: the heading is on the right-hand page")
+        try await turn(to: Self.upright)
+        try #require(!host.showsTwoPages, "setup: one page")
+        try await expectHeadingOnPage(host)
+        let saved = try #require(model.keptPlace, "his place was kept"), range = await host.pageRange(), shown = try #require(range)
+        #expect(shown.contains(ReadingAnchor(href: shown.href, progression: saved.locations.progression ?? -1, text: nil)),
+                "the place kept, at \(saved.locations.progression ?? -1), is off the page he is on (\(shown.start)..\(shown.end))")
+        #expect(saved.text.highlight != nil)
     }
 }
