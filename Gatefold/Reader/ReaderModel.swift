@@ -5209,6 +5209,15 @@ final class ReaderModel {
     /// `hisJump`, unless a later move of his has left it behind.
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
 
+    /// His newest jump is on its way or back, its page's words not yet taken, and he hasn't been told it didn't go.
+    var hisJumpStands: Bool { hisNewestJump != nil && !backGaveUp }
+
+    /// He has gone to another page since the reflow under way began. Its words can't be taken until the reflow ends, so
+    /// the anchor is still an earlier page's.
+    var movedUnderTheReflow: Bool {
+        keeper.reflowing != nil && !keeper.restoreMayMove(move: hisMoves) && moveOfAJumpNeverLanded != moves
+    }
+
     /// He asks for a jump, just counted in `hisSteps` and `moves`: the first count, which names the jump below.
     /// `counted`: false for one that counts its move only once it lands.
     private func hisJumpBegins(toward: String?, counted: Bool = true) -> Int {
