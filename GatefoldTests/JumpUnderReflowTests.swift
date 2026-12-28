@@ -881,10 +881,10 @@ private final class HeldJumpPage: ReaderPage {
         let set = try await host.navigator.answer("""
         (function () {
           const g = window.gatefold, se = document.scrollingElement, anchor = g.anchor, geometry = g.geometry;
-          let left = \(lateReads), late = false;
+          let left = \(lateReads), late = false, behind = true;
           window.lateReads = 0;
           if (\(screenBehind)) {
-            Object.defineProperty(window, "scrollX", { configurable: true, get: function () { return se.scrollLeft + window.innerWidth; } });
+            Object.defineProperty(window, "scrollX", { configurable: true, get: function () { return se.scrollLeft + (behind ? window.innerWidth : 0); } });
           }
           function onTheNextPage(read) {
             const x = se.scrollLeft;
@@ -899,7 +899,7 @@ private final class HeldJumpPage: ReaderPage {
           g.geometry = function () {
             if (!late) { return geometry.call(g); }
             late = false;
-            if (\(moves)) { setTimeout(function () { delete window.scrollX; se.scrollLeft += 2 * window.innerWidth; }, 100); }
+            if (\(moves)) { setTimeout(function () { behind = false; se.scrollLeft += 2 * window.innerWidth; }, 100); }
             return onTheNextPage(function () { return geometry.call(g); });
           };
           return true;

@@ -4858,11 +4858,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
            (doc.removingPercentEncoding ?? doc) == screen.path, abs(g.w - screen.scrollWidth) < 1,
            abs(abs(g.l) - screen.scrollLeft) > screen.viewportWidth / 2 {
             let caughtUp = await pageSeesItself(at: screen.scrollLeft)
-            readerLog.notice("anchor: words read at \(abs(g.l), privacy: .public) pt as the screen shows \(screen.scrollLeft, privacy: .public) of \(screen.scrollWidth, privacy: .public) pt; \(caughtUp ? "the page sees itself there now, read again" : "the page never saw itself there, its words stand", privacy: .public)")
             // A page he turned or moved as it waited has words of its own to read: these are the ones before.
+            let moved = screenNow().map { $0.path != screen.path || abs($0.scrollLeft - screen.scrollLeft) > 1 } ?? false
+            let outcome = isTurning ? "a turn began, no words taken" : caughtUp ? "the page sees itself there now, read again"
+                : moved ? "the screen moved, read again" : "the page never saw itself there, its words stand"
+            readerLog.notice("anchor: words read at \(abs(g.l), privacy: .public) pt as the screen showed \(screen.scrollLeft, privacy: .public) of \(screen.scrollWidth, privacy: .public) pt; \(outcome, privacy: .public)")
             if isTurning { return nil }
-            let after = screenNow()
-            if caughtUp || after.map({ $0.path != screen.path || abs($0.scrollLeft - screen.scrollLeft) > 1 }) == true { throw SpreadChanged() }
+            if caughtUp || moved { throw SpreadChanged() }
         }
         if publish {
             weakModel?.heading = found?.heading.map(ReaderJS.tidyHeading)
