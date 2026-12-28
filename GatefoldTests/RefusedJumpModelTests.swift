@@ -564,6 +564,33 @@ final class RefusingPage: ReaderPage {
         o.model.close()
     }
 
+    /// A tap that moved nothing, then a jump that never goes, with the iPad turned meanwhile: the new layout's own report
+    /// is no swipe of his, whether it comes before the jump gives up or after.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aTapBeforeAJumpThatNeverWentIsNoSwipeOnceTheIPadHasTurned(reportedDuringTheJump: Bool) async throws {
+        let o = try await open()
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.outcomes = [.gaveUp]
+        o.model.noteInteraction()
+        let going = Task { try await make(.highlight, o) }
+        await held.arrival()
+        o.model.keeper.reflowWillBegin(.rotation)
+        o.model.reflowDidBegin()
+        o.model.keeper.restoreDidComplete()
+        o.model.reflowDidFinish(visible: await o.page.visibleRange())
+        let laidOut = place(o, 0.35, total: 0.29)
+        o.page.currentLocation = laidOut
+        if reportedDuringTheJump { await o.model.locationDidChange(laidOut) }
+        await held.open()
+        try await going.value
+        if !reportedDuringTheJump { await o.model.locationDidChange(laidOut) }
+        for _ in 0..<40 where o.saved?.locations.progression != 0.35 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(o.saved?.locations.progression != 0.35, "the new layout's page was saved over his place")
+        #expect(o.model.keeper.anchor?.progression != 0.35, "the new layout's page was taken for a swipe of his")
+        o.model.close()
+    }
+
     /// The swipe's page can be read at once, but its report comes only after the jump began: it is never the jump's place.
     @Test(.timeLimit(.minutes(1))) func aSwipeReportedDuringASlowJumpIsNeverTheJumpsPlace() async throws {
         let o = try await open()

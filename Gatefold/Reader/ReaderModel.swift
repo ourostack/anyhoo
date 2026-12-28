@@ -3549,6 +3549,7 @@ final class ReaderModel {
     /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
     /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
+        if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
         readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
         touchesSinceLocation = 0
@@ -4101,7 +4102,7 @@ final class ReaderModel {
         }
         if pageReady, !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isOfThePageHisJumpLeaves(locator) {
             // His swipe from just before the jump, reported only now: his place again should the jump never go.
-            if touchedBeforeJump == hisSteps, Self.pageMoved(lastReported, locator) {
+            if touchedBeforeJump?.jump == hisSteps, Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
                 swipeReportedInJump = (locator, hisSteps)
             }
@@ -4897,14 +4898,15 @@ final class ReaderModel {
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
         // A swipe from before the jump is no touch made during it, though its page is still being read: counted as one, it
         // made the page he is leaving his, and closing the book kept that instead of where he asked to go (anyhoo#1546).
-        let swipeOwed = touchedSinceLocation || (replaced != nil && touchedBeforeJump == replaced)
-        touchedBeforeJump = swipeOwed ? hisSteps : nil
+        let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
+        let touches = touchesSinceLocation + (owed?.touches ?? 0), drags = dragsSinceLocation + (owed?.drags ?? 0)
+        touchedBeforeJump = touches > 0 ? (hisSteps, touches, drags) : nil
         swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? ($0.place, hisSteps) : nil }
         touchesSinceLocation = 0
         return hisSteps
     }
-    /// The jump (its `hisSteps`) begun with a touch of his not yet reported.
-    @ObservationIgnored private var touchedBeforeJump: Int?
+    /// The jump (its `hisSteps`) begun with touches of his not yet reported, and how many of them were drags.
+    @ObservationIgnored private var touchedBeforeJump: (jump: Int, touches: Int, drags: Int)?
     /// That touch's page, reported while the jump (its `hisSteps`) was out.
     @ObservationIgnored private var swipeReportedInJump: (place: Locator, jump: Int)?
 
@@ -4945,9 +4947,10 @@ final class ReaderModel {
                 self.touchesSinceLocation += 1
                 await self.locationDidChange(swipe.place)
             }
-        } else if touchedBeforeJump == count {
+        } else if let before = touchedBeforeJump, before.jump == count {
             // Its page isn't reported yet: that report is his swipe's, as it was before the jump.
-            touchesSinceLocation += 1
+            touchesSinceLocation += before.touches
+            dragsSinceLocation += before.drags
         }
         touchedBeforeJump = nil
         if jump.reflowEnded, !placeOwed, !touchedSinceLocation { layoutOnly = true }
