@@ -859,10 +859,11 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// The page's script still sees the next page as his words are read, for two reads or for every one, and the page
-    /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584).
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [2, 1000])
-    func wordsReadWhileTheScriptIsBehindTheScreenAreNotHis(lateReads: Int) async throws {
-        let rig = try await LastResortHostTests.rig("jump-late-script-\(lateReads)")
+    /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584). When it
+    /// is the scroll view that is behind, as after a Cloud landing, the script's words are taken (gatefold#793).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [(2, false), (1000, false), (1000, true)])
+    func wordsReadWhileTheScriptIsBehindTheScreenAreNotHis(lateReads: Int, screenBehind: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("jump-late-script-\(lateReads)-\(screenBehind)")
         let model = rig.model, host = rig.host
         defer { model.close(); rig.window.isHidden = true }
         func settled() async throws {
@@ -873,12 +874,16 @@ private final class HeldJumpPage: ReaderPage {
         await model.go(to: rig.entry)
         try await settled()
         try await expectHeadingOnPage(host)
+        try #require(host.screenNow() != nil, "setup: the screen can be read")
         _ = try await host.navigator.answer(ReaderJS.install)
         let set = try await host.navigator.answer("""
         (function () {
           const g = window.gatefold, se = document.scrollingElement, anchor = g.anchor, geometry = g.geometry;
           let left = \(lateReads), late = false;
           window.lateReads = 0;
+          if (\(screenBehind)) {
+            Object.defineProperty(window, "scrollX", { configurable: true, get: function () { return se.scrollLeft + window.innerWidth; } });
+          }
           function onTheNextPage(read) {
             const x = se.scrollLeft;
             se.scrollLeft = x + window.innerWidth;
@@ -901,6 +906,11 @@ private final class HeldJumpPage: ReaderPage {
         let taken = await model.captureAnchor()
         let late = try await host.navigator.answer("window.lateReads") as? Int
         try #require((late ?? 0) > 0, "setup: his words were read while the script was behind")
+        if screenBehind {
+            #expect(taken?.text != nil, "the words of a page whose scroll view is behind were refused")
+            #expect((late ?? 8) < 8, "they were read \(late ?? -1) times, as often as a page that never answers")
+            return
+        }
         #expect((taken == nil) == (lateReads > 2), "words are taken once the script catches up, and never before")
         let range = await host.pageRange(), shown = try #require(range), kept = try #require(model.keeper.anchor)
         print("JUMPREFLOW late script \(lateReads): \(late ?? -1) late reads, anchor \(kept.progression), page \(shown.start)..\(shown.end)")
