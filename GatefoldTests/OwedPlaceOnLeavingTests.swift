@@ -632,6 +632,16 @@ final class UnreportedJumpPage: ReaderPage {
         #expect(saved.locations.fragments == ["chap06"], "the reopen has only the text's guess to go by, a page off at times")
     }
 
+    /// The spot's name goes with its own page only: kept with a page turned to since, it reopened the book at the link.
+    @Test func aPageMeasuredOnScreenDropsTheLinksSpot() async throws {
+        let (_, model, _) = try await open("spot-dropped")
+        let (file, _) = try linkIntoAFile(model)
+        let linked = Locator(href: file.url(), mediaType: .xhtml, locations: .init(fragments: ["chap06"], progression: 0.6))
+        let shown = model.shownLocator(linked, at: 0.7)
+        #expect(shown.locations.progression == 0.7 && shown.locations.fragments.isEmpty)
+        model.close()
+    }
+
     /// Readium names a linked file's start, then the spot. The start took the move's one write, and the spot was refused as
     /// already kept (#1561).
     @Test func aLinksSpotReportedAfterItsFilesStartIsKept() async throws {

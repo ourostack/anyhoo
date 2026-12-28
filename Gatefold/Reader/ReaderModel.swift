@@ -2882,7 +2882,7 @@ final class ReaderModel {
                 return
             }
             if offerOnceInView { openSettleGoing = true }
-            _ = await send(locator.copy(locations: { $0.progression = exact }, text: { $0 = Locator.Text() }), forMove: move, "a settle's go")
+            _ = await send(locator.copy(locations: { $0.fragments = []; $0.progression = exact }, text: { $0 = Locator.Text() }), forMove: move, "a settle's go")
             if offerOnceInView { openSettleGoing = false }
             readerLog.notice("settle \(round, privacy: .public): read \(read, privacy: .public), found \(found, privacy: .public), went \(Self.ms(since: t0), privacy: .public) ms")
         }
@@ -3487,7 +3487,7 @@ final class ReaderModel {
             total = start + middle * (end - start)
         }
         readerLog.notice("reflow: the page shown unsettled is on screen at \(onScreen.lowerBound, privacy: .public)..\(onScreen.upperBound, privacy: .public) of its chapter (Readium named \(named.locations.progression ?? -1, privacy: .public)); kept at its middle")
-        return named.copy(locations: { $0.progression = middle; $0.totalProgression = total })
+        return named.copy(locations: { $0.fragments = []; $0.progression = middle; $0.totalProgression = total })
     }
 
     func reflowDidBegin() {
@@ -4092,10 +4092,10 @@ final class ReaderModel {
         return shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
     }
 
-    /// `named`'s file at `progression`: the place of a screen Readium didn't name. Its words and Readium's position are
-    /// left out, as they were another page's; its place in the book is worked out again.
+    /// `named`'s file at `progression`: the place of a screen Readium didn't name. Its words, its link's spot and Readium's
+    /// position are left out, as they were another page's; its place in the book is worked out again.
     func shownLocator(_ named: Locator, at progression: Double) -> Locator {
-        let shown = named.copy(locations: { $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
+        let shown = named.copy(locations: { $0.fragments = []; $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
         return shown.copy(locations: { $0.totalProgression = self.totalProgression(of: shown) ?? $0.totalProgression })
     }
 
@@ -6154,20 +6154,20 @@ final class ReaderModel {
     /// (gatefold#296). The file is read from the book, with no page to wait for.
     private func placeChosenEntry(_ link: ReadiumShared.Link, fragment: String, move: Int) {
         chosenEntryRead = Task { [weak self] in
-            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self, contentsJumpOnItsWay?.move == move else { return }
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment)?.at, let self, contentsJumpOnItsWay?.move == move else { return }
             contentsJumpOnItsWay?.placed = placed
             readerLog.notice("contents: the chapter he chose placed inside its file as the jump goes")
         }
     }
-    /// Where `fragment` is in the book, read from its own file.
-    private func placeInBook(of link: ReadiumShared.Link, fragment: String) async -> Double? {
+    /// Where `fragment` is in the book, read from its own file, and whether it is an element's `id` there.
+    private func placeInBook(of link: ReadiumShared.Link, fragment: String) async -> (at: Double, isID: Bool)? {
         let file = link.url().removingFragment()
         guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }), i < resourceStarts.count else { return nil }
         let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
         guard end > start,
               let data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }),
               let fraction = FragmentPlace.fraction(of: fragment, in: data) else { return nil }
-        return FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
+        return (FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction), FragmentPlace.isID(fragment, in: data))
     }
     /// The latest such read, for tests to wait on.
     @ObservationIgnored private(set) var chosenEntryRead: Task<Void, Never>?
@@ -6318,8 +6318,10 @@ final class ReaderModel {
                   let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }) else { return }
             let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
             linkInsideFile?.target = Locator(href: file, mediaType: publication.readingOrder[i].mediaType ?? .xhtml,
-                                             // The text puts it a page off at times: a reopen goes by the spot's own name.
-                                             locations: .init(fragments: [fragment], progression: (placed - start) / (end - start), totalProgression: placed))
+                                             // The text puts it a page off at times: a reopen goes by the spot's `id`. With
+                                             // an old-style `name` Readium would stay at the file's start, so only by the text.
+                                             locations: .init(fragments: placed.isID ? [fragment] : [],
+                                                              progression: (placed.at - start) / (end - start), totalProgression: placed.at))
         }
     }
 
