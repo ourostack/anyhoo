@@ -34,6 +34,8 @@ final class DriftingPage: ReaderPage {
     /// Whether Readium's loading sign is up.
     var loadingChapter = false
     var showsLoadingSign: Bool { loadingChapter }
+    /// The page's file while it says it didn't load.
+    var fileThatDidntLoad: String?
     /// The screen as the web view's scroll view has it, when a test needs it read.
     var screen: ScreenNow?
     func screenNow() -> ScreenNow? { screen }
@@ -1022,6 +1024,58 @@ final class DriftingPage: ReaderPage {
             try await Task.sleep(for: .milliseconds(200))
         }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(his), "\(before): the layout's page took the place of his words")
+        f.model.close()
+    }
+
+    enum Loads: CaseIterable { case atItsStart, asAnotherChapter, whereHeWas }
+    /// He swipes on a page that says it didn't load, while a reflow waits for it. The chapter's first page, once it loads, is no
+    /// move of his; another chapter's page is where his swipe went (anyhoo#345).
+    @Test(arguments: Loads.allCases) func aSwipeOnAPageThatDidntLoadIsHisOnlyOffIt(loads: Loads) async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .scroll }
+        func saved() -> Locator? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+        let his = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.5; $0.totalProgression = 0.31 })
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.currentLocation = his
+        await f.model.locationDidChange(his)
+        for _ in 0..<200 where saved()?.locations.progression != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(saved()?.locations.progression == 0.5, "setup: his place wasn't saved")
+
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        f.page.fileThatDidntLoad = his.href.string.split(separator: "/").last.map(String.init)
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        // The page that didn't load is named again first, unmoved: that settles nothing.
+        await f.model.locationDidChange(his)
+        f.page.fileThatDidntLoad = nil
+        if loads == .whereHeWas {
+            f.model.keeper.restoreDidComplete()
+            f.model.reflowDidFinish(visible: await f.page.visibleRange())
+            await f.model.locationDidChange(his)
+            // With no touch since, the layout names the chapter beside it.
+            let beside = try Self.nextChapter(f)
+            f.page.currentLocation = beside
+            await f.model.locationDidChange(beside)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(saved()?.locations.progression == 0.5, "a swipe that went nowhere made the layout's page his")
+            f.model.close()
+            return
+        }
+        let toAnotherChapter = loads == .asAnotherChapter
+        let shown = toAnotherChapter ? try Self.nextChapter(f) : his.copy(locations: { $0.progression = 0; $0.totalProgression = 0.29 })
+        f.page.words = Self.nextWords
+        f.page.currentLocation = shown
+        await f.model.locationDidChange(shown)
+        if toAnotherChapter { f.model.keeper.restoreGaveWay() } else { f.model.keeper.restoreDidComplete() }
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        for _ in 0..<(toAnotherChapter ? 200 : 20) where saved()?.href != shown.href || !toAnotherChapter { try await Task.sleep(for: .milliseconds(25)) }
+        let place = try #require(saved())
+        #expect(place.href == (toAnotherChapter ? shown : his).href)
+        #expect(place.locations.progression == (toAnotherChapter ? 0 : 0.5), "the place saved isn't the page he was on")
         f.model.close()
     }
 

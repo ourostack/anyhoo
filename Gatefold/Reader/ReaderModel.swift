@@ -2655,6 +2655,7 @@ final class ReaderModel {
                 self.recordedMoves = self.moves
                 self.lateLandings = []
                 self.placeWrites += 1
+                self.swipeUnkept = nil
                 self.keptPage = settledLocator
                 self.pagesLeft = []
                 self.newestWrittenMove = max(self.newestWrittenMove, self.moves)
@@ -2804,6 +2805,8 @@ final class ReaderModel {
         if isWarming, !pageReady { hostController?.halt() }
         // A move a reflow still owes is his place: kept now, since that reflow will never end (gatefold#96).
         let owed = owedPlaceOnLeaving()
+        // Closing ends his last turn's own write if its words are still being read, as the app going inactive can.
+        if owed == nil { keepTurnNow() }
         isClosed = true
         lateLandings = []
         launchJumpDone()
@@ -2845,6 +2848,7 @@ final class ReaderModel {
         if let (target, move, _) = jumpOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
            fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
+            noteTargetLeftFor(target)
             owedJumpTarget = (target, move)
             placeOwed = true
             // Written now, in the caller's own turn: the leave's ordinary write first reads the page, which
@@ -2864,6 +2868,7 @@ final class ReaderModel {
         // the place before the jump (gatefold#259). The reopen lands it as a place with no words (#250).
         if fragmentJumpMove == moves, recordedMoves != moves, let target = contentsJumpTargetOnLeaving() {
             readerLog.notice("place: leaving mid contents jump; the chapter he chose kept at \(Self.placeTag(target), privacy: .public)")
+            noteTargetLeftFor(target)
             owedJumpTarget = (target, moves)
             placeOwed = true
             leavingOnShownPage = nil
@@ -2880,6 +2885,7 @@ final class ReaderModel {
         // writes its own place where it ends (gatefold#254).
         if fragmentJumpMove == moves {
             leavingOnShownPage = nil
+            keepSwipeNow()
             readerLog.notice("place: leaving mid contents jump; the page on its way (\(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)) is not written")
             return nil
         }
@@ -2889,9 +2895,81 @@ final class ReaderModel {
             // Named once, here, before the close counts its move: the write, the inactive write and the
             // reopen picture's tag all carry the same place (`withKeptWords`).
             leavingOnShownPage = shownOnLeavingReadNow().map(withKeptWords)
+            if leavingOnShownPage == nil { keepSwipeNow() }
             return leavingOnShownPage
         }
         return owedJumpTarget.flatMap { $0.1 == moves && !touchedSinceLocation ? $0.0 : nil } ?? page?.currentLocation
+    }
+
+    /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
+    /// on, whatever write was still to come goes over it. A turn since the swipe is newer, and has its own (`keepTurnNow`).
+    private func keepSwipeNow() {
+        guard let swipe = moveUnkept else { return }
+        swipeUnkept = nil
+        turnUnkept = nil
+        let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
+        // Writes from before the swipe, still on their way, give way to it.
+        newestWrittenMove = max(newestWrittenMove, swipe.move)
+        placeWrites += 1
+        // A turn before the swipe has nothing left to keep (`keepTurnNow`).
+        placeWrittenFor = max(placeWrittenFor, swipe.move)
+        if let kept = keptPlace, Self.samePage(kept, place) { return }
+        guard let json = try? place.jsonString() else { return }
+        writeAtOnce(place, json, as: "his swipe or turn, on leaving")
+    }
+
+    /// The page of his last swipe not yet written, or of a turn whose write a jump since has ended.
+    private var moveUnkept: (place: Locator, move: Int)? {
+        if let swipe = swipeUnkept, (lastTurnMove ?? -1) <= swipe.move { return (swipe.place, swipe.move) }
+        guard let turn = turnUnkept, turn.move < moves, max(placeWrittenFor, newestWrittenMove) < turn.move else { return nil }
+        return turn
+    }
+
+    private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
+        placeRecords += 1
+        if LaunchOptions.isUITest {
+            savedPlaceProbe = Self.probeTag(place)
+            savedWordsProbe = place.text.highlight.map(ReaderJS.normalize) ?? ""
+        }
+        app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
+                                progression: place.locations.progression ?? 0, at: Date())
+        app.library.flushPushes()
+        readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(what, privacy: .public), at once, at \(Self.placeTag(place), privacy: .public)")
+    }
+
+    /// A jump's target written because the app went inactive with the jump on its way, and what stood before it, should
+    /// that jump never go (`jumpNeverWent`).
+    @ObservationIgnored private var targetLeftFor: (target: Locator, move: Int, place: Locator?, reported: Locator?, recorded: Int, owed: Bool)?
+    private func noteTargetLeftFor(_ target: Locator) {
+        guard targetLeftFor?.move != moves else { return }
+        let turn = turnPlaceOnItsWay.flatMap { $0.move > placeWrittenFor ? $0.place : nil }
+        targetLeftFor = (target, moves, moveUnkept?.place ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
+    }
+
+    /// His jump of `move` never went, so where it was bound is never his place (anyhoo#1533): not on leaving from now, and
+    /// one kept already, as the app went inactive with the jump held, gives way to the place before it.
+    private func jumpNeverWent(_ move: Int) {
+        if jumpOnItsWay?.move == move { jumpOnItsWay = nil }
+        // A heading's jump holds off every report while it lands: left set, his next swipes were never kept.
+        if fragmentJumpMove == move { fragmentJumpMove = nil }
+        guard let left = targetLeftFor, left.move == move, moves == move, !isClosed else { return }
+        targetLeftFor = nil
+        targetNeverReached = (left.target, move)
+        if let owed = owedJumpTarget, owed.1 == move { owedJumpTarget = nil; placeOwed = left.owed }
+        recordedMoves = left.recorded
+        if lastReported.map({ Self.samePage($0, left.target) }) == true { lastReported = left.reported }
+        // The leave's own write of the target, still on its way, gives way too.
+        newestWrittenMove = max(newestWrittenMove, move)
+        placeWrites += 1
+        guard let before = left.place, keptPlace.map({ Self.samePage($0, left.target) }) == true,
+              let json = try? before.jsonString() else { return }
+        keptPage = before
+        writeAtOnce(before, json, as: "the place before a jump that never went")
+    }
+    /// That target and its move: a leave's write of it that is still reading the page writes nothing.
+    @ObservationIgnored private var targetNeverReached: (target: Locator, move: Int)?
+    private func isTargetNeverReached(_ l: Locator) -> Bool {
+        targetNeverReached.map { $0.move == moves && Self.samePage($0.target, l) } == true
     }
 
     /// A jump's target, as he leaves it on its way (gatefold#309): written with no read of the page, which is
@@ -3630,6 +3708,11 @@ final class ReaderModel {
     @ObservationIgnored private var leaveWriteMove: Int?
     /// The jump's own report wrote while that leave's write waited.
     @ObservationIgnored private var reportWroteInLeave = false
+    /// The page his latest swipe or scroll reached, from its report (numbered `report`) until that report or a newer one
+    /// is dealt with. A jump begun, or the book closed, while that page's words are read ends the swipe's own write.
+    @ObservationIgnored private var swipeUnkept: (place: Locator, move: Int, report: Int)?
+    /// The page his latest turn landed on: a jump begun while its words are read ends the turn's write, as a swipe's.
+    @ObservationIgnored private var turnUnkept: (place: Locator, move: Int)?
     /// The latest report of the claimed move that was dropped for the claim.
     @ObservationIgnored private var contestingReport: Locator?
     /// Set when a reflow ends (or an owed place is kept) and cleared by a move of his, or a report his
@@ -4080,8 +4163,16 @@ final class ReaderModel {
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
         locationReports += 1
+        let report = locationReports
         guard !isClosed || leaving else { return }
+        if leaving, isTargetNeverReached(locator) { return }
         // Before anything below asks whether he touched the page.
+        if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly,
+           Self.pageMoved(lastReported, locator) || keeper.reflowing == nil {
+            dragOffAFailedPage = nil
+            let named = ReaderHostController.fileName(locator.href.string)
+            if drag.move == moves, drag.file != named.removingPercentEncoding ?? named { countDrag(underThisReflow: drag.reflow == reflowCount) }
+        }
         if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
@@ -4232,6 +4323,12 @@ final class ReaderModel {
         let noMoveOfOursOnArrival = moves == movesAtLastReport
         let claim = readerMoved && !hisMove && !touchedAtReport && hasMoved && !isWarming ? moves : nil
         if let claim { claimedMove = claim; contestingReport = nil }
+        if touchedAtReport, !leaving, !isWarming, let reportedBefore, Self.pageMoved(reportedBefore, locator) {
+            let restoring = reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
+            let shown = restoring || shownDownAsReported ? nil
+                : page?.isUnderHisHand == true ? pageUnderHisHand(naming: locator) : placeAsShown(naming: locator)
+            swipeUnkept = (shown ?? locator, moves, report)
+        }
         // A claim that ends without a write leaves the move to the next report.
         defer { if let claim, claimedMove == claim, recordedMoves != claim { claimedMove = nil } }
         // A touch that brought a report is his gesture (a slide or a scroll, which Readium owns and
@@ -4326,6 +4423,7 @@ final class ReaderModel {
         // before a launch jump, was written as the jump's move after it landed, and every reopen opened on
         // the cover); left to note this report, the move's own report read as the layout's and kept nothing.
         guard moves == judgedMove else { return noteOvertaken(locator) }
+        if leaving, isTargetNeverReached(locator) { return }
         // No turn or jump of ours since the last report: a page move his touch brought is Readium's own
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
@@ -4367,6 +4465,8 @@ final class ReaderModel {
         // its words found the move not yet kept, and both wrote (build 20's loop saved two places for one
         // jump, 0.3 s apart, from one reader).
         let keptMeanwhile = moves == recordedMoves && !hisMove && !touchedAtReport && !leaveWriting
+        // Not a later swipe's, whose own words are still being read.
+        if let swipe = swipeUnkept, swipe.report == report || (swipe.report < report && hasMoved && readerMoved) { swipeUnkept = nil }
         guard hasMoved, readerMoved, !keptMeanwhile, !fromLayout, !isWarming else {
             // No write: the move is the next report's to keep, from now, not after the wait below.
             if let claim, claimedMove == claim { claimedMove = nil }
@@ -4523,6 +4623,14 @@ final class ReaderModel {
         // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
+        dragOffAFailedPage = page?.fileThatDidntLoad.map { ($0, moves, reflowCount) }
+        guard dragOffAFailedPage == nil else { return }
+        countDrag(underThisReflow: true)
+    }
+    /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
+    /// it counts only if the next report names another file (under a reflow, the next of another place); the same file's is the chapter loading at last (anyhoo#345).
+    @ObservationIgnored private var dragOffAFailedPage: (file: String, move: Int, reflow: Int)?
+    private func countDrag(underThisReflow: Bool) {
         dragsSinceLocation += 1
         draggedSinceReflow = true
         dragOwesItsPage = true
@@ -4533,7 +4641,7 @@ final class ReaderModel {
             touchLetGo = false
             touchesSinceLocation += 1
         }
-        guard keeper.reflowing != nil else { return }
+        guard keeper.reflowing != nil, underThisReflow else { return }
         reflowTouches += 1
     }
     /// In scroll mode, a scroll of his that Readium hasn't reported yet: still coasting, or stopped less than Readium's
@@ -4671,6 +4779,7 @@ final class ReaderModel {
         beneathOpen = false
         turnFalling = false
         lastTurnMove = moves
+        turnUnkept = keeper.reflowing == nil ? (putBack ?? page?.currentLocation.map { placeAsShown(naming: $0) ?? $0 }).map { ($0, moves) } : nil
         let step = steps
         let movesAtTurn = moves
         turnLook = Task {
@@ -5243,6 +5352,7 @@ final class ReaderModel {
         touchesSinceLocation = 0
         dragOwesItsPage = false
         reflowTouches = 0
+        dragOffAFailedPage = nil
         readerLog.notice("controls: \(visible ? "up" : "down", privacy: .public) by a tap")
         setChrome(visible)
     }
@@ -5295,6 +5405,7 @@ final class ReaderModel {
                     return
                 }
                 if his { outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken } else { _ = await self.page?.go(to: locator) }
+                if !outcome.went { self.jumpNeverWent(move) }
                 if let asked { self.hisJumpIsBack(asked, went: outcome.went) }
             }
             isJumpingToPlace = false
@@ -5347,6 +5458,7 @@ final class ReaderModel {
             let jump = await veiled(step: step, toward: toward, from: .contents) {
                 guard self.moves == move else { return }
                 outcome = await self.land(on: entry.link, inside: fragment, placed: entry.placedInFile ? entry.progression : nil, move: move, jump: step)
+                if !outcome.went { self.jumpNeverWent(move) }
                 self.hisJumpIsBack(asked, went: outcome.went)
             }
             if endedQuietly(jump, back: back) { return }
@@ -5357,10 +5469,10 @@ final class ReaderModel {
             let jump = await veiled(toward: toward, from: .contents) {
                 guard self.moves == move else { return }
                 outcome = await self.page?.go(his: entry.link, path: .contents, limit: self.refusedJumpLimit) ?? .taken
+                if !outcome.went { self.jumpNeverWent(move) }
                 self.hisJumpIsBack(asked, went: outcome.went)
             }
             if endedQuietly(jump, back: back) { return }
-            if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
             guard outcome.went else { return jumpDidNotGo(outcome, path: .contents, back: back) { [weak self] in await self?.go(to: entry) } }
         }
         hisJumpWent()
@@ -5691,10 +5803,10 @@ final class ReaderModel {
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: link, path: .link, limit: self.refusedJumpLimit) ?? .taken
+            if !outcome.went { self.jumpNeverWent(move) }
             self.hisJumpIsBack(asked, went: outcome.went)
         }
         if endedQuietly(jump, back: back) { return }
-        if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
     }
@@ -5756,6 +5868,7 @@ final class ReaderModel {
         let jump = await veiled(toward: locator.href, from: .init(path), recheck: recheck, unveiled: unveiled) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken
+            if !outcome.went { self.jumpNeverWent(move) }
             self.hisJumpIsBack(asked, went: outcome.went)
             // A jump that never went has no match on its page to settle on.
             guard outcome.went else { return }
