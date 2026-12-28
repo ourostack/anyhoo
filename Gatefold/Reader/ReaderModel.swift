@@ -4080,6 +4080,12 @@ final class ReaderModel {
         guard !isClosed || leaving else { return }
         if leaving, isTargetNeverReached(locator) { return }
         // Before anything below asks whether he touched the page.
+        if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly,
+           Self.pageMoved(lastReported, locator) || keeper.reflowing == nil {
+            dragOffAFailedPage = nil
+            let named = ReaderHostController.fileName(locator.href.string)
+            if drag.move == moves, drag.file != named.removingPercentEncoding ?? named { countDrag(underThisReflow: drag.reflow == reflowCount) }
+        }
         if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
@@ -4524,6 +4530,14 @@ final class ReaderModel {
         // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
+        dragOffAFailedPage = page?.fileThatDidntLoad.map { ($0, moves, reflowCount) }
+        guard dragOffAFailedPage == nil else { return }
+        countDrag(underThisReflow: true)
+    }
+    /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
+    /// it counts only if the next report names another file (under a reflow, the next of another place); the same file's is the chapter loading at last (anyhoo#345).
+    @ObservationIgnored private var dragOffAFailedPage: (file: String, move: Int, reflow: Int)?
+    private func countDrag(underThisReflow: Bool) {
         dragsSinceLocation += 1
         draggedSinceReflow = true
         // The finger let go of as a tap's (`letGoOfATap`), travelling only now: his swipe after all.
@@ -4531,7 +4545,7 @@ final class ReaderModel {
             touchLetGo = false
             touchesSinceLocation += 1
         }
-        guard keeper.reflowing != nil else { return }
+        guard keeper.reflowing != nil, underThisReflow else { return }
         reflowTouches += 1
     }
     /// In scroll mode, a scroll of his that Readium hasn't reported yet: still coasting, or stopped less than Readium's
@@ -5216,6 +5230,7 @@ final class ReaderModel {
         // reported under a reflow has already dropped the jump's target (`locationDidChange`).
         touchesSinceLocation = 0
         reflowTouches = 0
+        dragOffAFailedPage = nil
         readerLog.notice("controls: \(visible ? "up" : "down", privacy: .public) by a tap")
         setChrome(visible)
     }
