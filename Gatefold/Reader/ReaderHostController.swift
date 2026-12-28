@@ -6434,6 +6434,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         await sendHis(path, limit: limit) { await self.goLink(link) }
     }
 
+    var holdsHisJump: Bool { refusedJumps.isHolding }
+
     /// A move of his, or the book closing: a held jump of his is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop) {
         refusedJumps.drop(why)

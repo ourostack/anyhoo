@@ -296,6 +296,35 @@ private final class HeldJumpPage: ReaderPage {
         #expect(page.lookedForWords.dropFirst(before).first == anchor, "his words weren't put back on the page he never left")
     }
 
+    /// He swipes, jumps, and turns the iPad with the jump out, and the jump never goes: the words of the page he swiped to are
+    /// put back, not those of the page before it, whichever comes first, the restore or the jump's end (anyhoo#1552).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aSwipeReportedDuringAJumpThatNeverGoesIsPutBackAfterATurn(_ restoreFirst: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let old = try #require(page.currentLocation)
+        let swiped = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.05 })
+        model.noteInteraction()
+        page.currentLocation = swiped
+        let (jump, _) = try await jump(model, page)
+        await model.locationDidChange(swiped)
+        try await Task.sleep(for: .milliseconds(200))
+        beginReflow(model)
+        if restoreFirst { #expect(startRestore(model) == nil) }
+        // The new layout's page starts a little before his words.
+        page.currentLocation = swiped.copy(locations: { $0.progression = ($0.progression ?? 0) - 0.01 })
+        page.refuse()
+        await jump.value
+        if restoreFirst {
+            try await until { !page.lookedForWords.isEmpty }
+            #expect(page.lookedForWords.last?.progression == swiped.locations.progression, "the page before his swipe was put back")
+        } else {
+            #expect(startRestore(model)?.progression == swiped.locations.progression, "the restore puts back the page before his swipe")
+        }
+        #expect(model.keeper.anchor?.progression == swiped.locations.progression, "the next layout change would lose his swipe")
+        #expect(savedPlace(app)?.locations.progression == swiped.locations.progression, "his swipe wasn't kept")
+    }
+
     /// He jumps, scrolls on, and turns the iPad before the scroll is reported: the scroll is his newer place.
     @Test(.timeLimit(.minutes(1))) func aScrollNotYetReportedAfterHisJumpIsWhatTheRestorePutsBack() async throws {
         let (model, page, _) = try await open()
