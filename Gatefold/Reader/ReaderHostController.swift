@@ -3632,6 +3632,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Tests only (`-GatefoldSlipToFileStart`): the launch's page has gone to its file's start after a restore.
     private var slippedForTest = false
 
+    /// Turned to one page at a time, Readium loads the page it names, the first of his pair, and his own came after it:
+    /// two loads under the cover, 12.7 s on CI's Duo (run 52190609305). His page is asked for at once instead.
+    private func goAheadToHisPage() async {
+        guard isFixedLayout, pageCovered, let anchor = model.keeper.anchor, let locator = model.locator(for: anchor),
+              locator.href.string == anchor.href, let named = navigator.currentLocation, named.href.string != anchor.href else { return }
+        _ = await navigator.go(to: locator, options: .init(animated: false))
+    }
+
     private func restoreAnchor(generation: Int) async {
         // A newer reflow may begin during any await below; it owns the restore from then on.
         // His move (a turn, a jump, a landing) since the reflow began also ends it: the page is his again.
@@ -3646,6 +3654,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A turn of his under way as the reflow began: its page's words, read before the layout changed, are
         // what the restore puts back (gatefold#534).
         model.takeTurnUnderReflow()
+        guard current() else { return }
+        await goAheadToHisPage()
         guard current() else { return }
         // Tests only: the switch's first script never comes back; the watchdog's restart is what places the page.
         if LaunchOptions.stallFirstScript, !firstScriptStalled, newLookUnsettled {

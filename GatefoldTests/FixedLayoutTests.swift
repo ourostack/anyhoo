@@ -33,6 +33,28 @@ import WebKit
         }
     }
 
+    /// A rotation as UIKit tells a view controller of it, already over.
+    @MainActor private final class Turned: NSObject, UIViewControllerTransitionCoordinator {
+        let isAnimated = false, isInterruptible = false, isInteractive = false, initiallyInteractive = false, isCancelled = false
+        let presentationStyle = UIModalPresentationStyle.none, completionCurve = UIView.AnimationCurve.linear
+        let transitionDuration: TimeInterval = 0, percentComplete: CGFloat = 1, completionVelocity: CGFloat = 1
+        let targetTransform = CGAffineTransform.identity, containerView = UIView()
+        func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+        func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+        func animate(alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                     completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool {
+            animation?(self)
+            completion?(self)
+            return true
+        }
+        func animateAlongsideTransition(in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool {
+            animate(alongsideTransition: animation, completion: completion)
+        }
+        func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+        func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    }
+
     /// The searches Contents jumps have started for their entry's place inside the file.
     @MainActor private final class Searches { var count = 0 }
 
@@ -59,6 +81,8 @@ import WebKit
         host.view.frame = root.view.bounds
         root.view.addSubview(host.view)
         host.didMove(toParent: root)
+        // A reopen keeps its cover until the window's layout has come and his place is on screen.
+        if saved != nil { model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: size)), reason: .posture) }
         let up = HangGuard()
         while !model.pageReady, !up.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
         try #require(model.pageReady, "the book's first page came up")
@@ -252,10 +276,12 @@ import WebKit
         return shown
     }
 
-    /// The page kept, once it is `page`'s, or as it stands after 60 looks: a place is written a beat after its move.
+    /// The page kept, once it is `page`'s: a place is written a beat after its move, and a turn to a page still loading
+    /// took over 6 s on a busy Mac (run 52190563285).
     private func saved(_ shown: Shown, reaching page: Int) async throws -> String? {
         let wanted = try shown.page(page).href.string
-        for _ in 0..<60 where shown.saved != wanted { try await Task.sleep(for: .milliseconds(100)) }
+        let written = HangGuard()
+        while shown.saved != wanted, !written.hasPassed { try await Task.sleep(for: .milliseconds(100)) }
         return shown.saved
     }
 
@@ -327,6 +353,35 @@ import WebKit
             let (kept, wanted) = (try await saved(shown, reaching: page), try shown.page(page).href.string)
             #expect(kept == wanted, "turned \(forward ? "on" : "back")")
         }
+    }
+
+    /// Turned to one page at a time on page 5 of a pair, the page he sees next is his: page 4 loaded first, under the
+    /// cover, and his only after it.
+    @Test func aPairTurnedUprightGoesStraightToHisPage() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        try await pick(5, in: shown)
+        _ = try await saved(shown, reaching: 5)
+        let (four, five) = (try shown.page(4).href.string, try shown.page(5).href.string)
+        try #require(shown.pages == [four, five], "setup: the pair is on screen")
+        // The jump's own cover is down, so its page is his to put back.
+        let still = HangGuard()
+        while shown.host.pageCoveredForTest, !still.hasPassed { try await Task.sleep(for: .milliseconds(50)) }
+        shown.model.updateLayout(ReaderLayoutResolver.resolve(.init(containerSize: Self.upright)), reason: .rotation)
+        // UIKit's word of the rotation, which has Readium pair its pages again and no frame set here sends.
+        shown.host.navigator.viewWillTransition(to: Self.upright, with: Turned())
+        shown.window.frame = CGRect(origin: .zero, size: Self.upright)
+        shown.host.view.frame = CGRect(origin: .zero, size: Self.upright)
+        try #require(shown.model.keeper.reflowing != nil, "setup: the turn lays the book out again")
+        var seen: Set<[String]> = []
+        let ended = HangGuard()
+        while shown.model.keeper.reflowing != nil || shown.pages != [five], !ended.hasPassed {
+            seen.insert(shown.pages)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(shown.pages == [five], "his page is there alone")
+        #expect(!seen.contains([four]), "page 4 was loaded first: \(seen)")
+        #expect(shown.saved == five)
     }
 
     /// Left on page 5 of a pair, the book opens on page 5: alone upright, and still his in the pair.
