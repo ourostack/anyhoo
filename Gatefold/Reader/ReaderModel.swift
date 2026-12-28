@@ -6968,7 +6968,7 @@ final class ReaderModel {
         // first page and drops the place inside it (CI's iPad at 8c5f294: Back came back to the chapter's
         // start). Never once he has moved on or the trip was given up.
         // A swipe under the veil (slide mode) is a step of his, not a move: that also ends the re-sends.
-        var sends = 0, backLanded = false, backByScreen = false
+        var sends = 0, backLanded = false, backByScreen = false, refused = false
         await veiled(step: jump, from: .back, keepsItsOwnWatch: true) {
             guard let inFile = back.locations.progression, inFile > 0 else {
                 // Not over a move of his made while the old page was pictured.
@@ -6977,6 +6977,7 @@ final class ReaderModel {
                 self.hisJumpGoes(asked)
                 let went = await self.page?.go(to: back) == true
                 if self.backGoOut == trip { self.backGoOut = nil }
+                refused = !went
                 let neverReached = self.targetNeverReached
                 self.hisJumpIsBack(asked, went: true, at: back)
                 // Refused, a leave's write of it still under way stays called off.
@@ -7054,10 +7055,14 @@ final class ReaderModel {
                 backGaveUp = true
                 showJumpBack = backLocator != nil
             }
+            // Over before the look at his page: still out, it would turn that page away.
+            hisJumpEnds(asked)
             return await awaitedJumpEnded(move, went: false)
         }
         // Short by its reads, or late, but the page shows it: it is back.
         hisJumpIsBack(asked, went: true, at: back)
+        // Refused, the page he asked from is his place, and may not be kept yet: a link's first page (#1561).
+        if refused { await awaitedJumpEnded(move, went: false) }
         await captureAnchor()
         // No move since: it is his Back, late, and its place is kept now (its report may have come first).
         if freed, steps == jump, !isClosed, let here = page?.currentLocation {

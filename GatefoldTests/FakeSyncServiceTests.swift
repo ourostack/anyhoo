@@ -297,7 +297,7 @@ import Testing
         store.landedOnCloudPlace(bookID: emma.id, cloud: 0.48, landed: 0.38)
 
         store.recordPlace(bookID: emma.id, locatorJSON: "{}", totalProgression: 0.07, progression: 0.1)
-        try await Task.sleep(for: .milliseconds(700))
+        await store.sendPendingPushes()
         let jumpedBack = try #require(try await sync.remotePosition(for: cloud)?.totalProgression)
         #expect(abs(jumpedBack - 0.48 * 0.07 / 0.38) < 0.001)
         #expect(ReadingPercent.whole(jumpedBack) < 10)
@@ -307,7 +307,7 @@ import Testing
         var last = jumpedBack
         for page in 1...2 {
             store.recordPlace(bookID: emma.id, locatorJSON: "{}", totalProgression: 0.07 + Double(page) * 0.002, progression: 0.1)
-            try await Task.sleep(for: .milliseconds(700))
+            await store.sendPendingPushes()
             let pushed = try #require(try await sync.remotePosition(for: cloud)?.totalProgression)
             #expect(pushed >= last)
             #expect(ReadingPercent.whole(pushed) < 12)
@@ -335,7 +335,9 @@ import Testing
         for p in [0.31, 0.32, 0.33, 0.32] {
             store.recordPlace(bookID: emma.id, locatorJSON: "{}", totalProgression: p, progression: p)
         }
-        try await Task.sleep(for: .milliseconds(900))
+        // On the clock, not a set sleep: a slow runner can take seconds over the push.
+        let hang = HangGuard(.seconds(60))
+        while store.pushesInFlight > 0, !hang.hasPassed { try await Task.sleep(for: .milliseconds(20)) }
         #expect(try await sync.remotePosition(for: cloud)?.totalProgression == 0.32)
     }
 
