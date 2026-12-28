@@ -4638,7 +4638,7 @@ final class ReaderModel {
         beneathOpen = false
         turnFalling = false
         lastTurnMove = moves
-        turnUnkept = keeper.reflowing == nil && putBack == nil ? page?.currentLocation.map { (placeAsShown(naming: $0) ?? $0, moves) } : nil
+        turnUnkept = keeper.reflowing == nil ? (putBack ?? page?.currentLocation.map { placeAsShown(naming: $0) ?? $0 }).map { ($0, moves) } : nil
         let step = steps
         let movesAtTurn = moves
         turnLook = Task {
