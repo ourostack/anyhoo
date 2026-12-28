@@ -4327,6 +4327,7 @@ final class ReaderModel {
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
         touchesSinceLocation = 0
+        touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
         // Cloud's "here" and the scrubber read `location`, so it names the page on screen, not
@@ -4891,11 +4892,14 @@ final class ReaderModel {
 
     /// He asks for a jump, just counted in `hisSteps`: that count, which names the jump below.
     private func hisJumpBegins(toward: String?) -> Int {
+        // A jump of his still out, which this one takes the place of: a swipe from before it is still owed its page.
+        let replaced = hisJump.flatMap { !$0.isBack && $0.count == hisSteps - 1 ? $0.count : nil }
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
         // A swipe from before the jump is no touch made during it, though its page is still being read: counted as one, it
         // made the page he is leaving his, and closing the book kept that instead of where he asked to go (anyhoo#1546).
-        touchedBeforeJump = touchedSinceLocation ? hisSteps : nil
-        swipeReportedInJump = nil
+        let swipeOwed = touchedSinceLocation || (replaced != nil && touchedBeforeJump == replaced)
+        touchedBeforeJump = swipeOwed ? hisSteps : nil
+        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? ($0.place, hisSteps) : nil }
         touchesSinceLocation = 0
         return hisSteps
     }
@@ -4941,7 +4945,11 @@ final class ReaderModel {
                 self.touchesSinceLocation += 1
                 await self.locationDidChange(swipe.place)
             }
+        } else if touchedBeforeJump == count {
+            // Its page isn't reported yet: that report is his swipe's, as it was before the jump.
+            touchesSinceLocation += 1
         }
+        touchedBeforeJump = nil
         if jump.reflowEnded, !placeOwed, !touchedSinceLocation { layoutOnly = true }
         guard jump.restoreGaveWay, let from = jump.from, let here = page?.currentLocation,
               ContentsIndex.sameResource(here.href.string, from) else { return }

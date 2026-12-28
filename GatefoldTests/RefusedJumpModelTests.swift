@@ -532,6 +532,38 @@ final class RefusingPage: ReaderPage {
         o.model.close()
     }
 
+    enum Reported: String, CaseIterable, Sendable { case duringTheFirst, duringTheSecond, afterBoth }
+
+    /// A swipe, then a jump, then another before the first is done, and neither goes: his swipe is still where he is,
+    /// whenever its report comes.
+    @Test(.timeLimit(.minutes(1)), arguments: Reported.allCases)
+    func aSwipeBeforeTwoJumpsThatNeverWentIsWhereHeIs(_ reported: Reported) async throws {
+        let o = try await open()
+        let first = LeaveGate(), second = LeaveGate()
+        o.page.outcomes = [.replaced, .gaveUp]
+        let swiped = place(o, 0.5, total: 0.32)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        o.page.jumpWait = { await first.wait() }
+        let one = Task { try await make(.highlight, o) }
+        await first.arrival()
+        if reported == .duringTheFirst { await o.model.locationDidChange(swiped) }
+        o.page.jumpWait = { await second.wait() }
+        let two = Task { try await make(.bookmark, o) }
+        await second.arrival()
+        await first.open()
+        try await one.value
+        if reported == .duringTheSecond { await o.model.locationDidChange(swiped) }
+        await second.open()
+        try await two.value
+        if reported == .afterBoth { await o.model.locationDidChange(swiped) }
+        for _ in 0..<200 where o.saved?.locations.progression != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(o.saved?.href.string == swiped.href.string)
+        #expect(o.saved?.locations.progression == 0.5, "his swipe was lost to the jumps after it")
+        #expect(o.model.keeper.anchor?.progression == 0.5, "a fold would put back the page before his swipe")
+        o.model.close()
+    }
+
     /// The swipe's page can be read at once, but its report comes only after the jump began: it is never the jump's place.
     @Test(.timeLimit(.minutes(1))) func aSwipeReportedDuringASlowJumpIsNeverTheJumpsPlace() async throws {
         let o = try await open()
