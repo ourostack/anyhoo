@@ -68,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         build: [147, 148]
-        group: [again ends, again places, again phone places, again chapters, again back, again empty, again closes]
+        group: [again ends, again places, again phone places, again chapters, again back, again empty, again closes, again links]
         include:
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
           - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
@@ -78,6 +78,7 @@ jobs:
           - { group: again chapters, tests: "test827Again", device: "iPad Pro 13-inch" }
           - { group: again back, tests: "test63Again", device: "iPad Pro 13-inch" }
           - { group: again empty, tests: "test1452Again", device: "iPad Pro 13-inch" }
+          - { group: again links, tests: "test284Again testTheEndAgain", device: "iPad Pro 13-inch" }
           - { group: again closes, tests: "test116Again test1418Again", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4

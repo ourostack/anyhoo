@@ -638,4 +638,52 @@ final class TrialUITests: XCTestCase {
         _ = settled(60); pause(4); XCUIDevice.shared.press(.home); pause(4)
         say("1418b bookmark inside its chapter: marked \(marked), from \(from) to \(shown); \(reports(sink, n, ["jump"]).1.joined(separator: " ; "))")
     }
+
+    /// A link to a spot partway into another chapter, followed until its page shows, then he leaves (#284).
+    func test284Again() {
+        for (r, way) in ["stay 3", "stay 10", "stay 30", "slow stay 10", "scroll stay 10", "tap stay 5", "turn stay 5", "slide stay 10", "close stay 10", "stay 10", "contents stay 10"].enumerated() {
+            let stay = Double(way.split(separator: " ").last ?? "5") ?? 5
+            let style = way.contains("scroll") ? ["-GatefoldPageTurn", "scroll"] : way.contains("slide") ? ["-GatefoldPageTurn", "slide"] : []
+            let first = openMade("trial-book", "Trial Book", style + (way.contains("slow") ? ["-GatefoldSlowChapterSeconds", "12"] : []))
+            guard !first.isEmpty, contents("Part two") else { say("284b \(r + 1) \(way): no result, no chapter two"); continue }
+            _ = wait(60) { words.contains("chapter eight") }; _ = settled(60); down(); pause(4)
+            if way.hasPrefix("contents") { _ = contents("Sixth, third") } else {
+                let link = app.links.matching(NSPredicate(format: "label CONTAINS 'third part'")).firstMatch
+                guard wait(15, { link.exists }) else { say("284b \(r + 1) \(way): no result, no link"); continue }
+                link.tap()
+            }
+            _ = wait(60) { shown.hasPrefix("c6") }; _ = settled(60)
+            if way.contains("tap") { tap(0.5); pause(1); down() } else if way.contains("turn") { swipe() }
+            pause(stay)
+            let seen = settled(20), at = shown, kept = saved
+            shot("284b-\(r + 1)-left")
+            if way.contains("close") {
+                if controls(), app.buttons["reader.close"].firstMatch.exists { app.buttons["reader.close"].firstMatch.tap(); pause(3) }
+                app.terminate(); start(["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldAllowReopen", "YES", "-GatefoldNoLatency", "YES"] + style)
+                let tile = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Trial Book'")).firstMatch
+                if wait(20, { tile.exists }) { pause(1); tile.tap() }
+            } else { leave(); start(["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldAllowReopen", "YES", "-GatefoldNoLatency", "YES"] + style) }
+            let back = settled(150)
+            shot("284b-\(r + 1)-back")
+            say("284b \(r + 1) \(way): \(head(back) == head(seen) ? "SAME PAGE" : "OTHER PAGE"); left \(at) kept \(kept) [\(head(seen))]; reopened \(shown) [\(head(back))]")
+        }
+    }
+
+    /// Reading on past the book's last page (#1457's other half).
+    func testTheEndAgain() {
+        for (r, way) in ["slide tap", "slide swipe", "slide key", "scroll swipe", "curl swipe", "slide fast swipe"].enumerated() {
+            let style = String(way.split(separator: " ")[0])
+            _ = open("0.9999", ["-GatefoldPageTurn", style])
+            var n = 0
+            while n < 12, !ended {
+                if way.hasSuffix("tap") { tap(0.97) } else if way.hasSuffix("key") { app.typeKey(.rightArrow, modifierFlags: []) }
+                else if way == "slide fast swipe" { app.swipeLeft(velocity: .fast) }
+                else if style == "scroll" { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))) }
+                else { swipe() }
+                n += 1; _ = wait(5) { ended }
+            }
+            shot("end-\(r + 1)")
+            say("end \(r + 1) \(way): END PAGE \(ended) after \(n); last words [\(String(words.suffix(50)))]")
+        }
+    }
 }
