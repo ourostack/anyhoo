@@ -25,6 +25,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// When a tap last brought the controls up, so a tap's log line says how soon after it came (gatefold#614).
     private var controlsUpAt: Date?
     var currentLocation: Locator? { navigator.currentLocation }
+    var filesInView: [String] { navigator.viewport?.resources.map { $0.href.string } ?? [] }
     private(set) weak var weakModel: ReaderModel?
     /// The reader outlives this controller in every path but a mid-turn close; callers in tasks guard `weakModel`.
     private var model: ReaderModel { weakModel! }
@@ -652,6 +653,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Readium (`panWaits`).
     private var dragging = false
     private var columns = 1
+    var showsTwoPages: Bool { columns == 2 }
 
     init(model: ReaderModel, publication: Publication, initialLocation: Locator?, preferences: EPUBPreferences) throws {
         self.weakModel = model

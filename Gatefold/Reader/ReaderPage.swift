@@ -8,6 +8,8 @@ import ReadiumShared
 protocol ReaderPage: AnyObject {
     /// Where the navigator is (the page boundary Readium reports).
     var currentLocation: Locator? { get }
+    /// The files of the page in view: two for facing pages of a fixed layout, which `currentLocation` names by the first.
+    var filesInView: [String] { get }
     /// A page turn is animating: he chose it, though it hasn't landed yet.
     var isTurning: Bool { get }
     @discardableResult func go(to locator: Locator) async -> Bool
@@ -70,6 +72,8 @@ protocol ReaderPage: AnyObject {
     func progression(ofFragment id: String) async -> Double?
     /// Whether the page on screen is laid out in the reader's columns, at its width; nil when it doesn't answer.
     func inItsColumns() async -> Bool?
+    /// The layout is two pages side by side.
+    var showsTwoPages: Bool { get }
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)?
     /// The same words, read only: nothing on screen (the running head) takes them up.
@@ -148,6 +152,7 @@ extension ReaderPage {
     var showsLoadingSign: Bool { false }
     var fileThatDidntLoad: String? { nil }
     var isTurning: Bool { false }
+    var filesInView: [String] { currentLocation.map { [$0.href.string] } ?? [] }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }
     func prepareStandby(at locator: Locator) {}
@@ -167,6 +172,7 @@ extension ReaderPage {
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
     func inItsColumns() async -> Bool? { nil }
+    var showsTwoPages: Bool { false }
     func untilSpreadShown(within limit: Duration) async -> Bool { true }
     func countPages(_ hrefs: [String], record: @escaping @MainActor (String, Int) -> Void, finished: @escaping @MainActor () -> Void) {}
     func stopCounting() {}
