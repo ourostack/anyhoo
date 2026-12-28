@@ -25,6 +25,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// When a tap last brought the controls up, so a tap's log line says how soon after it came (gatefold#614).
     private var controlsUpAt: Date?
     var currentLocation: Locator? { navigator.currentLocation }
+    var filesInView: [String] { navigator.viewport?.resources.map { $0.href.string } ?? [] }
     private(set) weak var weakModel: ReaderModel?
     /// The reader outlives this controller in every path but a mid-turn close; callers in tasks guard `weakModel`.
     private var model: ReaderModel { weakModel! }
@@ -652,6 +653,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Readium (`panWaits`).
     private var dragging = false
     private var columns = 1
+    var showsTwoPages: Bool { columns == 2 }
 
     init(model: ReaderModel, publication: Publication, initialLocation: Locator?, preferences: EPUBPreferences) throws {
         self.weakModel = model
@@ -7585,7 +7587,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// A resource's file name, as its web view's URL ends: no folders, no fragment.
-    private static func fileName(_ href: String) -> String {
+    static func fileName(_ href: String) -> String {
         let path = href.split(separator: "#").first.map(String.init) ?? href
         return path.split(separator: "/").last.map(String.init) ?? path
     }
@@ -9873,6 +9875,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     var showsLoadingSign: Bool { heldSends > 0 || heldLoadLooks > 0 || readiumSpinner != nil }
+
+    var fileThatDidntLoad: String? {
+        guard loadMessage?.superview != nil, let id = loadMessageFor else { return nil }
+        return navigator.spreadLoads.first { $0.id == id }?.webView.url?.lastPathComponent
+    }
 
     /// Readium's own loading spinner is showing: the page in view hasn't loaded yet.
     var isLoadingPage: Bool {

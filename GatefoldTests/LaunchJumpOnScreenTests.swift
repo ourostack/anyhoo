@@ -67,9 +67,10 @@ import Testing
         return Opened(model: model, page: page, app: app, opening: opening, target: place, load: load)
     }
 
-    /// Waits up to `seconds` on the clock for the page to be ready.
-    private func readyWithin(_ seconds: Double, _ model: ReaderModel) async throws -> Bool {
-        let until = ContinuousClock.now + .seconds(seconds)
+    /// Waits for the page to be ready. The 30 s only ends a test whose page never is: a busy CI Mac took over 2 s for the
+    /// 300 ms between a landing and its page (run 52181977727), so `launchJumpEnd` says what ended the jump, not the clock.
+    private func becomesReady(_ model: ReaderModel) async throws -> Bool {
+        let until = ContinuousClock.now + .seconds(30)
         while !model.pageReady, ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(50)) }
         return model.pageReady
     }
@@ -79,10 +80,14 @@ import Testing
     }
 
     @Test func aLaunchJumpTheScreenShowsIsDoneThoughReadiumStaysOnTheBooksStart() async throws {
-        let o = try await open(screenStaysPut: false)
+        // A long cap, so a busy Mac's slow landing isn't cut short and counted as the cap's.
+        let o = try await open(screenStaysPut: false, cap: .seconds(60))
         // The page is ready, so the opening cover (which answers a tap with the controls while the page isn't) is gone
         // and his taps reach the page's own host.
-        #expect(try await readyWithin(4, o.model), "the page is still not ready 4 s after a launch jump the screen shows")
+        let ready = try await becomesReady(o.model)
+        #expect(ready, "the page never got ready after a launch jump the screen shows")
+        #expect(o.model.launchJumpEnd == .landedOnScreen,
+                "the launch jump ended \(String(describing: o.model.launchJumpEnd)), not landed on the screen")
         #expect(!o.page.jumps.isEmpty, "the launch jump was never sent")
         let screen = try #require(o.page.screen)
         #expect(ScriptedPage.shows(o.target, on: screen), "the scroll view never showed the launch jump's page")
@@ -112,8 +117,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(3500))
         o.page.holdsJumps = false
         o.page.releaseJumps()
-        let ready = try await readyWithin(10, o.model)
-        #expect(ready, "the page is still not ready 10 s after the launch jump came back")
+        let ready = try await becomesReady(o.model)
+        #expect(ready, "the page never got ready after the launch jump came back")
         #expect(o.page.dropsPlaceInFile == 0, "the dropped go never happened")
         #expect(o.page.jumps.count >= 2, "the launch jump was never sent again after its go dropped the place (\(o.page.jumps.count) sent)")
         for _ in 0..<60 where saved(o).map({ ($0.locations.progression ?? 0) > 0 }) != true { try await Task.sleep(for: .milliseconds(50)) }
@@ -144,8 +149,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(3500))
         o.page.holdsJumps = false
         o.page.releaseJumps()
-        let ready = try await readyWithin(10, o.model)
-        #expect(ready, "the page is still not ready 10 s after the launch jump came back")
+        let ready = try await becomesReady(o.model)
+        #expect(ready, "the page never got ready after the launch jump came back")
         #expect(o.page.jumps.count >= 2, "the launch jump was never sent again after its go dropped the place (\(o.page.jumps.count) taken)")
         for _ in 0..<60 where saved(o).map({ ($0.locations.progression ?? 0) > 0 }) != true { try await Task.sleep(for: .milliseconds(50)) }
         let kept = try #require(saved(o), "the launch jump kept no place")
@@ -163,8 +168,8 @@ import Testing
     /// end of `JumpLanding`'s 150 reads, 30 s of 200 ms beats and longer where the beats stretch under load.
     @Test func aLaunchJumpReadiumNeverTakesEndsAtItsLimitFromItsFirstSend() async throws {
         let o = try await open(screenStaysPut: false, cap: .seconds(1), refusals: .max, limit: .seconds(2))
-        let ready = try await readyWithin(6, o.model)
-        #expect(ready, "the page is still not ready 6 s after a launch jump Readium never took, with a 2 s limit")
+        let ready = try await becomesReady(o.model)
+        #expect(ready, "the page never got ready after a launch jump Readium never took, with a 2 s limit")
         #expect(o.page.jumps.isEmpty && o.page.refusedJumps > 0, "\(o.page.jumps.count) gos taken, \(o.page.refusedJumps) refused")
         #expect(o.model.launchJumpEnd == .limited, "the launch jump ended \(String(describing: o.model.launchJumpEnd)), not at its limit")
         o.model.close()
@@ -173,7 +178,9 @@ import Testing
 
     @Test func aLaunchJumpNotJudgedDoneByItsCapFinishesFromTheScreen() async throws {
         let o = try await open(screenStaysPut: true, cap: .seconds(1))
-        #expect(try await readyWithin(4, o.model), "the page is still not ready 4 s after a launch jump with a 1 s cap")
+        let ready = try await becomesReady(o.model)
+        #expect(ready, "the page never got ready after a launch jump with a 1 s cap")
+        #expect(o.model.launchJumpEnd == .capped, "the launch jump ended \(String(describing: o.model.launchJumpEnd)), not at its cap")
         let screen = try #require(o.page.screen)
         try await Task.sleep(for: .milliseconds(600))
         // Finished from the screen: the place kept, if any, is the page he sees, never the jump's page it never showed.

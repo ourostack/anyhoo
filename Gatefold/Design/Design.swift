@@ -73,13 +73,37 @@ extension ReaderTheme {
 extension EnvironmentValues {
     /// The reader's glass is tinted with the page colour, so it stays calm over text.
     @Entry var glassTint: Color? = nil
+    /// Whether these controls lie on one piece of glass, so they draw none of their own.
+    @Entry var onOneGlass = false
+}
+
+private extension Glass {
+    static func regular(tinted tint: Color?) -> Glass { tint.map { Glass.regular.tint($0) } ?? .regular }
+}
+
+private struct ReaderGlass<S: Shape>: ViewModifier {
+    @Environment(\.onOneGlass) private var onOneGlass
+    let tint: Color?
+    let interactive: Bool
+    let shape: S
+
+    func body(content: Content) -> some View {
+        let base = Glass.regular(tinted: tint)
+        content.glassEffect(onOneGlass ? .identity : interactive ? base.interactive() : base, in: shape)
+    }
 }
 
 extension View {
-    /// Liquid Glass, tinted when the reader asks for it.
+    /// Liquid Glass, tinted when the reader asks for it. None on a control that lies on one piece with others.
     func readerGlass<S: Shape>(_ tint: Color?, interactive: Bool = false, in shape: S) -> some View {
-        let base: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
-        return glassEffect(interactive ? base.interactive() : base, in: shape)
+        modifier(ReaderGlass(tint: tint, interactive: interactive, shape: shape))
+    }
+
+    /// One piece of glass under a row of controls, in place of each one's own.
+    func oneReaderGlass(_ on: Bool, tint: Color?) -> some View {
+        // Never turned off here: a row inside this one may lie on this one's glass.
+        transformEnvironment(\.onOneGlass) { if on { $0 = true } }
+            .glassEffect(on ? .regular(tinted: tint) : .identity, in: Capsule(style: .continuous))
     }
 }
 
