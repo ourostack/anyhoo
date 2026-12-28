@@ -1336,6 +1336,30 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == to, "the next layout change would undo the late landing")
     }
 
+    /// The landing comes back after all, late, and is still reading its words as he turns the iPad: the layout change gives
+    /// way to it, and never puts back the words he took the offer from.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aLateOfferStillSettlingIsNotUndoneByALayoutChange(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
+        page.holdWords = true
+        page.landsAtOnce = true
+        page.land()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the landing is still reading its words")
+        beginReflow(model)
+        let putsBack = startRestore(model)
+        #expect(putsBack == nil, "the layout change puts back \(putsBack?.progression ?? -1), and he went to \(target.locations.progression ?? -1)")
+        page.answerWords()
+        await taking.value
+        try await until { model.keeper.anchor?.progression == target.locations.progression }
+        #expect(model.keeper.anchor?.progression == target.locations.progression, "the late landing's words weren't taken")
+    }
+
     /// He turns the page, and jumps twice, and both jumps hang. The words of the page he turned from and of the one he is on are
     /// still being read, and come in either order: the page he is on is the one put back and kept.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func wordsReadLateNeverPutBackThePageBefore(newestFirst: Bool) async throws {

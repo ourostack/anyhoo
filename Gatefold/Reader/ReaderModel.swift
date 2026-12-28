@@ -1975,7 +1975,8 @@ final class ReaderModel {
         var back: Int?
         let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression, from: .offer) {
             back = await self.land(on: locator, progression: s.targetProgression, target: aim, cloud: cloud,
-                                   rememberBack: !own, publishes: false, hisAtTap: hisAtTap)
+                                   rememberBack: !own, publishes: false, hisAtTap: hisAtTap,
+                                   arrived: { [weak self] in self?.offerArrived(asked) })
             self.hisJumpIsBack(asked, went: true, at: locator)
             // The landing takes its own words; under a reflow it can't, and then its place stands in for them.
             if self.hisNewestJump?.count == asked, self.keeper.anchor != wordsBefore { self.hisJump = nil }
@@ -2502,10 +2503,11 @@ final class ReaderModel {
     /// Records the place once, when the page has settled, and never earlier than `target`.
     /// Returns the way back it remembered. `publishes` false hands it to the caller, which puts it up
     /// only if the landing wasn't ended quietly past its veil (`acceptSuggestion`).
+    /// `arrived`: runs as the page's go returns, before the landing settles.
     @discardableResult
     private func land(on locator: Locator?, progression: Double, target: ReadingPosition?, cloud: Double? = nil,
                       rememberBack: Bool, publishes: Bool = true, hisAtTap: Int? = nil,
-                      onGo: (@MainActor () -> Void)? = nil) async -> Int? {
+                      onGo: (@MainActor () -> Void)? = nil, arrived: (@MainActor () -> Void)? = nil) async -> Int? {
         // A swipe of his meanwhile takes a step without counting a move: past its veil, the landing gives
         // way to it too, and writes nothing (gatefold#173 re-review). A landing he asked for (catch-up) counts from
         // his tap, so a move of his while it waited for the page or its veil is newer, and it never goes.
@@ -2526,7 +2528,7 @@ final class ReaderModel {
             landingStep = Self.outerVeil ?? steps
             landingAim = progression
             landingAimFile = file(atTotal: progression)
-            await go(toProgression: progression, rememberBack: false, his: false, unless: { [weak self] in self?.hisSteps != hisAtStart })
+            await go(toProgression: progression, rememberBack: false, his: false, arrived: arrived, unless: { [weak self] in self?.hisSteps != hisAtStart })
             guard moves == move, hisSteps == hisAtStart, !isClosed else {
                 if landingMove == move { landingMove = nil }
                 return back
@@ -2566,6 +2568,7 @@ final class ReaderModel {
         guard ready || stillWanted() else { return back }
         onGo?()
         if !ready { await page?.go(to: locator) }
+        arrived?()
         let went = Self.ms(since: started)
         // Opening another chapter, Readium places the page by progression before the chapter has laid
         // out; once it has, the same jump finds the exact words. Retry until they're on screen.
@@ -5296,6 +5299,8 @@ final class ReaderModel {
         var fragment: String?
         /// Not waited for any more, though its go may still return (`hisJumpHangs`): then it counts all the same.
         var hangs = false
+        /// An offer's go has returned, its landing still settling (`offerArrived`).
+        var arrived = false
         /// The move of his that brought him to the page he asked from.
         var pageMove: Int?
         /// That move, when its place wasn't kept yet as he asked for the jump.
@@ -5442,7 +5447,7 @@ final class ReaderModel {
     /// the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
     /// all the same: landing late, it is his place from then on (`hisJumpIsBack`).
     private func hisJumpHangs(_ count: Int) {
-        guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.hangs else { return }
+        guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.arrived, !jump.hangs else { return }
         readerLog.notice("reflow: his jump may never come back; no restore gives way to it any more")
         hisJump?.hangs = true
         hisJump?.restoreGaveWay = false
@@ -5466,6 +5471,18 @@ final class ReaderModel {
         Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() }
     }
 
+    /// The offer he took has moved the page, though it is back only once it has settled (`acceptSuggestion`). It hangs no
+    /// longer, and can't from here: a layout change meanwhile gives way to it, as to any jump on its way (anyhoo#1558).
+    private func offerArrived(_ count: Int) {
+        guard let jump = hisJump, jump.count == count, !jump.isBack else { return }
+        hisJump?.arrived = true
+        guard jump.hangs else { return }
+        hisJump?.hangs = false
+        layoutOnly = false
+        if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
+        if moveOfAJumpNeverLanded == moves { moveOfAJumpNeverLanded = nil }
+    }
+
     /// The page isn't the one his words were read on, or, laid out again since, the one last reported. A layout change moves
     /// the page's boundary by itself, so with neither from the layout as it is now, nothing tells and his words stand.
     private var pageIsOffHisWords: Bool {
@@ -5483,7 +5500,7 @@ final class ReaderModel {
         // Asked straight after the turn, the jump can hang before the turned-to page's words are read.
         if leftAPageUnread(jump) || anchorLocator?.locations.progression != keeper.anchor?.progression
             || anchorLocator?.href.string != keeper.anchor?.href {
-            await captureAnchor()
+            await captureAnchor(ifStill: { hung()?.count == jump.count })
         }
         guard hung()?.count == jump.count, hung()?.unkept == jump.unkept, !leftAPageUnread(jump), !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
         hisJump?.unkept = nil
@@ -5852,10 +5869,12 @@ final class ReaderModel {
     /// `his`: false for a landing's own percent step (the Cloud's place), which is not a move of his.
     /// True when it has no way back: a move of his ended it quietly while it was past its veil (`endedQuietly`), or it
     /// never went (`RefusedJumps`). `again`: what the pill's try again sends, if not this jump (a bookmark's own).
+    /// `arrived`: runs as our own landing's go returns, before its words are read.
     /// `unless`: our own landing's (`his: false`) check that a move of his hasn't overtaken it, asked once the place is found.
     @discardableResult
     func go(toProgression progression: Double, rememberBack: Bool, his: Bool = true, path: RefusedJumpCounts.Path = .scrubber,
-            words: String? = nil, again: (() async -> Void)? = nil, unless overtaken: () -> Bool = { false }) async -> Bool {
+            words: String? = nil, again: (() async -> Void)? = nil, arrived: (@MainActor () -> Void)? = nil,
+            unless overtaken: () -> Bool = { false }) async -> Bool {
         reflowTouches = 0
         if his { hisMoves += 1 }
         hasMoved = true
@@ -5892,7 +5911,10 @@ final class ReaderModel {
                     if his { self.host?.probeEnded(path, "overtaken") }
                     return
                 }
-                if his { outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken } else { _ = await self.page?.go(to: locator) }
+                if his { outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken } else {
+                    _ = await self.page?.go(to: locator)
+                    arrived?()
+                }
                 if !outcome.went { self.jumpNeverWent(move) }
                 if let asked { self.hisJumpIsBack(asked, went: outcome.went) }
             }
