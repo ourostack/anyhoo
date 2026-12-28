@@ -23,7 +23,7 @@ protocol ReaderPage: AnyObject {
     /// The chapter on its way is still loading (Readium's spinner up, or a web view still loading): a jump
     /// there is waited for, not given up on.
     var isLoadingChapter: Bool { get }
-    /// Readium's loading sign is up in place of the page: there are no words yet to scroll.
+    /// Readium's loading sign, or the message that the page didn't load, is up in place of the page: there are no words to scroll.
     var showsLoadingSign: Bool { get }
     func go(to link: ReadiumShared.Link) async
     /// A jump of his (`ReaderHostController.go(his:)`): sent, and if Readium refuses it while its navigator is busy, held

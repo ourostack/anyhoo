@@ -4419,7 +4419,7 @@ final class ReaderModel {
     /// drag there (one that springs back, or runs up the page) is no scroll.
     func noteDrag() {
         drags += 1
-        // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
+        // Nor under Readium's loading sign or the didn't-load message, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         dragsSinceLocation += 1
