@@ -5038,6 +5038,7 @@ final class ReaderModel {
                 jumpOnSpread = measured && page?.showsTwoPages == true ? jump : nil
                 hisJump = nil
             }
+            if let linkHeading, isInFile(of: linkHeading, anchorLoc) { Task { [weak self] in await self?.findLinkHeading() } }
         }
         // The first place taken says "ready", whether or not a reflow (an unfolded Duo's first layout)
         // came before it.
@@ -5603,28 +5604,59 @@ final class ReaderModel {
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
-        await noteHeadingOnSpread(link, asked: asked, move: move, turns: turns)
+        linkHeading = LinkHeading(link: link, asked: asked, move: move, turns: turns)
+        Task { [weak self] in await self?.findLinkHeading() }
     }
 
-    /// A link's jump is back before its file has loaded, so its heading is measured once its words are taken. With those
-    /// still to come (a layout runs), the jump itself takes the place.
-    private func noteHeadingOnSpread(_ link: ReadiumShared.Link, asked: Int, move: Int, turns: Int) async {
-        guard let heading = await headingOnSpread(link), let fragment = link.url().fragment,
-              hisSteps == asked, moves == move, beneathTurns == turns, !isClosed else { return }
-        if hisNewestJump != nil { return hisJumpIsBack(asked, went: true, at: heading, fragment: fragment) }
-        guard keeper.reflowing == nil, page?.showsTwoPages == true else { return }
-        var jump = HisJump(count: asked, turns: turns, from: nil, toward: nil)
-        (jump.isBack, jump.place, jump.fragment) = (true, heading, fragment)
-        jumpOnSpread = jump
+    /// A link's heading still to be found in its file (`findLinkHeading`).
+    private struct LinkHeading {
+        let link: ReadiumShared.Link
+        let asked: Int
+        let move: Int
+        let turns: Int
+    }
+    @ObservationIgnored private var linkHeading: LinkHeading?
+    @ObservationIgnored private var findingLinkHeading = false
+
+    /// With two pages showing, finds where the heading (or note) his link named is, to keep as `jumpOnSpread`. A link's jump
+    /// can be back before its file has loaded, or been laid out, so this runs as the jump comes back and again as words in
+    /// that file are taken (`captureAnchor`), until it is found, isn't there, or he moves on. With the jump's words still to
+    /// come (a layout runs), the jump itself takes the place.
+    private func findLinkHeading() async {
+        guard !findingLinkHeading else { return }
+        findingLinkHeading = true
+        defer { findingLinkHeading = false }
+        for _ in 0..<Self.columnReads {
+            guard let wanted = linkHeading else { return }
+            func current() -> Bool {
+                hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && page?.showsTwoPages == true
+            }
+            guard current(), let fragment = wanted.link.url().fragment, !fragment.isEmpty else { return linkHeading = nil }
+            guard let here = page?.currentLocation, isInFile(of: wanted, here) else { return }
+            let found = await page?.progression(ofFragment: fragment)
+            guard linkHeading?.asked == wanted.asked else { continue }
+            guard current() else { return linkHeading = nil }
+            if let found {
+                guard found >= 0 else { return linkHeading = nil }
+                let heading = Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: found))
+                if hisNewestJump != nil {
+                    linkHeading = nil
+                    return hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
+                }
+                // Words taken once the layout is over look again.
+                guard keeper.reflowing == nil else { return }
+                linkHeading = nil
+                var jump = HisJump(count: wanted.asked, turns: wanted.turns, from: nil, toward: nil)
+                (jump.isBack, jump.place, jump.fragment) = (true, heading, fragment)
+                jumpOnSpread = jump
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(160))
+        }
     }
 
-    /// Where the heading (or note) `link` names is in its file, with two pages showing (`jumpOnSpread`).
-    private func headingOnSpread(_ link: ReadiumShared.Link) async -> Locator? {
-        let href = link.url().removingFragment()
-        guard page?.showsTwoPages == true, let fragment = link.url().fragment, !fragment.isEmpty,
-              let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, href.string),
-              let at = await page?.progression(ofFragment: fragment), at >= 0 else { return nil }
-        return Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: at))
+    private func isInFile(of heading: LinkHeading, _ l: Locator) -> Bool {
+        ContentsIndex.sameResource(l.href.string, heading.link.url().removingFragment().string)
     }
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump

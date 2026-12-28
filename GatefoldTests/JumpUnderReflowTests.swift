@@ -35,7 +35,9 @@ private final class HeldJumpPage: ReaderPage {
     var silent = false
     private(set) var unanswered: [CheckedContinuation<Void, Never>] = []
     func answerAll() { silent = false; unanswered.forEach { $0.resume() }; unanswered = [] }
+    private(set) var elementReads = 0
     func progression(ofFragment id: String) async -> Double? {
+        elementReads += 1
         if silent { await withCheckedContinuation { unanswered.append($0) } }
         return element
     }
@@ -420,6 +422,37 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == 0.21, "a reopen would show the page before the heading")
         #expect(model.keeper.anchor?.progression == 0.21)
         #expect(model.keeper.anchor?.text != nil)
+    }
+
+    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
+    /// A link's jump is back while its chapter still loads, or before the chapter is laid out: its heading is found once the
+    /// chapter is on the page, and folding shows it.
+    @Test(.timeLimit(.minutes(1)), arguments: Arrival.allCases) func aLinksHeadingInASlowChapterIsWhatOnePageShows(_ arrival: Arrival) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        page.showsTwoPages = true
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        if arrival == .notLaidOutYet { page.firstWords = 0.15 }
+        page.land(naming: arrival == .notLaidOutYet ? file : page.currentLocation)
+        await jump.value
+        if arrival == .notLaidOutYet {
+            try await until { page.elementReads > 0 }
+        } else {
+            for _ in 0..<20 { await Task.yield() }
+            try #require(page.elementReads == 0, "setup: the chapter hadn't loaded")
+            (page.currentLocation, page.firstWords) = (file, 0.15)
+        }
+        page.element = 0.2
+        let readsBefore = page.elementReads
+        await model.locationDidChange(file)
+        try await until { page.elementReads > readsBefore }
+        for _ in 0..<20 { await Task.yield() }
+        try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.2, "folding puts back the page before the heading")
     }
 
     nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
