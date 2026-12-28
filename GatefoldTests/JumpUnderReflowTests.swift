@@ -42,6 +42,12 @@ private final class HeldJumpPage: ReaderPage {
         return element
     }
     func inItsColumns() async -> Bool? { inColumns }
+    /// The words the model asked the page to look for again.
+    private(set) var lookedForWords: [ReadingAnchor] = []
+    func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
+        lookedForWords.append(anchor)
+        return nil
+    }
     /// Its chapter has loaded: the jump comes back on its place.
     func land(naming here: Locator? = nil) {
         currentLocation = here ?? sent.last
@@ -273,6 +279,29 @@ private final class HeldJumpPage: ReaderPage {
         try await Task.sleep(for: .milliseconds(300))
         #expect(savedPlace(app)?.locations.progression == savedBefore?.locations.progression, "the layout's page boundary was kept as his place")
         #expect(model.keeper.anchor == anchor, "his words were given up for the layout's page")
+    }
+
+    /// The jump is refused under the layout change, whose restore puts his words back; the layout then moves the page off
+    /// them. He never left that file, so its report is still answered: his words are looked for again.
+    @Test(.timeLimit(.minutes(1))) func aLayoutReportAfterARefusedJumpAndARestoreLooksForHisWordsAgain() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let old = try #require(page.currentLocation), anchor = try #require(model.keeper.anchor)
+        model.reflowReportWindow = 0
+        let (jump, _) = try await jump(model, page)
+        beginReflow(model)
+        page.refuse()
+        await jump.value
+        #expect(startRestore(model) == anchor)
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        try await Task.sleep(for: .milliseconds(100))
+        let before = page.lookedForWords.count
+        let boundary = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.05 })
+        page.currentLocation = boundary
+        await model.locationDidChange(boundary)
+        try await until { page.lookedForWords.count > before }
+        #expect(page.lookedForWords.dropFirst(before).first == anchor, "his words weren't put back on the page he never left")
     }
 
     /// He jumps, scrolls on, and turns the iPad before the scroll is reported: the scroll is his newer place.
