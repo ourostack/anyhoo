@@ -68,8 +68,8 @@ on:
         description: >-
           Open the Duo's hinge for the tests: Device Hub, driven by ouro-devicehub (ourostack/ouro-ui-apple) at the
           revision or release project.yml asks for, answers each OuroDuoHinge request. The tests get TEST_RUNNER_OURO_DUO_POSTURE_DIR,
-          and a skipped test fails the shard, since a skip there means the hinge never reached it. The build takes a
-          few minutes of the 30 for setup, while the simulator boots.
+          and a skipped test fails the shard, since a skip there means the hinge never reached it. The helper comes
+          from the cache (scripts/ci-hinge-helper.sh); a miss compiles it, several minutes of the 30 for setup.
         type: boolean
         default: false
       # A pull request's shard rerun by hand (a later attempt than `changes`') waits in lane 16 too (app.yml).
@@ -197,12 +197,25 @@ jobs:
           export BOOT_SIM_WARM_SET
           echo "Warm device: ${BOOT_SIM_WARM_SET:-none}"
           python3 -I scripts/ci-simulator.py start "${{ inputs.sim }}" "${{ inputs.device }}"
+      - name: Sample the runner's load, and whose threads make it, every 20 s for the whole job (gatefold#39)
+        run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
+      - name: Wait for this commit's build (Build for testing runs while the simulator boots)
+        id: artifact
+        # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
+        # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
+        timeout-minutes: 36
+        uses: ./.github/actions/await-build
+        with:
+          queued-limit: "1320"
       # ouro-devicehub, which moves the Duo's hinge: compiled once by app.yml's build job on main and kept in the cache
-      # (scripts/ci-hinge-helper.sh says why). A miss compiles it here, as slow as ever.
+      # (scripts/ci-hinge-helper.sh says why). After the wait for the build, so a run whose
+      # build compiled it finds it. A miss compiles it here.
       - id: hinge-key
         name: The hinge helper's source and cache key (hinge shards)
         if: inputs.hinge
-        run: scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
       - id: hinge-cache
         name: Restore the hinge helper (hinge shards)
         if: inputs.hinge
@@ -215,16 +228,6 @@ jobs:
       - name: Compile the hinge helper (hinge shards, not in the cache)
         if: inputs.hinge && steps.hinge-cache.outputs.cache-hit != 'true'
         run: scripts/ci-hinge-helper.sh compile
-      - name: Sample the runner's load, and whose threads make it, every 20 s for the whole job (gatefold#39)
-        run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
-      - name: Wait for this commit's build (Build for testing runs while the simulator boots)
-        id: artifact
-        # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
-        # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
-        timeout-minutes: 36
-        uses: ./.github/actions/await-build
-        with:
-          queued-limit: "1320"
       - name: The ${{ inputs.device }} finished booting
         # Before the download: a first boot holds the runner's load at 500 to 760, and a download beside it stalls to
         # its 4-min limit (gatefold#198). boot-sim.sh retries a boot that fails or hangs (#57); this waits with a limit.

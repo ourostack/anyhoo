@@ -665,7 +665,9 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 2
-        run: scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
       - name: The hinge shards' helper, whether the cache has it
         id: hinge-cache
         if: steps.hinge-key.outputs.key != ''
