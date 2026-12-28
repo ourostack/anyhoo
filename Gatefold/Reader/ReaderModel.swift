@@ -5604,6 +5604,7 @@ final class ReaderModel {
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
+        guard hisSteps == asked, moves == move else { return } // a newer link's heading is the one to find
         linkHeading = LinkHeading(link: link, asked: asked, move: move, turns: turns)
         Task { [weak self] in await self?.findLinkHeading() }
     }
@@ -5617,16 +5618,21 @@ final class ReaderModel {
     }
     @ObservationIgnored private var linkHeading: LinkHeading?
     @ObservationIgnored private var findingLinkHeading = false
+    /// Asked to look while already looking: the reads start over.
+    @ObservationIgnored private var lookAgainForLinkHeading = false
 
     /// With two pages showing, finds where the heading (or note) his link named is, to keep as `jumpOnSpread`. A link's jump
     /// can be back before its file has loaded, or been laid out, so this runs as the jump comes back and again as words in
     /// that file are taken (`captureAnchor`), until it is found, isn't there, or he moves on. With the jump's words still to
     /// come (a layout runs), the jump itself takes the place.
     private func findLinkHeading() async {
-        guard !findingLinkHeading else { return }
+        guard !findingLinkHeading else { return lookAgainForLinkHeading = true }
         findingLinkHeading = true
-        defer { findingLinkHeading = false }
-        for _ in 0..<Self.columnReads {
+        defer { (findingLinkHeading, lookAgainForLinkHeading) = (false, false) }
+        var reads = Self.columnReads
+        while reads > 0 || lookAgainForLinkHeading {
+            if lookAgainForLinkHeading { (lookAgainForLinkHeading, reads) = (false, Self.columnReads) }
+            reads -= 1
             guard let wanted = linkHeading else { return }
             func current() -> Bool {
                 hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && page?.showsTwoPages == true
@@ -5636,15 +5642,14 @@ final class ReaderModel {
             let found = await page?.progression(ofFragment: fragment)
             guard linkHeading?.asked == wanted.asked else { continue }
             guard current() else { return linkHeading = nil }
-            if let found {
-                guard found >= 0 else { return linkHeading = nil }
+            if let found, found < 0 { return linkHeading = nil }
+            // Under a layout change with his words already taken, it is read again once that is over.
+            if let found, keeper.reflowing == nil || hisNewestJump != nil {
                 let heading = Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: found))
                 if hisNewestJump != nil {
                     linkHeading = nil
                     return hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
                 }
-                // Words taken once the layout is over look again.
-                guard keeper.reflowing == nil else { return }
                 linkHeading = nil
                 var jump = HisJump(count: wanted.asked, turns: wanted.turns, from: nil, toward: nil)
                 (jump.isBack, jump.place, jump.fragment) = (true, heading, fragment)
