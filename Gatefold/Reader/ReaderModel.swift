@@ -5301,6 +5301,8 @@ final class ReaderModel {
     @ObservationIgnored var jumpMeasuredForTest: (@MainActor (Double?) -> Void)?
     /// Tests only: runs as a jump of his comes back, before its words are taken, so the page can turn just then.
     @ObservationIgnored var jumpBackForTest: (@MainActor (Locator?) -> Void)?
+    /// Tests only: the element his newest jump is found by in another layout.
+    var jumpElementForTest: String? { hisNewestJump?.fragment }
 
     /// The jump is over. One still out isn't on his page: it was refused, or it is a Back that stopped short of his page,
     /// perhaps in its chapter. His words are still those of the page he asked from. A reflow that ended meanwhile left the

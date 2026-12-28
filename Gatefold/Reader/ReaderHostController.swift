@@ -3462,7 +3462,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
             // Built where his jump goes: this is its landing, as a reload's swap is. Its own go went to the page replaced.
             if jumps, self.weakModel?.hisSteps == steps, Self.sameJump(self.hisJumpsTarget, place) {
-                self.weakModel?.landedBySwap(at: place)
+                self.weakModel?.landedBySwap(at: place, fragment: Self.anchorID(of: place))
                 self.watchPlacement(toward: place, reloads: false)
             }
             if cause == .processEnded { self.markForTest("reader.pageProcess", "built again") }
