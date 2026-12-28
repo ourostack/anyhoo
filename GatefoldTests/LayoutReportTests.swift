@@ -521,9 +521,10 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    enum Loads: CaseIterable { case atItsStart, asAnotherChapter, whereHeWas }
     /// He swipes on a page that says it didn't load, while a reflow waits for it. The chapter's first page, once it loads, is no
     /// move of his; another chapter's page is where his swipe went (anyhoo#345).
-    @Test(arguments: [false, true]) func aSwipeOnAPageThatDidntLoadIsHisOnlyOffIt(toAnotherChapter: Bool) async throws {
+    @Test(arguments: Loads.allCases) func aSwipeOnAPageThatDidntLoadIsHisOnlyOffIt(loads: Loads) async throws {
         let f = try await Self.open()
         f.model.setPreferences { $0.pageTurn = .scroll }
         func saved() -> Locator? {
@@ -545,6 +546,20 @@ final class DriftingPage: ReaderPage {
         // The page that didn't load is named again first, unmoved: that settles nothing.
         await f.model.locationDidChange(his)
         f.page.fileThatDidntLoad = nil
+        if loads == .whereHeWas {
+            f.model.keeper.restoreDidComplete()
+            f.model.reflowDidFinish(visible: await f.page.visibleRange())
+            await f.model.locationDidChange(his)
+            // With no touch since, the layout names the chapter beside it.
+            let beside = try Self.nextChapter(f)
+            f.page.currentLocation = beside
+            await f.model.locationDidChange(beside)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(saved()?.locations.progression == 0.5, "a swipe that went nowhere made the layout's page his")
+            f.model.close()
+            return
+        }
+        let toAnotherChapter = loads == .asAnotherChapter
         let shown = toAnotherChapter ? try Self.nextChapter(f) : his.copy(locations: { $0.progression = 0; $0.totalProgression = 0.29 })
         f.page.words = Self.nextWords
         f.page.currentLocation = shown
