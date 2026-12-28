@@ -458,7 +458,8 @@ final class RefusingPage: ReaderPage {
         await words.arrival()
         let file = o.publication.readingOrder[14]
         let link = ReadiumShared.Link(href: file.url().string + "#partway", mediaType: .xhtml)
-        let positions = try await ReaderSyncTests.publication().positionsByReadingOrder().get()
+        nonisolated(unsafe) let publication = o.publication
+        let positions = try await publication.positionsByReadingOrder().get()
         let start = try #require(positions[14].first?.locations.totalProgression)
         let going = Task { await o.model.go(to: TOCEntry(id: 1, title: "Partway", level: 0, link: link, progression: start + 0.002, placedInFile: true)) }
         await held.arrival()
