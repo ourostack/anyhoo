@@ -4859,7 +4859,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
            abs(abs(g.l) - screen.scrollLeft) > screen.viewportWidth / 2 {
             let caughtUp = await pageSeesItself(at: screen.scrollLeft)
             readerLog.notice("anchor: words read at \(abs(g.l), privacy: .public) pt as the screen shows \(screen.scrollLeft, privacy: .public) of \(screen.scrollWidth, privacy: .public) pt; \(caughtUp ? "the page sees itself there now, read again" : "the page never saw itself there, its words stand", privacy: .public)")
-            if caughtUp { throw SpreadChanged() }
+            // A page he turned or moved as it waited has words of its own to read: these are the ones before.
+            if isTurning { return nil }
+            let after = screenNow()
+            if caughtUp || after.map({ $0.path != screen.path || abs($0.scrollLeft - screen.scrollLeft) > 1 }) == true { throw SpreadChanged() }
         }
         if publish {
             weakModel?.heading = found?.heading.map(ReaderJS.tidyHeading)
