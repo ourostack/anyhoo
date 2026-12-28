@@ -2844,6 +2844,11 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
+        // An earlier leave's target for the link isn't owed once he has turned or swiped off its page.
+        if isOffTheLinksPage, owedJumpTarget?.1 == moves {
+            owedJumpTarget = nil
+            if keeper.reflowing == nil { placeOwed = false }
+        }
         // A touch of the page a link opened leaves it the link's page, unless it took him off it (`targetOnItsWay`).
         let touched = touchedSinceLocation && !(linkInsideFile?.move == moves && linkInsideFile?.isBack == true)
         if let (target, move, _) = targetOnItsWay, move == moves, recordedMoves != moves, !touched,
@@ -4008,23 +4013,29 @@ final class ReaderModel {
         var isToBeKept = false
     }
     @ObservationIgnored private var linkInsideFile: LinkInsideFile?
+    /// A turn or a swipe since a link was back took him to a page of his own, which has its own write (`keepTurnNow`,
+    /// `keepSwipeNow`).
+    private var isOffTheLinksPage: Bool {
+        guard let link = linkInsideFile, link.move == moves, link.isBack else { return false }
+        return turnFalling || (beneathOpen && page?.isTurning == true) || moveUnkept?.move == moves
+    }
     /// Where the newest jump is going, to keep should he leave before it arrives.
     private var targetOnItsWay: (target: Locator, move: Int, from: Locator?)? {
         guard let link = linkInsideFile, link.move == moves else { return jumpOnItsWay }
-        // A turn or a swipe since the link was back took him to a page of his own, which has its own write (`keepTurnNow`,
-        // `keepSwipeNow`).
-        if link.isBack, turnFalling || (beneathOpen && page?.isTurning == true) || moveUnkept?.move == moves { return nil }
+        if isOffTheLinksPage { return nil }
         // Its page is up, its own report still to come: that page, not where the file's text puts it. A page named at its
         // file's start may yet be a step on the way, so the text's place stands until the page is kept.
         if link.isBack, page?.isLoadingChapter != true, let named = page?.currentLocation {
-            // His hand on it: the page it set off from or has come to, never the one beneath a leaf.
-            if page?.isUnderHisHand == true, let his = pageUnderHisHand(naming: named) { return (his, link.move, link.from) }
-            let unnamed = placeAsShown(naming: named)
+            // His hand on it: the page it set off from or has come to, never the one beneath a leaf or one between two pages.
+            let isHeld = page?.isUnderHisHand == true
+            let unnamed = isHeld ? pageUnderHisHand(naming: named) : placeAsShown(naming: named)
+            // The screen he lifted a leaf from is the page he tapped the link on.
+            if let lifted = page?.leafUp?.screen, let from = link.from, placeAsShown(on: lifted, naming: from) == nil { return nil }
             // The spot was on the page he tapped: nothing moved, and the place saved for that page stands. Not when the
             // screen shows another page of the file: Readium has yet to name it.
             if unnamed == nil, let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
-            if let shown = unnamed ?? (page?.leafUp == nil && screenShows(named) ? named : nil),
-               ContentsIndex.sameResource(shown.href.string, link.href), (shown.locations.progression ?? 0) > 0 {
+            if let shown = unnamed ?? (isHeld || screenShows(named) ? named : nil),
+               ContentsIndex.sameResource(shown.href.string, link.href) && (shown.locations.progression ?? 0) > 0 || isHeld && unnamed != nil {
                 let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
                 return (words ?? shown, link.move, link.from)
             }

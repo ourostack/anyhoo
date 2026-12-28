@@ -472,6 +472,8 @@ final class UnreportedJumpPage: ReaderPage {
     /// The web view's own scroll view; nil when it can't be read.
     var screen: ScreenNow?
     func screenNow() -> ScreenNow? { screen }
+    /// Holds a read of the page's words until it opens.
+    var wordsGate: LeaveGate?
     /// His leaf, up under his hand.
     var leafUp: LeafUp?
     var isUnderHisHand: Bool { leafUp != nil }
@@ -485,6 +487,7 @@ final class UnreportedJumpPage: ReaderPage {
     }
     func progression(of quote: String) async -> Double? { words == nil ? nil : currentLocation?.locations.progression }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        await wordsGate?.wait()
         guard let words, let here = currentLocation else { return nil }
         // As the host does: the place it reads carries the words it found.
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words),
@@ -679,9 +682,9 @@ final class UnreportedJumpPage: ReaderPage {
     }
 
     /// A link to something already on his page moves nothing: leaving keeps his page and its words, not where the file's
-    /// text puts the spot (#1561).
-    @Test func leavingAfterALinkToHisOwnPageKeepsItsWords() async throws {
-        let (app, model, page) = try await open("spot-same-page")
+    /// text puts the spot, also with a leaf held up from it (#1561).
+    @Test(arguments: [false, true]) func leavingAfterALinkToHisOwnPageKeepsItsWords(leafHeld: Bool) async throws {
+        let (app, model, page) = try await open("spot-same-page-\(leafHeld)")
         let (file, link) = try linkIntoAFile(model)
         await model.follow(link)
         page.words = "stand-in-words-of-his-page"
@@ -692,6 +695,11 @@ final class UnreportedJumpPage: ReaderPage {
         try #require(savedPlace(app)?.text.highlight != nil, "his page was never kept, so nothing is tested")
         await model.follow(link)
         await model.chosenEntryRead?.value
+        if leafHeld {
+            page.leafUp = LeafUp(screen: ScreenNow(path: "/" + his.href.string, scrollLeft: 21_600, scrollWidth: 36_000, viewportWidth: 900))
+            page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 22_500, scrollWidth: 36_000, viewportWidth: 900)
+            page.currentLocation = place(in: file, 0.625)
+        }
         model.close()
         for _ in 0..<50 { await Task.yield() }
         let saved = try #require(savedPlace(app))
@@ -735,25 +743,26 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own
     /// page is kept, not the link's. A leaf only held up is no turn yet: he is still on the link's page (#1561).
-    @Test(arguments: ["turned", "swiped", "leaf held"]) func leavingAsHeMovesOffALinksPageKeepsHisPage(_ how: String) async throws {
+    @Test(arguments: ["turned", "inactive then turned", "swiped", "leaf held"]) func leavingAsHeMovesOffALinksPageKeepsHisPage(_ how: String) async throws {
         let (app, model, page) = try await open("spot-moved-off-\(how)")
         let (file, link) = try linkIntoAFile(model)
         let i = try #require(model.publication.readingOrder.firstIndex { $0.href == file.href })
         let before = model.publication.readingOrder[i - 1]
         await model.follow(link)
         await model.chosenEntryRead?.value
-        let start = place(in: file, 0), his = place(in: before, 0.9)
+        let start = place(in: file, 0), his = how == "leaf held" ? place(in: file, 0.9) : place(in: before, 0.9)
         page.currentLocation = start
         await model.locationDidChange(start)
+        if how.hasPrefix("inactive") { await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "leaving owed no place")) }
         model.noteInteraction()
         page.currentLocation = his
         page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 32_400, scrollWidth: 36_000, viewportWidth: 900)
         let gate = LeaveGate()
         var swipe: Task<Void, Never>?
         switch how {
-        case "turned": model.turnCommitted()
+        case "turned", "inactive then turned": model.turnCommitted()
         case "swiped":
-            model.placeWriteWait = { await gate.wait() }
+            page.wordsGate = gate
             swipe = Task { await model.locationDidChange(his) }
             await gate.arrival()
         default: page.leafUp = LeafUp(screen: ScreenNow(path: "/" + start.href.string, scrollLeft: 0, scrollWidth: 36_000, viewportWidth: 900))
@@ -761,7 +770,8 @@ final class UnreportedJumpPage: ReaderPage {
         model.close()
         let saved = try #require(savedPlace(app), "leaving kept no place")
         if how == "leaf held" {
-            #expect(isKept(file, app), "kept at \(saved.href.string), the page beneath a leaf he never turned")
+            #expect(isKept(file, app))
+            #expect(saved.locations.progression == 0, "kept at \(saved.locations.progression ?? -1), not the page he lifted the leaf from")
         } else {
             #expect(saved.href.string == his.href.string, "kept at \(saved.href.string), not the page he went to")
             #expect(saved.locations.progression == 0.9)
