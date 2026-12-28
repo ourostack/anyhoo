@@ -417,6 +417,44 @@ import WebKit
         #expect(shown.model.bookmarks.items.isEmpty)
     }
 
+    /// The ribbon lights for his own page's bookmark only, so a tap on it unlit marks his page and leaves the other's.
+    @Test func aBookmarkOnThePairsOtherPageStays() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        let (four, five) = (try shown.page(4).href.string, try shown.page(5).href.string)
+        try await pick(4, in: shown)
+        _ = try await saved(shown, reaching: 4)
+        await shown.model.toggleBookmark()
+        try await pick(5, in: shown)
+        _ = try await saved(shown, reaching: 5)
+        await shown.model.toggleBookmark()
+        #expect(shown.model.bookmarks.items.map(\.anchor.href) == [four, five])
+        await shown.model.toggleBookmark()
+        #expect(shown.model.bookmarks.items.map(\.anchor.href) == [four])
+    }
+
+    /// Page 5 chosen twice, and then Slide's own swipes on and back, which count no turn: the pair is kept by its first page.
+    @Test func aPageChosenTwiceIsLeftByASwipe() async throws {
+        let shown = try await settled(Self.side)
+        defer { shown.end() }
+        shown.model.setPreferences { $0.pageTurn = .slide }
+        let (four, five) = (try shown.page(4).href.string, try shown.page(5).href.string)
+        try await pick(5, in: shown)
+        _ = try await saved(shown, reaching: 5)
+        try await pick(5, in: shown)
+        try #require(shown.host.currentLocation?.href.string == five, "setup: page 5 is his")
+        for (forward, left) in [(true, 6), (false, 4)] {
+            let wanted = try shown.page(left).href.string, there = HangGuard()
+            while shown.pages.first != wanted, !there.hasPassed {
+                _ = forward ? await shown.host.navigator.goForward(options: .init(animated: false))
+                    : await shown.host.navigator.goBackward(options: .init(animated: false))
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            try #require(shown.pages.first == wanted, "setup: the swipe \(forward ? "on" : "back") came")
+        }
+        #expect(shown.host.currentLocation?.href.string == four)
+    }
+
     /// Readium answers no script for a pair, so its words are never read: a restore waited 3 s for them, and 4 s more after
     /// its jump, until the 12 s watchdog began it again (22 s and 33 s to turn a book, run 52142178468).
     @Test func noRestoreWaitsForWordsAPairNeverGives() async throws {

@@ -4705,6 +4705,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard navigator === self.navigator, isFixedLayout else { return }
         let before = currentLocation
         pairLanding.jumped(to: locator.href.removingFragment().string)
+        // Already in view, it has landed: Readium may report nothing until he swipes on.
+        pairLanding.shown(filesInView, standing: false)
         // Within the pair in view Readium's place stays the same, and it reports nothing.
         guard let now = self.navigator.currentLocation, hisPage(now).href != before?.href else { return }
         self.navigator(navigator, locationDidChange: now)

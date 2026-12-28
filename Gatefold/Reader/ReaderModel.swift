@@ -6234,8 +6234,8 @@ final class ReaderModel {
         }
         let change = bookmarks.toggle(
             at: anchor,
-            visible: VisibleRange(href: visible.href, start: onHisPage.lowerBound, end: onHisPage.upperBound, text: visible.text,
-                                  alongside: visible.alongside),
+            // Without the other page of a pair: its bookmark lights no ribbon here, so his tap would remove it unseen.
+            visible: VisibleRange(href: visible.href, start: onHisPage.lowerBound, end: onHisPage.upperBound, text: visible.text),
             title: chapterTitle ?? title,
             totalProgression: totalProgression
         )
