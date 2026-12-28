@@ -589,7 +589,8 @@ final class DriftingPage: ReaderPage {
         f.page.words = Self.nextWords
         f.page.currentLocation = next
         await f.model.locationDidChange(next)
-        try #require(try await Self.saves(f, next), "setup: his swipe wasn't saved")
+        let saved = try await Self.saves(f, next)
+        try #require(saved, "setup: his swipe wasn't saved")
         try await Task.sleep(for: .milliseconds(300))
         let boundary = next.copy(locations: { $0.progression = 0.39 })
         f.page.words = "a line or two from before them, then " + Self.nextWords
