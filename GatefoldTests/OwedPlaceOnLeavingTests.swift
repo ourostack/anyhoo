@@ -593,6 +593,68 @@ final class UnreportedJumpPage: ReaderPage {
         #expect(savedPlace(app).map { $0.href.string == opened.href.string } ?? true, "kept at the start of a file he never chose")
     }
 
+    /// The file of `chap06`, a real place partway into one, and a link to it as a book writes it.
+    private func linkIntoAFile(_ model: ReaderModel, _ spot: String = "chap06") throws -> (file: ReadiumShared.Link, link: ReadiumShared.Link) {
+        let file = try #require(model.publication.readingOrder.first { $0.href.contains("-h-11.htm") })
+        return (file, ReadiumShared.Link(href: "\(file.href)#\(spot)", mediaType: file.mediaType))
+    }
+
+    /// Leaving while a link's file loads keeps the spot it goes to, read from the file's text (#1561), also when the link
+    /// writes the spot's name with an escape.
+    @Test(arguments: ["chap06", "chap%306"]) func leavingALinkIntoAFileStillLoadingKeepsItsSpot(spot: String) async throws {
+        let (app, model, _) = try await open("spot-leave")
+        let (file, link) = try linkIntoAFile(model, spot)
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
+        #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the link's spot")
+    }
+
+    /// Readium names a linked file's start, then the spot. The start took the move's one write, and the spot was refused as
+    /// already kept (#1561).
+    @Test func aLinksSpotReportedAfterItsFilesStartIsKept() async throws {
+        let (app, model, page) = try await open("spot-after-start")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        let start = Locator(href: file.url(), mediaType: .xhtml, locations: .init(progression: 0, totalProgression: 0.3))
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        #expect(savedPlace(app).map { !ContentsIndex.sameResource($0.href.string, file.url().string) } ?? true, "the file's start was kept on the way")
+        let spot = start.copy(locations: { $0.progression = 0.6; $0.totalProgression = 0.33 })
+        page.words = "stand-in-words-of-the-linked-page"
+        page.currentLocation = spot
+        await model.locationDidChange(spot)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedPlace(app)?.locations.progression == 0.6, "kept at \(savedPlace(app)?.locations.progression ?? -1) in its file, not the link's spot")
+        model.close()
+    }
+
+    /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
+    /// also when a rotation came as it loaded (#1561).
+    @Test(arguments: [false, true]) func aLinkToItsFilesFirstPageKeepsThatPage(rotated: Bool) async throws {
+        let (app, model, page) = try await open("spot-first-page-\(rotated)")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        let start = Locator(href: file.url(), mediaType: .xhtml, locations: .init(progression: 0, totalProgression: 0.3))
+        page.words = "stand-in-words-of-the-first-page"
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        if rotated {
+            model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
+            model.reflowDidBegin()
+            try await Task.sleep(for: .milliseconds(200))
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: nil)
+        }
+        func kept() -> Bool { savedPlace(app).map { ContentsIndex.sameResource($0.href.string, file.url().string) } ?? false }
+        for _ in 0..<800 where !kept() { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept(), "the page the link opened was never kept")
+        #expect(savedPlace(app)?.locations.progression == 0)
+        model.close()
+    }
+
     @Test func goingInactiveOnAScrubberJumpStillLoadingKeepsItsTarget() async throws {
         let (app, model, page) = try await open("scrub-leave-inactive")
         await model.go(toProgression: 0.43, rememberBack: true)
