@@ -4196,7 +4196,7 @@ final class ReaderModel {
 
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
-                           leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil) async {
+                           leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil) async {
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
@@ -4520,6 +4520,12 @@ final class ReaderModel {
         let asGiven = asGiven ?? hisMove
         // Kept as of now, before any further wait.
         recordedMoves = moves
+        // The page a hung jump was asked from: that jump's move is still to be kept, and it can land before this is written.
+        if let pageMove {
+            recordedMoves = pageMove
+            recordingOwedMove = nil
+            layoutOnly = true
+        }
         lateLandings = []
         if leaveWriting { reportWroteInLeave = true }
         // A leave's write of the target of a jump still on its way hasn't kept that jump: an earlier page can still be named.
@@ -5157,11 +5163,9 @@ final class ReaderModel {
         readerLog.notice("place: the page he was on as he asked for a jump that hangs is kept, at \(Self.placeTag(words), privacy: .public)")
         layoutOnly = false
         recordingOwedMove = move
-        await locationDidChange(words, hisMove: true, placeOnly: true)
+        await locationDidChange(words, hisMove: true, placeOnly: true, leavesOpenAfter: pageMove)
         recordingOwedMove = nil
-        guard moves == move, hung() != nil, !touchedSinceLocation else { return }
-        layoutOnly = true
-        if recordedMoves == move { recordedMoves = pageMove }
+        if moves == move, hung() != nil, !touchedSinceLocation { layoutOnly = true }
     }
 
     /// A report naming the place a hung jump was sent to, before its go returns: it has landed.

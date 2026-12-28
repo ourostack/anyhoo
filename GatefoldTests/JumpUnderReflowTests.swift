@@ -703,6 +703,37 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == after.locations.progression, "his last turn wasn't kept")
     }
 
+    /// The page he turned to is still being saved as the hung jump lands: the jump's page is the one kept, with its own words.
+    @Test(.timeLimit(.minutes(1))) func aHungJumpThatLandsAsThePageBeforeIsSavedIsKept() async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.userTurnedPage()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
+        let save = Save()
+        model.mappingWait = { await save.wait() }
+        let (jump, target) = try await aHungJumpInHisChapter(model, page)
+        page.answerWords()
+        try await until { save.began }
+        try #require(save.began, "setup: the page he turned to is being saved")
+        page.currentLocation = target
+        let report = Task { await model.locationDidChange(target) }
+        let to = target.locations.progression
+        try await until { model.keeper.anchor?.progression == to }
+        #expect(model.keeper.anchor?.progression == to, "the landing's words weren't read")
+        save.letGo = true
+        await report.value
+        try await until { savedPlace(app)?.locations.progression == to }
+        #expect(savedPlace(app)?.locations.progression == to, "the page before the jump was kept over its landing")
+        page.land()
+        await jump.value
+    }
+
     nonisolated enum Began: String, CaseIterable { case beforeItWasGivenUp, afterItWasGivenUp }
     @MainActor private final class Veil { var isOver = false }
     @MainActor private final class Save {
