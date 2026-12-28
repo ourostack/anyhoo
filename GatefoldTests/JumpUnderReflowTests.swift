@@ -1368,9 +1368,11 @@ private final class HeldJumpPage: ReaderPage {
         }
         while !page.wordsHeld.isEmpty { page.answer(0) }
         _ = await reading.value
-        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        // The saved place is read back from text, which can change its last digit.
+        func isKept() -> Bool { abs((savedPlace(app)?.locations.progression ?? -1) - (next.locations.progression ?? -2)) < 1e-9 }
+        try await until { isKept() }
         try await Task.sleep(for: .milliseconds(300))
-        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he is on wasn't kept")
+        #expect(isKept(), "the page he is on wasn't kept")
         beginReflow(model)
         #expect(startRestore(model)?.progression == next.locations.progression, "the layout change didn't put back the page he is on")
         while page.out > 0 { page.refuse() }
