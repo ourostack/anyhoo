@@ -86,6 +86,19 @@ struct SpreadVisibleTextTests {
         #expect(text?.hasPrefix("Heading Nineteen.") == true, "the words on screen start with the left page's")
     }
 
+    /// anyhoo#1535: an element the book hides has no place. Its box reads 0 wherever the page is, so it named the page on
+    /// screen, and folding took that for the heading he had picked. An empty anchor is drawn, and has one.
+    @Test func anElementTheBookHidesHasNoPlace() async throws {
+        let html = Self.html(columns: 2, picture: false, words: 400)
+            .replacingOccurrences(of: "</body>", with: "<p><a id=\"empty\"></a>last words</p><p id=\"hidden\" style=\"display: none\">a note</p></body>")
+        let (window, web) = try await load(html, columns: 2)
+        defer { window.isHidden = true }
+        let found = await eval(web, ReaderJS.progressionOfId("empty")) as? Double, empty = try #require(found)
+        #expect(empty > 0, "an empty anchor further on has a place")
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
+    }
+
     /// A chapter's own web view, turned or jumped into on a spread before the reader has told it the
     /// page count: the layout's two columns are read as two pages all the same.
     @Test func aChapterNotYetToldItsPagesIsReadPageByPage() async throws {
