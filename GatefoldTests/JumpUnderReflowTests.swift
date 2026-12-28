@@ -525,13 +525,14 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(id)?.picked == nil, "a reopen would show what he picked before")
     }
 
-    /// He swipes back to the page saved beside what he picked and closes the book while that page's words are read: the
-    /// saved place is the same, and a reopen shows it.
+    /// He swipes to the page beside what he picked and closes the book while that page's words are read: a reopen shows
+    /// that page.
     @Test(.timeLimit(.minutes(1))) func aSwipeJustBeforeClosingLeavesWhatHePickedBehind() async throws {
         let (model, page, app) = try await open()
         try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
         let id = ReaderSyncTests.frankenstein.fastHash
         try await until { app.library.book(id)?.picked != nil }
+        try #require(app.library.book(id)?.picked != nil, "setup: what he picked was never saved")
         let left = try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }, text: { $0 = Locator.Text() })
         page.holdsWords = true
         model.noteInteraction()
