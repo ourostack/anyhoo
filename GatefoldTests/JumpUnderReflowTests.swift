@@ -621,10 +621,8 @@ private final class HeldJumpPage: ReaderPage {
         try await Task.sleep(for: .seconds(3))
         try await expectHeadingOnPage(host)
         let found = await host.progression(ofFragment: "pgepubid00295"), heading = try #require(found)
-        if let screen = host.screenNow() {
-            let middle = (screen.scrollLeft + screen.viewportWidth / 2) / screen.scrollWidth
-            print("JUMPREFLOW \(Int(spread.width)): the heading at \(heading) is on the \(heading >= middle ? "right" : "left")-hand page (its middle at \(middle))")
-        }
+        let screen = try #require(host.screenNow())
+        try #require(heading >= (screen.scrollLeft + screen.viewportWidth / 2) / screen.scrollWidth, "setup: the heading is on the right-hand page")
         try await turn(to: Self.upright)
         try #require(!host.showsTwoPages, "setup: one page")
         try await expectHeadingOnPage(host)
