@@ -111,7 +111,8 @@ struct SpreadVisibleTextTests {
         let (window, web) = try await load(html, columns: 2)
         defer { window.isHidden = true }
         func find(_ what: PickedWhat, near: Double = 0) async throws -> PickedFound {
-            let json = try #require(await eval(web, ReaderJS.placePicked(what, near: near)) as? String)
+            let answer = await eval(web, ReaderJS.placePicked(what, near: near)) as? String
+            let json = try #require(answer)
             return try JSONDecoder().decode(PickedFound.self, from: Data(json.utf8))
         }
         let seven = try await find(.element("seven"))
