@@ -1,0 +1,4 @@
+main|iPad Pro 13-inch
+main|iPhone Duo
+iPhone Duo	2	# an iPad's alone; it skips here
+iPad Pro 13-inch	90	# estimate until CI has run it (two launches)
