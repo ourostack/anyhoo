@@ -56,6 +56,10 @@ private final class HeldJumpPage: ReaderPage {
         currentLocation = here ?? sent.last
         held.removeFirst().resume(returning: true)
     }
+    /// The file on screen, when the page says.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
+    func show(_ file: Locator) { screen = ScreenNow(path: file.href.string, scrollLeft: 0, scrollWidth: 1000, viewportWidth: 100) }
     /// As Readium's go returns: its location still names the page he left.
     func landUnnamed() { held.removeFirst().resume(returning: true) }
     func refuse() { held.removeFirst().resume(returning: false) }
@@ -464,6 +468,25 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == 0.2, "folding puts back the page before the heading")
     }
 
+    /// He folds while the link's chapter is still taking its columns: its heading is found in the one page.
+    @Test(.timeLimit(.minutes(1))) func aLinksHeadingIsFoundWhenHeFoldsBeforeItsChapterIsLaidOut() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        (page.element, page.inColumns, page.showsTwoPages) = (0.2, false, true)
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        try await until { model.hisJumpsBack == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        page.showsTwoPages = false
+        beginReflow(model)
+        await jump.value
+        try await until { page.elementReads > 0 }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(startRestore(model)?.progression == 0.2, "folding doesn't show the heading")
+    }
+
     nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
     /// The spread laid out again as two pages keeps its left page's words, and once he turns on, the heading is behind him.
     @Test(.timeLimit(.minutes(1)), arguments: Since.allCases) func hisWordsStandWhenTheHeadingIsNotWhatHeWouldLose(_ since: Since) async throws {
@@ -576,17 +599,23 @@ private final class HeldJumpPage: ReaderPage {
         #expect(putsBack?.progression == note, "the restore puts back \(putsBack?.progression ?? -1); he left \(left.locations.progression ?? -1)")
     }
 
-    /// The link comes back before its chapter has loaded: its place is asked for until the page can say.
+    /// The link comes back before its chapter has loaded: its place is asked for until the page can say, and never of the page
+    /// he left, which has an element of the same name.
     @Test(.timeLimit(.minutes(1))) func aLinkIntoAChapterStillLoadingIsPlacedOnceItLoads() async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
-        let (entry, _) = try await entry(model, page)
+        let (entry, file) = try await entry(model, page)
+        page.element = 0.3
         model.jumpBackForTest = { place in
             if place?.locations.progression != nil, model.keeper.reflowing == nil { self.beginReflow(model) }
         }
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
         page.landUnnamed()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(page.elementReads == 0, "the page he left was asked where the element is")
+        page.element = nil
+        page.show(file)
         try await until { page.elementReads >= 2 }
         page.element = 0.7
         await jump.value
@@ -598,9 +627,10 @@ private final class HeldJumpPage: ReaderPage {
     @Test(.timeLimit(.minutes(1))) func theWayBackNeverWaitsForALinksPlace() async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
-        let (entry, _) = try await entry(model, page)
+        let (entry, file) = try await entry(model, page)
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
+        page.show(file)
         page.landUnnamed()
         try await until { page.elementReads >= 2 }
         #expect(model.backLocator != nil, "the way back waits for the link's place")

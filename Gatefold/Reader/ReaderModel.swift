@@ -6117,7 +6117,7 @@ final class ReaderModel {
     /// With two pages showing, finds where the heading (or note) his link named is, to keep as `jumpOnSpread`. A link's jump
     /// can be back before its file has loaded, or been laid out, so this runs as the jump comes back and again as words in
     /// that file are taken (`captureAnchor`), until it is found, isn't there, or he moves on. With the jump's words still to
-    /// come (a layout runs), the jump itself takes the place.
+    /// come (a layout runs, perhaps to one page), the jump itself takes the place.
     private func findLinkHeading() async {
         guard !findingLinkHeading else { return lookAgainForLinkHeading = true }
         findingLinkHeading = true
@@ -6128,7 +6128,7 @@ final class ReaderModel {
             reads -= 1
             guard let wanted = linkHeading else { return }
             func current() -> Bool {
-                hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && page?.showsTwoPages == true
+                hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && (page?.showsTwoPages == true || hisNewestJump != nil)
             }
             guard current(), let fragment = wanted.link.url().fragment, !fragment.isEmpty else { return linkHeading = nil }
             guard let here = page?.currentLocation, isInFile(of: wanted, here) else { return }
@@ -6168,8 +6168,9 @@ final class ReaderModel {
         let ends = ContinuousClock.now + Self.linkPlaceLimit
         var waited = false, last: Double?
         while current() {
-            // The page he left can have an element of the same name.
-            let there = page?.screenNow().map { ScreenPageGeometry.document($0.path, isChapter: file.string) } ?? true
+            // The page he left can have an element of the same name. A page that doesn't say its file is the one Readium names.
+            let there = page?.screenNow().map { ScreenPageGeometry.document($0.path, isChapter: file.string) }
+                ?? page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, file.string) } ?? false
             var found: Double?
             if there, await page?.inItsColumns() != false { found = await page?.progression(ofFragment: fragment) }
             guard current() else { return false }
