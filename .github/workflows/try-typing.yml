@@ -1,0 +1,17 @@
+name: Try the typing checks (throwaway)
+on:
+  push: { branches: [probe/typing] }
+permissions: { contents: read, issues: write }
+jobs:
+  typing:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Anyhoo typing
+      project: Gatefold.xcodeproj
+      scheme: Gatefold
+      only-testing: GatefoldUITests/FeelEveryScreenUITests/testTyping
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      prepare: |
+        xcodebuild -downloadComponent MetalToolchain
+        xcodegen generate
