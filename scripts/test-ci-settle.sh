@@ -44,12 +44,17 @@ printf '== 01:41:00 { 50.00 40.00 30.00 }\nmemory: free 40%%\n' >> "$log"; sampl
 out="$(CI_SETTLE_POLL=30 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
 expect "a sample cut short before later ones is passed over" "$out" "$first_look: 3 runnable.*last sample 01:41:40 3 50.00"
 
-# 3. A sample whose cpu line isn't written yet is read again, not taken as 0 runnable or an error. Both samples are
-# there before it starts, and the cpu line comes 0.5 s later: a look before it waits, one after it settles.
+# 3. A sample whose cpu line isn't written yet is read again, not taken as 0 runnable or an error. The script's own wait
+# writes that line (a `sleep` of this test's), so its first look always comes before it, however slow the Mac.
 log="$work/partial.log"; : > "$log"
 sample "$log" 01:41:00 50.00 4; printf '== 01:41:20 { 50.00 40.00 30.00 }\nmemory: free 40%%\n' >> "$log"
-( sleep 0.5; printf 'cpu: host 1%%, simulator 1%% of 300%%; threads 9, runnable 3 (simulator 1), blocked 0\n' >> "$log" ) &
-out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20 2>&1)"; wait
+mkdir "$work/bin"
+cat > "$work/bin/sleep" <<'SLEEP'
+#!/bin/sh
+printf 'cpu: host 1%%, simulator 1%% of 300%%; threads 9, runnable 3 (simulator 1), blocked 0\n' >> "$PARTIAL_LOG"
+SLEEP
+chmod +x "$work/bin/sleep"
+out="$(PATH="$work/bin:$PATH" PARTIAL_LOG="$log" CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20 2>&1)"
 expect "a half-written sample waits for its cpu line" "$out" "^settled after [0-9]+ s: 3 runnable threads.*last sample 01:41:20 3 50.00"
 if grep -q "expression" <<< "$out"; then echo "FAIL: a half-written sample made a shell error: $out"; fails=$((fails + 1)); else echo "ok: a half-written sample makes no shell error"; fi
 
