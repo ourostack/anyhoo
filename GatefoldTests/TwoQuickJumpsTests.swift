@@ -224,6 +224,24 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(first, "the page he is on wasn't kept")
     }
 
+    /// The same with a link to a spot on its file's first page: only the start is named, and the second jump comes before
+    /// that page is kept (#1561).
+    @Test func aSecondJumpThatNeverGoesLeavesTheLinksFirstPage() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(14, 0)
+        await o.model.follow(ReadiumShared.Link(href: first.href.string + "#spot", mediaType: .xhtml))
+        await o.reports(first)
+        try #require(!o.isSaved(first), "the file's start was kept at once, so nothing is tested")
+        o.page.holds = true
+        o.page.takes = false
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(first, "the page the link opened wasn't kept")
+    }
+
     /// A turn, then a jump at once: Readium's report of the turned page comes with the jump on its way.
     @Test(arguments: [true, false]) func aJumpJustAfterATurnIsSaved(scrubbed: Bool) async throws {
         let o = try await open()

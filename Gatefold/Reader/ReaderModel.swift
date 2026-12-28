@@ -4483,6 +4483,8 @@ final class ReaderModel {
             return
         }
         if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLinksFileStart(locator) {
+            // The page is kept by the wait below. Should his next jump end that wait and then never go, he is on it still.
+            if awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
             readerLog.notice("place: the file's start on a link's way into \(locator.href.string, privacy: .public); not his move, nothing kept")
             Task { await keepLinksPageOnceShown() }
             return
