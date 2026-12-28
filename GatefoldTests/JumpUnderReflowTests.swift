@@ -603,6 +603,73 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
     }
 
+    nonisolated enum Began: String, CaseIterable { case beforeItWasGivenUp, afterItWasGivenUp }
+    @MainActor private final class Veil { var isOver = false }
+
+    /// The same with the turned-to page's words not read yet as the layout change begins: those he has are the page
+    /// before's, so nothing puts them back, and the page he is on is kept.
+    @Test(.timeLimit(.minutes(1)), arguments: Began.allCases)
+    func aLayoutChangeBeforeTheTurnsWordsAreReadNeverPutsBackThePageBefore(_ began: Began) async throws {
+        let veil = Veil()
+        let (model, page, app) = try await open(jumpBeat: {
+            if await veil.isOver { await Task.yield() } else { try? await Task.sleep(for: .milliseconds(200)) }
+        })
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.userTurnedPage()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
+        let target = old.copy(locations: { $0.progression = at > 0.5 ? at - 0.3 : at + 0.3; $0.position = nil })
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        func giveUp() async throws {
+            veil.isOver = true
+            try await until { model.jumpsPastTheVeil == 1 }
+            try #require(model.jumpsPastTheVeil == 1, "setup: the jump is past its veil")
+        }
+        if began == .afterItWasGivenUp { try await giveUp() }
+        beginReflow(model)
+        page.answerWords()
+        try await Task.sleep(for: .milliseconds(100))
+        page.putBack = []
+        let putsBack = startRestore(model)
+        #expect(putsBack == nil, "the restore puts back \(putsBack?.progression ?? -1), the page before his turn to \(at + 0.04)")
+        if began == .beforeItWasGivenUp { try await giveUp() }
+        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he turned to wasn't kept")
+        #expect(!page.putBack.contains { $0.progression == at }, "the page before his turn was looked for again")
+        #expect(model.keeper.anchor?.progression == next.locations.progression)
+        page.refuse()
+        await jump.value
+    }
+
+    /// Two jumps in a row hang, a layout change between them showing his page from a little before his words: he never left
+    /// it, so the words he has are his place, not the page's first.
+    @Test(.timeLimit(.minutes(1))) func aSecondHungJumpKeepsHisWords() async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), savedBefore = savedPlace(app)?.locations.progression
+        let (first, _) = try await aHungJumpInHisChapter(model, page)
+        beginReflow(model)
+        try #require(startRestore(model) == words, "setup: the layout change puts his words back")
+        model.keeper.restoreDidComplete()
+        page.currentLocation = page.currentLocation?.copy(locations: { $0.progression = ($0.progression ?? 0) - 0.01; $0.position = nil })
+        model.reflowDidFinish(visible: await page.visibleRange())
+        page.refuse()
+        await first.value
+        let (second, _) = try await aHungJumpInHisChapter(model, page)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.keeper.anchor == words, "his words were taken again from the top of the page")
+        #expect(savedPlace(app)?.locations.progression == savedBefore, "the top of the page was kept as his place")
+        page.refuse()
+        await second.value
+    }
+
     /// The same past its veil to another chapter is still on its way: a slow chapter's restore never puts back the page he left.
     @Test(.timeLimit(.minutes(1))) func aJumpToAnotherChapterPastItsVeilStillHasTheRestoreGiveWay() async throws {
         let (model, page, _) = try await open(jumpBeat: { await Task.yield() })
