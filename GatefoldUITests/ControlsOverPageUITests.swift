@@ -190,15 +190,18 @@ final class ControlsOverPageUITests: XCTestCase {
                 page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 _ = readsUntil(reads: 25) { scrubber.exists && scrubber.isHittable }
             }
-            XCTAssertTrue(scrubber.exists, "\(turn): the controls came up")
+            let up = readsUntil(reads: 50) { scrubber.exists && scrubber.isHittable }
+            guard up.ok else { XCTFail("\(turn): the controls never came up (\(up.reads) reads)"); return }
             var frame = CGRect.null
-            _ = readsUntil(reads: 25) {
+            let still = readsUntil(reads: 50) {
                 let last = frame
                 frame = scrubber.frame
-                return frame == last
+                return frame == last && !frame.isEmpty
             }
+            guard still.ok else { XCTFail("\(turn): the scrubber never stood still, last at \(frame)"); return }
             // The pill is 14 pt wider at each end, at most 420, and at least 44 tall.
             XCTAssertEqual(frame.height, 24, accuracy: 1, "\(turn): the scrubber's frame \(frame) is its track's height")
+            XCTAssertGreaterThan(frame.width, 200, "\(turn): the scrubber's frame \(frame) is its whole track")
             XCTAssertLessThanOrEqual(frame.width, 392.5, "\(turn): the scrubber's frame \(frame) is no wider than its track")
             app.terminate()
         }
