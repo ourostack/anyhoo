@@ -172,4 +172,35 @@ final class ControlsOverPageUITests: XCTestCase {
 
     /// Pages turned: the page holds still under the controls.
     func testShowingTheControlsLeavesEveryLineTurningPages() { check(["-GatefoldPageTurn", "slide"], name: "pages") }
+
+    /// The scrubber's frame is its track, which its drag is read against, not the pill around it: tests that drag it to
+    /// a chapter aim by that frame, and VoiceOver's outline and touch take it too (#1586).
+    func testTheScrubberIsAsWideAsItsTrack() {
+        for turn in ["slide", "scroll"] {
+            app.launchArguments = [
+                "-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
+                "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31", "-GatefoldPageTurn", turn,
+            ]
+            app.launch()
+            let ready = readsUntil(reads: 600) { el("reader.pageReady").exists && (el("reader.pageReady").value as? String) == "1" }
+            XCTAssertTrue(ready.ok, "\(turn): the book opened (\(ready.reads) reads)")
+            let scrubber = el("reader.scrubber")
+            for _ in 0..<3 where !scrubber.exists {
+                page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = readsUntil(reads: 25) { scrubber.exists && scrubber.isHittable }
+            }
+            XCTAssertTrue(scrubber.exists, "\(turn): the controls came up")
+            var frame = CGRect.null
+            _ = readsUntil(reads: 25) {
+                let last = frame
+                frame = scrubber.frame
+                return frame == last
+            }
+            // The pill is 14 pt wider at each end, at most 420, and at least 44 tall.
+            XCTAssertEqual(frame.height, 24, accuracy: 1, "\(turn): the scrubber's frame \(frame) is its track's height")
+            XCTAssertLessThanOrEqual(frame.width, 392.5, "\(turn): the scrubber's frame \(frame) is no wider than its track")
+            app.terminate()
+        }
+    }
 }

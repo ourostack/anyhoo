@@ -127,6 +127,8 @@ final class ReopenAfterControlsUITests: XCTestCase {
             _ = close.waitForExistence(timeout: 3)
         }
         close.tap()
+        // The shelf is there under the open book too, so it alone can't say that Close took the tap (gatefold#1583).
+        XCTAssertTrue(el("reader.page").waitForNonExistence(timeout: 20), "Close closed the book")
         XCTAssertTrue(el("library.grid").waitForExistence(timeout: 20), "back on the shelf")
         sleep(2)
     }
