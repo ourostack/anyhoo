@@ -39,6 +39,9 @@ final class LateReportPage: ReaderPage {
     var found: Double?
     /// The chapter is still loading.
     var isLoadingChapter = false
+    /// The screen as the web view's scroll view has it.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
 
     init(at location: Locator) { currentLocation = location }
 
@@ -275,6 +278,50 @@ final class LateReportPage: ReaderPage {
         await jump.value
         o.model.close()
         try await o.expectSaved(shown, "the entry's page wasn't kept as its jump ended")
+    }
+
+    enum Leave: String, CaseIterable, CustomTestStringConvertible {
+        case closes, tapsThenCloses, goesInactive
+        var testDescription: String { rawValue }
+    }
+    /// In Scroll nothing says where in the file a Contents entry goes, so its page is kept only once it has stood a while. He
+    /// leaves before that, with the first jump's page the last one reported: the page on the screen is saved (anyhoo#1573).
+    @Test(arguments: Leave.allCases) func leavingBeforeAContentsEntrysPageIsKeptSavesIt(leave: Leave) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        o.model.setPreferences { $0.pageTurn = .scroll }
+        o.model.linksPlaceGraceLooks = .max
+        let (link, file, at) = try await link(to: .found, in: o)
+        let first = try o.place(file, at > 0.5 ? at - 0.35 : at + 0.35)
+        o.page.landsWhereSent = true
+        await o.model.go(to: first, rememberBack: true)
+        o.page.landsWhereSent = false
+        o.page.holds = true
+        o.page.refusesWhileHeld = true
+        let entry = TOCEntry(id: 903, title: "Partway", level: 0, link: link, progression: 0.4)
+        let jump = Task { await o.model.go(to: entry) }
+        try await o.untilHeld()
+        await o.reports(first)
+        // The page goes there, and Readium still names the first one.
+        func shows(_ progression: Double) {
+            o.page.screen = ScreenNow(path: "/\(link.href.prefix { $0 != "#" })", scrollLeft: 0, scrollWidth: 400, viewportWidth: 400,
+                                      down: .init(length: 100_000, top: progression * 100_000, viewport: 800))
+        }
+        shows(at)
+        o.page.release()
+        await jump.value
+        if leave == .tapsThenCloses { o.model.noteInteraction() }
+        guard leave == .goesInactive else {
+            o.model.close()
+            return try await o.expectSaved(try o.place(file, at), "leaving didn't keep the page on the screen")
+        }
+        let owed = try #require(o.model.owedPlaceOnLeaving(), "leaving owed no place")
+        await o.model.keepOwedPlace(owed)
+        try await o.expectSaved(try o.place(file, at), "going inactive didn't keep the page on the screen")
+        // Back in the app, the page is still waited for, and is his place where it comes to stand.
+        shows(at + 0.02)
+        o.model.linksPlaceGraceLooks = 4
+        try await o.expectSaved(try o.place(file, at + 0.02), "the page wasn't kept once it stood", looks: 400)
     }
 
     /// The two go to neighbouring pages. A page is named by its start and a jump by a place on it, so the first one's page

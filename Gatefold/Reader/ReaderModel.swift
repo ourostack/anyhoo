@@ -2996,7 +2996,8 @@ final class ReaderModel {
             if keeper.reflowing == nil { placeOwed = false }
         }
         // A touch of the page a link opened leaves it the link's page, unless it took him off it (`targetOnItsWay`).
-        let touched = touchedSinceLocation && !(linkInsideFile?.move == moves && linkInsideFile?.isBack == true)
+        // So does one of a page whose jump is waited on (`pageOfAJumpNotReported`).
+        let touched = touchedSinceLocation && !(linkInsideFile?.move == moves && linkInsideFile?.isBack == true) && pageOfAJumpNotReported == nil
         // A Back still out can have named its chapter's start already, a step on the way. Not once he has swiped on from it.
         // Out of reads with its page on the screen (`backsPageIsHere`), it is still out.
         if let (target, move, _) = targetOnItsWay, move == moves, !touched,
@@ -3181,7 +3182,7 @@ final class ReaderModel {
         // A jump still on its way (gatefold#279): its own report may arrive during this write's waits and
         // be judged already kept, clearing the debt; the move stays open to it either way, so his page's
         // words are still written once Readium reports it.
-        let jumpOwed = (linkInsideFile?.move == moves || jumpOnItsWay?.move == moves) && owedJumpTarget.map { $0.0.href == here.href && $0.0.locations.progression == here.locations.progression } == true
+        let jumpOwed = (linkInsideFile?.move == moves || jumpOnItsWay?.move == moves || (sharesItsFileUnplaced && awaitedJump?.isBack == true)) && owedJumpTarget.map { $0.0.href == here.href && $0.0.locations.progression == here.locations.progression } == true
         if !shown {
             readerLog.notice("place: recorded the move a reflow held, on leaving, at \(here.locations.totalProgression ?? -1, privacy: .public) moves \(self.moves, privacy: .public) recorded \(self.recordedMoves, privacy: .public)")
         }
@@ -4255,7 +4256,10 @@ final class ReaderModel {
     }
     /// Where the newest jump is going, to keep should he leave before it arrives.
     private var targetOnItsWay: (target: Locator, move: Int, from: Locator?)? {
-        guard let link = linkInsideFile, link.move == moves else { return jumpOnItsWay }
+        guard let link = linkInsideFile, link.move == moves else {
+            if let jump = jumpOnItsWay, jump.move == moves { return jump }
+            return pageOfAJumpNotReported ?? jumpOnItsWay
+        }
         if isOffTheLinksPage { return nil }
         // Its page is up, its own report still to come: that page, not where the file's text puts it. A page named at its
         // file's start may yet be a step on the way, so the text's place stands until the page is kept.
@@ -4275,6 +4279,19 @@ final class ReaderModel {
             }
         }
         return link.target.map { ($0, link.move, link.from) }
+    }
+
+    /// His newest jump is back with no place known for it, and its page is still to be kept (`keepPageOnceShown`): the page on
+    /// the screen. Leaving kept the page of the jump before it, the last one reported (anyhoo#1573). Not once he has turned or
+    /// swiped, which has its own write, nor at the file's start, which may be a step on the way.
+    private var pageOfAJumpNotReported: (target: Locator, move: Int, from: Locator?)? {
+        guard let jump = awaitedJump, jump.isBack, sharesItsFileUnplaced, let href = jump.href, recordedMoves != moves || leaveWriteMove == moves,
+              page?.isLoadingChapter != true, page?.isUnderHisHand != true, !turnFalling, moveUnkept?.move != moves,
+              swipeBeingSaved?.move != moves, let named = page?.currentLocation,
+              let shown = placeAsShown(naming: named) ?? (screenShows(named) ? named : nil),
+              ContentsIndex.sameResource(shown.href.string, href), (shown.locations.progression ?? 0) > 0 else { return nil }
+        let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
+        return (words ?? shown, jump.move, jump.from)
     }
 
     /// The start of the file a followed link goes partway into, named on the way as for any jump (`isJumpsFileStart`).
