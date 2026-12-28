@@ -158,9 +158,11 @@ final class NamedApartPage: ReaderPage {
         let reads = o.page.rangeReads
         o.model.reflowDidFinish(visible: nil)
         for _ in 0..<400 where kept(o)?.locations.progression == 0.5 && o.page.rangeReads == reads { try await Task.sleep(for: .milliseconds(5)) }
-        let shown = o.saved.copy(locations: { $0.progression = 0.1875 })
-        o.page.currentLocation = shown
-        await o.model.locationDidChange(shown)
+        if kept(o)?.locations.progression == 0.5 {
+            let shown = o.saved.copy(locations: { $0.progression = 0.1875 })
+            o.page.currentLocation = shown
+            await o.model.locationDidChange(shown)
+        }
         for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
         #expect(kept(o)?.text.highlight == o.page.words, "the page he turned to was saved without its words")
         o.model.close()
