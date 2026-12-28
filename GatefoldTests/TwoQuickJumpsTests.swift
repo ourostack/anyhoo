@@ -30,6 +30,7 @@ final class LateReportPage: ReaderPage {
     var holdsWords = false
     private var reads: [CheckedContinuation<Void, Never>] = []
     var isReading: Bool { !reads.isEmpty }
+    var readsHeld: Int { reads.count }
     func releaseWords() { let all = reads; reads = []; holdsWords = false; all.forEach { $0.resume() } }
     /// Where the words looked for are found.
     var found: Double?
@@ -419,9 +420,12 @@ final class LateReportPage: ReaderPage {
         for _ in 0..<400 where o.page.currentLocation?.locations.progression != 0.45 { try await Task.sleep(for: .milliseconds(10)) }
         try #require(o.page.currentLocation?.locations.progression == 0.45, "setup: the page never went to the result")
         let place = try o.place(5, 0.45)
-        await o.model.locationDidChange(place)
+        // Its own words may be read too, and they are held as the first's are.
+        let second = Task { await o.model.locationDidChange(place) }
+        for _ in 0..<50 where o.page.readsHeld < 2 { try await Task.sleep(for: .milliseconds(10)) }
         o.page.releaseWords()
         await report.value
+        await second.value
         await jump.value
         try await Task.sleep(for: .milliseconds(300))
         let saved = o.saved()
