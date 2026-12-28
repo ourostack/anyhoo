@@ -225,8 +225,8 @@ final class LateReportPage: ReaderPage {
     }
 
     /// The same with a link to a spot on its file's first page: only the start is named, and the second jump comes before
-    /// that page is kept (#1561).
-    @Test func aSecondJumpThatNeverGoesLeavesTheLinksFirstPage() async throws {
+    /// that page is kept, also when he turns the iPad with the second one out (#1561).
+    @Test(arguments: [false, true]) func aSecondJumpThatNeverGoesLeavesTheLinksFirstPage(rotated: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         let first = try o.place(14, 0)
@@ -237,6 +237,10 @@ final class LateReportPage: ReaderPage {
         o.page.takes = false
         let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
         try await o.untilHeld()
+        if rotated {
+            beginReflow(o)
+            await endReflow(o)
+        }
         o.page.release()
         try await jump.value
         try await o.expectSaved(first, "the page the link opened wasn't kept")

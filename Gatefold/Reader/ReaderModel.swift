@@ -2109,7 +2109,7 @@ final class ReaderModel {
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
-                                  from: same?.from ?? lastReported ?? page?.currentLocation,
+                                  from: same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
                                   followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
@@ -4496,6 +4496,12 @@ final class ReaderModel {
             // The page is kept by the wait below. Should his next jump end that wait and then never go, he is on it still.
             if awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
             readerLog.notice("place: the file's start on a link's way into \(locator.href.string, privacy: .public); not his move, nothing kept")
+            // Back before its file was up, the link left the words of the page he tapped as his: a layout change before the
+            // page is kept would put that page back.
+            if linkInsideFile?.isBack == true {
+                let move = moves
+                Task { await captureAnchor { self.moves == move && self.lastReported == locator } }
+            }
             Task { await keepLinksPageOnceShown() }
             return
         }

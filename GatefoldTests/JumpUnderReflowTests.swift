@@ -424,13 +424,14 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor?.text != nil)
     }
 
-    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
+    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, namedAtItsStart, notLaidOutYet }
     /// A link's jump is back while its chapter still loads, or before the chapter is laid out: its heading is found once the
     /// chapter is on the page, and folding shows it.
     @Test(.timeLimit(.minutes(1)), arguments: Arrival.allCases) func aLinksHeadingInASlowChapterIsWhatOnePageShows(_ arrival: Arrival) async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
-        let (entry, file) = try await entry(model, page)
+        let (entry, loaded) = try await entry(model, page)
+        let file = arrival == .namedAtItsStart ? loaded.copy(locations: { $0.progression = 0 }) : loaded
         page.showsTwoPages = true
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
