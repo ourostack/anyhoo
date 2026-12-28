@@ -4099,6 +4099,10 @@ final class ReaderModel {
             readerLog.notice("place: a report of the page his jump is leaving (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
             return
         }
+        if pageReady, !hisMove, !duringTurn, !leaving, !recordingOwed, !touchedSinceLocation, isOfTheFileHisJumpLeftBeforeAReflowEnded(locator) {
+            readerLog.notice("place: a reflow's late report of the page his jump left (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
+            return
+        }
         let reportedBefore = lastReported
         lastReported = locator
         if LaunchOptions.isUITest { shownPlaceProbe = Self.probeTag(locator) }
@@ -4915,6 +4919,7 @@ final class ReaderModel {
         guard let jump = hisJump, jump.count == count, !jump.isBack else { return }
         hisJump = nil
         guard count == hisSteps, !isClosed else { return }
+        moveOfAJumpNeverLanded = moves
         if jump.reflowEnded, !placeOwed, !touchedSinceLocation { layoutOnly = true }
         guard jump.restoreGaveWay, let from = jump.from, let here = page?.currentLocation,
               ContentsIndex.sameResource(here.href.string, from) else { return }
@@ -4922,11 +4927,23 @@ final class ReaderModel {
         Task { [weak self] in await self?.lookAgainInNewColumns() }
     }
 
+    /// The move of his newest jump that ended without landing (`hisJumpEnds`): he is still in the file he asked from.
+    @ObservationIgnored private var moveOfAJumpNeverLanded: Int?
+
     /// `l` is in the file his jump, still out, goes away from: the layout naming the page he is leaving. Kept, it took
     /// the jump's move, and the jump's own report was then dropped.
     private func isOfThePageHisJumpLeaves(_ l: Locator) -> Bool {
         guard let jump = hisNewestJump, !jump.isBack, let from = jump.from, let toward = jump.toward else { return false }
         return ContentsIndex.sameResource(l.href.string, from) && !ContentsIndex.sameResource(from, toward)
+    }
+
+    /// `l` is in the file his jump went away from, a reflow has ended since he asked, and the jump's page isn't reported yet:
+    /// the reflow's own report, coming in late while Readium still names that file. The jump's go can be back by then, so
+    /// neither rule above drops it. By file, since the reflow moves the boundaries of the page he left.
+    private func isOfTheFileHisJumpLeftBeforeAReflowEnded(_ l: Locator) -> Bool {
+        guard let jump = jumpOnItsWay, jump.move == moves, recordedMoves != moves, movesAsReflowSettled == moves,
+              moveOfAJumpNeverLanded != moves, let from = jump.from?.href.string else { return false }
+        return ContentsIndex.sameResource(l.href.string, from) && !ContentsIndex.sameResource(from, jump.target.href.string)
     }
 
     /// Where a place in a chapter is in the book, from the chapters' starts; nil when its chapter isn't listed.
