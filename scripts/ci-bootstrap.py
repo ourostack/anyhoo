@@ -89,9 +89,9 @@ def disk_fault(report):
     return f"{exc['subtype']} in a mapped file: the runner could not read it back"
 
 
-# Apple's accessibility runtime watches the process's loaded images on queues of its own, each named for the class that
-# does it, and that class has changed name twice: AXBinaryMonitorQueue (gatefold#695), _AXDyldImageMonitor
-# (gatefold#1434), AXCodeLoader (gatefold#1574). So the queue is known by Apple's prefix, not by a list of names.
+# Apple's accessibility runtime watches the process's loaded images on several queues of its own, and three have crashed:
+# AXBinaryMonitorQueue (gatefold#695), _AXDyldImageMonitor (gatefold#1434) and AXCodeLoader (gatefold#1574). So the
+# queue is known by Apple's prefix, not by a list of names.
 AX_QUEUE = re.compile(r"_?AX[A-Z]")
 AX_LIBRARY = "AXCoreUtilities"
 # What it throws reading off the end of an image's path. #1434's trace is damaged, with none of Apple's accessibility

@@ -53,8 +53,8 @@ runner that crawled. So is a place whose DeviceHub lost a control the place had 
 accessibility code crashed (`ax_crashed`, gatefold#695: scripts/ci-crashes.sh found it crashing on its own
 queue, with no app frame) when every other error is that crash's own trace, the lost app and XCTest's lost connection to
 it, or an exit code: main's run 47398537204 failed ipad-reviewer-reopen that way 417 s into a test whose reopens had
-all matched, and nothing retried it. An assertion beside it keeps it red: a test ends at the read that finds its app gone (AppGone.swift), so what
-it checked was checked while the app ran. Any other failure, an assertion above
+all matched, and nothing retried it. An assertion beside it keeps it red: a test
+ends at the read that finds its app gone (AppGone.swift), but one that failed before that read may have been the app's own. Any other failure, an assertion above
 all, is not retried and keeps its gate red. A failed shard is retried once too when a "Launch bot.ouro.gatefold" made
 no app process (`launch_hung`): ci-within.py stops it 90 s on with "The app never launched", where xcodebuild would
 have waited for it until the step's limit, 37 and 47 min in App jobs 142073107496 and 141332681399 (the 7 days to

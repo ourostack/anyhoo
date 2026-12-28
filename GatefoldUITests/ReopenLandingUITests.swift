@@ -246,7 +246,7 @@ final class ReopenLandingUITests: XCTestCase {
     func testReopensOnHisSpreadAfterTwoTurns() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a spread needs the iPad's landscape page")
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         chain(book: "gutenberg-pride-and-prejudice", at: ProcessInfo.processInfo.environment["GATEFOLD_REOPEN_AT"] ?? "0.31",
               reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 2, seed: 3, turnRange: 2...2) { 0 }
     }
@@ -255,7 +255,7 @@ final class ReopenLandingUITests: XCTestCase {
     func testReopensOnASpreadOpeningAChapter() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a spread needs the iPad's landscape page")
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         chain(book: "gutenberg-pride-and-prejudice", at: ProcessInfo.processInfo.environment["GATEFOLD_REOPEN_AT"] ?? "0.30",
               reopens: Int(ProcessInfo.processInfo.environment["GATEFOLD_REOPENS"] ?? "") ?? 2, seed: 3, turnRange: 1...1, toChapterOpening: true) { 0 }
     }

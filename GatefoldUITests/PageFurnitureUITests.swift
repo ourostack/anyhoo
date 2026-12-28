@@ -101,7 +101,7 @@ final class PageFurnitureUITests: XCTestCase {
     func testOnTheIPadSpreadTwoTogglesThenAReopenKeepHisPage() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a spread in landscape is an iPad path")
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
         app.launch()
@@ -153,7 +153,7 @@ final class PageFurnitureUITests: XCTestCase {
     /// laid out 0 pt wide at the screen's top, with no ink, and no page number either.
     func testOnTheIPadTheRunningHeadsShowInPortraitAndOnItsSide() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the iPad's page furniture")
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldTheme", "daylight",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]

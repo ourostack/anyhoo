@@ -7,7 +7,8 @@ import XCTest
 /// 47644157215). Every long read loop asks `ended` once a read, and stops at the first read that finds the app gone,
 /// failing with that and the app's crash report, so a crash costs seconds and the failure says what happened. The test
 /// ends there: what it would check next is a dead app's missing elements, and CI took those failed checks for the app's
-/// own when Apple's code had crashed it (gatefold#1574).
+/// own when Apple's code had crashed it (gatefold#1574). XCTest ends a test by throwing past it, so its `defer`s don't run:
+/// what the next test needs put back goes in a teardown block.
 @MainActor
 enum AppGone {
     /// When the app was last launched (`LogMirrorOff`'s launch swap): a crash report written before it is an earlier
