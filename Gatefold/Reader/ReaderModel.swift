@@ -2145,6 +2145,9 @@ final class ReaderModel {
         return files.contains { ContentsIndex.sameResource($0, l.href.string) } && files.contains { ContentsIndex.sameResource($0, href) }
     }
 
+    /// The layout has changed, or is changing, since he asked for `jump`.
+    private func isRelaid(since jump: AwaitedJump) -> Bool { jump.underReflow || jump.reflows != reflowSerial }
+
     /// The page Readium names is where a move before his refused jump put him, not the page before both, laid out anew.
     private func isWhereAnEarlierMoveWent(_ here: Locator, before jump: AwaitedJump) -> Bool {
         if jump.followsTurn { return true }
@@ -2173,7 +2176,7 @@ final class ReaderModel {
         }
         // A layout change while the jump was out has left reports to the layout (`hisJumpEnds`), and the page he is on to be
         // named anew: only one an earlier move of his went to is his place.
-        let relaid = !went && (jump.underReflow || jump.reflows != reflowSerial)
+        let relaid = !went && isRelaid(since: jump)
         if relaid, !isWhereAnEarlierMoveWent(here, before: jump) { return }
         let layouts = relaid && layoutOnly
         if layouts { layoutOnly = false }
@@ -4350,7 +4353,9 @@ final class ReaderModel {
             // His swipe from just before the jump, or the page his last jump landed on, reported only now: his place again
             // should this jump never go.
             let touched = touchedBeforeJump?.jump == hisSteps
-            if touched || landedUnreportedBefore == hisSteps, Self.pageMoved(lastReported, locator) {
+            // With a layout change since the jump, his last jump's page or the page before both, laid out anew.
+            let laidOutAnew = awaitedJump.map { $0.move == moves && isRelaid(since: $0) && !isWhereAnEarlierMoveWent(locator, before: $0) } == true
+            if touched || (landedUnreportedBefore == hisSteps && !laidOutAnew), Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
                 swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched)
                 awaitedJump?.turnedSwipeAway = true
