@@ -487,6 +487,24 @@ private final class HeldJumpPage: ReaderPage {
         #expect(putsBack?.progression == note, "the restore puts back \(putsBack?.progression ?? -1); he left \(left.locations.progression ?? -1)")
     }
 
+    /// The link comes back before its chapter has loaded: its place is asked for until the page can say.
+    @Test(.timeLimit(.minutes(1))) func aLinkIntoAChapterStillLoadingIsPlacedOnceItLoads() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let (entry, _) = try await entry(model, page)
+        model.jumpBackForTest = { place in
+            if place?.locations.progression != nil, model.keeper.reflowing == nil { self.beginReflow(model) }
+        }
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.landUnnamed()
+        try await until { page.elementReads >= 2 }
+        page.element = 0.7
+        await jump.value
+        try #require(model.keeper.reflowing != nil, "the link's place was never found")
+        #expect(startRestore(model)?.progression == 0.7)
+    }
+
     /// Scrolled, a page never says where an element is: the restore doesn't wait for it.
     @Test(.timeLimit(.minutes(1))) func aTurnInScrollNeverWaitsForAnElement() async throws {
         let (model, page, app) = try await open()

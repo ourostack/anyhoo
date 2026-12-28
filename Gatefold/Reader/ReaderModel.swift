@@ -5582,15 +5582,33 @@ final class ReaderModel {
     }
 
     /// Where a link to an element landed, by the element, to find it again in another layout (anyhoo#1503). Readium's own
-    /// location still names the page he left as its go returns. With no place found, a restore gives way to the jump.
+    /// location still names the page he left as its go returns, and the link's chapter may not have loaded yet: it is asked
+    /// until it has, for `linkPlaceLimit` at most. With no place found, a restore gives way to the jump.
     private func placeLink(_ link: ReadiumShared.Link, jump count: Int) async {
-        guard pageTurn != .scroll, keeper.reflowing == nil,
-              let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty,
-              await page?.inItsColumns() != false,
-              let found = await page?.progression(ofFragment: fragment), found >= 0, keeper.reflowing == nil, !isClosed else { return }
-        let place = Locator(href: link.url().removingFragment(), mediaType: link.mediaType ?? .xhtml, locations: .init(progression: found))
-        hisJumpIsBack(count, went: true, at: place, fragment: fragment)
+        guard pageTurn != .scroll, let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return }
+        let file = link.url().removingFragment()
+        func current() -> Bool { !isClosed && keeper.reflowing == nil && hisNewestJump?.count == count }
+        let ends = ContinuousClock.now + Self.linkPlaceLimit
+        var waited = false, last: Double?
+        while current() {
+            // The page he left can have an element of the same name.
+            let there = page?.screenNow().map { ScreenPageGeometry.document($0.path, isChapter: file.string) } ?? true
+            var found: Double?
+            if there, await page?.inItsColumns() != false { found = await page?.progression(ofFragment: fragment) }
+            guard current() else { return }
+            // Laid out, with no such element.
+            if let found, found < 0 { return }
+            // A chapter only just loaded can still be settling: two reads agree.
+            if let found, !waited || last.map({ abs($0 - found) < 0.001 }) == true {
+                let place = Locator(href: file, mediaType: link.mediaType ?? .xhtml, locations: .init(progression: found))
+                return hisJumpIsBack(count, went: true, at: place, fragment: fragment)
+            }
+            guard ContinuousClock.now < ends else { return }
+            (waited, last) = (true, found)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
+    private static let linkPlaceLimit: Duration = .seconds(4)
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
     /// keeps its target (gatefold#284). A link to a place inside a file is noted only when that place is known (`placed`, a
