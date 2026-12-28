@@ -5600,7 +5600,7 @@ final class ReaderModel {
         hisMoves += 1
         hasMoved = true
         moves += 1
-        var back = rememberPlace()
+        var back: Int? = rememberPlace()
         defer { publishBack(back) }
         // The tap that followed the link is no swipe, as a tap for the controls isn't (`controlsTapped`): counted as one,
         // it made the page still on screen his, and leaving while the file loaded kept nothing (gatefold#284).
