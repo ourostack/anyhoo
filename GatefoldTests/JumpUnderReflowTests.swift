@@ -75,6 +75,8 @@ private final class HeldJumpPage: ReaderPage {
     var leftPageAnswers = false
     func pageRange() async -> VisibleRange? { leftPageAnswers ? nil : await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
+    /// Reads of the page's first words.
+    private(set) var wordReads = 0
     /// Where words asked for are on the page as laid out now, and the words asked for, in order.
     var wordsAt: [Double] = []
     private(set) var quotes: [String] = []
@@ -84,6 +86,7 @@ private final class HeldJumpPage: ReaderPage {
     private(set) var wordsHeld: [CheckedContinuation<Void, Never>] = []
     func answerWords() { holdWords = false; wordsHeld.forEach { $0.resume() }; wordsHeld = [] }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        wordReads += 1
         if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
         guard let named = currentLocation else { return nil }
         let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
@@ -318,6 +321,37 @@ private final class HeldJumpPage: ReaderPage {
         await model.locationDidChange(boundary)
         try await until { page.lookedForWords.count > before }
         #expect(page.lookedForWords.dropFirst(before).first == anchor, "his words weren't put back on the page he never left")
+    }
+
+    /// He swipes, jumps, and turns the iPad with the jump out, and the jump never goes: the words of the page he swiped to are
+    /// put back, not those of the page before it, whichever comes first, the restore or the jump's end (anyhoo#1552).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aSwipeReportedDuringAJumpThatNeverGoesIsPutBackAfterATurn(_ restoreFirst: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let old = try #require(page.currentLocation)
+        let swiped = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.05 })
+        model.noteInteraction()
+        page.currentLocation = swiped
+        let (jump, _) = try await jump(model, page)
+        let readsBefore = page.wordReads
+        await model.locationDidChange(swiped)
+        try await until { page.wordReads > readsBefore }
+        for _ in 0..<20 { await Task.yield() }
+        beginReflow(model)
+        if restoreFirst { #expect(startRestore(model) == nil) }
+        // The new layout's page starts a little before his words.
+        page.currentLocation = swiped.copy(locations: { $0.progression = ($0.progression ?? 0) - 0.01 })
+        page.refuse()
+        await jump.value
+        if restoreFirst {
+            try await until { !page.lookedForWords.isEmpty }
+            #expect(page.lookedForWords.last?.progression == swiped.locations.progression, "the page before his swipe was put back")
+        } else {
+            #expect(startRestore(model)?.progression == swiped.locations.progression, "the restore puts back the page before his swipe")
+        }
+        #expect(model.keeper.anchor?.progression == swiped.locations.progression, "the next layout change would lose his swipe")
+        #expect(savedPlace(app)?.locations.progression == swiped.locations.progression, "his swipe wasn't kept")
     }
 
     /// He jumps, scrolls on, and turns the iPad before the scroll is reported: the scroll is his newer place.
