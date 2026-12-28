@@ -5311,6 +5311,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if let place = hisPlace() { rebuildPage(.noReply, at: place) }
     }
     private weak var silentPageForTest: EPUBNavigatorViewController?
+    /// Tests only: a load that stands still is left alone, so its fresh page never takes the slot a page is built again in.
+    var stalledLoadsStayForTest = false
 
     /// UI tests (`LaunchOptions.endPageProcess`): the first tap that brings the controls up ends the page's web content
     /// process, as a crash does. WebKit tells the reader itself.
@@ -8658,6 +8660,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("UI test: load \(id, privacy: .public) stands still beside the page, left for the jump to land in")
             return
         }
+        #if DEBUG
+        if stalledLoadsStayForTest { return }
+        #endif
         switch due.step {
         case .wait:
             readerLog.notice("chapter load: load \(id, privacy: .public)'s wait had the main thread held more than \(StalledLoads<Int>.heldMs, privacy: .public) ms; it waits again, since only time main answered counts (gatefold#858)")

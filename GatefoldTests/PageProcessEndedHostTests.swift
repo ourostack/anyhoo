@@ -259,6 +259,8 @@ import WebKit
         try #require(rig.model.keeper.anchor?.href.hasSuffix(file) == false, "setup: he starts in another chapter")
         BookOpener.holdStylesheets()
         host.rebuildHeldForTest = true
+        // Its held chapter stands still past 3 s, and the fresh page for that would hold the slot.
+        host.stalledLoadsStayForTest = true
         Task { await rig.model.go(to: rig.entry) }
         var guardEnds = ContinuousClock.now + .seconds(60)
         while rig.model.jumpsPastTheVeil == 0 || host.jumpUnderWay, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
