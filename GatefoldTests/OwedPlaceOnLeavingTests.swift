@@ -629,6 +629,7 @@ final class UnreportedJumpPage: ReaderPage {
         let saved = try #require(savedPlace(app), "leaving kept no place")
         #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
         #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the link's spot")
+        #expect(saved.locations.fragments == ["chap06"], "the reopen has only the text's guess to go by, a page off at times")
     }
 
     /// Readium names a linked file's start, then the spot. The start took the move's one write, and the spot was refused as
