@@ -31,9 +31,14 @@ NOBOOT_LIMIT="$(limit "${BOOT_SIM_NOBOOT_LIMIT:-}" 180)" || exit 2
 # After a clean bootstatus the listing only confirms (a listing that doesn't answer leaves it standing), so it gets a
 # short bound: 14 of those 41 boots spent 60 s on one that didn't answer.
 CONFIRM_LIMIT="$(limit "${BOOT_SIM_CONFIRM_LIMIT:-}" 15)" || exit 2
+# Sets NOW, in whole seconds: $SECONDS, or the number in $BOOT_SIM_CLOCK, a file the offline test moves on only while a
+# command hangs, so a busy Mac can't use up a limit there (anyhoo#1506).
+now() {
+  if [[ -n ${BOOT_SIM_CLOCK:-} ]]; then read -r NOW < "$BOOT_SIM_CLOCK"; else NOW=$SECONDS; fi
+}
 # within <seconds> <command...>: the command's own exit code, or 124 if it ran out of time; then it is killed (TERM,
 # then KILL 5 s later) and this logs "hung". (A command that exits 124 by itself reads as a hang too; simctl does
-# not.) The limit is measured on the clock ($SECONDS), not by counting polls, which run slow on a busy runner.
+# not.) The limit is measured on the clock (`now`), not by counting polls, which run slow on a busy runner.
 # This shell watches the command itself, every 0.2 s, so no watchdog
 # process exists to race or outlive it: a watchdog subshell could be stopped between forking its sleep and noting its
 # PID, and the orphaned sleep then held `$(... 2>&1)` open for the whole limit (#74 review). The command writes to
@@ -51,7 +56,7 @@ within() {
   local out err code
   out="$(mktemp "$WITHIN_DIR/out.XXXXXX")" && err="$(mktemp "$WITHIN_DIR/err.XXXXXX")" || return 125
   "$@" >"$out" 2>"$err" </dev/null &
-  local pid=$! end=$(( SECONDS + secs ))
+  local pid=$! end; now; end=$(( NOW + secs ))
   _within_wait "$pid" "$end" "$secs" "$@"; code=$?
   cat "$err" >&2; cat "$out"
   return $code
@@ -59,12 +64,14 @@ within() {
 _within_wait() {
   local pid="$1" end="$2" secs="$3"; shift 3
   while kill -0 "$pid" 2>/dev/null; do
+    now
     # Past the end, not at it: $SECONDS counts whole seconds, so this fires between secs and secs + 1, never early.
-    if (( SECONDS > end )); then
+    if (( NOW > end )); then
       echo "$* hung past $secs s" >&2
       kill "$pid" 2>/dev/null
-      local grace=$(( SECONDS + 5 ))
-      while kill -0 "$pid" 2>/dev/null && (( SECONDS < grace )); do sleep 0.2; done
+      now; local grace=$(( NOW + 5 ))
+      # 0.1, not 0.2: the offline test's clock moves only at the 0.2 s polls, so ending a command uses up none of it.
+      while kill -0 "$pid" 2>/dev/null && (( NOW < grace )); do sleep 0.1; now; done
       kill -9 "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null
       return 124
@@ -106,31 +113,32 @@ try_boot() {
   # ${arr[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
   xcrun simctl boot "$1" ${QUIET_JOBS[@]+"${QUIET_JOBS[@]}"} >&2 || true
   # Every slice's output is kept: a "Failed" printed in a slice that was then cut off still fails the boot (#57).
-  local began=$SECONDS code=124 rest slice asked="" all="" boot=-b
+  now; local began=$NOW code=124 rest slice asked="" all="" boot=-b
   while :; do
-    rest=$(( BOOTSTATUS_LIMIT - (SECONDS - began) ))
+    now; rest=$(( BOOTSTATUS_LIMIT - (NOW - began) ))
     (( rest < 1 )) && break
     slice=$(( rest < SLICE_LIMIT ? rest : SLICE_LIMIT ))
     # -b only on the first ask: later slices only wait, so they can't boot a device again whose first boot failed.
     status="$(within "$slice" xcrun simctl bootstatus "$1" $boot 2>&1)"; code=$?; boot=""
     all="$all$status"$'\n'
+    now
     [[ $code == 124 ]] || break
     # Once, past NOBOOT_LIMIT and with time for the listing (its limit, its kill grace and a second of $SECONDS
     # rounding) inside the limit: a device listed Shutdown, or not listed, never came up and goes now. One still
     # Booting is slow, not dead (boots have taken 10 min, gatefold#198), so it keeps its whole limit.
-    if [[ -z $asked ]] && (( SECONDS - began >= NOBOOT_LIMIT && SECONDS - began + LIST_LIMIT + 6 < BOOTSTATUS_LIMIT )); then
+    if [[ -z $asked ]] && (( NOW - began >= NOBOOT_LIMIT && NOW - began + LIST_LIMIT + 6 < BOOTSTATUS_LIMIT )); then
       asked=1
-      local now; now="$(device_state "$1")"
-      if [[ $now == Shutdown || $now == Missing ]]; then
-        echo "$1 never booted: listed $now $(( SECONDS - began )) s after its boot was asked for" >&2
+      local listed; listed="$(device_state "$1")"; now
+      if [[ $listed == Shutdown || $listed == Missing ]]; then
+        echo "$1 never booted: listed $listed $(( NOW - began )) s after its boot was asked for" >&2
         within "$LIST_LIMIT" xcrun simctl shutdown "$1" >/dev/null 2>&1
         return 1
       fi
     fi
-    echo "$1: bootstatus gave no answer in a ${slice} s slice, $(( SECONDS - began )) s in; asking again" >&2
+    echo "$1: bootstatus gave no answer in a ${slice} s slice, $(( NOW - began )) s in; asking again" >&2
   done
   status="$all"
-  [[ $code == 124 ]] || echo "$1: bootstatus finished after $(( SECONDS - began )) s" >&2
+  [[ $code == 124 ]] || echo "$1: bootstatus finished after $(( NOW - began )) s" >&2
   if [[ $code == 124 ]]; then
     echo "$status" | tail -3 >&2
     # Slow, not failed: no slice said Failed. try_warm boots no second device after a clone that ran out its limit so.
@@ -223,7 +231,7 @@ try_warm() {
     echo "warm: $WARM_SET holds no $type on $runtime; a new device" >&2
     return 1
   fi
-  local began=$SECONDS out
+  now; local began=$NOW out
   out="$(within "$LIST_LIMIT" xcrun simctl --set "$WARM_SET" clone "$u" "$name" "$DEVICES")"
   if [[ $? != 0 || ! $out =~ ^[0-9A-Za-z-]+$ ]]; then
     echo "warm: cloning $u failed ('$out'); a new device" >&2
@@ -233,10 +241,10 @@ try_warm() {
   fi
   warm="$out"
   created="$created $warm"
-  echo "warm: $u cloned as $warm in $(( SECONDS - began )) s" >&2
+  now; echo "warm: $u cloned as $warm in $(( NOW - began )) s" >&2
   TIMED_OUT=""
   if try_boot "$warm"; then
-    echo "warm: $warm booted $(( SECONDS - began )) s after the clone began" >&2
+    now; echo "warm: $warm booted $(( NOW - began )) s after the clone began" >&2
     return 0
   fi
   diagnose "$warm"
