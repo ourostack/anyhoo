@@ -21,6 +21,9 @@ final class DriftingPage: ReaderPage {
     /// Whether Readium's loading sign is up.
     var loadingChapter = false
     var showsLoadingSign: Bool { loadingChapter }
+    /// The screen as the web view's scroll view has it, when a test needs it read.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
 
     @discardableResult func go(to locator: Locator) async -> Bool { currentLocation = locator; return true }
     func go(to link: ReadiumShared.Link) async {}
@@ -349,14 +352,18 @@ final class DriftingPage: ReaderPage {
         let relaid = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.404 })
         f.page.words = "a line the new layout put at the top of his page"
         f.page.currentLocation = relaid
+        // The screen shows it: the 41st of its chapter's 100 pages.
+        f.page.screen = ScreenNow(path: "/" + relaid.href.string, scrollLeft: 16_000, scrollWidth: 40_000, viewportWidth: 400)
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         f.model.contentsOpened()
         await jump.value
+        // Before any report, which could take the words itself.
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(f.page.words), "its words aren't his")
+        await f.model.locationDidChange(relaid)
         for _ in 0..<40 where f.model.keptPlace?.locations.progression != 0.404 { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keptPlace?.href.string == relaid.href.string && f.model.keptPlace?.locations.progression == 0.404,
                 "the page he took back isn't his place")
-        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(f.page.words), "its words aren't his")
     }
 
     /// He swipes just after a fold, and the page's script still answers with the page he left as Readium names the next:
