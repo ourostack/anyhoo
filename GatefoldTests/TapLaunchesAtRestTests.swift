@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import Testing
 import UIKit
 @testable import Gatefold
@@ -44,16 +45,24 @@ import UIKit
         // At rest the count takes up again and gets its counters, one launch at a time: it ends, or has made its
         // three, within 20 s. The turn paused it: counting nothing just after the turn is the pause, not its end (this
         // read it as the end in unit run 48012756402, so the count's counters at rest went unchecked).
-        let rest = ContinuousClock.now + .seconds(20)
-        while host.countingForTest || host.countPausedForTest, host.countersMadeForTest - madeBefore < 3, ContinuousClock.now < rest {
+        // Only the time main answered counts (`HeldMain`): a suite drawing beside this one held main 4 to 5 s at a time,
+        // each launch's 4 s bound rang 6.6 to 8.9 s on, and 20 s had room for two counters (unit run 52290826467).
+        HeldMain.shared.follow()
+        defer { HeldMain.shared.unfollow() }
+        let atRest = CACurrentMediaTime()
+        func answered() -> CFTimeInterval {
+            let now = CACurrentMediaTime()
+            return now - atRest - HeldMain.shared.heldSeconds(from: atRest, to: now)
+        }
+        while host.countingForTest || host.countPausedForTest, host.countersMadeForTest - madeBefore < 3, answered() < 20 {
             try await Task.sleep(for: .milliseconds(100))
         }
         let made = host.countersMadeForTest - madeBefore
         let after = host.launchesForTest.filter { $0 > turnEnded }
         let settles = host.launchSettlesForTest
-        print("TAPLAUNCH at rest: counters made \(made), still counting \(host.countingForTest), paused \(host.countPausedForTest); launches at \(after.map { String(format: "%.2f", Double(($0 - tap) / .milliseconds(1)) / 1000) }) s after the tap; ended at \(settles.filter { $0 > turnEnded }.map { String(format: "%.2f", Double(($0 - tap) / .milliseconds(1)) / 1000) }) s")
+        print("TAPLAUNCH at rest: counters made \(made), still counting \(host.countingForTest), paused \(host.countPausedForTest); launches at \(after.map { String(format: "%.2f", Double(($0 - tap) / .milliseconds(1)) / 1000) }) s after the tap; main answered \(String(format: "%.2f", answered())) s of \(String(format: "%.2f", CACurrentMediaTime() - atRest)) s at rest; ended at \(settles.filter { $0 > turnEnded }.map { String(format: "%.2f", Double(($0 - tap) / .milliseconds(1)) / 1000) }) s")
         #expect(made >= 1, "the count made no counter at rest; the turn left chapters to count")
-        #expect(!host.countingForTest || made >= 3, "at rest the count had made only \(made) counters in 20 s")
+        #expect(!host.countingForTest || made >= 3, "at rest the count had made only \(made) counters in 20 s of main answering")
         // One at a time: each launch at rest starts once the one before it has ended.
         let together = zip(after, after.dropFirst()).filter { pair in !settles.contains { $0 >= pair.0 && $0 <= pair.1 } }.count
         #expect(together == 0, "\(together) launches at rest began before the one before them had ended")
