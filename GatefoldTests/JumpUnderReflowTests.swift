@@ -70,7 +70,9 @@ private final class HeldJumpPage: ReaderPage {
         let start = here.locations.progression ?? 0
         return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: words(here))
     }
-    func pageRange() async -> VisibleRange? { await visibleRange() }
+    /// The page he left still answers, though Readium names the new one.
+    var leftPageAnswers = false
+    func pageRange() async -> VisibleRange? { leftPageAnswers ? nil : await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
     /// Where words asked for are on the page as laid out now, and the words asked for, in order.
     var wordsAt: [Double] = []
@@ -600,8 +602,8 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// The link comes back before its chapter has loaded: its place is asked for until the page can say, and never of the page
-    /// he left, which has an element of the same name.
-    @Test(.timeLimit(.minutes(1))) func aLinkIntoAChapterStillLoadingIsPlacedOnceItLoads() async throws {
+    /// he left, which has an element of the same name, whichever of the two Readium names (`named`: the new one).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkIntoAChapterStillLoadingIsPlacedOnceItLoads(named: Bool) async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
         let (entry, file) = try await entry(model, page)
@@ -611,7 +613,8 @@ private final class HeldJumpPage: ReaderPage {
         }
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
-        page.landUnnamed()
+        page.leftPageAnswers = named
+        page.land(naming: named ? file : page.currentLocation)
         try await Task.sleep(for: .milliseconds(200))
         #expect(page.elementReads == 0, "the page he left was asked where the element is")
         page.element = nil

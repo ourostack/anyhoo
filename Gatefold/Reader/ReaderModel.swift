@@ -6168,9 +6168,14 @@ final class ReaderModel {
         let ends = ContinuousClock.now + Self.linkPlaceLimit
         var waited = false, last: Double?
         while current() {
-            // The page he left can have an element of the same name. A page that doesn't say its file is the one Readium names.
-            let there = page?.screenNow().map { ScreenPageGeometry.document($0.path, isChapter: file.string) }
-                ?? page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, file.string) } ?? false
+            // The page he left can have an element of the same name, and Readium can name the new file with the old one still
+            // answering. With no screen to tell by, the page's range names the file that answers.
+            var there = false
+            if let screen = page?.screenNow() {
+                there = ScreenPageGeometry.document(screen.path, isChapter: file.string)
+            } else if let range = await page?.pageRange() {
+                there = ContentsIndex.sameResource(range.href, file.string)
+            }
             var found: Double?
             if there, await page?.inItsColumns() != false { found = await page?.progression(ofFragment: fragment) }
             guard current() else { return false }
