@@ -42,13 +42,14 @@ final class RefusedJumpUITests: XCTestCase {
     /// His finger on the scrubber, twice, quickly, into one slow chapter: the second is made while the first's chapter
     /// loads, and the page lands on the second. Through the real chrome and hit-testing, not the probe; the probe arms
     /// prove the refusal itself.
-    /// The chapter (h-4) is 0.229 to 0.300 of the book, so the two land at about 0.08 and 0.51 of it.
+    /// The chapter (h-4) is 0.229 to 0.300 of the book, so the two land at about 0.37 and 0.79 of it.
+    /// Both aim well inside it: on CI a drag has ended 0.02 of the book short (gatefold#1582).
     func testTwoQuickScrubsIntoASlowChapterLandOnTheSecond() {
         let what = "two quick scrubs"
         launch(["-GatefoldSlowChapterSeconds", "4"])
         let scrub = scrubberUp(what)
-        scrub(0.085, 0.235)
-        scrub(0.205, 0.265)
+        scrub(0.085, 0.255)
+        scrub(0.205, 0.285)
         let jumps = hisJumps(what, ends: 2)
         print("REFUSEDJUMP \(what): targets \(jumps.targets.joined(separator: " ")), ends \(jumps.ends.joined(separator: " "))")
         XCTAssertEqual(jumps.targets.count, 2, "\(what): each drag is a jump of his (\(jumps.targets))")
