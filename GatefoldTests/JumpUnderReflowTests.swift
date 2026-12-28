@@ -448,7 +448,9 @@ private final class HeldJumpPage: ReaderPage {
         page.element = 0.2
         let readsBefore = page.elementReads
         await model.locationDidChange(file)
-        try await until { page.elementReads > readsBefore }
+        // Well inside the two seconds after which a page named only at its file's start is read anyway.
+        for _ in 0..<50 where page.elementReads == readsBefore { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(page.elementReads > readsBefore, "the chapter's words weren't taken as it was named")
         for _ in 0..<20 { await Task.yield() }
         try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
         page.showsTwoPages = false
