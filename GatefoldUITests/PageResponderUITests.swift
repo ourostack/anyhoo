@@ -255,10 +255,12 @@ final class PageResponderUITests: XCTestCase {
 
     /// A chapter whose fresh page stands still too says so, 10 s on (`StalledLoads.messageAfter`), where his page would
     /// otherwise be a spinner with no end (gatefold#858), and offers Try again, which loads the chapter afresh in a new
-    /// page. Here the chapter's load and its fresh page's both need a picture the server holds for good
-    /// (`-GatefoldFreezeNextChapterLoads 2`); Try again's load gets it at once, and lands on its words.
+    /// page. Here the chapter's load and its fresh page's both need a picture the server holds for good, until he taps Try
+    /// again; its load gets the picture at once, and lands on its words. A third would be held too
+    /// (`-GatefoldFreezeNextChapterLoads 3`), so the tap ending the freeze is what this meets on every run, not only when
+    /// a busy Mac gives up on the fresh page before it asks (anyhoo#1522).
     func testAChapterWhoseReloadStandsStillSaysSoAndTryAgainBringsIt() {
-        openBook(["-GatefoldFreezeNextChapterLoads", "2", "-GatefoldCounters", "0"], pastTheCover: false)
+        openBook(["-GatefoldFreezeNextChapterLoads", "3", "-GatefoldCounters", "0"], pastTheCover: false)
         // Not `keyTurns`: the turn's chapter doesn't load by itself.
         app.typeKey(.rightArrow, modifierFlags: [])
         let message = el("reader.loadMessage"), button = el("reader.loadTryAgain")
