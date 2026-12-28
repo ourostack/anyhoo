@@ -2893,7 +2893,13 @@ final class ReaderModel {
     /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
     /// on, whatever write was still to come goes over it. A turn since the swipe is newer, and has its own (`keepTurnNow`).
     private func keepSwipeNow() {
-        guard let swipe = moveUnkept else { return }
+        guard let swipe = moveUnkept else {
+            // Its words are read and its write is under way, waiting for the exact position (`writeStillToCome`). That
+            // write still follows.
+            guard let place = writeStillToCome, keptPlace.map({ Self.samePage($0, place) }) != true,
+                  let json = try? place.jsonString() else { return }
+            return writeAtOnce(place, json, as: "a place whose own write is under way, on leaving")
+        }
         swipeUnkept = nil
         turnUnkept = nil
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
@@ -2914,6 +2920,13 @@ final class ReaderModel {
         return turn
     }
 
+    /// The newest place write under way: its place is chosen, and its exact position is still being mapped.
+    @ObservationIgnored private var writeOnItsWay: (place: Locator, move: Int, write: Int)?
+    /// Its place, unless a newer write has taken over or it has landed.
+    private var writeStillToCome: Locator? {
+        writeOnItsWay.flatMap { $0.move == newestWrittenMove && $0.write == placeWrites ? $0.place : nil }
+    }
+
     private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
         placeRecords += 1
         if LaunchOptions.isUITest {
@@ -2932,7 +2945,7 @@ final class ReaderModel {
     private func noteTargetLeftFor(_ target: Locator) {
         guard targetLeftFor?.move != moves else { return }
         let turn = turnPlaceOnItsWay.flatMap { $0.move > placeWrittenFor ? $0.place : nil }
-        targetLeftFor = (target, moves, moveUnkept?.place ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
+        targetLeftFor = (target, moves, moveUnkept?.place ?? writeStillToCome ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
     }
 
     /// His jump of `move` never went, so where it was bound is never his place (anyhoo#1533): not on leaving from now, and
@@ -4437,6 +4450,8 @@ final class ReaderModel {
             let recordsBefore = placeRecords
             // His turn's place, for a leave before this write lands (`keepTurnNow`).
             if lastTurnMove == keeping { turnPlaceOnItsWay = (keeping, here) }
+            if !leaving { writeOnItsWay = (here, keeping, write) }
+            defer { if writeOnItsWay?.write == write { writeOnItsWay = nil } }
             await placeWriteWait()
             // UI tests: a turn's write never lands, as on a device that ends Gatefold first (gatefold#301).
             if LaunchOptions.holdTurnWrites, lastTurnMove == keeping {

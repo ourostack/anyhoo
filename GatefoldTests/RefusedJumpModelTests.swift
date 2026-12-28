@@ -432,8 +432,9 @@ final class RefusingPage: ReaderPage {
         o.model.close()
         let target = o.publication.readingOrder[14].url().string
         let kept = o.saved
-        if jump == .scrubber {
-            #expect((kept?.locations.totalProgression ?? 0) > 0.5, "the book reopens at his swipe, not where he dragged to")
+        if jump == .scrubber || jump == .bookmark {
+            // Both go by the place in the whole book.
+            #expect((kept?.locations.totalProgression ?? 0) > 0.5, "the book reopens at his swipe, not where his \(jump) jump goes")
         } else {
             #expect(kept?.href.string == target, "the book reopens at his swipe, not where his \(jump) jump goes")
         }
@@ -511,6 +512,38 @@ final class RefusingPage: ReaderPage {
         for _ in 0..<50 { await Task.yield() }
         #expect(o.saved?.href.string == swiped.href.string)
         #expect(o.saved?.locations.progression == 0.5, "closing the book lost his swipe")
+    }
+
+    /// His swipe's words are read and its write only waits for the exact position: closing the book, or a jump that takes
+    /// over as the app goes inactive and then never goes, keeps the swipe without waiting for it.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aSwipeWhoseExactPositionIsStillBeingFoundIsKept(jumpsAfter: Bool) async throws {
+        let o = try await open()
+        let mapping = LeaveGate(), held = LeaveGate()
+        o.model.mappingWait = { await mapping.wait() }
+        let swiped = place(o, 0.5, total: 0.32)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        let report = Task { await o.model.locationDidChange(swiped) }
+        await mapping.arrival()
+        try #require(o.saved?.locations.progression != 0.5, "setup: the swipe was kept before he left")
+        if jumpsAfter {
+            o.page.jumpWait = { await held.wait() }
+            o.page.outcomes = [.gaveUp]
+            let going = Task { try await make(.highlight, o) }
+            await held.arrival()
+            // As the app going inactive does (`GatefoldApp`).
+            _ = o.model.owedPlaceOnLeaving()
+            await held.open()
+            try await going.value
+        } else {
+            o.model.close()
+        }
+        #expect(o.saved?.locations.progression == 0.5, "his swipe waited for its exact position")
+        await mapping.open()
+        await report.value
+        #expect(o.saved?.locations.progression == 0.5)
+        o.model.close()
     }
 
     /// The same with the book left open: the page he swiped to is where he is, so a fold keeps it.
