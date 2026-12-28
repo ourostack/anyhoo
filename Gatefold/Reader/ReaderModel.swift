@@ -2803,6 +2803,8 @@ final class ReaderModel {
         if isWarming, !pageReady { hostController?.halt() }
         // A move a reflow still owes is his place: kept now, since that reflow will never end (gatefold#96).
         let owed = owedPlaceOnLeaving()
+        // Closing ends his last turn's own write if its words are still being read, as the app going inactive can.
+        if owed == nil { keepTurnNow() }
         isClosed = true
         lateLandings = []
         launchJumpDone()
@@ -2844,6 +2846,7 @@ final class ReaderModel {
         if let (target, move, _) = jumpOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
            fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
+            noteTargetLeftFor(target)
             owedJumpTarget = (target, move)
             placeOwed = true
             // Written now, in the caller's own turn: the leave's ordinary write first reads the page, which
@@ -2854,6 +2857,7 @@ final class ReaderModel {
         // the place before the jump (gatefold#259). The reopen lands it as a place with no words (#250).
         if fragmentJumpMove == moves, recordedMoves != moves, let target = contentsJumpTargetOnLeaving() {
             readerLog.notice("place: leaving mid contents jump; the chapter he chose kept at \(Self.placeTag(target), privacy: .public)")
+            noteTargetLeftFor(target)
             owedJumpTarget = (target, moves)
             placeOwed = true
             leavingOnShownPage = nil
@@ -2895,8 +2899,14 @@ final class ReaderModel {
         // Writes from before the swipe, still on their way, give way to it.
         newestWrittenMove = max(newestWrittenMove, swipe.move)
         placeWrites += 1
+        // A turn before the swipe has nothing left to keep (`keepTurnNow`).
+        placeWrittenFor = max(placeWrittenFor, swipe.move)
         if let kept = keptPlace, Self.samePage(kept, place) { return }
         guard let json = try? place.jsonString() else { return }
+        writeAtOnce(place, json, as: "his swipe, on leaving")
+    }
+
+    private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
         placeRecords += 1
         if LaunchOptions.isUITest {
             savedPlaceProbe = Self.probeTag(place)
@@ -2905,7 +2915,37 @@ final class ReaderModel {
         app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
                                 progression: place.locations.progression ?? 0, at: Date())
         app.library.flushPushes()
-        readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: his swipe, on leaving, at once, at \(Self.placeTag(place), privacy: .public)")
+        readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(what, privacy: .public), at once, at \(Self.placeTag(place), privacy: .public)")
+    }
+
+    /// A jump's target written because the app went inactive with the jump on its way, and what stood before it, should
+    /// that jump never go (`jumpNeverWent`).
+    @ObservationIgnored private var targetLeftFor: (target: Locator, move: Int, place: Locator?, reported: Locator?, recorded: Int, owed: Bool)?
+    private func noteTargetLeftFor(_ target: Locator) {
+        guard targetLeftFor?.move != moves else { return }
+        let swipe = swipeUnkept.flatMap { (lastTurnMove ?? -1) <= $0.move ? $0.place : nil }
+        let turn = turnPlaceOnItsWay.flatMap { $0.move > placeWrittenFor ? $0.place : nil }
+        targetLeftFor = (target, moves, swipe ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
+    }
+
+    /// His jump of `move` never went, so where it was bound is never his place (anyhoo#1533): not on leaving from now, and
+    /// one kept already, as the app went inactive with the jump held, gives way to the place before it.
+    private func jumpNeverWent(_ move: Int) {
+        if jumpOnItsWay?.move == move { jumpOnItsWay = nil }
+        // A heading's jump holds off every report while it lands: left set, his next swipes were never kept.
+        if fragmentJumpMove == move { fragmentJumpMove = nil }
+        guard let left = targetLeftFor, left.move == move, moves == move, !isClosed else { return }
+        targetLeftFor = nil
+        if let owed = owedJumpTarget, owed.1 == move { owedJumpTarget = nil; placeOwed = left.owed }
+        recordedMoves = left.recorded
+        if lastReported.map({ Self.samePage($0, left.target) }) == true { lastReported = left.reported }
+        // The leave's own write of the target, still on its way, gives way too.
+        newestWrittenMove = max(newestWrittenMove, move)
+        placeWrites += 1
+        guard let before = left.place, keptPlace.map({ Self.samePage($0, left.target) }) == true,
+              let json = try? before.jsonString() else { return }
+        keptPage = before
+        writeAtOnce(before, json, as: "the place before a jump that never went")
     }
 
     /// A jump's target, as he leaves it on its way (gatefold#309): written with no read of the page, which is
@@ -5172,13 +5212,12 @@ final class ReaderModel {
                     return
                 }
                 if his { outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken } else { _ = await self.page?.go(to: locator) }
+                if !outcome.went { self.jumpNeverWent(move) }
                 if let asked { self.hisJumpIsBack(asked, went: outcome.went) }
             }
             isJumpingToPlace = false
             if endedQuietly(jump, back: back) { return true }
             guard moves == move else { return true }
-            // Never his place on leaving: he didn't go there (anyhoo#1533).
-            if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
             guard outcome.went else {
                 jumpDidNotGo(outcome, path: path, back: back, again: again ?? { [weak self] in
                     _ = await self?.go(toProgression: progression, rememberBack: rememberBack, path: path)
@@ -5226,6 +5265,7 @@ final class ReaderModel {
             let jump = await veiled(step: step, toward: toward, from: .contents) {
                 guard self.moves == move else { return }
                 outcome = await self.land(on: entry.link, inside: fragment, placed: entry.placedInFile ? entry.progression : nil, move: move, jump: step)
+                if !outcome.went { self.jumpNeverWent(move) }
                 self.hisJumpIsBack(asked, went: outcome.went)
             }
             if endedQuietly(jump, back: back) { return }
@@ -5236,10 +5276,10 @@ final class ReaderModel {
             let jump = await veiled(toward: toward, from: .contents) {
                 guard self.moves == move else { return }
                 outcome = await self.page?.go(his: entry.link, path: .contents, limit: self.refusedJumpLimit) ?? .taken
+                if !outcome.went { self.jumpNeverWent(move) }
                 self.hisJumpIsBack(asked, went: outcome.went)
             }
             if endedQuietly(jump, back: back) { return }
-            if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
             guard outcome.went else { return jumpDidNotGo(outcome, path: .contents, back: back) { [weak self] in await self?.go(to: entry) } }
         }
         hisJumpWent()
@@ -5566,10 +5606,10 @@ final class ReaderModel {
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: link, path: .link, limit: self.refusedJumpLimit) ?? .taken
+            if !outcome.went { self.jumpNeverWent(move) }
             self.hisJumpIsBack(asked, went: outcome.went)
         }
         if endedQuietly(jump, back: back) { return }
-        if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
     }
@@ -5631,6 +5671,7 @@ final class ReaderModel {
         let jump = await veiled(toward: locator.href, from: .init(path), recheck: recheck, unveiled: unveiled) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: locator, path: path, limit: self.refusedJumpLimit) ?? .taken
+            if !outcome.went { self.jumpNeverWent(move) }
             self.hisJumpIsBack(asked, went: outcome.went)
             // A jump that never went has no match on its page to settle on.
             guard outcome.went else { return }
@@ -5642,7 +5683,6 @@ final class ReaderModel {
             if markingTheMatch { await self.settle(on: match, move: move, his: hisAtStart) }
         }
         if endedQuietly(jump, back: back) { return }
-        if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else {
             backUp = true
             return jumpDidNotGo(outcome, path: path, back: back) { [weak self] in

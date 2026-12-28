@@ -269,6 +269,52 @@ final class RefusingPage: ReaderPage {
         #expect(o.saved?.locations.progression == 0.5)
     }
 
+    /// The app goes inactive with his jump held, which keeps where it's bound, and then the jump never goes: his place is
+    /// the page he never left again, whether or not he then closes the book (anyhoo#1533).
+    @Test(arguments: Jump.allCases)
+    func aJumpHeldAsTheAppWentInactiveThatNeverWentLeavesHisPlace(_ jump: Jump) async throws {
+        let o = try await open()
+        let read = place(o, 0.5, total: 0.32)
+        o.page.currentLocation = read
+        o.model.userTurnedPage()
+        await o.model.locationDidChange(read)
+        await o.model.turnLook?.value
+        try #require(o.saved?.locations.progression == 0.5, "his turn wasn't kept")
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.outcomes = [.gaveUp]
+        let going = Task { try await make(jump, o) }
+        await held.arrival()
+        // As the app going inactive does (`GatefoldApp`).
+        let owed = try #require(o.model.owedPlaceOnLeaving())
+        try #require(o.saved?.href.string != read.href.string, "leaving didn't keep the jump's target")
+        await o.model.keepOwedPlace(owed)
+        await held.open()
+        try await going.value
+        #expect(o.saved?.href.string == read.href.string, "the place is still where his refused \(jump) jump was bound")
+        #expect(o.saved?.locations.progression == 0.5)
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == read.href.string, "closing saved where his refused \(jump) jump was bound")
+        #expect(o.saved?.locations.progression == 0.5)
+    }
+
+    /// A jump to a heading inside a chapter that never goes, then a swipe: the page he swiped to is his place.
+    @Test func aSwipeAfterAHeadingsJumpThatNeverWentIsKept() async throws {
+        let o = try await open()
+        o.page.outcomes = [.gaveUp]
+        let heading = ReadiumShared.Link(href: o.publication.readingOrder[14].url().string + "#a-heading")
+        await o.model.go(to: TOCEntry(id: 0, title: "Letter", level: 0, link: heading, progression: 0.6))
+        try #require(o.page.paths == [.contents])
+        let swiped = place(o, 0.5, total: 0.32)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        await o.model.locationDidChange(swiped)
+        #expect(o.saved?.href.string == swiped.href.string)
+        #expect(o.saved?.locations.progression == 0.5, "his swipe after a refused jump to a heading was never kept")
+        o.model.close()
+    }
+
     enum AfterTheSwipe: String, CaseIterable, Sendable { case nothing, aJumpThatHangs, aJumpRefused }
 
     /// He swipes, and before the new page's words are read he closes the book, with or without a jump in between that
@@ -350,6 +396,49 @@ final class RefusingPage: ReaderPage {
         o.model.userTurnedPage()
         _ = o.model.owedPlaceOnLeaving()
         #expect(o.saved?.locations.progression != 0.5, "leaving kept the page he had turned on from")
+        await words.open()
+        await report.value
+        await o.model.turnLook?.value
+        #expect(o.saved?.locations.progression == 0.6)
+        o.model.close()
+    }
+
+    /// He swipes, turns and closes the book, with neither page's words read yet: the page he turned to is his place.
+    @Test func aTurnAfterASwipeIsKeptWhenHeClosesTheBookAtOnce() async throws {
+        let o = try await open()
+        let words = LeaveGate()
+        o.page.wordsWait = { await words.wait() }
+        let swiped = place(o, 0.5, total: 0.32), turned = place(o, 0.6, total: 0.33)
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        let report = Task { await o.model.locationDidChange(swiped) }
+        await words.arrival()
+        o.page.currentLocation = turned
+        o.model.userTurnedPage()
+        o.model.close()
+        #expect(o.saved?.locations.progression == 0.6, "closing the book lost his turn")
+        await words.open()
+        await report.value
+        await o.model.turnLook?.value
+        #expect(o.saved?.locations.progression == 0.6)
+    }
+
+    /// He turns, then swipes, and the app goes inactive with neither written: the swipe is the newer, and stands.
+    @Test func aSwipeAfterATurnIsKeptAsTheAppGoesInactive() async throws {
+        let o = try await open()
+        let words = LeaveGate()
+        o.page.wordsWait = { await words.wait() }
+        let turned = place(o, 0.5, total: 0.32), swiped = place(o, 0.6, total: 0.33)
+        o.page.currentLocation = turned
+        o.model.userTurnedPage()
+        await words.arrival()
+        o.model.noteInteraction()
+        o.page.currentLocation = swiped
+        let report = Task { await o.model.locationDidChange(swiped) }
+        for _ in 0..<200 where o.model.location?.locations.progression != 0.6 { await Task.yield() }
+        // As the app going inactive does (`GatefoldApp`).
+        if o.model.owedPlaceOnLeaving() == nil { o.model.keepTurnNow() }
+        #expect(o.saved?.locations.progression == 0.6, "the turn before his swipe was kept over it")
         await words.open()
         await report.value
         await o.model.turnLook?.value
