@@ -329,7 +329,7 @@ final class ReaderModel {
     /// only to one of these, never to a landing of ours (gatefold#173).
     @ObservationIgnored private(set) var hisSteps = 0 {
         // Any move of his since: a jump that gave up is no longer the one he wants, and the pill's try again goes.
-        didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() } }
+        didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() }; if hisSteps > oldValue { leavePicked() } }
     }
     /// Set from the moment the reader closes; nothing moves the page or records a place after it.
     private(set) var isClosed = false
@@ -4860,11 +4860,18 @@ final class ReaderModel {
               let words = left.text.highlight.map(ReaderJS.normalize), !words.isEmpty,
               let found = await page?.place(of: picked, near: place.locations.progression ?? 0), let first = found.words,
               jumpOnSpread?.count == jump.count, jump.count == hisSteps, jump.turns == beneathTurns,
-              page?.showsTwoPages == true, !isClosed, anchorLocator == left else { return }
+              page?.showsTwoPages == true, !isClosed, anchorLocator?.href.string == left.href.string,
+              anchorLocator?.text.highlight.map(ReaderJS.normalize) == words else { return }
         let at = place.copy(locations: { $0.totalProgression = self.totalProgression(of: place) }, text: { $0 = Locator.Text(highlight: first) })
         guard let json = try? at.jsonString() else { return }
         app.library.keepPicked(PickedOnSpread(href: left.href.string, words: words, progression: left.locations.progression ?? 0,
                                               locatorJSON: json), bookID: bookID)
+    }
+    /// He moved on from the place he picked. The words of his next place can't tell: a file's first page and its first spread
+    /// begin with the same ones.
+    private func leavePicked() {
+        guard !isClosed else { return }
+        app.library.keepPicked(nil, bookID: bookID)
     }
     /// How many of his jumps have come back.
     @ObservationIgnored private(set) var hisJumpsBack = 0
@@ -4966,7 +4973,7 @@ final class ReaderModel {
     /// Reflows begun (`reflowMove`), so a turn's state is tied to the reflow it was under.
     @ObservationIgnored private(set) var reflowSerial = 0
     /// Tap turns that moved Readium onto the page beneath (`turnMovedBeneath`), and whether the latest is still to land.
-    @ObservationIgnored private var beneathTurns = 0
+    @ObservationIgnored private var beneathTurns = 0 { didSet { leavePicked() } }
     @ObservationIgnored private var beneathOpen = false
     /// The first words on the page beneath his latest tap's turn, read as it moved, and that read.
     @ObservationIgnored private(set) var beneathWords: Locator?

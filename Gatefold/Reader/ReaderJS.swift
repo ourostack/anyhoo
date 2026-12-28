@@ -428,7 +428,7 @@ enum ReaderJS {
           const picked = tokens(spec.highlight).slice(0, 12);
           if (!picked.length) { return JSON.stringify({ p: -1, words: null }); }
           const match = pattern(picked).source;
-          const places = function (before, after) {
+          const places = function (before, after, match) {
             const re = new RegExp((before ? "(" + pattern(tokens(before)).source + "\\s*)" : "()") + match + (after ? "\\s*" + pattern(tokens(after)).source : ""), "g");
             const found = [];
             for (let m = re.exec(text); m; m = re.exec(text)) {
@@ -444,8 +444,10 @@ enum ReaderJS {
             return found;
           };
           const whole = tokens(spec.highlight).length <= picked.length;
-          let found = places(spec.before, whole ? spec.after : "");
-          if (!found.length) { found = places("", ""); }
+          let found = places(spec.before, whole ? spec.after : "", match);
+          if (!found.length) { found = places("", "", match); }
+          // Words picked across two paragraphs, with no space between them in the file.
+          if (!found.length) { found = places("", "", match.split("\\s+").join("\\s*")); }
           if (!found.length) { return JSON.stringify({ p: -1, words: null }); }
           const near = found.reduce(function (a, b) { return Math.abs(b.p - spec.near) < Math.abs(a.p - spec.near) ? b : a; });
           const at = wordsAt(near.node, near.offset, -Infinity, []);

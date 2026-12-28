@@ -794,9 +794,10 @@ final class LibraryStore {
         schedulePush(bookID, after: .milliseconds(400))
     }
 
-    /// He picked a place on the spread his place begins (`PickedOnSpread`). Any other place kept later drops it.
-    func keepPicked(_ picked: PickedOnSpread, bookID: String) {
-        guard book(bookID)?.picked != picked else { return }
+    /// He picked a place on the spread his place begins (`PickedOnSpread`), or, with nil, moved on from it. Any other place
+    /// kept later drops it.
+    func keepPicked(_ picked: PickedOnSpread?, bookID: String) {
+        guard let book = book(bookID), book.picked != picked else { return }
         update(bookID, place: true, beneath: true) { $0.picked = picked }
     }
 

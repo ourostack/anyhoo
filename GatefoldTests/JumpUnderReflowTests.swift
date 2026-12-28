@@ -499,6 +499,27 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(book.id)?.picked == nil)
     }
 
+    nonisolated enum Next: String, CaseIterable { case turn, jump }
+    /// His next move leaves what he picked behind, even to a place that begins with the same words, as a file's first page
+    /// and its first spread do: a reopen shows the page he went to.
+    @Test(.timeLimit(.minutes(1)), arguments: Next.allCases) func hisNextMoveLeavesWhatHePickedBehind(_ next: Next) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
+        let id = ReaderSyncTests.frankenstein.fastHash
+        try await until { app.library.book(id)?.picked != nil }
+        let picked = try #require(app.library.book(id)?.picked)
+        let left = try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }, text: { $0 = Locator.Text() })
+        switch next {
+        case .turn: model.userTurnedPage()
+        case .jump: await model.go(to: left, rememberBack: true)
+        }
+        await model.locationDidChange(left)
+        for _ in 0..<20 { await Task.yield() }
+        try #require(picked.isBeside(app.library.book(id)?.locatorJSON), "setup: his place begins with the same words")
+        #expect(app.library.book(id)?.picked == nil, "a reopen would show what he picked before")
+    }
+
     nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
     /// A link's jump is back while its chapter still loads, or before the chapter is laid out: its heading is found once the
     /// chapter is on the page, and folding shows it.

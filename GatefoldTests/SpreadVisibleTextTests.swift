@@ -105,7 +105,7 @@ struct SpreadVisibleTextTests {
     @Test func aPlaceHePickedIsFoundByItsElementOrItsWords() async throws {
         let filler = (0..<60).map { "filler\($0)" }.joined(separator: " ")
         let html = Self.html(columns: 2, picture: false, words: 60).replacingOccurrences(of: "</body>", with: """
-        <h2>XVII.</h2><p>\(filler) his very <i>own</i> words here</p><h2 id="seven">VII.</h2><p>Only here does this begin.</p>
+        <h2>XVII.</h2><p>\(filler) his very <i>own</i> words here</p><h2 id="seven">VII.</h2><p>Only here does this begin.</p><p>Then more.</p>
         <p>\(filler) and his very own words there</p><p id="hidden" style="display: none">never drawn at all</p></body>
         """)
         let (window, web) = try await load(html, columns: 2)
@@ -124,6 +124,8 @@ struct SpreadVisibleTextTests {
         #expect(before.words == "very own words here")
         let told = try await find(.words(.init(after: " there", before: "and his ", highlight: "very own words")), near: 0)
         #expect(told.p == after.p, "what stands around the words tells them apart")
+        let across = try await find(.words(.init(highlight: "this begin.\nThen more.")))
+        #expect(across.p >= seven.p && across.p < after.p, "words picked across two paragraphs")
         let hidden = try await find(.words(.init(highlight: "never drawn at all"))), missing = try await find(.words(.init(highlight: "not in this book")))
         #expect(hidden.p < 0 && missing.p < 0)
     }
