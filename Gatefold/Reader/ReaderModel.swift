@@ -2854,8 +2854,9 @@ final class ReaderModel {
         // His swipe's page, seen on the screen, whose words are still being read (`lookForThePageHisDragBrought`).
         if let swipe = swipeBeingSaved, let place = swipe.place, swipe.move == moves, swipe.drags == drags {
             readerLog.notice("place: leaving as his swipe's page is saved; kept at \(Self.placeTag(place), privacy: .public)")
-            // A page the layout named before it, its write still on its way, never lands over it.
-            placeWrites += 1
+            // A page the layout named before it, its write still on its way, never lands over it. The swipe's own write, with
+            // its words and exact position, still does.
+            if !swipeWritesItsPage { placeWrites += 1 }
             writeJumpTargetAtOnce(place)
             return nil
         }
@@ -4047,9 +4048,13 @@ final class ReaderModel {
             self.readOnAfterJump()
             self.hisSteps += 1
             self.landed(self.takeStep(), at: locator)
+            self.swipeWritesItsPage = true
+            defer { self.swipeWritesItsPage = false }
             await self.locationDidChange(locator, hisMove: true, asGiven: false)
         }
     }
+    /// The swipe being saved (`swipeBeingSaved`) has its words, and its own write is under way.
+    @ObservationIgnored private var swipeWritesItsPage = false
 
     /// Whether the screen shows he swiped to `locator`: his words (`kept`) off it, and the page on it holds that place.
     private func showsHeSwiped(to locator: Locator, from before: Locator, kept: ReadingAnchor?) async -> Bool {
@@ -4341,7 +4346,6 @@ final class ReaderModel {
         // shows the controls.
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
         if swiped && noMoveOfOurs { readOnAfterJump() }
-        if swiped, !justReflowed { dragOwesItsPage = false }
         // A swipe is a move of the page too (a late Back after it puts the page back here). A Back freed
         // by its count never reported its move, so with one out a swipe counts without a report since;
         // but not one on that trip's own page, which may be it landing (Readium reports before the jump

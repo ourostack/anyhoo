@@ -552,13 +552,22 @@ final class DriftingPage: ReaderPage {
     }
 
     /// The layout's late report spends the drag's touch, and the swipe's page is named only once the fold is no longer recent:
-    /// it is saved, and the words from before it are not put back over it.
-    @Test(arguments: [false, true]) func aSwipeThatOutlastsTheReflowIsSaved(movedBefore: Bool) async throws {
+    /// it is saved, and the words from before it are not put back over it. `boundaryAfter`: the layout's report is late too,
+    /// and names another boundary.
+    @Test(arguments: [false, true], [false, true])
+    func aSwipeThatOutlastsTheReflowIsSaved(movedBefore: Bool, boundaryAfter: Bool) async throws {
         let f = try await Self.dragsJustAfterAReflow(movedBefore: movedBefore)
-        await f.model.locationDidChange(f.page.currentLocation!)
+        if !boundaryAfter { await f.model.locationDidChange(f.page.currentLocation!) }
         // The fold ended 70 s ago and he dragged 55 s into its 60 s window.
         f.model.reflowSettledAt = Date().addingTimeInterval(-70)
         f.model.draggedAt = Date().addingTimeInterval(-15)
+        if boundaryAfter {
+            let here = try #require(f.page.currentLocation)
+            let boundary = here.copy(locations: { $0.progression = (here.locations.progression ?? 0) - 0.01 })
+            f.page.words = "a line or two from before them, then " + Self.hisWords
+            f.page.currentLocation = boundary
+            await f.model.locationDidChange(boundary)
+        }
         let looked = f.page.lookedForWords.count
         let next = try Self.nextChapter(f)
         f.page.words = Self.nextWords
@@ -595,6 +604,26 @@ final class DriftingPage: ReaderPage {
         await older.value
         try await Task.sleep(for: .milliseconds(200))
         #expect(f.model.keptPlace?.href.string == next.href.string, "the layout's boundary was written over his swipe's page")
+    }
+
+    /// He closes the book while the swipe's own write is mapped: that write still lands, with the page's words.
+    @Test func closingAsASwipesOwnWriteIsMappedKeepsItsWords() async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: true)
+        await f.model.locationDidChange(f.page.currentLocation!)
+        let (writes, write) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        f.model.unmappedPlaceWait = .seconds(600)
+        f.model.mappingWait = { reach.yield(); for await _ in writes {} }
+        let next = try Self.nextChapter(f)
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        for await _ in reached { break }
+        f.model.close()
+        write.finish()
+        for _ in 0..<40 where f.model.keptPlace?.text.highlight == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keptPlace?.href.string == next.href.string)
+        #expect(f.model.keptPlace?.text.highlight == Self.nextWords, "the words of the page he left on were dropped")
     }
 
     /// He swipes on while the first swipe's words are still being read: the words kept are the second page's.
