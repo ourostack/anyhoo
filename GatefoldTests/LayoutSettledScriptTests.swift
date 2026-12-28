@@ -75,6 +75,12 @@ struct LayoutSettledScriptTests {
         return (web, window)
     }
 
+    /// The limit for each test of what ends a wait other than its limit: only a hang reaches it, and just before
+    /// `until`'s guard (120 s), so `ask`'s answer still names what was owed. The page's limit runs in WebKit's process, and
+    /// what the page waits for is served on the app's main thread: with that thread busy, a 5 s limit ran out before
+    /// the stylesheet was served (gatefold#1537).
+    private static let hangLimit = 110_000
+
     /// Asks `web` whether its layout has settled, within `ms`, the answer landing in `answer` when it comes.
     private final class Asked { var answer: ReaderJS.LayoutSettle?; var came = false }
     private func ask(_ web: WKWebView, ms: Int) -> Asked {
@@ -107,7 +113,7 @@ struct LayoutSettledScriptTests {
         server.held = ["/late.css"]
         let (web, window) = try await show("/a.html", server: server, asks: ["/late.css"])
         defer { window?.isHidden = true }
-        let asked = ask(web, ms: 5_000)
+        let asked = ask(web, ms: Self.hangLimit)
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the page's stylesheet is still loading")
         server.release()
@@ -127,13 +133,12 @@ struct LayoutSettledScriptTests {
         server.files = ["/b.html": Self.styled, "/late.css": Self.late]
         server.held = ["/late.css"]
         let (web, _) = try await show("/b.html", server: server, onScreen: false, asks: ["/late.css"])
-        let asked = ask(web, ms: 5_000)
+        let asked = ask(web, ms: Self.hangLimit)
         try? await Task.sleep(for: .milliseconds(300))
         server.release()
         await until { asked.came }
         let answer = try #require(asked.answer, "an answer from a page that gets no frames")
         #expect(answer.settled, "\(answer)")
-        #expect(answer.ms < 4_000, "settled on the stylesheet's load, not at the limit: \(answer)")
     }
 
     /// A stylesheet that never comes ends the wait at its limit, named in what was still owed.
@@ -159,7 +164,7 @@ struct LayoutSettledScriptTests {
         let (web, window) = try await show("/d.html", server: server, asks: ["/late.css"])
         defer { window?.isHidden = true }
         await until { (try? await web.evaluateJavaScript("document.readyState")) as? String == "complete" }
-        let asked = ask(web, ms: 5_000)
+        let asked = ask(web, ms: Self.hangLimit)
         await until { asked.came }
         let answer = try #require(asked.answer)
         #expect(answer.settled)
@@ -176,7 +181,7 @@ struct LayoutSettledScriptTests {
         server.held = ["/late.css"]
         let (web, window) = try await show("/e.html", server: server, asks: ["/late.css", "/missing.css"])
         defer { window?.isHidden = true }
-        let asked = ask(web, ms: 5_000)
+        let asked = ask(web, ms: Self.hangLimit)
         try? await Task.sleep(for: .milliseconds(200))
         server.release()
         await until { asked.came }
@@ -196,7 +201,7 @@ struct LayoutSettledScriptTests {
         server.held = ["/held.woff"]
         let (web, window) = try await show("/f.html", server: server, asks: ["/held.woff"])
         defer { window?.isHidden = true }
-        let asked = ask(web, ms: 5_000)
+        let asked = ask(web, ms: Self.hangLimit)
         try? await Task.sleep(for: .milliseconds(600))
         #expect(!asked.came, "no answer while the page's font is still loading")
         server.release()
@@ -229,7 +234,7 @@ struct LayoutSettledScriptTests {
             })();
             return [settle.ended, document.body.dataset.after || 'not yet'];
             """
-            seen.answer = (try? await web.callAsyncJavaScript(body, arguments: ["ms": 5_000], contentWorld: .page)) as? [String]
+            seen.answer = (try? await web.callAsyncJavaScript(body, arguments: ["ms": Self.hangLimit], contentWorld: .page)) as? [String]
             seen.came = true
         }
         try? await Task.sleep(for: .milliseconds(300))
