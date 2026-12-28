@@ -3081,6 +3081,8 @@ final class ReaderModel {
     /// one kept already, as the app went inactive with the jump held, gives way to the place before it.
     private func jumpNeverWent(_ move: Int) {
         if jumpOnItsWay?.move == move { jumpOnItsWay = nil }
+        // Its file still being read must not bring its target back.
+        if moves == move { chosenEntryRead?.cancel() }
         if linkInsideFile?.move == move { linkInsideFile = nil }
         // A heading's jump holds off every report while it lands: left set, his next swipes were never kept.
         if fragmentJumpMove == move { fragmentJumpMove = nil }
@@ -6379,12 +6381,14 @@ final class ReaderModel {
     }
     /// In Scroll the text puts an entry a little off its heading, and a reopen that went by that alone opened past it
     /// (#1604): leaving while the chapter loads keeps the heading's `id` too, as a followed link's does (`placeFollowedLink`).
+    /// An entry the open hadn't placed yet is placed here, as with pages (`placeChosenEntry`).
     private func nameEntrySpot(_ link: ReadiumShared.Link, move: Int) {
-        guard jumpOnItsWay?.move == move, let raw = link.url().fragment, !raw.isEmpty else { return }
-        let fragment = raw.removingPercentEncoding ?? raw
+        guard let raw = link.url().fragment, !raw.isEmpty else { return }
+        let fragment = raw.removingPercentEncoding ?? raw, from = lastReported ?? page?.currentLocation
         chosenEntryRead = Task { [weak self] in
-            guard let placed = await self?.placeInBook(of: link, fragment: fragment), placed.isID, let self, moves == move else { return }
-            entrySpot = (move, fragment)
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment), !Task.isCancelled, let self, moves == move else { return }
+            if jumpOnItsWay?.move != move, recordedMoves != move { noteLinkOnItsWay(link, placed: placed.at, move: move, from: from) }
+            if placed.isID { entrySpot = (move, fragment) }
         }
     }
     /// Where `fragment` is in the book, read from its own file, and whether it is an element's `id` there.
@@ -6594,7 +6598,7 @@ final class ReaderModel {
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
     /// keeps its target (gatefold#284). A link to a place inside a file is noted only when that place is known (`placed`, a
     /// Contents entry's place in the book): the file's start is a place he never chose (gatefold#254).
-    private func noteLinkOnItsWay(_ link: ReadiumShared.Link, placed: Double?, move: Int) {
+    private func noteLinkOnItsWay(_ link: ReadiumShared.Link, placed: Double?, move: Int, from: Locator? = nil) {
         guard !resourceStarts.isEmpty else { return }
         let href = link.url().removingFragment()
         guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, href.string) }), i < resourceStarts.count else { return }
@@ -6606,7 +6610,7 @@ final class ReaderModel {
         }
         let target = Locator(href: href, mediaType: publication.readingOrder[i].mediaType ?? .xhtml,
                              locations: .init(progression: inFile, totalProgression: start + inFile * (end - start)))
-        jumpOnItsWay = (target, move, lastReported ?? page?.currentLocation)
+        jumpOnItsWay = (target, move, from ?? lastReported ?? page?.currentLocation)
     }
 
     /// A highlight's exact place: Readium finds its words, so the page is the one they are on.

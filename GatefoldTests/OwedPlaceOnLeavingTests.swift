@@ -570,23 +570,24 @@ final class UnreportedJumpPage: ReaderPage {
     }
 
     /// The text puts the entry a little off its heading, and the reopen went past it (#1604): the heading's `id` is kept
-    /// too. A spot the file doesn't have as an `id` isn't: Readium would stay at the file's start for it.
-    @Test(arguments: [("chap06", ["chap06"]), ("chap%306", ["chap06"]), ("no-such-id", [])])
-    func leavingAScrollModeContentsJumpKeepsItsHeading(spot: String, kept: [String]) async throws {
+    /// too, also for an entry picked before the open had placed it. An old-style `name` isn't ("generator"): Readium would
+    /// stay at the file's start for it.
+    @Test(arguments: [("chap06", ["chap06"]), ("chap%306", ["chap06"]), ("generator", [])], [true, false])
+    func leavingAScrollModeContentsJumpKeepsItsHeading(entry: (spot: String, kept: [String]), placed: Bool) async throws {
         let (app, model, page) = try await open("scroll-entry-heading")
         model.setPreferences { $0.pageTurn = .scroll }
-        let (file, link) = try linkIntoAFile(model, spot)
+        let (file, link) = try linkIntoAFile(model, entry.spot)
         let i = try #require(model.publication.readingOrder.firstIndex { $0.href == file.href })
         let positions = try await model.publication.positionsByReadingOrder().get()
         let start = try #require(positions[i].first?.locations.totalProgression)
-        await model.go(to: TOCEntry(id: 902, title: "Chapter 6", level: 0, link: link, progression: start + 0.002, placedInFile: true))
+        await model.go(to: TOCEntry(id: 902, title: "Chapter 6", level: 0, link: link, progression: start + (placed ? 0.002 : 0), placedInFile: placed))
         await model.chosenEntryRead?.value
         #expect(page.sent.allSatisfy { $0.locations.fragments.isEmpty })
         model.close()
         let saved = try #require(savedPlace(app), "leaving kept no place")
         #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
         #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the entry's place")
-        #expect(saved.locations.fragments == kept)
+        #expect(saved.locations.fragments == entry.kept)
     }
 
     /// The heading goes with its own jump only: a jump since, left on its way too, keeps its own place.
