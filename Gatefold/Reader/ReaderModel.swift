@@ -2079,6 +2079,9 @@ final class ReaderModel {
         let progression: Double?
         var isBack = false
         var turnedOneAway = false
+        /// The one turned away was his swipe's, or his last landed jump's. A jump that never goes makes it his place again
+        /// (`hisJumpEnds`); one that lands on that same page gets no report of its own.
+        var turnedSwipeAway = false
         /// The page last reported as his before it, never an overtaken jump's.
         let from: Locator?
         /// He asked for it on a page he had just turned to, not kept yet.
@@ -2109,6 +2112,7 @@ final class ReaderModel {
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
+                                  turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
                                   from: same?.from ?? lastReported ?? page?.currentLocation,
                                   followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
@@ -2156,8 +2160,15 @@ final class ReaderModel {
     private func awaitedJumpEnded(_ move: Int, went: Bool = true) async {
         guard let jump = awaitedJump, jump.move == move, moves == move, !isClosed else { return }
         if went { awaitedJump?.isBack = true } else { awaitedJump = nil }
-        guard jump.turnedOneAway, newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
+        guard jump.turnedOneAway || (went && jump.turnedSwipeAway), newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
+        if !jump.turnedOneAway {
+            // Readium can still name the page he swiped to a moment after the jump has left it: his only if the screen shows it.
+            let shown = await page?.pageRange()
+            let place = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: nil)
+            guard shown?.contains(place) == true, moves == move, newestMoveIsOpen, claimedMove != moves, !isClosed,
+                  page?.currentLocation.map({ Self.samePage($0, here) }) == true else { return }
+        }
         // A layout change while the jump was out has left reports to the layout (`hisJumpEnds`), and the page he is on to be
         // named anew: only one an earlier move of his went to is his place.
         let relaid = !went && (jump.underReflow || jump.reflows != reflowSerial)
@@ -3803,7 +3814,7 @@ final class ReaderModel {
                 self.recordingOwed = false
                 // Kept: later reports with no move of his are the layout again. Turned away for a jump of his that began
                 // meanwhile, it isn't kept, and the next report is that jump's own.
-                let turnedAway = self.newestMoveIsOpen && self.awaitedJump.map { $0.move == movesNow && $0.turnedOneAway } == true
+                let turnedAway = self.newestMoveIsOpen && self.awaitedJump.map { $0.move == movesNow && ($0.turnedOneAway || $0.turnedSwipeAway) } == true
                 if self.moves == movesNow, !self.touchedSinceLocation, !turnedAway { self.layoutOnly = true }
             }
         }
@@ -4340,6 +4351,7 @@ final class ReaderModel {
             if touched || landedUnreportedBefore == hisSteps, Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
                 swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched)
+                awaitedJump?.turnedSwipeAway = true
                 Task { await takeWordsOfTheSwipeInHisJump() }
             } else if ofAnEarlierMove {
                 awaitedJump?.turnedOneAway = true
