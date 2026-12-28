@@ -254,10 +254,14 @@ fresh_case "less left than one boot attempt: no fresh device, and it says so" 60
 # The real boot-sim.sh against a fake xcrun. Bootstatus call N hangs when N is in $FAKE_HANGS; a device in
 # $FAKE_NO_BOOT never comes up. Its limits are cut to seconds and `sleep` caps at 3 s; killall and xcodebuild are
 # fakes, so nothing touches this machine's simulators.
+# Its clock ($BOOT_SIM_CLOCK) is the test's: it moves a second at each of the script's polls while a fake hangs, and
+# stands still otherwise. However slowly a busy Mac starts a command, only a hang runs out a limit (anyhoo#1506).
 real="$work/real"; mkdir -p "$real/bin"
 cat > "$real/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 state() { cat "$FAKE/state-$1" 2>/dev/null || echo Shutdown; }
+# Never answers; the clock runs while this process lives. It ends by itself if the test is stopped, or after 10 min.
+hang() { echo $$ > "$FAKE/hanging"; i=0; while [ -d "$FAKE" ] && [ $((i += 1)) -lt 600 ]; do /bin/sleep 1; done; exit 1; }
 case "$1 $2" in
   "simctl create") n=$(( $(cat "$FAKE/created" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/created"; echo "dev$n" ;;
   "simctl boot") echo "$*" >> "$FAKE/boots"
@@ -275,22 +279,26 @@ case "$1 $2" in
   "simctl bootstatus")
     n=$(( $(cat "$FAKE/bootstatus" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/bootstatus"
     echo "bootstatus $3${4:+ $4}" >> "$FAKE/calls"
-    for u in ${FAKE_HANGS:-}; do [ "$u" = "$n" ] && { echo "Monitoring boot status for $3."; exec /bin/sleep 30; }; done
-    # Call N hangs, and leaves a child behind that holds its output for 60 s and writes "Failed" into it 4 s in (after
-    # its own call has been cut off and read), when N is in $FAKE_ORPHAN_HANGS.
-    for u in ${FAKE_ORPHAN_HANGS:-}; do [ "$u" = "$n" ] && { ( /bin/sleep 4; echo "Data Migration Failed (orphan of call $n)"; exec /bin/sleep 56 ) &
-      echo "Monitoring boot status for $3."; exec /bin/sleep 30; }; done
+    if [ -e "$FAKE/orphan" ] && [ "$n" = 4 ]; then until [ -e "$FAKE/orphan-wrote" ]; do /bin/sleep 0.1; done; fi
+    if [ -n "${FAKE_HANGS_UNTIL_LISTED:-}" ] && [ ! -e "$FAKE/lists" ]; then hang; fi
+    for u in ${FAKE_HANGS:-}; do [ "$u" = "$n" ] && { echo "Monitoring boot status for $3."; hang; }; done
+    # Call N hangs, and leaves a child behind that holds its output and writes "Failed" into it once call 4 is running,
+    # its output open, when N is in $FAKE_ORPHAN_HANGS. Call 4 waits for that write, so its output is read after it.
+    for u in ${FAKE_ORPHAN_HANGS:-}; do [ "$u" = "$n" ] && { ( i=0; while [ -d "$FAKE" ] && [ ! -e "$FAKE/done" ] && [ $((i += 1)) -lt 3000 ]; do
+          [ -e "$FAKE/orphan-wrote" ] || [ "$(cat "$FAKE/bootstatus")" -lt 4 ] || { echo "Data Migration Failed (orphan of call $n)"; : > "$FAKE/orphan-wrote"; }
+          /bin/sleep 0.1; done ) & echo $! > "$FAKE/orphan"
+      echo "Monitoring boot status for $3."; hang; }; done
     # Call N reports a failed migration, then hangs (cut off by its slice) when N is in $FAKE_FAILED_HANGS.
-    for u in ${FAKE_FAILED_HANGS:-}; do [ "$u" = "$n" ] && { echo "Data Migration Failed"; exec /bin/sleep 30; }; done
+    for u in ${FAKE_FAILED_HANGS:-}; do [ "$u" = "$n" ] && { echo "Data Migration Failed"; hang; }; done
     # A device that never comes up never answers bootstatus either.
-    for u in ${FAKE_NO_BOOT:-}; do [ "$u" = "$3" ] && { echo "Monitoring boot status for $3."; exec /bin/sleep 30; }; done
+    for u in ${FAKE_NO_BOOT:-}; do [ "$u" = "$3" ] && { echo "Monitoring boot status for $3."; hang; }; done
     for u in ${FAKE_BOOTSTATUS_EXITS:-}; do [ "$u" = "$n" ] && { echo "Unable to boot: the service went away."; exit 1; }; done
     [ -e "$FAKE/state-$3" ] && echo Booted > "$FAKE/state-$3"
     echo "Device already booted, nothing to do." ;;
   "simctl list")
     if [ "${3:-}" = devices ] && [ "${4:-}" = -j ]; then
       n=$(( $(cat "$FAKE/lists" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE/lists"
-      for u in ${FAKE_LIST_HANGS:-}; do [ "$u" = "$n" ] && exec /bin/sleep 30; done
+      for u in ${FAKE_LIST_HANGS:-}; do [ "$u" = "$n" ] && hang; done
       list=""; for f in "$FAKE"/state-*; do [ -e "$f" ] || continue; u="${f##*/state-}"
         list="$list${list:+,}{\"udid\":\"$u\",\"state\":\"$(state "$u")\"}"; done
       echo "{\"devices\":{\"iOS-27-1\":[$list]}}"
@@ -298,36 +306,52 @@ case "$1 $2" in
   *) echo "fake xcrun: unexpected $*" >&2; exit 64 ;;
 esac
 FAKE
-# Whole seconds cap at 3 (the service restart's 20 s); fractions (within's 0.2 s poll) pass through.
-printf '#!/usr/bin/env bash\ncase "$1" in *.*) exec /bin/sleep "$1" ;; esac\nexec /bin/sleep "$(( $1 > 3 ? 3 : $1 ))"\n' > "$real/bin/sleep"
+# Whole seconds cap at 3 (the service restart's 20 s). 0.2 is within's poll: it moves the clock on if a fake hangs.
+cat > "$real/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  *.*) if [ "$1" = 0.2 ] && [ -n "${BOOT_SIM_CLOCK:-}" ] && pid="$(cat "$FAKE/hanging" 2>/dev/null)" && kill -0 "$pid" 2>/dev/null; then
+      echo $(( $(cat "$BOOT_SIM_CLOCK") + 1 )) > "$BOOT_SIM_CLOCK"
+    fi
+    exec /bin/sleep "$1" ;;
+esac
+exec /bin/sleep "$(( $1 > 3 ? 3 : $1 ))"
+FAKE
 printf '#!/usr/bin/env bash\nexit 0\n' > "$real/bin/killall"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$real/bin/xcodebuild"
 chmod +x "$real/bin/"*
 # real_case <name> <hanging bootstatus calls> <devices that never boot> <expected UDID> <expected log text> \
 #   <text the log must not have> [a line the fake's call log must have]. $FAKE_LIST_HANGS: device listings that hang.
 # Under /bin/bash, macOS's 3.2, unless $BOOT_SIM_BASH names another (Linux's bash 5 in the job `CI scripts, offline`).
-# A case where no bootstatus hangs sets CASE_LIMIT=30, and one where no other call hangs CASE_CALLS=30, which costs nothing
-# there: a busy Mac can miss the 2 s (anyhoo#1506).
+# CASE_REAL=1 runs on real time instead, with room for every call that isn't meant to hang. CASE_ALSO: a second
+# text the log must have.
 real_case() {
-  local d="$real/$(echo "$1" | tr -c 'a-zA-Z0-9\n' -)"; mkdir -p "$d/fake"
-  local began got code took; began=$(date +%s)
+  local d="$real/$(echo "$1" | tr -c 'a-zA-Z0-9\n' -)"; mkdir -p "$d/fake"; echo 0 > "$d/clock"
+  local began got code took clock="$d/clock" calls=2 orphan=""; began=$(date +%s)
+  [ -z "${CASE_REAL:-}" ] || { clock=""; calls=60; }
   got="$(PATH="$real/bin:$PATH" FAKE="$d/fake" FAKE_HANGS="$2" FAKE_NO_BOOT="$3" BOOT_SIM_BOOTSTATUS_LIMIT="${CASE_LIMIT:-2}" \
-    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT="${CASE_CALLS:-2}" \
-    BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT="${CASE_CALLS:-2}" BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
+    BOOT_SIM_BOOTSTATUS_SLICE="${CASE_SLICE:-}" BOOT_SIM_NOBOOT_LIMIT="${CASE_NOBOOT:-}" BOOT_SIM_CONFIRM_LIMIT="$((calls + 1))" \
+    BOOT_SIM_RECHECK_LIMIT="$calls" BOOT_SIM_LIST_LIMIT="$calls" BOOT_SIM_CLOCK="$clock" BOOT_SIM_WARM_SET="${CASE_WARM:-}" \
     BOOT_SIM_DEVICES="$d/devices" "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$d/err")"; code=$?
   took=$(( $(date +%s) - began ))
+  # A child still holding a killed call's output is alive when the script returns: the script didn't wait for it.
+  if [ -e "$d/fake/orphan" ] && ! kill -0 "$(cat "$d/fake/orphan")" 2>/dev/null; then orphan="gone"; fi
+  : > "$d/fake/done"
   # The script's last background process is gone once it returns (nothing of a watchdog left to act).
-  if [ "$code" = 0 ] && [ "$got" = "$4" ] && grep -qF -- "$5" "$d/err" && ! grep -qF -- "$6" "$d/err" \
-     && { [ -z "${7:-}" ] || grep -qxF -- "$7" "$d/fake/calls"; } && [ "$took" -lt 40 ]; then
+  if [ "$code" = 0 ] && [ "$got" = "$4" ] && grep -qF -- "$5" "$d/err" && grep -qF -- "${CASE_ALSO:-}" "$d/err" && ! grep -qF -- "$6" "$d/err" \
+     && { [ -z "${7:-}" ] || grep -qxF -- "$7" "$d/fake/calls"; } && [ -z "$orphan" ] && [ "$took" -lt 300 ]; then
     echo "ok   boot-sim.sh: $1"
   else
-    echo "FAIL boot-sim.sh: $1: exit $code (want 0), printed '$got' (want $4), log has '$5', not '$6'${7:+, calls have '$7'}, took ${took}s"
+    echo "FAIL boot-sim.sh: $1: exit $code (want 0), printed '$got' (want $4), log has '$5'${CASE_ALSO:+ and '$CASE_ALSO'}, not '$6'${7:+, calls have '$7'}, took ${took}s${orphan:+, and it waited for the child}"
     tail -8 "$d/err"; fails=$((fails + 1))
   fi
 }
 # gatefold#132 (job 128961815446): bootstatus hung on a device that was up; the old watchdog shut it down.
 real_case "bootstatus hangs on a booted device, its second bootstatus finishes: that device (gatefold#132)" \
   "1" "" dev1 "dev1 is booted; its second bootstatus finished" "did not boot"
+# bootstatus hangs here until the listing is asked, not on a count: a busy Mac can cut a call off before it is counted.
+CASE_REAL=1 FAKE_HANGS_UNTIL_LISTED=1 real_case "the same on real time" \
+  "" "" dev1 "dev1 is booted; its second bootstatus finished" "did not boot"
 # Listed Booted while the migration still runs (#57): the second bootstatus hangs too, so not that device.
 real_case "bootstatus hangs, and again on the second: shut down, the next attempt's device (#57)" \
   "1 2" "" dev2 "dev1 is listed Booted, but its second bootstatus did not finish clean" "dev2 is booted; its second" "shutdown dev1"
@@ -335,7 +359,7 @@ real_case "bootstatus hangs on a device that never booted: shut down, the next a
   "1" "dev1" dev2 "dev1 never booted" "dev1 is booted" "shutdown dev1"
 # A device listing that does not answer (run 42502520118): after a clean bootstatus it does not throw the device away;
 # after a hang it is asked once more, and if it still does not answer the device is taken as not booted.
-CASE_LIMIT=30 FAKE_LIST_HANGS="1" real_case "a clean bootstatus, then the listing hangs: that device, and it says so" \
+CASE_LIMIT=30 FAKE_LIST_HANGS="1" CASE_ALSO="simctl list devices -j hung past 3 s" real_case "a clean bootstatus, then the listing hangs: that device, and it says so" \
   "" "" dev1 "dev1: bootstatus finished clean; the device listing did not answer" "did not boot"
 FAKE_LIST_HANGS="1" real_case "bootstatus hangs, the listing hangs once, then answers Booted: rechecked, that device" \
   "1" "" dev1 "dev1 is booted; its second bootstatus finished" "state unknown"
@@ -355,11 +379,12 @@ CASE_LIMIT=30 CASE_SLICE=5 real_case "only the first slice passes -b; a slice th
 [ "$(head -1 "$real/only-the-first-slice-passes--b--a-slice-that-answered-logs-how-long-bootstatus-took/fake/calls" 2>/dev/null)" = "bootstatus dev1 -b" ] \
   && echo "ok   boot-sim.sh: the first ask passes -b" || { echo "FAIL boot-sim.sh: the first ask did not pass -b"; fails=$((fails + 1)); }
 # A killed bootstatus whose child still holds its output must not hold the boot (gatefold#227, probe 43007631651:
-# 60 s slices took 79 and 96 s). Before the fix this case waited out the child's 60 s and failed the 40 s bound. The
-# child's late "Failed" belongs to the call that was cut off: it must not reach a later call's output and reject dev1.
+# 60 s slices took 79 and 96 s). The child here lives until the case is over, or 5 min: a script that waits for it
+# fails. The child's late "Failed" belongs to the call that was cut off: it must not reach a later call's output and
+# reject dev1.
 FAKE_ORPHAN_HANGS="1" CASE_LIMIT=8 CASE_SLICE=1 real_case "a cut-off slice leaves a child holding its output: the next slice still runs at once" \
   "" "" dev1 "dev1: bootstatus finished after" "second bootstatus"
-# Calls 3 to 5 hang too, so a later call is running when the child writes.
+# Calls 2 to 5 hang too, so a later call is running when the child writes.
 FAKE_ORPHAN_HANGS="1" CASE_LIMIT=20 CASE_SLICE=1 real_case "a cut-off slice's child writes Failed later: kept out of later calls' output" \
   "2 3 4 5" "" dev1 "dev1: bootstatus finished after" "did not boot"
 # #57: a slice printed Failed and was cut off; the next one exits 0. Not that device.
@@ -378,17 +403,17 @@ CASE_LIMIT=4 CASE_SLICE=1 CASE_NOBOOT=1 real_case "no room for the early listing
 # none for this device type and runtime, a clone that fails, or a boot that doesn't finish in its short limit, the job
 # boots a new device exactly as it does with no cache: a cache miss never fails the boot.
 warm_set() { mkdir -p "$real/warm-$1/W1"; echo "W1 $2" > "$real/warm-$1/warm.txt"; echo "$real/warm-$1"; }
-CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
+CASE_LIMIT=30 CASE_WARM="$(warm_set hit "iPad-Pro-13 iOS-27-1")" real_case "a warm device for this type and runtime: cloned and booted, no new device" \
   "" "" warm1 "warm: warm1 booted" "a new device" "set clone W1 into $real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/devices"
 [ ! -e "$real/a-warm-device-for-this-type-and-runtime--cloned-and-booted--no-new-device/fake/created" ] \
   && echo "ok   boot-sim.sh: a warm device that boots creates no other" || { echo "FAIL boot-sim.sh: a warm device that booted still created one"; fails=$((fails + 1)); }
-CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_WARM="$(warm_set other "iPhone-Duo iOS-27-1")" real_case "the warm set holds another device type: a new device, as with no cache" \
   "" "" dev1 "warm: $real/warm-other holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
+CASE_LIMIT=30 CASE_WARM="$(warm_set old "iPad-Pro-13 iOS-27-0")" real_case "the warm set holds another runtime: a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 CASE_CALLS=30 CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
+CASE_LIMIT=30 CASE_WARM="$real/warm-missing" real_case "the cache missed (no warm set restored): a new device, as with no cache" \
   "" "" dev1 "holds no iPad-Pro-13 on iOS-27-1; a new device" "cloned"
-CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
+CASE_LIMIT=30 FAKE_CLONE_FAILS=1 CASE_WARM="$(warm_set clonefails "iPad-Pro-13 iOS-27-1")" real_case "the clone fails: a new device, as with no cache" \
   "" "" dev1 "warm: cloning W1 failed" "warm1"
 # The clone boots as any device does (gatefold#198). One never listed (gone at the 180 s listing) is deleted and a new
 # device boots.
@@ -411,9 +436,9 @@ done
 # One still coming up when its whole limit runs out is shut down and the boot fails there: no second device beside it,
 # whose storm doubled the clone's (gatefold#198). The listing is asked, hangs or not.
 for hang in "" 1; do
-  d="$real/warm-out-of-time-$hang"; mkdir -p "$d/fake"
+  d="$real/warm-out-of-time-$hang"; mkdir -p "$d/fake"; echo 0 > "$d/clock"
   got="$(PATH="$real/bin:$PATH" FAKE="$d/fake" FAKE_HANGS="1" FAKE_BOOTING=warm1 FAKE_LIST_HANGS="$hang" BOOT_SIM_BOOTSTATUS_LIMIT=2 \
-    BOOT_SIM_CONFIRM_LIMIT=2 BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 BOOT_SIM_WARM_SET="$(warm_set "oot$hang" "iPad-Pro-13 iOS-27-1")" \
+    BOOT_SIM_CONFIRM_LIMIT=2 BOOT_SIM_RECHECK_LIMIT=2 BOOT_SIM_LIST_LIMIT=2 BOOT_SIM_CLOCK="$d/clock" BOOT_SIM_WARM_SET="$(warm_set "oot$hang" "iPad-Pro-13 iOS-27-1")" \
     BOOT_SIM_DEVICES="$d/devices" "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$d/err")"; code=$?
   if [ "$code" = 1 ] && [ -z "$got" ] && [ ! -e "$d/fake/created" ] && grep -qxF "shutdown warm1" "$d/fake/calls" \
      && grep -qF "warm: warm1 was still coming up after 2 s; no second device beside it" "$d/err"; then
@@ -422,11 +447,11 @@ for hang in "" 1; do
     tail -6 "$d/err"; fails=$((fails + 1)); fi
 done
 # A clone that printed more than its UDID made a device anyway: it is deleted, and a new device boots.
-CASE_LIMIT=30 CASE_CALLS=30 FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
+CASE_LIMIT=30 FAKE_CLONE_NOISY=1 CASE_WARM="$(warm_set noisy "iPad-Pro-13 iOS-27-1")" real_case "the clone prints more than a UDID: that device deleted, a new device" \
   "" "" dev1 "warm: cloning W1 failed" "cloned as" "delete 0A1B2C3D-0000-4000-8000-00000000000F"
 # A limit override: a fraction is rounded down, not a crash; one that is not a number is refused.
 fr="$real/fraction"; mkdir -p "$fr/fake"
-if got="$(PATH="$real/bin:$PATH" FAKE="$fr/fake" BOOT_SIM_LIST_LIMIT=2.5 BOOT_SIM_BOOTSTATUS_LIMIT= \
+if got="$(PATH="$real/bin:$PATH" FAKE="$fr/fake" BOOT_SIM_LIST_LIMIT=60.5 BOOT_SIM_BOOTSTATUS_LIMIT= \
    "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$fr/err")" \
    && [ "$got" = dev1 ]; then echo "ok   boot-sim.sh: a fractional or empty limit override means the rounded value or the default"
 else echo "FAIL boot-sim.sh: a fractional or empty limit override: printed '$got'"; tail -3 "$fr/err"; fails=$((fails + 1)); fi
@@ -437,7 +462,7 @@ if [ "$code" = 2 ] && grep -q "a limit must be a number of seconds, not 'soon'" 
   echo "ok   boot-sim.sh: a limit override that is not a number is refused before any device is made"
 else echo "FAIL boot-sim.sh: a non-number limit override: exit $code (want 2)"; tail -3 "$fr/bad/err"; fails=$((fails + 1)); fi
 # The watchdog of a bootstatus that finished must not wake: the old one logged a false hang on most boots.
-for n in 1 2 3 4 5; do CASE_LIMIT=30 CASE_CALLS=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
+for n in 1 2 3 4 5; do CASE_LIMIT=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
 
 # Every boot keeps quiet-sim.labels' first-boot jobs from starting (gatefold#404): one --disabledJob per label.
 labels="$here/../.github/scripts/quiet-sim.labels"
