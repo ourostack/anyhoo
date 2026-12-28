@@ -627,8 +627,91 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
     }
 
+    /// The same in Slide, whose swipe counts no move: only its report says he left the page his words were read on. The
+    /// touch that brought it is still pending as the jump overtakes the report.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aSwipeNotYetKeptOutlivesAHungJumpAndALayoutChange(readInTime: Bool) async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { page.answerWords(); model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.noteInteraction()
+        model.noteDrag()
+        let report = Task { await model.locationDidChange(next) }
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the swipe is still reading its words")
+        let (jump, _) = try await aHungJumpInHisChapter(model, page)
+        if readInTime {
+            page.answerWords()
+            try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+            #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
+        }
+        beginReflow(model)
+        page.answerWords()
+        await report.value
+        let putsBack = startRestore(model)
+        #expect(putsBack?.progression == (readInTime ? next.locations.progression : nil), "the restore puts back \(putsBack?.progression ?? -1), and he swiped to \(at + 0.04)")
+        if putsBack != nil {
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
+        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
+        #expect(model.keeper.anchor?.progression == next.locations.progression)
+        page.refuse()
+        await jump.value
+    }
+
+    /// He taps to turn, which leaves a touch pending, and asks for a jump before the page is kept: the hung jump keeps it all
+    /// the same. Then he turns again while that page is being saved: the new page's words are read, and the next layout
+    /// change puts them back.
+    @Test(.timeLimit(.minutes(1))) func aTurnMadeAsAHungJumpsPageIsSavedKeepsItsOwnWords() async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        let after = old.copy(locations: { $0.progression = at + 0.08; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.noteInteraction()
+        model.userTurnedPage()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
+        let save = Save()
+        model.mappingWait = { await save.wait() }
+        let (jump, _) = try await aHungJumpInHisChapter(model, page)
+        page.answerWords()
+        try await until { save.began }
+        #expect(save.began, "the page he turned to isn't being kept")
+        page.currentLocation = after
+        model.userTurnedPage()
+        let report = Task { await model.locationDidChange(after) }
+        try await until { model.keeper.anchor?.progression == after.locations.progression }
+        #expect(model.keeper.anchor?.progression == after.locations.progression, "the words of the page before stayed his")
+        save.letGo = true
+        await report.value
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == after.locations.progression, "the layout change puts back the page before his last turn")
+        page.refuse()
+        await jump.value
+        try await until { savedPlace(app)?.locations.progression == after.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == after.locations.progression, "his last turn wasn't kept")
+    }
+
     nonisolated enum Began: String, CaseIterable { case beforeItWasGivenUp, afterItWasGivenUp }
     @MainActor private final class Veil { var isOver = false }
+    @MainActor private final class Save {
+        var began = false, letGo = false
+        func wait() async {
+            began = true
+            while !letGo { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+    }
 
     /// The same with the turned-to page's words not read yet as the layout change begins: those he has are the page
     /// before's, so nothing puts them back, and the page he is on is kept.

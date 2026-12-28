@@ -215,9 +215,9 @@ final class ReaderModel {
         await captureAnchor()
         guard !isClosed, moves != recordedMoves, let now = page?.currentLocation else { return }
         let movesNow = moves
-        recordingOwed = true
+        recordingOwedMove = moves
         await locationDidChange(now)
-        recordingOwed = false
+        recordingOwedMove = nil
         if moves == movesNow, !touchedSinceLocation { layoutOnly = true }
     }
 
@@ -3584,12 +3584,12 @@ final class ReaderModel {
                 self.owedJumpTarget = nil
                 let movesNow = self.moves
                 readerLog.notice("place: recorded the move a reflow held, at \(here.locations.totalProgression ?? -1, privacy: .public) moves \(self.moves, privacy: .public) recorded \(self.recordedMoves, privacy: .public)")
-                self.recordingOwed = true
+                self.recordingOwedMove = movesNow
                 // His move all the same when a leave's write still on its way has counted it as kept: judged already kept,
                 // his words were never written, and no later report could write them (gatefold#100). Not otherwise: a
                 // jump's file start is then still held back from being kept as its place (`isJumpsFileStart`).
                 await self.locationDidChange(here, hisMove: self.recordedMoves == self.moves, placeOnly: target != nil)
-                self.recordingOwed = false
+                self.recordingOwedMove = nil
                 // Kept: later reports with no move of his are the layout again.
                 if self.moves == movesNow, !self.touchedSinceLocation { self.layoutOnly = true }
             }
@@ -3633,7 +3633,9 @@ final class ReaderModel {
     /// next report, so a long scroll's later reports still count.
     @ObservationIgnored private var layoutOnly = false
     /// The owed place is being recorded: its words were just taken.
-    @ObservationIgnored private var recordingOwed = false
+    /// Only that move's: one he makes while it is being kept has words of its own to take.
+    private var recordingOwed: Bool { recordingOwedMove == moves }
+    @ObservationIgnored private var recordingOwedMove: Int?
 
     /// The saved place this reader opened on when it had no words (`init`): until the open's restore has
     /// landed or he has moved, a restore that finds the page elsewhere puts him back on it, once.
@@ -3968,7 +3970,7 @@ final class ReaderModel {
     /// it may not have moved.
     /// `given`: a place given to be kept (`asGiven`) stands as it is, with its own words when it has them.
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, given: Locator?, recheck: Bool) {
-        let movesNow = moves, reflow = reflowCount
+        let movesNow = moves, swipes = swipesReported, reflow = reflowCount
         Task { [weak self] in
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
@@ -3979,7 +3981,7 @@ final class ReaderModel {
                 && kept.text != self.wordsAsReflowSettled
             guard !jumpsWords, looked == .lost || looked == .wordless || (looked == .unread && turnedOrJumped) else {
                 // They are on the page he moved to.
-                if looked == .visible { self.anchorMove = max(self.anchorMove, movesNow) }
+                if looked == .visible { self.wordsRead(move: movesNow, swipes: swipes) }
                 // Never after a touch: the old words would be put back over the page he is swiping to.
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
                 return
@@ -3988,7 +3990,7 @@ final class ReaderModel {
                 self.keeper.userSettled(on: ReadingAnchor(href: given.href.string, progression: given.locations.progression ?? 0,
                                                           text: ReaderJS.normalize(text)))
                 self.anchorLocator = given
-                self.anchorMove = max(self.anchorMove, movesNow)
+                self.wordsRead(move: movesNow, swipes: swipes)
             } else {
                 guard await self.captureAnchor() != nil, self.moves == movesNow else { return }
             }
@@ -4150,6 +4152,9 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchedSinceLocation
+        // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
+        let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
+        if swipeReported { swipesReported += 1 }
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
@@ -4172,7 +4177,7 @@ final class ReaderModel {
             || (hisMove && moves != movesAsReflowSettled)
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time.
-        if recordingOwed {
+        if recordingOwed, !swipeReported {
             readerLog.notice("location of a move a reflow held; anchor just taken (reported \(Self.placeTag(locator), privacy: .public))")
         } else if let settled = reflowSettledAt, Date().timeIntervalSince(settled) < reflowReportWindow {
             // A reflow that ended with no words held (it gave up waiting for a book still loading) left nothing to
@@ -4487,7 +4492,7 @@ final class ReaderModel {
                                    text: ReaderJS.normalize(text))
         if keeper.reflowing != nil { keeper.turnUnderReflow(anchor) } else { keeper.userSettled(on: anchor) }
         anchorLocator = words.copy(locations: { $0.totalProgression = self.totalProgression(of: words) ?? $0.totalProgression })
-        anchorMove = moves
+        wordsRead(move: moves, swipes: swipesReported)
         readerLog.notice("reflow: his scroll, not yet reported as the device turned, is the place the restore puts back (at \(words.locations.progression ?? -1, privacy: .public))")
     }
 
@@ -4499,7 +4504,10 @@ final class ReaderModel {
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.
     @ObservationIgnored private var touchesSinceLocation = 0 {
-        didSet { if touchesSinceLocation == 0 { dragsSinceLocation = 0 } }
+        didSet {
+            if touchesSinceLocation == 0 { dragsSinceLocation = 0 }
+            if touchesSinceLocation > oldValue { touches += 1 }
+        }
     }
     /// Drags on the page since the last location report: a touch without one is a tap.
     @ObservationIgnored private var dragsSinceLocation = 0
@@ -4516,6 +4524,8 @@ final class ReaderModel {
         before.map { $0.href != now.href || $0.locations.progression != now.locations.progression } ?? true
     }
     var touchedSinceLocation: Bool { touchesSinceLocation > 0 }
+    /// Every touch counted there, never cleared.
+    @ObservationIgnored private var touches = 0
     /// `moves` at the last location report: a report with none since is no turn or jump of his.
     @ObservationIgnored private var movesAtLastReport = 0
     /// This report came from the layout (see `locationDidChange`).
@@ -4559,7 +4569,7 @@ final class ReaderModel {
         let putBack = beneathOpen && keeper.reflowing == nil && turnTakenByReflow?.turn == beneathTurns
             && turnTakenByReflow.map { $0.hisMoves + 1 == hisMoves } == true
             ? anchorLocator.flatMap { $0.text.highlight != nil ? $0 : nil } : nil
-        if taken || putBack != nil { anchorMove = moves }
+        if taken || putBack != nil { wordsRead(move: moves, swipes: swipesReported) }
         // Landed with no reflow under way: the page's first words, read on the page beneath once the turn moved, are his
         // anchor now, not once this landing's own read has come back. A turn of the iPad straight after the landing
         // begins its reflow at once, and its restore put back the page he turned from while that read waited on a busy
@@ -4568,7 +4578,7 @@ final class ReaderModel {
         if beneathOpen, keeper.reflowing == nil, putBack == nil, let words = beneathWordsRead, let text = words.text.highlight {
             keeper.userSettled(on: ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0,
                                                  text: ReaderJS.normalize(text)))
-            anchorMove = moves
+            wordsRead(move: moves, swipes: swipesReported)
         }
         beneathOpen = false
         turnFalling = false
@@ -4715,7 +4725,7 @@ final class ReaderModel {
         keeper.turnUnderReflow(ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0,
                                              text: words.text.highlight.map(ReaderJS.normalize)))
         anchorLocator = words
-        if turnLandedUnderReflow == moves { anchorMove = moves }
+        if turnLandedUnderReflow == moves { wordsRead(move: moves, swipes: swipesReported) }
         turnTakenByReflow = (turn: under.turn, reflow: under.reflow, hisMoves: hisMoves)
         readerLog.notice("reflow: his turn under way; the restore puts back its page at \(Self.placeTag(words), privacy: .public)")
     }
@@ -4822,6 +4832,10 @@ final class ReaderModel {
         var unkept: Int?
         /// `moves` with this jump counted.
         var move = 0
+        /// `swipesReported`, `touches` and `drags` as he asked.
+        var swipes = 0
+        var touches = 0
+        var drags = 0
         /// A reflow's restore gave way to it while it was out.
         var restoreGaveWay = false
         /// A reflow ended before its place was kept, its own report still to come.
@@ -4845,12 +4859,16 @@ final class ReaderModel {
     private func hisJumpBegins(toward: String?, before: Int) -> Int {
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
         // A jump before it that never left his page left the move before that one as his page's.
-        let his = jumpThatStayed?.move == before ? jumpThatStayed?.pageMove : before
-        if let his, his > 0 {
+        let his = (jumpThatStayed?.move == before ? jumpThatStayed?.pageMove : before) ?? 0
+        let swipeUnread = anchorSwipes < swipesReported
+        if his > 0 || swipeUnread {
             hisJump?.pageMove = his
-            if recordedMoves < his { hisJump?.unkept = his }
+            if recordedMoves < his || swipeUnread { hisJump?.unkept = his }
         }
         hisJump?.move = before + 1
+        hisJump?.swipes = swipesReported
+        hisJump?.touches = touches
+        hisJump?.drags = drags
         return hisSteps
     }
 
@@ -4897,6 +4915,9 @@ final class ReaderModel {
         hisJump?.hangs = true
         hisJump?.restoreGaveWay = false
         hisJump?.reflowEnded = false
+        // A touch from before he asked brought him to this page, by a turn or a swipe whose report the jump overtook: it is
+        // no newer move of his.
+        if touches == jump.touches, drags == jump.drags { touchesSinceLocation = 0 }
         hisWordsStand(after: jump)
         Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() }
     }
@@ -4908,18 +4929,18 @@ final class ReaderModel {
         // Just after a layout change its place was kept at once, and its words are still to be read.
         guard let jump = hung(), let pageMove = jump.pageMove, jump.unkept != nil || leftAPageUnread(jump), !isClosed, !isWarming, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation else { return }
         // Asked straight after the turn, the jump can hang before the turned-to page's words are read.
-        if anchorMove < pageMove || anchorLocator?.locations.progression != keeper.anchor?.progression
+        if leftAPageUnread(jump) || anchorLocator?.locations.progression != keeper.anchor?.progression
             || anchorLocator?.href.string != keeper.anchor?.href {
             await captureAnchor()
         }
-        guard hung()?.count == jump.count, hung()?.unkept == jump.unkept, anchorMove >= pageMove, !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
+        guard hung()?.count == jump.count, hung()?.unkept == jump.unkept, !leftAPageUnread(jump), !isClosed, !placeOwed, keeper.reflowing == nil, !touchedSinceLocation, let words = anchorLocator else { return }
         hisJump?.unkept = nil
         let move = moves
         readerLog.notice("place: the page he was on as he asked for a jump that hangs is kept, at \(Self.placeTag(words), privacy: .public)")
         layoutOnly = false
-        recordingOwed = true
+        recordingOwedMove = move
         await locationDidChange(words, hisMove: true, placeOnly: true)
-        recordingOwed = false
+        recordingOwedMove = nil
         guard moves == move, hung() != nil, !touchedSinceLocation else { return }
         layoutOnly = true
         if recordedMoves == move { recordedMoves = pageMove }
@@ -4935,9 +4956,11 @@ final class ReaderModel {
         return abs(at - to) < abs(at - left)
     }
 
-    /// The page he asked for the jump from is one he had just turned to, and its words were never read: the words kept
+    /// The page he asked for the jump from is one he had just turned or swiped to, and its words were never read: the words kept
     /// are the page before's, which no layout change may put back.
-    private func leftAPageUnread(_ jump: HisJump) -> Bool { jump.pageMove.map { anchorMove < $0 } ?? false }
+    private func leftAPageUnread(_ jump: HisJump) -> Bool {
+        anchorSwipes < jump.swipes || jump.pageMove.map { anchorMove < $0 } ?? false
+    }
 
     /// The jump didn't leave his page, or hasn't.
     private func hisWordsStand(after jump: HisJump) {
@@ -5086,7 +5109,7 @@ final class ReaderModel {
     @discardableResult
     func captureAnchor() async -> ReadingAnchor? {
         guard keeper.reflowing == nil, !deferAnchorWhileBareOwed() else { return nil }
-        let move = moves
+        let move = moves, swipes = swipesReported
         guard let (anchor, anchorLoc) = await page?.currentAnchor(), keeper.reflowing == nil,
               !deferAnchorWhileBareOwed() else { return nil }
         if await readOffThePlaceTheGuardHolds(anchor) { return nil }
@@ -5094,7 +5117,7 @@ final class ReaderModel {
         keeper.userSettled(on: anchor)
         if keeper.anchor == anchor {
             anchorLocator = anchorLoc
-            anchorMove = max(anchorMove, move)
+            wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
             if hisJump?.isBack == true { hisJump = nil }
         }
@@ -5133,6 +5156,14 @@ final class ReaderModel {
     /// The newest move whose page his words (`anchorLocator`) were read on: an older one than his last turn means they are
     /// still the words of the page he turned from.
     @ObservationIgnored private var anchorMove = 0
+    /// The swipes and scrolls of his reported so far, and how many had been as those words were read.
+    @ObservationIgnored private var swipesReported = 0
+    @ObservationIgnored private var anchorSwipes = 0
+
+    private func wordsRead(move: Int, swipes: Int) {
+        anchorMove = max(anchorMove, move)
+        anchorSwipes = max(anchorSwipes, swipes)
+    }
 
     /// The cover is putting the open's place with no words back (`putBackBarePlaceUnderCover`) and he hasn't moved:
     /// the page beneath is where Readium first put it, the chapter's start on CI's starved iPad, not his place.
