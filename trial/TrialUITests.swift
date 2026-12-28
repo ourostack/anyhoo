@@ -112,6 +112,18 @@ final class TrialUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: back ? 0.15 : 0.85, dy: y))
             .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: back ? 0.85 : 0.15, dy: y)))
     }
+    /// Picks another page turn in Your Page.
+    private func pageTurn(_ name: String) -> Bool {
+        guard controls() else { return false }
+        el("reader.appearance").tap()
+        guard wait(8, { el("appearance.pageTurn").exists }) else { return false }
+        el("appearance.pageTurn").tap()
+        let choice = app.buttons[name].firstMatch
+        guard wait(8, { choice.exists }) else { return false }
+        choice.tap()
+        for id in ["appearance.close", "appearance.back"] where app.buttons[id].exists { app.buttons[id].tap(); break }
+        return true
+    }
     private func down() { if controlsUp { tap(0.5); _ = wait(5) { !controlsUp } } }
     private var ended: Bool { el("endLeaf").exists }
     private func since(_ d: Date) -> String { String(format: "%.1f", Date().timeIntervalSince(d)) }
