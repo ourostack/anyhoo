@@ -6138,7 +6138,7 @@ final class ReaderModel {
             }
             beforeLandingWrite?()
         }
-        if awaitedJump?.move == move { awaitedJump?.namesItsPage = true }
+        if landed, awaitedJump?.move == move { awaitedJump?.namesItsPage = true }
         await locationDidChange(here, hisMove: leftOnItsWay, asGiven: leftOnItsWay || !named)
         if leftOnItsWay {
             if landed, claimedMove == move { claimedMove = nil }
