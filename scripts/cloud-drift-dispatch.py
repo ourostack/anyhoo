@@ -94,6 +94,11 @@ def is_copilots(pr):
     return pr["headRefName"].startswith("copilot/") and not pr["isCrossRepository"]
 
 
+def merging(pr):
+    """Set to merge, or in the merge queue, where GitHub clears autoMergeRequest."""
+    return bool(pr.get("autoMergeRequest") or pr.get("queued"))
+
+
 def refs(pr, drift):
     """The drift issues a pull request is for."""
     linked = {r["number"] for r in pr.get("closingIssuesReferences") or []}
@@ -115,7 +120,7 @@ def plan(issues, prs, facts, recent=0):
     """The actions for one pass, as (verb, number, detail) tuples. Pure, for the selftest.
 
     issues: open cloud-drift issues (number, labels, assignees, closed_fix). prs: open pull requests by Copilot
-    (number, title, isDraft, headRefOid, labels, body, closingIssuesReferences, autoMergeRequest).
+    (number, title, isDraft, headRefOid, labels, body, closingIssuesReferences, autoMergeRequest, queued).
     facts[pr number]: {"waiting": [run ids awaiting approval], "gate": (state, description) or None,
     "failed": [names of failed checks other than the gate], "marks": [markers already posted],
     "files": [paths the pull request changes]}. recent: drift fixes auto-merged, or set to, in the
@@ -168,7 +173,7 @@ def plan(issues, prs, facts, recent=0):
             acts.append(("request-gate", n, sha))  # labelled before the gate existed, or its request was lost
         elif state == "error" and f"rerun {sha}" not in marks:
             acts.append(("rerun-gate", n, sha))
-        elif state == "success" and PASSED in labels and not pr.get("autoMergeRequest"):
+        elif state == "success" and PASSED in labels and not merging(pr):
             if merges >= 1:
                 continue  # waits for the window; a later pass merges it
             acts.append(("auto-merge", n, None))
@@ -184,12 +189,26 @@ def plan(issues, prs, facts, recent=0):
     return acts
 
 
+def queue():
+    """The numbers of the pull requests in main's merge queue. `gh pr list` has no field for it."""
+    owner, name = REPO.split("/")
+    found = ghj("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f",
+                "query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:\"main\")"
+                "{entries(first:100){nodes{pullRequest{number}}}}}}")
+    entries = ((found["data"]["repository"]["mergeQueue"] or {}).get("entries") or {}).get("nodes") or []
+    return {e["pullRequest"]["number"] for e in entries if e.get("pullRequest")}
+
+
 def gather():
     issues = ghj("issue", "list", "-R", REPO, "--label", DRIFT, "--state", "open",
                  "--json", "number,labels,assignees") or []
     fields = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,labels,body,closingIssuesReferences,autoMergeRequest,closedAt"
     prs = [p for p in ghj("pr", "list", "-R", REPO, "--state", "open", "--json", fields) or []
            if is_copilots(p)]
+    if prs:
+        queued = queue()
+        for p in prs:
+            p["queued"] = p["number"] in queued
     if issues:
         closed = [p for p in ghj("pr", "list", "-R", REPO, "--search", "is:closed is:unmerged head:copilot/", "--json", fields) or []
                   if is_copilots(p)]
@@ -215,7 +234,7 @@ def gather():
     merged = ghj("pr", "list", "-R", REPO, "--state", "merged", "--label", FIX, "--limit", "20",
                  "--json", "mergedAt", "-q", "[.[].mergedAt]") or []
     recent = sum(1 for t in merged if datetime.fromisoformat(t.replace("Z", "+00:00")) > since)
-    recent += sum(1 for p in prs if p.get("autoMergeRequest") and FIX in names(p.get("labels")))
+    recent += sum(1 for p in prs if merging(p) and FIX in names(p.get("labels")))
     return issues, prs, facts, recent
 
 
@@ -350,6 +369,7 @@ def selftest():
     assert plan_([issue], [gated], {60: {"marks": ["gate a1"]}}) == []
     assert plan_([issue], [dict(gated, labels=L(FIX, PASSED))], {60: {"gate": ("success", "ok")}}) == [("auto-merge", 60, None)]
     assert plan_([issue], [dict(gated, labels=L(FIX, PASSED), autoMergeRequest={"x": 1})], {60: {"gate": ("success", "ok")}}) == []
+    assert plan_([issue], [dict(gated, labels=L(FIX, PASSED), queued=True)], {60: {"gate": ("success", "ok")}}) == []
     # A failure goes back to Copilot once per head, then to a person after MAX_TRIES.
     acts = plan_([issue], [gated], {60: {"gate": ("failure", "Live canary failed: download"), "failed": ["Package tests"]}})
     assert acts[0][0] == "retry" and acts[0][2][0] == "a1" and "Package tests" in acts[0][2][1] and "download" in acts[0][2][1], acts
@@ -379,6 +399,19 @@ def selftest():
     two = plan_([issue, dict(issue, number=51)], [passed, dict(passed, number=61, body="Fixes #51")],
                {60: {"gate": ("success", "ok")}, 61: {"gate": ("success", "ok")}})
     assert [a for a in two if a[0] == "auto-merge"] == [("auto-merge", 60, None)], two
+    # A queued fix uses up the window, so gather counts it though its autoMergeRequest is empty.
+    listed = [dict(passed, number=n, headRefName="copilot/fix", isCrossRepository=False) for n in (60, 61)]
+
+    def github(*args):
+        if args[:2] == ("api", "graphql"):
+            return {"data": {"repository": {"mergeQueue": {"entries": {"nodes": [{"pullRequest": {"number": 60}}]}}}}}
+        return listed if args[:2] == ("pr", "list") and "open" in args else None
+    real_ghj, globals()["ghj"] = ghj, github
+    try:
+        _, prs, _, recent = gather()
+    finally:
+        globals()["ghj"] = real_ghj
+    assert ([p["queued"] for p in prs], recent) == ([True, False], 1), (prs, recent)
     assert "Fixes #50" in INSTRUCTIONS.replace("{issue}", "50")
     print("cloud-drift-dispatch selftest ok")
     return 0
