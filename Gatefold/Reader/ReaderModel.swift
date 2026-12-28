@@ -3522,6 +3522,8 @@ final class ReaderModel {
         // The page now showing names its own chapter in the running head (a spread opened onto a
         // place is laid out by the reflow, after the first look at the words).
         Task { _ = await page?.currentAnchor() }
+        // A link's heading, whose search can run out while a long layout change holds it off.
+        if linkHeading != nil { Task { [weak self] in await self?.findLinkHeading() } }
         // A jump of his not yet kept still has its own report to come, and that one is his; with none to come after all,
         // reports are the layout's again (`hisJumpEnds`).
         if !placeOwed {
