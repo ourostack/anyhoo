@@ -4286,7 +4286,7 @@ final class ReaderModel {
     /// swiped, which has its own write. The file's start counts: the entry can be there, and the wait would keep it too.
     private var pageOfAJumpNotReported: (target: Locator, move: Int, from: Locator?)? {
         guard let jump = awaitedJump, jump.isBack, sharesItsFileUnplaced, let href = jump.href, recordedMoves != moves || leaveWriteMove == moves,
-              page?.isLoadingChapter != true, !turnFalling, moveUnkept?.move != moves,
+              page?.isLoadingChapter != true, !turnFalling, !(beneathOpen && page?.isTurning == true), moveUnkept?.move != moves,
               swipeBeingSaved?.move != moves, let named = page?.currentLocation,
               let shown = (page?.isUnderHisHand == true ? pageUnderHisHand(naming: named) : placeAsShown(naming: named)) ?? (screenShows(named) ? named : nil),
               ContentsIndex.sameResource(shown.href.string, href) else { return nil }
