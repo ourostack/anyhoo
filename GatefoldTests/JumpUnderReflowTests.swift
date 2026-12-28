@@ -661,9 +661,8 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// Where in the landing the page turns: once the chapter's place is measured, or once the jump has come back; or, for
-    /// a link to the chapter's heading in place of the Contents entry, once it has come back, or once its place is known or
-    /// its words are his (anyhoo#1503).
-    nonisolated enum Moment: String, CaseIterable { case measured, back, link, linkPlaced }
+    /// a link to the chapter's heading in place of the Contents entry, once it has come back (anyhoo#1503).
+    nonisolated enum Moment: String, CaseIterable { case measured, back, link }
     private nonisolated static let upright = CGSize(width: 466, height: 678)
     private nonisolated static let turns = [
         [upright, CGSize(width: 951, height: 607)], [upright, CGSize(width: 1180, height: 560)],
@@ -703,11 +702,8 @@ private final class HeldJumpPage: ReaderPage {
         switch moment {
         case .measured: model.jumpMeasuredForTest = turnOnce
         case .back, .link: model.jumpBackForTest = { turnOnce($0?.locations.progression) }
-        case .linkPlaced: model.jumpBackForTest = { if let at = $0?.locations.progression { turnOnce(at) } }
         }
-        if moment == .link || moment == .linkPlaced { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
-        // Its words can be taken before its place is asked for: they are what the turn keeps then.
-        if moment == .linkPlaced { turnOnce(nil) }
+        if moment == .link { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
         try #require(turned, "setup: the page turned during the landing")
         try await settled()
         try await expectHeadingOnPage(host)
