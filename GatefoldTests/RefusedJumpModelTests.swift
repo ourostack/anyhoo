@@ -370,6 +370,28 @@ final class RefusingPage: ReaderPage {
         o.model.close()
     }
 
+    /// In Scroll, a chapter the open hadn't placed yet, picked and refused while its file was still being read for its place:
+    /// that read must not make it his place after all (#1604).
+    @Test func aContentsJumpThatNeverWentIsNotPlacedByItsFileReadLater() async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = .scroll }
+        let here = place(o, 0.5, total: 0.32)
+        o.model.userTurnedPage()
+        o.page.currentLocation = here
+        await o.model.locationDidChange(here)
+        await o.model.turnLook?.value
+        try #require(o.saved?.locations.progression == 0.5, "his turn wasn't kept")
+        o.page.outcomes = [.gaveUp]
+        let file = try #require(o.publication.readingOrder.first { $0.href.contains("-h-11.htm") })
+        let link = ReadiumShared.Link(href: file.url().string + "#chap06", mediaType: .xhtml)
+        await o.model.go(to: TOCEntry(id: 0, title: "Chapter 6", level: 0, link: link, progression: 0.4))
+        try #require(o.page.paths == [.contents])
+        await o.model.chosenEntryRead?.value
+        o.model.close()
+        #expect(o.saved?.href.string == here.href.string, "a chapter he never reached was kept as his place")
+        #expect(o.saved?.locations.progression == 0.5)
+    }
+
     enum AfterTheSwipe: String, CaseIterable, Sendable { case nothing, aJumpThatHangs, aJumpRefused }
 
     /// He swipes, and before the new page's words are read he closes the book, with or without a jump in between that
