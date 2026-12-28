@@ -34,7 +34,7 @@ struct BookOpenerStartTests {
         // Asked in a cancelled task, a held ask ends at once.
         func isHeld() async -> Bool {
             let before = BookOpener.stallForTest.withLock { $0.held }
-            let ask = Task { _ = await picture.stream(range: nil) { _ in } }
+            let ask = Task { _ = await picture.stream(range: nil) { @Sendable _ in } }
             ask.cancel()
             await ask.value
             return BookOpener.stallForTest.withLock { $0.held } > before
