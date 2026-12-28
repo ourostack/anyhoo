@@ -157,6 +157,19 @@ enum ReaderJS {
         const into = Math.abs(document.scrollingElement.scrollLeft);
         return into + (rightToLeft() ? window.innerWidth - rect.right : rect.left);
       }
+      // The column break (`pinToTop`, `pinPage`) that parts `el` from its first words, or null when none does. Such a break
+      // starts the page those words are on, while the box of `el` still starts on the page before (anyhoo#1601). A picture
+      // that `el` names, itself or as its anchor, stays its place.
+      function brokenOff(el) {
+        const pin = document.getElementById("gatefold-pin");
+        if (!pin || !(el.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING)) { return null; }
+        const before = document.createRange();
+        before.setStartBefore(el);
+        before.setEndBefore(pin);
+        if (norm(before.toString())) { return null; }
+        if (!el.contains(pin) && before.cloneContents().querySelector("img, svg, video, audio, canvas, object, table, hr, math")) { return null; }
+        return pin;
+      }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
         if (!r || !r.startContainer || r.startContainer.nodeType !== Node.TEXT_NODE) { return null; }
@@ -411,8 +424,7 @@ enum ReaderJS {
             const onScreen = r.width + r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
             return onScreen ? 0 : null;
           }
-          const rect = el.getBoundingClientRect();
-          return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
+          return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
         },
         // Which page of the spread `quote` starts on: 0 left, 1 right, -1 before the spread, 2 after it.
         sideOf: function (quote) {
