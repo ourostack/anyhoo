@@ -395,7 +395,8 @@ enum ReaderJS {
         // Where the element `id` (or old-style `name`) starts in this resource, as the progression that
         // puts its page on screen (paginated). Null until the resource has loaded and is laid out in
         // columns (a long file still one screen wide would give a place in the wrong layout); -1 once it
-        // is, and there is no such element or it isn't drawn (`display: none`), so it has no place.
+        // is, and there is no such element, or it isn't drawn (`display: none`): its box reads 0 wherever the page
+        // is, so it would name whatever page is on screen.
         progressionOfId: function (id) {
           if (document.readyState !== "complete") { return null; }
           const se = document.scrollingElement;

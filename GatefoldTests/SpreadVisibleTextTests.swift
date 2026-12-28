@@ -86,19 +86,27 @@ struct SpreadVisibleTextTests {
         #expect(text?.hasPrefix("Heading Nineteen.") == true, "the words on screen start with the left page's")
     }
 
-    /// A link's element that isn't drawn has no place on any page, on a file of one page or of many: null, as while the
-    /// file still loads, had the link ask for it until its limit (anyhoo#1503). An empty anchor, as most books mark a
-    /// note with, is drawn.
-    @Test(arguments: [10, 400]) func anElementNotDrawnHasNoPlace(words: Int) async throws {
-        let html = Self.html(columns: 1, picture: false, words: words)
-            .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2><a id=\"empty\"></a>")
+    /// anyhoo#1535: an element the book hides has no place. Its box reads 0 wherever the page is, so it named the page on
+    /// screen, and folding took that for the heading he had picked. An empty anchor is drawn, and has one.
+    @Test func anElementTheBookHidesHasNoPlace() async throws {
+        let html = Self.html(columns: 2, picture: false, words: 400)
+            .replacingOccurrences(of: "</body>", with: "<p><a id=\"empty\"></a>last words</p><p id=\"hidden\" style=\"display: none\">a note</p></body>")
+        let (window, web) = try await load(html, columns: 2)
+        defer { window.isHidden = true }
+        let found = await eval(web, ReaderJS.progressionOfId("empty")) as? Double, empty = try #require(found)
+        #expect(empty > 0, "an empty anchor further on has a place")
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
+    }
+
+    /// Nor on a file of one page, where null, as while the file still loads, had a link ask for it until its limit (anyhoo#1503).
+    @Test func anElementNotDrawnOnAFileOfOnePageHasNoPlace() async throws {
+        let html = Self.html(columns: 1, picture: false, words: 10)
+            .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2>")
         let (window, web) = try await load(html, columns: 1)
         defer { window.isHidden = true }
         let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
         #expect(hidden == -1)
-        let found = await eval(web, ReaderJS.progressionOfId("empty")) as? Double
-        let empty = try #require(found, "the empty anchor has no place")
-        #expect(empty >= 0 && empty < 0.1, "the empty anchor is at \(empty)")
     }
 
     /// A chapter's own web view, turned or jumped into on a spread before the reader has told it the
