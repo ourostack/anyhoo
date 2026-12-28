@@ -312,6 +312,53 @@ final class DriftingPage: ReaderPage {
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(jump): the next fold puts back the page he left")
     }
 
+    /// A link into another chapter hangs through a fold, and he swipes on in the page still shown: that page is his, with
+    /// its words, so the next fold puts it back and not the one before it.
+    @Test func aSwipeOnThePageAJumpNeverLeftKeepsItsWords() async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.reflowReportWindow = 0
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        await f.model.follow(ReadiumShared.Link(href: try Self.nextChapter(f).href.string + "#note-3"))
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        try await Task.sleep(for: .milliseconds(200))
+        let swiped = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.5 })
+        f.model.noteInteraction()
+        f.page.words = Self.nextWords
+        f.page.currentLocation = swiped
+        await f.model.locationDidChange(swiped)
+        for _ in 0..<40 where f.model.keptPlace?.locations.progression != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keptPlace?.locations.progression == 0.5, "the page he swiped to isn't his place")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the next fold puts back the page before his swipe")
+    }
+
+    /// A Contents entry partway into another chapter never gets there through a fold, and he opens Contents again: the page
+    /// still shown is his, as the new layout cuts it, not a report of a page he left.
+    @Test func thePageHeTakesBackFromAContentsJumpIsHis() async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .curl }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        let link = ReadiumShared.Link(href: try Self.nextChapter(f).href.string + "#part-2")
+        let jump = Task { await f.model.go(to: TOCEntry(id: 900, title: "Partway in", level: 0, link: link, progression: 0.33)) }
+        try await Task.sleep(for: .milliseconds(200))
+        let relaid = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.404 })
+        f.page.words = "a line the new layout put at the top of his page"
+        f.page.currentLocation = relaid
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.contentsOpened()
+        await jump.value
+        for _ in 0..<40 where f.model.keptPlace?.locations.progression != 0.404 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keptPlace?.href.string == relaid.href.string && f.model.keptPlace?.locations.progression == 0.404,
+                "the page he took back isn't his place")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(f.page.words), "its words aren't his")
+    }
+
     /// He swipes just after a fold, and the page's script still answers with the page he left as Readium names the next:
     /// nobody puts the old words back over the page he is swiping to.
     @Test func aSwipeJustAfterAReflowIsNotPulledBack() async throws {
