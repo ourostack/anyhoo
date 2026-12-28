@@ -1593,7 +1593,7 @@ import Testing
             await withCheckedContinuation { gate.held = $0 }
         }
         let taking = Task { await f.model.acceptSuggestion() }
-        for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
+        await Self.yieldWhile { gate.held == nil }
         try #require(gate.held != nil, "the landing's record was never on its way")
         let landedAt = try #require(f.page.currentLocation?.locations.totalProgression)
         // He turns to another page meanwhile: Readium moves itself and tells the reader.
@@ -1648,7 +1648,7 @@ import Testing
         let hung = Task { await f.model.goBack() }
         for _ in 0..<100 where f.page.jumps.count == before { await Task.yield() }
         #expect(f.page.jumps.count == before + 1 && f.model.isGoingBack, "Back's jump never started")
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "a hung Back left Back dead")
         f.page.holdsJumps = false
         await f.model.goBack()
@@ -2670,7 +2670,7 @@ import Testing
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
         await Self.yieldWhile { !f.model.isGoingBack }
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.holdsJumps = false
         // He jumps somewhere else meanwhile (Back would go to the same place as the hung one).
@@ -2713,7 +2713,7 @@ import Testing
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
         await Self.yieldWhile { !f.model.isGoingBack }
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         try #require(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.currentLocation = next
         f.model.noteInteraction()
@@ -2751,7 +2751,7 @@ import Testing
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
         await Self.yieldWhile { !f.model.isGoingBack }
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         try #require(!f.model.isGoingBack, "the hung Back was never freed")
         var ends = from
         let start = target.copy(locations: { $0.progression = 0; $0.position = nil; $0.totalProgression = from - 0.01 })
@@ -2794,7 +2794,7 @@ import Testing
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
         await Self.yieldWhile { !f.model.isGoingBack }
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         // He turns (or swipes) to the next page meanwhile: Readium moves itself and tells the reader.
         let next = try #require(await S.locate(f.publication, 0.72))
@@ -2842,7 +2842,7 @@ import Testing
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
         await Self.yieldWhile { !f.model.isGoingBack }
-        await Self.yieldWhile { f.model.isGoingBack }
+        for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.holdsJumps = false
         f.page.reportsBeforeReturn = true
@@ -3008,16 +3008,16 @@ import Testing
         try #require(f.model.screenPage(atTotal: here) != nil, "no screen page for his page")
     }
 
+    /// Yields while `waiting`: a move finds its place off the main actor, in real time, so a count of yields ran out
+    /// before it on a slow runner (anyhoo#1588).
+    private static func yieldWhile(_ waiting: () -> Bool) async {
+        let guardian = HangGuard(.seconds(60))
+        while waiting(), !guardian.hasPassed { await Task.yield() }
+    }
+
     /// Work that runs on its own tasks (a turn's write, a late Back's report) lands in its own time: wait
     /// until `done` holds, in reads 10 ms apart for at most 2 s, then a quiet 100 ms more so a late
     /// wrong write still shows in the checks that follow.
-    /// Yields while `waiting`, up to 10 s: a jump finds its place off the main actor, in real time, so a count of yields
-    /// ran out before it on a slow runner (anyhoo#1588).
-    private static func yieldWhile(_ waiting: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while waiting(), ContinuousClock.now < deadline { await Task.yield() }
-    }
-
     private static func settle(_ done: () -> Bool) async {
         for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
         try? await Task.sleep(for: .milliseconds(100))
