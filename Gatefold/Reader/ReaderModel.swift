@@ -3003,7 +3003,16 @@ final class ReaderModel {
     /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
     /// on, whatever write was still to come goes over it. A turn since the swipe is newer, and has its own (`keepTurnNow`).
     private func keepSwipeNow() {
-        guard let swipe = moveUnkept else { return }
+        guard let swipe = moveUnkept else {
+            // Its words are read and its write is under way, waiting for the exact position (`writeStillToCome`). That
+            // write still follows.
+            guard let place = writeStillToCome, keptPlace.map({ Self.samePage($0, place) }) != true,
+                  let json = try? place.jsonString() else { return }
+            writeAtOnce(place, json, as: "a place whose own write is under way, on leaving")
+            // As its own early save counts it (`unmappedPlaceWait`), which now has nothing to do.
+            placeKeptUnmappedFor = max(placeKeptUnmappedFor, newestWrittenMove)
+            return
+        }
         swipeUnkept = nil
         turnUnkept = nil
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
@@ -3024,6 +3033,13 @@ final class ReaderModel {
         return turn
     }
 
+    /// The newest place write under way: its place is chosen, and its exact position is still being mapped.
+    @ObservationIgnored private var writeOnItsWay: (place: Locator, move: Int, write: Int)?
+    /// Its place, unless a newer write has taken over or it has landed.
+    private var writeStillToCome: Locator? {
+        writeOnItsWay.flatMap { $0.move == newestWrittenMove && $0.write == placeWrites ? $0.place : nil }
+    }
+
     private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
         placeRecords += 1
         if LaunchOptions.isUITest {
@@ -3042,7 +3058,7 @@ final class ReaderModel {
     private func noteTargetLeftFor(_ target: Locator) {
         guard targetLeftFor?.move != moves else { return }
         let turn = turnPlaceOnItsWay.flatMap { $0.move > placeWrittenFor ? $0.place : nil }
-        targetLeftFor = (target, moves, moveUnkept?.place ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
+        targetLeftFor = (target, moves, moveUnkept?.place ?? writeStillToCome ?? turn ?? keptPlace, lastReported, recordedMoves, placeOwed)
     }
 
     /// His jump of `move` never went, so where it was bound is never his place (anyhoo#1533): not on leaving from now, and
@@ -3660,6 +3676,7 @@ final class ReaderModel {
     /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
     /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
+        if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
         readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
         touchesSinceLocation = 0
@@ -4307,6 +4324,11 @@ final class ReaderModel {
             return
         }
         if pageReady, !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isOfThePageHisJumpLeaves(locator) {
+            // His swipe from just before the jump, reported only now: his place again should the jump never go.
+            if touchedBeforeJump?.jump == hisSteps, Self.pageMoved(lastReported, locator) {
+                swipeUnkept = (locator, moves - 1, report)
+                swipeReportedInJump = (locator, hisSteps)
+            }
             readerLog.notice("place: a report of the page his jump is leaving (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
             return
         }
@@ -4534,6 +4556,7 @@ final class ReaderModel {
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
         touchesSinceLocation = 0
+        touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
         // Cloud's "here" and the scrubber read `location`, so it names the page on screen, not
@@ -4636,6 +4659,8 @@ final class ReaderModel {
             let recordsBefore = placeRecords
             // His turn's place, for a leave before this write lands (`keepTurnNow`).
             if lastTurnMove == keeping { turnPlaceOnItsWay = (keeping, here) }
+            if !leaving { writeOnItsWay = (here, keeping, write) }
+            defer { if writeOnItsWay?.write == write { writeOnItsWay = nil } }
             await placeWriteWait()
             // UI tests: a turn's write never lands, as on a device that ends Gatefold first (gatefold#301).
             if LaunchOptions.holdTurnWrites, lastTurnMove == keeping {
@@ -5138,9 +5163,22 @@ final class ReaderModel {
     /// `counted`: false for one that counts its move only once it lands.
     private func hisJumpBegins(toward: String?, counted: Bool = true) -> Int {
         if counted { noteJumpFiles(toward: toward) }
+        // A jump of his still out, which this one takes the place of: a swipe from before it is still owed its page.
+        let replaced = hisJump.flatMap { !$0.isBack && $0.count == hisSteps - 1 ? $0.count : nil }
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward)
+        // A swipe from before the jump is no touch made during it, though its page is still being read: counted as one, it
+        // made the page he is leaving his, and closing the book kept that instead of where he asked to go (anyhoo#1546).
+        let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
+        let touches = touchesSinceLocation + (owed?.touches ?? 0), drags = dragsSinceLocation + (owed?.drags ?? 0)
+        touchedBeforeJump = touches > 0 ? (hisSteps, touches, drags) : nil
+        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? ($0.place, hisSteps) : nil }
+        touchesSinceLocation = 0
         return hisSteps
     }
+    /// The jump (its `hisSteps`) begun with touches of his not yet reported, and how many of them were drags.
+    @ObservationIgnored private var touchedBeforeJump: (jump: Int, touches: Int, drags: Int)?
+    /// That touch's page, reported while the jump (its `hisSteps`) was out.
+    @ObservationIgnored private var swipeReportedInJump: (place: Locator, jump: Int)?
 
     /// The jump's go returned. `place`: where it was sent, when the caller knows better than `jumpOnItsWay`.
     /// `fragment`: the element that place was measured at. Back already with no place known in its file (a page swapped in
@@ -5170,6 +5208,21 @@ final class ReaderModel {
         hisJump = nil
         guard count == hisSteps, !isClosed else { return }
         moveOfAJumpNeverLanded = moves
+        if let swipe = swipeReportedInJump, swipe.jump == count {
+            swipeReportedInJump = nil
+            // He is still on the page he swiped to: its report is taken in now, words and all, as it was before the jump.
+            Task { [weak self] in
+                guard let self, self.hisSteps == count, !self.isClosed,
+                      self.page?.currentLocation.map({ Self.samePage($0, swipe.place) }) == true else { return }
+                self.touchesSinceLocation += 1
+                await self.locationDidChange(swipe.place)
+            }
+        } else if let before = touchedBeforeJump, before.jump == count {
+            // Its page isn't reported yet: that report is his swipe's, as it was before the jump.
+            touchesSinceLocation += before.touches
+            dragsSinceLocation += before.drags
+        }
+        touchedBeforeJump = nil
         if jump.reflowEnded, !placeOwed, !touchedSinceLocation { layoutOnly = true }
         guard jump.restoreGaveWay, let from = jump.from, let here = page?.currentLocation,
               ContentsIndex.sameResource(here.href.string, from) else { return }
