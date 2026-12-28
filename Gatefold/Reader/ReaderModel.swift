@@ -5592,19 +5592,30 @@ final class ReaderModel {
         var outcome = RefusedJumps.Outcome.taken
         let move = moves
         noteLinkOnItsWay(link, placed: nil, move: move)
-        let asked = hisJumpBegins(toward: link.url().removingFragment().string)
+        let asked = hisJumpBegins(toward: link.url().removingFragment().string), turns = beneathTurns
         defer { hisJumpEnds(asked) }
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: link, path: .link, limit: self.refusedJumpLimit) ?? .taken
-            // Measured before the jump is back: its words are taken from then on, and the heading with them.
-            let heading = outcome.went ? await self.headingOnSpread(link) : nil
-            self.hisJumpIsBack(asked, went: outcome.went, at: heading, fragment: heading == nil ? nil : link.url().fragment)
+            self.hisJumpIsBack(asked, went: outcome.went)
         }
         if endedQuietly(jump, back: back) { return }
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
+        await noteHeadingOnSpread(link, asked: asked, move: move, turns: turns)
+    }
+
+    /// A link's jump is back before its file has loaded, so its heading is measured once its words are taken. With those
+    /// still to come (a layout runs), the jump itself takes the place.
+    private func noteHeadingOnSpread(_ link: ReadiumShared.Link, asked: Int, move: Int, turns: Int) async {
+        guard let heading = await headingOnSpread(link), let fragment = link.url().fragment,
+              hisSteps == asked, moves == move, beneathTurns == turns, !isClosed else { return }
+        if hisNewestJump != nil { return hisJumpIsBack(asked, went: true, at: heading, fragment: fragment) }
+        guard keeper.reflowing == nil, page?.showsTwoPages == true else { return }
+        var jump = HisJump(count: asked, turns: turns, from: nil, toward: nil)
+        (jump.isBack, jump.place, jump.fragment) = (true, heading, fragment)
+        jumpOnSpread = jump
     }
 
     /// Where the heading (or note) `link` names is in its file, with two pages showing (`jumpOnSpread`).
