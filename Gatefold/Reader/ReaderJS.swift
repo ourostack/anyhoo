@@ -434,6 +434,12 @@ enum ReaderJS {
           }
           return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
         },
+        // `progressionOfId`, only when a column break parts the element from its first words, and the file it is in.
+        placeAtBreak: function (id) {
+          const el = document.getElementById(id) || document.getElementsByName(id)[0];
+          const p = el && brokenOff(el) ? this.progressionOfId(id) : null;
+          return p === null || p < 0 ? null : { doc: location.pathname, p: p };
+        },
         // Which page of the spread `quote` starts on: 0 left, 1 right, -1 before the spread, 2 after it.
         sideOf: function (quote) {
           const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
@@ -952,6 +958,9 @@ enum ReaderJS {
         let q = (try? JSONEncoder().encode(id)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
         return "window.gatefold ? window.gatefold.progressionOfId(\(q)) : null"
     }
+
+    /// The body of an async function that takes `id`.
+    static let placeAtBreak = "return window.gatefold ? window.gatefold.placeAtBreak(id) : null"
 
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
