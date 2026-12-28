@@ -4840,6 +4840,8 @@ final class ReaderModel {
         var unkept: Int?
         /// `moves` with this jump counted.
         var move = 0
+        /// He took the page he asked from back before it got there: its go returning is no landing.
+        var gaveWay = false
         /// `swipesReported`, `touches` and `drags` as he asked.
         var swipes = 0
         var touches = 0
@@ -4894,8 +4896,10 @@ final class ReaderModel {
             return hisJumpEnds(count)
         }
         if !jump.isBack { hisJumpsBack += 1 }
-        if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
-        if moveOfAJumpNeverLanded == jump.move { moveOfAJumpNeverLanded = nil }
+        if !jump.gaveWay {
+            if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
+            if moveOfAJumpNeverLanded == jump.move { moveOfAJumpNeverLanded = nil }
+        }
         hisJump?.isBack = true
         hisJump?.place = place?.copy(text: { $0 = Locator.Text() })
         hisJump?.fragment = fragment
@@ -5546,7 +5550,10 @@ final class ReaderModel {
         } while !absent && wanted() && layout != reflowSerial
         if heTookOver(), moves == move {
             // Still in another file, the page he took is the one he asked from, and its reports count.
-            if page?.currentLocation.map({ ContentsIndex.sameResource($0.href.string, href) }) == false { moveOfAJumpNeverLanded = move }
+            if page?.currentLocation.map({ ContentsIndex.sameResource($0.href.string, href) }) == false {
+                moveOfAJumpNeverLanded = move
+                if hisJump?.move == move { hisJump?.gaveWay = true }
+            }
             readerLog.notice("contents: the jump to \(fragment, privacy: .public) inside its file gave way to his touch or Contents; the page stays at \(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)\(target.map { String(format: " (the chapter was at %.5f)", $0) } ?? "", privacy: .public)")
         } else if moves != move {
             readerLog.notice("contents: the jump to \(fragment, privacy: .public) inside its file gave way to his move \(self.moves, privacy: .public); the page stays at \(self.page?.currentLocation.map(Self.placeTag) ?? "none", privacy: .public)")
