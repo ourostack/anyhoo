@@ -537,7 +537,8 @@ import WebKit
     }
 
     /// He turns the iPad on the last resort's page, where Readium's own jump may never return (anyhoo#1504): the chapter he
-    /// chose is still on screen in the new layout, and in the one after it.
+    /// chose is still on screen in the new layout, and upright again so is the place kept there: the first words of the
+    /// spread, with his heading in its right-hand column.
     @Test(.timeLimit(.minutes(6)), .noPageCount) func turningTheIPadOnTheLastResortsPageKeepsHisChapter() async throws {
         let rig = try await Self.rig("last-resort-turned")
         defer { rig.model.close(); rig.window.isHidden = true }
@@ -562,7 +563,12 @@ import WebKit
             print("LASTRESORT turned to \(Int(size.width)): over \(ContinuousClock.now - turned) after; \(web?.url?.lastPathComponent ?? "no page"), his anchor at \(at.map { "\($0.left) of \($0.width)" } ?? "unread"), \(host.screenForTest)")
             #expect(web?.url?.lastPathComponent == Self.chapterFile, "turned to \(Int(size.width)) wide, the page is in \(web?.url?.lastPathComponent ?? "nothing")")
             let left = at?.left ?? -1, width = at?.width ?? 0
-            #expect(left >= 0 && left < width, "turned to \(Int(size.width)) wide, his anchor is \(left) pt from the page in view, \(width) wide")
+            if size.width > 466 {
+                #expect(left >= 0 && left < width, "turned to \(Int(size.width)) wide, his anchor is \(left) pt from the page in view, \(width) wide")
+            } else {
+                let kept = try #require(model.keeper.anchor), visible = await host.visibleRange(), shown = try #require(visible)
+                #expect(shown.verdict(for: kept) == .visible, "turned to \(Int(size.width)) wide, the words kept on the spread are off the page")
+            }
             #expect(host.screenForTest.page == .words)
         }
     }
