@@ -229,6 +229,50 @@ final class RotationRepro: XCTestCase {
         app.quit()
     }
 
+    /// In slide he drags the page a little and it springs back, then the iPad turns: he is on the words he was on, and they
+    /// stay saved. The turn's page was saved as his move, with no words, 1 time in 2 (anyhoo#1609), so it turns 4 times.
+    /// A swipe that turns the page is saved.
+    func testASlideThatSpringsBackBeforeTheIPadTurnsKeepsHisPlace() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a spread on rotation is an iPad path")
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launchArguments = base + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "slide",
+                                      "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+        app.launch()
+        _ = settle()
+        func savedWords() -> String { probe("reader.savedWords") ?? "" }
+        func swipe(by points: CGFloat) {
+            let from = el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -points, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        func swipeOn(_ when: String) -> String {
+            let page = vtext, words = savedWords()
+            swipe(by: el("reader.page").frame.width * 0.55)
+            let saved = readsUntil(reads: 120, hangGuard: 40) { let now = savedWords(); return !now.isEmpty && now != words && vtext != page }
+            XCTAssertTrue(saved.ok, "\(when): a swipe that turned the page saved its words")
+            _ = settle(quiet: 4, hangGuard: 20)
+            return savedWords()
+        }
+        let his = swipeOn("before the turns")
+        for (turn, side) in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeLeft, .portrait].enumerated() {
+            let page = vtext
+            swipe(by: 40)
+            XCTAssertEqual(settle(quiet: 4, hangGuard: 20), page, "turn \(turn + 1): a small drag sprang back")
+            XCUIDevice.shared.orientation = side
+            let turned = readsUntil(reads: 60, hangGuard: 30) {
+                let frame = el("reader.page").frame
+                return (frame.width > frame.height) == side.isLandscape
+            }
+            XCTAssertTrue(turned.ok, "turn \(turn + 1): the iPad turned")
+            _ = settle(quiet: Self.longQuiet, hangGuard: 60, "sprang back, turn \(turn + 1)")
+            let now = savedWords()
+            note("sprang back, turn \(turn + 1): his=\(hash(his)) saved=\(hash(now)) empty=\(now.isEmpty)")
+            XCTAssertEqual(now, his, "turn \(turn + 1): his saved words changed though he turned no page")
+        }
+        _ = swipeOn("after the turns")
+        app.quit()
+    }
+
     private static let spanLate = ["-GatefoldShownPageWithoutWords", "YES", "-GatefoldShownSpanLate", "YES"]
     private static let slowRestore = ["-GatefoldSlowRestorePage", "YES"]
 

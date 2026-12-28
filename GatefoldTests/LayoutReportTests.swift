@@ -1153,6 +1153,83 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    enum Slides: String, CaseIterable {
+        case springsBack, springsBackTwice, springsBackDuringIt, springsBackAfterIt
+        /// Moves of his: a swipe not yet reported, alone or with a drag after it that springs back; a swipe on, reported, and
+        /// back again to where the first began, not yet reported.
+        case swipes, swipesThenSpringsBack, swipesOnAndBack
+        var moves: Bool { [.swipes, .swipesThenSpringsBack, .swipesOnAndBack].contains(self) }
+    }
+
+    /// In slide, a drag that springs back turns no page: the page the iPad's next turn lays out isn't his move, and his
+    /// saved place stays on his words (anyhoo#1609). A swipe round it still is.
+    @Test(arguments: Slides.allCases) func aSlideThatSpringsBackIsNotAMove(_ slides: Slides) async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Double? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        func saves(_ place: Locator) async throws -> Bool {
+            for _ in 0..<200 where saved() != place.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+            return saved() == place.locations.progression
+        }
+        func swipe() { f.model.noteInteraction(); f.model.noteDrag() }
+        func springBack(_ drags: Int = 1) {
+            let mark = f.model.markBeforeADrag()
+            for _ in 0..<drags { swipe() }
+            f.model.dragsSprangBack(since: mark)
+        }
+        let chapter = try Self.nextChapter(f)
+        func at(_ progression: Double) -> Locator {
+            Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+        }
+        let his = at(0.5)
+        swipe()
+        f.page.words = Self.nextWords
+        f.page.currentLocation = his
+        await f.model.locationDidChange(his)
+        let kept = try await saves(his)
+        try #require(kept, "setup: his swipe kept no place")
+
+        switch slides {
+        case .springsBack: springBack()
+        case .springsBackTwice: springBack(2)
+        case .springsBackDuringIt, .springsBackAfterIt: break
+        case .swipes: swipe()
+        case .swipesThenSpringsBack:
+            swipe()
+            springBack()
+        case .swipesOnAndBack:
+            let mark = f.model.markBeforeADrag()
+            swipe()
+            f.page.currentLocation = at(0.6)
+            await f.model.locationDidChange(at(0.6))
+            let on = try await saves(at(0.6))
+            try #require(on, "setup: his swipe on kept no place")
+            swipe()
+            f.model.dragsSprangBack(since: mark)
+        }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.rotation)
+        f.model.reflowDidBegin()
+        if slides == .springsBackDuringIt { springBack() }
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        if slides == .springsBackAfterIt { springBack() }
+        let after = at(0.48)
+        f.page.currentLocation = after
+        await f.model.locationDidChange(after)
+        if slides.moves {
+            let moved = try await saves(after)
+            #expect(moved, "\(slides): the page he swiped to was never saved: \(saved() ?? -1)")
+        } else {
+            for _ in 0..<40 where saved() == his.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(saved() == his.locations.progression, "\(slides): the page the layout brought was saved as his: \(saved() ?? -1)")
+        }
+        f.model.close()
+    }
+
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While
     /// they were on their way, Readium reported the page the layout brought, with no move of his, and that report
     /// started a look of the landing guard's. When the columns landed, the restore's own look was turned away by the
