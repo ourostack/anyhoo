@@ -60,7 +60,7 @@ struct CatalogsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", action: onDone) }
             }
             .navigationDestination(for: CatalogPage.self) { page in
-                CatalogFeedView(page: page, shelf: shelf, onRead: onRead) { path.append($0) }
+                PushedPage { CatalogFeedView(page: page, shelf: shelf, onRead: onRead) { path.append($0) } }
             }
             .ouroSheet(isPresented: $adding, title: "Add a Catalog", detents: [.large]) {
                 AddCatalogForm(draft: draft)
