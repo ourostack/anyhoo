@@ -269,6 +269,13 @@ final class RotationRepro: XCTestCase {
             note("sprang back, turn \(turn + 1): his=\(hash(his)) saved=\(hash(now)) empty=\(now.isEmpty)")
             XCTAssertEqual(now, his, "turn \(turn + 1): his saved words changed though he turned no page")
         }
+        leave("sprang back")
+        app.launchArguments = base + ["-GatefoldPageTurn", "slide"]
+        app.relaunch()
+        let back = settle(quiet: Self.longQuiet, hangGuard: 120, "sprang back, reopened").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let words = head(his.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        let at = back.range(of: words).map { back.distance(from: back.startIndex, to: $0.lowerBound) } ?? -1
+        XCTAssertTrue((0...160).contains(at), "reopened: his words open the page (at \(at))")
         _ = swipeOn("after the turns")
         app.quit()
     }

@@ -1153,6 +1153,23 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// The iPad turns before the page rests: a drag on its way back to where it began is told from a swipe on its way to
+    /// the next page (anyhoo#1609).
+    @Test func aDragOnItsWayBackAsTheIPadTurnsIsToldFromASwipe() {
+        let web = NSObject(), next = NSObject()
+        func at(_ x: CGFloat, _ page: NSObject? = nil) -> ReaderHostController.PageStand {
+            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 800, 1000, x, 0, 8000, 1000])
+        }
+        let rest = at(1600)
+        #expect(at(1600).isGoingBack(to: rest, last: nil), "back already, before any look")
+        #expect(at(1620).isGoingBack(to: rest, last: at(1640)), "on its way back from a drag on")
+        #expect(at(1580).isGoingBack(to: rest, last: at(1560)), "on its way back from a drag back")
+        #expect(!at(1700).isGoingBack(to: rest, last: at(1640)), "on its way to the next page")
+        #expect(!at(1500).isGoingBack(to: rest, last: at(1560)), "on its way to the page before")
+        #expect(!at(1640).isGoingBack(to: rest, last: nil), "which way isn't known yet")
+        #expect(!at(1600, next).isGoingBack(to: rest, last: at(1640)), "another chapter's page")
+    }
+
     enum Slides: String, CaseIterable {
         case springsBack, springsBackTwice, springsBackDuringIt, springsBackAfterIt
         /// Moves of his: a swipe not yet reported, alone or with a drag after it that springs back; a swipe on, reported, and
