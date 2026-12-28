@@ -597,11 +597,11 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
-    /// anyhoo#1535: he picks the chapter on a spread, its heading on the right-hand page, and then goes to one page: that page
+    /// anyhoo#1535: he picks the chapter on a spread, in Contents or by a link in the book, its heading on the right-hand page, and then goes to one page: that page
     /// has the heading, and it is his place.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)])
-    func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize) async throws {
-        let rig = try await LastResortHostTests.rig("jump-spread-\(Int(spread.width))")
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], [false, true])
+    func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, byLink: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("jump-spread-\(Int(spread.width))-\(byLink)")
         let model = rig.model, host = rig.host
         defer { model.close(); rig.window.isHidden = true }
         func turn(to size: CGSize) async throws {
@@ -617,7 +617,7 @@ private final class HeldJumpPage: ReaderPage {
         try await turn(to: spread)
         try #require(host.showsTwoPages, "setup: two pages")
         _ = await model.captureAnchor()
-        await model.go(to: rig.entry)
+        if byLink { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
         try await Task.sleep(for: .seconds(3))
         try await expectHeadingOnPage(host)
         let found = await host.progression(ofFragment: "pgepubid00295"), heading = try #require(found)

@@ -5556,12 +5556,23 @@ final class ReaderModel {
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
             guard self.moves == move else { return }
             outcome = await self.page?.go(his: link, path: .link, limit: self.refusedJumpLimit) ?? .taken
-            self.hisJumpIsBack(asked, went: outcome.went)
+            // Measured before the jump is back: its words are taken from then on, and the heading with them.
+            let heading = outcome.went ? await self.headingOnSpread(link) : nil
+            self.hisJumpIsBack(asked, went: outcome.went, at: heading, fragment: heading == nil ? nil : link.url().fragment)
         }
         if endedQuietly(jump, back: back) { return }
         if !outcome.went, jumpOnItsWay?.move == move { jumpOnItsWay = nil }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         await captureAnchor()
+    }
+
+    /// Where the heading (or note) `link` names is in its file, with two pages showing (`jumpOnSpread`).
+    private func headingOnSpread(_ link: ReadiumShared.Link) async -> Locator? {
+        let href = link.url().removingFragment()
+        guard page?.showsTwoPages == true, let fragment = link.url().fragment, !fragment.isEmpty,
+              let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, href.string),
+              let at = await page?.progression(ofFragment: fragment), at >= 0 else { return nil }
+        return Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: at))
     }
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
