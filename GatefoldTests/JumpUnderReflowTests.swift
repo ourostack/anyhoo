@@ -538,9 +538,9 @@ private final class HeldJumpPage: ReaderPage {
     nonisolated enum Report: String, CaseIterable { case beforeItsGoReturns, afterItsGoReturns }
 
     /// His jump inside his chapter, sent and past its veil, never back.
-    private func aHungJumpInHisChapter(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (Task<Void, Never>, Locator) {
+    private func aHungJumpInHisChapter(_ model: ReaderModel, _ page: HeldJumpPage, by distance: Double = 0.3) async throws -> (Task<Void, Never>, Locator) {
         let old = try #require(page.currentLocation), at = old.locations.progression ?? 0, before = model.jumpsPastTheVeil
-        let target = old.copy(locations: { $0.progression = at > 0.5 ? at - 0.3 : at + 0.3; $0.position = nil })
+        let target = old.copy(locations: { $0.progression = at > 0.5 ? at - distance : at + distance; $0.position = nil })
         let jump = Task { await model.go(to: target, rememberBack: true) }
         try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
         try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the jump is past its veil")
@@ -667,9 +667,9 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// The same with the swipe not even reported as he asks for the jump: its page is kept all the same, its late report
-    /// changes nothing, and the jump is kept too if it lands after all.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func aSwipeNotYetReportedOutlivesAHungJumpAndALayoutChange(reportedLate: Bool) async throws {
+    /// changes nothing, and the jump is kept too if it lands after all, though it goes nearer that page than he swiped.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [0.03, 0.3])
+    func aSwipeNotYetReportedOutlivesAHungJumpAndALayoutChange(reportedLate: Bool, distance: Double) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
         model.setPreferences { $0.pageTurn = .slide }
@@ -679,10 +679,11 @@ private final class HeldJumpPage: ReaderPage {
         page.currentLocation = next
         model.noteInteraction()
         model.noteDrag()
-        let (jump, target) = try await aHungJumpInHisChapter(model, page)
+        let (jump, target) = try await aHungJumpInHisChapter(model, page, by: distance)
         try await until { savedPlace(app)?.locations.progression == next.locations.progression }
         #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
         if reportedLate { await model.locationDidChange(next) }
+        #expect(model.hisJumpsBack == 0, "the late report of the page he swiped to was taken for the jump landing")
         beginReflow(model)
         let putsBack = startRestore(model)
         #expect(putsBack?.progression == next.locations.progression, "the layout change didn't put back the page he swiped to")
@@ -694,6 +695,57 @@ private final class HeldJumpPage: ReaderPage {
         await jump.value
         try await until { savedPlace(app)?.locations.progression == target.locations.progression }
         #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
+    }
+
+    /// The hung jump is refused after all while the page he swiped to is still being read: that page is kept.
+    @Test(.timeLimit(.minutes(1))) func aSwipeNotYetReportedIsKeptWhenAHungJumpIsRefusedAsItsPageIsRead() async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { page.answerWords(); model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.noteInteraction()
+        model.noteDrag()
+        let (jump, _) = try await aHungJumpInHisChapter(model, page)
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the page he swiped to is being read")
+        page.refuse()
+        try await Task.sleep(for: .milliseconds(100))
+        page.answerWords()
+        await jump.value
+        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
+    }
+
+    /// A drag that sprang back, a jump that hangs and a layout change that moves the page's boundary meanwhile: he never left
+    /// his words, so they stay his.
+    @Test(.timeLimit(.minutes(1))) func aDragThatMovedNothingKeepsHisWordsThroughAHungJumpAndALayoutChange() async throws {
+        let beat = Save()
+        let (model, page, app) = try await open(jumpBeat: { await beat.wait() })
+        defer { beat.letGo = true; model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), savedBefore = savedPlace(app)?.locations.progression
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        model.noteInteraction()
+        model.noteDrag()
+        let past = model.jumpsPastTheVeil
+        let jump = Task { await model.go(to: old.copy(locations: { $0.progression = at > 0.5 ? at - 0.3 : at + 0.3; $0.position = nil }), rememberBack: true) }
+        try await until { page.out == 1 }
+        beginReflow(model)
+        page.currentLocation = old.copy(locations: { $0.progression = max(0, at - 0.01) })
+        model.reflowDidFinish(visible: await page.visibleRange())
+        beat.letGo = true
+        try await until { model.jumpsPastTheVeil == past + 1 }
+        try #require(model.jumpsPastTheVeil == past + 1, "setup: the jump is past its veil")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.keeper.anchor == words, "the layout's page boundary took his words")
+        #expect(savedPlace(app)?.locations.progression == savedBefore, "the layout's page boundary was kept as his place")
+        page.refuse()
+        await jump.value
     }
 
     /// He taps to turn, which leaves a touch pending, and asks for a jump before the page is kept: the hung jump keeps it all

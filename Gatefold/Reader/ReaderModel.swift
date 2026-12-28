@@ -5209,6 +5209,11 @@ final class ReaderModel {
         var gaveWay = false
         /// `swipesReported` as he asked, and one more for a swipe not reported by then (`hisJumpHangs`).
         var swipes = 0
+        /// The page was already off his words as he asked (`pageIsOffHisWords`), and `reflowCount` then.
+        var offHisWords = false
+        var reflows = 0
+        /// The page he was on as it was given up.
+        var stoodOn: Locator?
         /// A reflow's restore gave way to it while it was out.
         var restoreGaveWay = false
         /// A reflow ended before its place was kept, its own report still to come.
@@ -5244,6 +5249,8 @@ final class ReaderModel {
         }
         hisJump?.move = before + 1
         hisJump?.swipes = swipesReported
+        hisJump?.offHisWords = pageIsOffHisWords
+        hisJump?.reflows = reflowCount
         // A swipe from before the jump is no touch made during it, though its page is still being read: counted as one, it
         // made the page he is leaving his, and closing the book kept that instead of where he asked to go (anyhoo#1546).
         let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
@@ -5266,7 +5273,8 @@ final class ReaderModel {
         let place = place ?? jumpOnItsWay.flatMap { $0.move == moves ? $0.target : nil }
         guard !jump.isBack || (jump.place?.locations.progression == nil && place?.locations.progression != nil) else { return }
         guard went else {
-            moveOfAJumpRefused = jump.move
+            // Refused as the page he asked from was still being read: that page is saved as the jump's veil ends.
+            if !(jump.hangs && (jump.unkept != nil || leftAPageUnread(jump))) { moveOfAJumpRefused = jump.move }
             return hisJumpEnds(count)
         }
         if !jump.isBack { hisJumpsBack += 1 }
@@ -5315,7 +5323,7 @@ final class ReaderModel {
     /// the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
     /// all the same: landing late, it is his place from then on (`hisJumpIsBack`).
     private func hisJumpHangs(_ count: Int) {
-        guard let jump = hisJump, jump.count == count, !jump.isBack, !jump.hangs else { return }
+        guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.hangs else { return }
         readerLog.notice("reflow: his jump may never come back; no restore gives way to it any more")
         hisJump?.hangs = true
         hisJump?.restoreGaveWay = false
@@ -5323,15 +5331,26 @@ final class ReaderModel {
         // A swipe from before he asked, not reported as he did: the page he is on is his, and its words are still to be read.
         // Its touch isn't given back as a refused jump's is, or it would pass for a move newer than the jump.
         if let before = touchedBeforeJump, before.jump == count, before.drags > 0, dragMovesThePage,
-           anchorSwipes == swipesReported, let here = page?.currentLocation, anchorLocator.map({ Self.pageMoved($0, here) }) ?? true {
+           anchorSwipes == swipesReported, jump.offHisWords || (jump.reflows == reflowCount && pageIsOffHisWords) {
             swipesReported += 1
-            hisJump?.swipes = swipesReported
-            hisJump?.pageMove = jump.pageMove ?? 0
+            jump.swipes = swipesReported
+            jump.pageMove = jump.pageMove ?? 0
+            hisJump?.swipes = jump.swipes
+            hisJump?.pageMove = jump.pageMove
+            hisJump?.unkept = jump.pageMove
         }
+        hisJump?.stoodOn = page?.currentLocation
         touchedBeforeJump = nil
         swipeReportedInJump = nil
         hisWordsStand(after: jump)
         Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() }
+    }
+
+    /// The page isn't the one his words were read on, or, laid out again since, the one last reported: a layout change moves
+    /// the page's boundary by itself.
+    private var pageIsOffHisWords: Bool {
+        guard keeper.reflowing == nil, let here = page?.currentLocation else { return false }
+        return Self.pageMoved((anchorReflow == reflowCount ? anchorLocator : nil) ?? lastReported, here)
     }
 
     /// He turned the page and asked for a jump before that page was kept, and the jump hangs: nothing else would keep the
@@ -5362,8 +5381,11 @@ final class ReaderModel {
               let (target, move, from) = jumpOnItsWay, move == moves,
               ContentsIndex.sameResource(l.href.string, target.href.string),
               let at = l.locations.progression, let to = target.locations.progression else { return false }
-        guard let from, ContentsIndex.sameResource(from.href.string, target.href.string), let left = from.locations.progression else { return true }
-        return abs(at - to) < abs(at - left)
+        // The page last reported can be the one before the page he asked from: that one's own late report is no landing.
+        return [from, jump.stoodOn].compactMap { $0 }.allSatisfy { page in
+            guard ContentsIndex.sameResource(page.href.string, target.href.string), let left = page.locations.progression else { return true }
+            return abs(at - to) < abs(at - left)
+        }
     }
 
     /// The page he asked for the jump from is one he had just turned or swiped to, and its words were never read: the words kept
@@ -5554,6 +5576,7 @@ final class ReaderModel {
         keeper.userSettled(on: anchor)
         if keeper.anchor == anchor {
             anchorLocator = anchorLoc
+            anchorReflow = reflowCount
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
             if hisJump?.isBack == true { hisJump = nil }
@@ -5596,6 +5619,8 @@ final class ReaderModel {
     /// The swipes and scrolls of his reported so far, and how many had been as those words were read.
     @ObservationIgnored private var swipesReported = 0
     @ObservationIgnored private var anchorSwipes = 0
+    /// `reflowCount` as those words were last read off the page: `anchorLocator` is a place in that layout.
+    @ObservationIgnored private var anchorReflow = 0
 
     private func wordsRead(move: Int, swipes: Int) {
         anchorMove = max(anchorMove, move)
