@@ -297,6 +297,8 @@ import WebKit
         let host = rig.host, old = host.navigator, file = "909196632077550380_1342-h-9.htm.html"
         _ = await rig.model.captureAnchor()
         host.rebuildHeldForTest = true
+        // A chapter that stands still past 3 s would have its fresh page hold the slot.
+        host.stalledLoadsStayForTest = true
         host.pageGoesSilentForTest()
         let at = try #require(host.rebuildingAt, "setup: the silent page wasn't being built again")
         try #require(!at.href.string.hasSuffix(file), "setup: he starts in another chapter")
