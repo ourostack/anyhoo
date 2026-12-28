@@ -1969,6 +1969,8 @@ final class ReaderModel {
         // landing goes once the page shows, which the cover itself bounds (`forceReady`); counted in looks.
         for _ in 0..<Self.catchUpReadyLooks where !pageReady && !isClosed { try? await Task.sleep(for: .milliseconds(50)) }
         guard !isClosed, hisSteps == hisAtTap else { return }
+        // Known to stay inside his chapter, a landing that never comes back is given up on too (`watchVeil`, anyhoo#1558).
+        hisJump?.toward = locator?.href.string ?? file(atTotal: s.targetProgression)
         // The pages riffle past on the way, the way a thumb finds a place in a real book.
         var back: Int?
         let jump = await veiled(riffle: true, forward: s.targetProgression >= totalProgression, from: .offer) {
@@ -5688,6 +5690,11 @@ final class ReaderModel {
         }
         if await readOffThePlaceTheGuardHolds(anchor) { return nil }
         guard ifStill() else { return nil }
+        // Slow to be read, they can come after the words of a page he has gone to since (anyhoo#1558).
+        guard move >= anchorMove, swipes >= anchorSwipes else {
+            readerLog.notice("anchor: words of an earlier page, read late; not taken")
+            return nil
+        }
         readerLog.notice("anchor \(anchor.text ?? "nil", privacy: .private)")
         keeper.userSettled(on: anchor)
         if keeper.anchor == anchor {
