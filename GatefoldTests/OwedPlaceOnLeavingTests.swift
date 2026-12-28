@@ -647,6 +647,7 @@ final class UnreportedJumpPage: ReaderPage {
     @Test func aLinksSpotReportedAfterItsFilesStartIsKept() async throws {
         let (app, model, page) = try await open("spot-after-start")
         let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
         await model.follow(link)
         let start = place(in: file, 0)
         page.currentLocation = start
@@ -796,6 +797,7 @@ final class UnreportedJumpPage: ReaderPage {
     @Test func aLinksFileStartNamedDuringALeavesWriteIsNotKept() async throws {
         let (app, model, page) = try await open("spot-inactive")
         let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
         await model.follow(link)
         await model.chosenEntryRead?.value
         let gate = LeaveGate()
@@ -823,6 +825,7 @@ final class UnreportedJumpPage: ReaderPage {
     @Test func aLinkBackPastItsVeilKeepsItsSpot() async throws {
         let (app, model, page) = try await open("spot-past-veil", jumpBeat: { await Task.yield() })
         let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
         let gate = LeaveGate()
         page.linkGate = gate
         let jump = Task { await model.follow(link) }

@@ -75,7 +75,7 @@ struct WelcomeView: View {
                         .onGeometryChange(for: CGFloat.self) { _ in geo.frame(in: .global).midY } action: { screenCenter = $0 }
                 }
             }
-            .navigationDestination(isPresented: $signingIn) { SignInFlow() }
+            .navigationDestination(isPresented: $signingIn) { PushedPage { SignInFlow() } }
         }
         .task { await app.prepareSignIn() }
         .task {
@@ -94,6 +94,14 @@ struct WelcomeView: View {
         }
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: opened)
     }
+}
+
+/// Makes a page that's pushed, and reads nothing itself: a pushed page that has an `@Environment` itself can
+/// freeze the app as it opens (ouro-ui-apple#682). Ouro UI's `OuroPushedPage` replaces it once it's released.
+struct PushedPage<Page: View>: View {
+    @ViewBuilder var page: () -> Page
+
+    var body: some View { page() }
 }
 
 /// The app's mark: the Anyhoo icon, the picture the launch screen shows (LaunchMark, rendered from AppIcon.icon), so
