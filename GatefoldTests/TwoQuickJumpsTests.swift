@@ -34,6 +34,8 @@ final class LateReportPage: ReaderPage {
     func releaseWords() { let all = reads; reads = []; holdsWords = false; all.forEach { $0.resume() } }
     /// Where the words looked for are found.
     var found: Double?
+    /// The chapter is still loading.
+    var isLoadingChapter = false
 
     init(at location: Locator) { currentLocation = location }
 
@@ -189,7 +191,7 @@ final class LateReportPage: ReaderPage {
         let file = o.publication.readingOrder[i]
         let data = try #require(try await o.publication.get(file)?.read().get())
         let at = try #require(FragmentPlace.fraction(of: Spot.found.rawValue, in: data))
-        try #require(at > 0.1 && at < 0.9, "the spot is too near an end of its file for the pages below: \(at)")
+        try #require(at > 0.02 && at < 0.9, "the spot is too near an end of its file for the pages below: \(at)")
         return (ReadiumShared.Link(href: "\(file.href)#\(spot.rawValue)", mediaType: file.mediaType), i, at)
     }
 
@@ -217,8 +219,9 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(second, "the first jump's place was kept over the link's", looks: 400)
     }
 
-    /// The link first, then a jump at once in its file (anyhoo#1573).
-    @Test(arguments: Spot.allCases) func aJumpJustAfterALinkInItsFileIsSaved(spot: Spot) async throws {
+    /// The link first, then a jump at once in its file. The jump can be back with Readium still naming the link's page
+    /// (anyhoo#1573).
+    @Test(arguments: Spot.allCases, [false, true]) func aJumpJustAfterALinkInItsFileIsSaved(spot: Spot, jumpIsBack: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         let (link, file, at) = try await link(to: spot, in: o)
@@ -229,30 +232,65 @@ final class LateReportPage: ReaderPage {
         let jump = Task { await o.model.go(to: try o.place(file, away), rememberBack: true) }
         try await o.untilHeld()
         await o.reports(try o.place(file, at - 0.01))
+        if jumpIsBack {
+            o.page.release()
+            try await jump.value
+        }
         let second = try o.place(file, away - 0.01)
         await o.reports(second)
         o.page.release()
         try await jump.value
-        try await o.expectSaved(second, "the link's place was kept over the jump's")
+        try await o.expectSaved(second, "the link's place was kept over the jump's", looks: 400)
     }
 
-    /// The file's text can put a link's spot a page off, nearer the page he jumped to first than its own is: that page is
-    /// still kept (anyhoo#1573).
-    @Test func aLinksPageNearerTheFirstJumpsThanItsSpotIsSaved() async throws {
+    /// The two go to neighbouring pages. A page is named by its start and a jump by a place on it, so the first one's page
+    /// can be nearer where the second goes than where it went itself (anyhoo#1573).
+    @Test(arguments: [false, true]) func theSecondOfTwoNeighbouringPagesIsSaved(linkFirst: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         let (link, file, at) = try await link(to: .found, in: o)
-        await o.model.go(to: try o.place(file, at + 0.05), rememberBack: true)
+        // Pages 0.02 apart: the link's spot is on the first, and the jump's place is on the one after it or before it.
+        let linksPage = try o.place(file, at - 0.015)
+        let jumpsPage = try o.place(file, linkFirst ? at - 0.035 : at + 0.005)
+        let target = try o.place(file, linkFirst ? at - 0.018 : at + 0.02)
+        if linkFirst {
+            await o.model.follow(link)
+        } else {
+            await o.model.go(to: target, rememberBack: true)
+        }
         o.page.holds = true
-        let jump = Task { await o.model.follow(link) }
+        let second = Task {
+            if linkFirst { await o.model.go(to: target, rememberBack: true) } else { await o.model.follow(link) }
+        }
         try await o.untilHeld()
         await o.model.chosenEntryRead?.value
-        await o.reports(try o.place(file, at + 0.045))
-        let shown = try o.place(file, at + 0.03)
+        await o.reports(linkFirst ? linksPage : jumpsPage)
+        let shown = linkFirst ? jumpsPage : linksPage
         await o.reports(shown)
         o.page.release()
-        await jump.value
-        try await o.expectSaved(shown, "the page the link opened wasn't kept", looks: 400)
+        await second.value
+        try await o.expectSaved(shown, "the first one's page was kept over the second's", looks: 400)
+    }
+
+    /// The link is back before its page is up, so the words taken as it came back are the page's he left. Until his place
+    /// is kept, a fold must find words of the file he went to, not those.
+    @Test func theWordsOfThePageHeLeftGoOnceTheLinksFileIsNamed() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: .found, in: o)
+        let left = try #require(o.page.currentLocation)
+        await o.model.go(to: try o.place(file, at + 0.35), rememberBack: true)
+        await o.model.follow(link)
+        await o.model.captureAnchor()
+        try #require(o.model.keeper.anchor?.href == left.href.string, "setup: his words aren't the page's he left")
+        // Loading for good, so nothing is kept meanwhile.
+        o.page.isLoadingChapter = true
+        let shown = try o.place(file, at + 0.34)
+        await o.reports(shown)
+        let hang = HangGuard(.seconds(60))
+        while o.model.keeper.anchor?.href != shown.href.string, !hang.hasPassed { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(o.model.keeper.anchor?.href == shown.href.string, "a fold would put back the page he left")
+        #expect(!o.isSaved(shown), "the jump's page was kept as the link's")
     }
 
     /// A link to a spot a page away from the page he is on, with no jump just before it, is kept as Readium reports it.
