@@ -21,6 +21,9 @@ final class DriftingPage: ReaderPage {
     /// Whether Readium's loading sign is up.
     var loadingChapter = false
     var showsLoadingSign: Bool { loadingChapter }
+    /// The screen as the web view's scroll view has it, when a test needs it read.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
 
     @discardableResult func go(to locator: Locator) async -> Bool { currentLocation = locator; return true }
     func go(to link: ReadiumShared.Link) async {}
@@ -216,7 +219,7 @@ final class DriftingPage: ReaderPage {
         for _ in 0..<40 where f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(move): the words kept are still those of the page he left")
         // Where a move like this saves its page, that is still the one a reopen comes back to.
-        let saves = [.turns, .jumps, .opensFromContents].contains(move)
+        let saves = [.turns, .jumps, .jumpsBeforeItSettlesAndALateReport, .opensFromContents].contains(move)
         func savedHere() -> Bool {
             let saved = f.model.keptPlace
             return saved?.href.string == here.href.string && saved?.locations.progression == here.locations.progression
@@ -239,6 +242,128 @@ final class DriftingPage: ReaderPage {
         let visible = try #require(shown)
         #expect(f.model.keeper.reflowDidSettle(visible: visible) == .none, "\(move): the next fold puts back the page he left")
         f.model.close()
+    }
+
+    /// The ways he leaves for another chapter as the device folds that name no place on the way there, and two jumps in a
+    /// row, the first reported or not when he makes the second.
+    enum FarJump: String, CaseIterable { case goesBack, followsAFootnote, opensFromContentsInScroll, jumpsTwice, jumpsTwiceTheFirstReported }
+
+    /// anyhoo#1525: his jump is back while the device folds, and the layout then names the page he left, its boundary moved,
+    /// before the jump's own report, as the fold runs or after it. The page he left is neither saved nor put back by the
+    /// next fold.
+    @Test(arguments: FarJump.allCases, [false, true])
+    func aFoldsLateReportOfThePageHeLeftIsNeverHisJumps(_ jump: FarJump, asTheFoldRuns: Bool) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = jump == .opensFromContentsInScroll ? .scroll : .curl }
+        let opened = try #require(f.page.currentLocation)
+        func savedAt(_ place: Locator) -> Bool {
+            let saved = f.model.keptPlace
+            return saved?.href.string == place.href.string && saved?.locations.progression == place.locations.progression
+        }
+        if jump == .goesBack {
+            await f.model.go(toProgression: 0.7, rememberBack: true)
+            let far = try #require(f.page.currentLocation)
+            await f.model.locationDidChange(far)
+            for _ in 0..<40 where !savedAt(far) { try await Task.sleep(for: .milliseconds(25)) }
+            try #require(savedAt(far), "setup: the page he goes Back from isn't his place")
+        }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        var left = try #require(f.page.currentLocation)
+        let inNext = try Self.nextChapter(f).copy(locations: { $0.progression = 0.35 })
+        let landing: Locator
+        switch jump {
+        case .goesBack:
+            await f.model.goBack()
+            landing = try #require(f.page.currentLocation)
+            try #require(landing.href == opened.href, "setup: Back never went")
+        case .followsAFootnote:
+            await f.model.follow(ReadiumShared.Link(href: inNext.href.string + "#note-3"))
+            landing = inNext
+        case .opensFromContentsInScroll:
+            await f.model.go(to: TOCEntry(id: 900, title: "Partway in", level: 0,
+                                          link: ReadiumShared.Link(href: inNext.href.string + "#part-2"), progression: 0.33))
+            landing = inNext
+        case .jumpsTwice, .jumpsTwiceTheFirstReported:
+            await f.model.go(toProgression: 0.7, rememberBack: true)
+            left = try #require(f.page.currentLocation)
+            if jump == .jumpsTwiceTheFirstReported { await f.model.locationDidChange(left) }
+            await f.model.go(toProgression: 0.95, rememberBack: true)
+            landing = try #require(f.page.currentLocation)
+        }
+        try #require(landing.href != left.href, "setup: \(jump) stayed in its chapter")
+        // Readium still names the page he left, as the new layout cuts it.
+        let relaid = left.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.004 })
+        f.page.words = "a line the new layout put at the top of the page he left"
+        f.page.currentLocation = relaid
+        if asTheFoldRuns { await f.model.locationDidChange(relaid) }
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        if !asTheFoldRuns { await f.model.locationDidChange(relaid) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!savedAt(relaid), "\(jump): the page he left was saved as his place")
+        // Then the page he went to.
+        f.page.words = Self.nextWords
+        f.page.currentLocation = landing
+        await f.model.locationDidChange(landing)
+        for _ in 0..<40 where !savedAt(landing) || f.model.keeper.anchor?.text != ReaderJS.normalize(Self.nextWords) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(savedAt(landing), "\(jump): the place saved isn't the page he went to")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "\(jump): the next fold puts back the page he left")
+    }
+
+    /// A link into another chapter hangs through a fold, and he swipes on in the page still shown: that page is his, with
+    /// its words, so the next fold puts it back and not the one before it.
+    @Test func aSwipeOnThePageAJumpNeverLeftKeepsItsWords() async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.reflowReportWindow = 0
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        await f.model.follow(ReadiumShared.Link(href: try Self.nextChapter(f).href.string + "#note-3"))
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        try await Task.sleep(for: .milliseconds(200))
+        let swiped = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.5 })
+        f.model.noteInteraction()
+        f.page.words = Self.nextWords
+        f.page.currentLocation = swiped
+        await f.model.locationDidChange(swiped)
+        for _ in 0..<40 where f.model.keptPlace?.locations.progression != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keptPlace?.locations.progression == 0.5, "the page he swiped to isn't his place")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "the next fold puts back the page before his swipe")
+    }
+
+    /// A Contents entry partway into another chapter never gets there through a fold, and he opens Contents again: the page
+    /// still shown is his, as the new layout cuts it, not a report of a page he left.
+    @Test func thePageHeTakesBackFromAContentsJumpIsHis() async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .curl }
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.posture)
+        f.model.reflowDidBegin()
+        let link = ReadiumShared.Link(href: try Self.nextChapter(f).href.string + "#part-2")
+        let jump = Task { await f.model.go(to: TOCEntry(id: 900, title: "Partway in", level: 0, link: link, progression: 0.33)) }
+        try await Task.sleep(for: .milliseconds(200))
+        let relaid = try #require(f.page.currentLocation).copy(locations: { $0.progression = 0.404 })
+        f.page.words = "a line the new layout put at the top of his page"
+        f.page.currentLocation = relaid
+        // The screen shows it: the 41st of its chapter's 100 pages.
+        f.page.screen = ScreenNow(path: "/" + relaid.href.string, scrollLeft: 16_000, scrollWidth: 40_000, viewportWidth: 400)
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.contentsOpened()
+        await jump.value
+        // Before any report, which could take the words itself.
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(f.page.words), "its words aren't his")
+        await f.model.locationDidChange(relaid)
+        for _ in 0..<40 where f.model.keptPlace?.locations.progression != 0.404 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.model.keptPlace?.href.string == relaid.href.string && f.model.keptPlace?.locations.progression == 0.404,
+                "the page he took back isn't his place")
     }
 
     /// He swipes just after a fold, and the page's script still answers with the page he left as Readium names the next:

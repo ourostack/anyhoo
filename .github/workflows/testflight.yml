@@ -49,6 +49,8 @@ jobs:
       sha: ${{ steps.sha.outputs.sha }}
       state: ${{ steps.gate.outputs.state }}
       publish: ${{ steps.decide.outputs.publish }}
+      why: ${{ steps.decide.outputs.why }}
+      title: ${{ steps.decide.outputs.title || 'Nothing to do' }}
     steps:
       - id: sha
         env:
@@ -90,7 +92,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          say() { echo "::notice::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          say() { echo "::notice::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "why=$1" >> "$GITHUB_OUTPUT"; }
           # The job passes whatever the verdict; this line says which it was, so a green job is never read as green main.
           echo "Verdict for ${SHA:0:7}: ${STATE:-unknown}" >> "$GITHUB_STEP_SUMMARY"
           case "$STATE" in
@@ -108,6 +110,7 @@ jobs:
             # Red: App already reports it; this run only says it held the build back.
             *) echo "::warning::${SHA:0:7} is red on main, so it does not go to TestFlight. Fix main; the next green commit publishes."
                echo "${SHA:0:7} is red on main: not published." >> "$GITHUB_STEP_SUMMARY"
+               echo "why=${SHA:0:7} is red on main: not published." >> "$GITHUB_OUTPUT"
                [[ "$EVENT" == workflow_dispatch ]] && exit 1
                echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
@@ -124,7 +127,7 @@ jobs:
           done_at="$(git tag --list 'testflight/build-*' --contains "$SHA")"
           if [[ -n "$done_at" ]]; then
             say "${SHA:0:7} is already on TestFlight (${done_at%%$'\n'*} is at or after it)."
-            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+            { echo "title=Already answered"; echo "publish=false"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # Nothing the app is built from changed since the last build (only the website, CI or the listing): nothing to send.
           last="$(git describe --tags --match 'testflight/build-*' --abbrev=0 "$SHA" 2>/dev/null || true)"
@@ -441,11 +444,13 @@ jobs:
   # out, red when one should have and didn't, grey (cancelled) when there was nothing to publish, or it was stopped
   # or ran out of time (gatefold#1433). A run
   # GitHub won't cancel stays green, and its summary still says so. By hand, asking for what can't go out is an error.
+  # The org's list of waits goes by the notice's title, and reads it only on a job that was cancelled with its run, so this
+  # job must not use always() (ourostack/.github tools/waiting/waiting.mjs).
   nothing:
     name: Nothing to publish (this run ends cancelled)
     needs: [gate, held, feel-first, publish]
     if: >-
-      always() && github.event_name == 'workflow_run' && needs.gate.result == 'success' &&
+      !cancelled() && github.event_name == 'workflow_run' && needs.gate.result == 'success' &&
       (needs.gate.outputs.publish != 'true' || needs.held.result == 'success' ||
       (needs.feel-first.result == 'success' && needs.publish.result == 'skipped') ||
       (needs.publish.result == 'success' && needs.publish.outputs.build == ''))
@@ -456,7 +461,14 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ needs.gate.outputs.publish }}
+          PUBLISHED: ${{ needs.publish.result }}
+          TITLE: ${{ needs.gate.outputs.title }}
+          WHY: ${{ needs.gate.outputs.why }}
         run: |
+          if [[ "$PUBLISH" != true ]]; then echo "::notice title=$TITLE::$WHY"
+          elif [[ "$PUBLISHED" == success ]]; then echo "::notice title=Already answered::This commit went out in another build while this run waited."
+          else echo "::notice title=No answer::This commit was ready, and it wasn't published: builds are on hold, or the publish job was skipped."; fi
           echo "Nothing was published, so this run ends cancelled. The first job's summary says why." >> "$GITHUB_STEP_SUMMARY"
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
             || { echo "::warning::GitHub would not cancel this run, so it shows green though nothing was published."; exit 0; }
