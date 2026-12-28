@@ -779,6 +779,7 @@ final class LibraryStore {
         let totalProgression = book(bookID)?.cloudScale?.onCloudScale(readium) ?? readium
         update(bookID, place: true, beneath: true) {
             $0.locatorJSON = locatorJSON
+            if let picked = $0.picked, !picked.isBeside(locatorJSON) { $0.picked = nil }
             $0.totalProgression = readium
             $0.lastOpened = now
         }
@@ -793,6 +794,12 @@ final class LibraryStore {
         schedulePush(bookID, after: .milliseconds(400))
     }
 
+    /// He picked a place on the spread his place begins (`PickedOnSpread`). Any other place kept later drops it.
+    func keepPicked(_ picked: PickedOnSpread, bookID: String) {
+        guard book(bookID)?.picked != picked else { return }
+        update(bookID, place: true, beneath: true) { $0.picked = picked }
+    }
+
     /// Hears of each place kept here, after it is saved: the watched folder passes it to the other devices.
     @ObservationIgnored var onPlaceRecorded: ((String) -> Void)?
 
@@ -801,6 +808,7 @@ final class LibraryStore {
     func takeFolderPlace(bookID: String, locatorJSON: String, totalProgression: Double, updated: Date) {
         update(bookID) {
             $0.locatorJSON = locatorJSON
+            $0.picked = nil
             $0.totalProgression = totalProgression
             $0.lastOpened = updated
         }

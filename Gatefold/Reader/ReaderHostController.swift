@@ -4723,6 +4723,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound? {
+        return await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            guard let json = try await navigator.answer(ReaderJS.placePicked(picked, near: near)) as? String else { return nil }
+            return try? JSONDecoder().decode(PickedFound.self, from: Data(json.utf8))
+        }
+    }
+
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         await Self.onSpread { try await self.readAnchor() }
