@@ -6472,10 +6472,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return false
         }
         nonisolated(unsafe) let publication = publication
-        let target = await publication.locate(link), move = weakModel?.hisMoves
+        let target = await publication.locate(link), step = weakModel?.hisSteps
         let atBreak = await placeAtBreak(target)
-        // He moved on while the page was asked: sent now, this jump would land over the newer one.
-        guard weakModel?.hisMoves == move else { return true }
+        // He moved on or closed the book while the page was asked: sent now, this jump would land over that.
+        guard !closed, weakModel?.hisSteps == step else { return true }
         if let target, jumpStarts(toward: target, losesLoadForTest: true) {
             return await reloadJump?.value ?? false
         }
@@ -6487,6 +6487,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// screen (anyhoo#1601); nil otherwise. Readium goes to where the element starts, which is then the page before.
     private func placeAtBreak(_ target: Locator?) async -> Locator? {
         guard let target, let id = Self.anchorID(of: target), !closed,
+              navigator.currentLocation.map({ Self.fileName($0.href.string) }) == Self.fileName(target.href.string),
               let web = navigator.viewIfLoaded.flatMap({ Self.webViewOnScreen(in: $0) }) else { return nil }
         let place = await pageCalls.ask("break in a heading", web, ReaderJS.placeAtBreak, arguments: ["id": id], within: .seconds(1)) { answer -> Double? in
             guard let found = answer as? [String: Any], let doc = found["doc"] as? String, let place = found["p"] as? Double,
