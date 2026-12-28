@@ -2843,7 +2843,7 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
-        if let (target, move, _) = jumpOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
+        if let (target, move, _) = targetOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
            fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
             noteTargetLeftFor(target)
@@ -2939,6 +2939,7 @@ final class ReaderModel {
     /// one kept already, as the app went inactive with the jump held, gives way to the place before it.
     private func jumpNeverWent(_ move: Int) {
         if jumpOnItsWay?.move == move { jumpOnItsWay = nil }
+        if linkInsideFile?.move == move { linkInsideFile = nil }
         // A heading's jump holds off every report while it lands: left set, his next swipes were never kept.
         if fragmentJumpMove == move { fragmentJumpMove = nil }
         guard let left = targetLeftFor, left.move == move, moves == move, !isClosed else { return }
@@ -2998,7 +2999,7 @@ final class ReaderModel {
         // A jump still on its way (gatefold#279): its own report may arrive during this write's waits and
         // be judged already kept, clearing the debt; the move stays open to it either way, so his page's
         // words are still written once Readium reports it.
-        let jumpOwed = jumpOnItsWay.map { $0.1 == moves } == true && owedJumpTarget.map { $0.0.href == here.href && $0.0.locations.progression == here.locations.progression } == true
+        let jumpOwed = targetOnItsWay.map { $0.1 == moves } == true && owedJumpTarget.map { $0.0.href == here.href && $0.0.locations.progression == here.locations.progression } == true
         if !shown {
             readerLog.notice("place: recorded the move a reflow held, on leaving, at \(here.locations.totalProgression ?? -1, privacy: .public) moves \(self.moves, privacy: .public) recorded \(self.recordedMoves, privacy: .public)")
         }
@@ -3987,6 +3988,55 @@ final class ReaderModel {
         return true
     }
 
+    /// A link he followed to a place inside a file, until its move is kept or another is made (#1561). Kept apart from
+    /// `jumpOnItsWay`: its target is worked out from the file's text, good enough for a reopen but never to send the page to.
+    private struct LinkInsideFile {
+        let move: Int
+        let href: String
+        let from: Locator?
+        /// Where in the file it goes, once read.
+        var target: Locator?
+        /// The jump is back: its page is on the screen, or its file is still loading.
+        var isBack = false
+        /// Its page is being waited for (`keepLinksPageOnceShown`).
+        var isWaitedFor = false
+    }
+    @ObservationIgnored private var linkInsideFile: LinkInsideFile?
+    /// Where the newest jump is going, to keep should he leave before it arrives.
+    private var targetOnItsWay: (target: Locator, move: Int, from: Locator?)? {
+        if let link = linkInsideFile, link.move == moves { return link.target.map { ($0, link.move, link.from) } }
+        return jumpOnItsWay
+    }
+
+    /// The start of the file a followed link goes partway into, named on the way as for any jump (`isJumpsFileStart`).
+    private func isLinksFileStart(_ locator: Locator) -> Bool {
+        guard let link = linkInsideFile, link.move == moves, recordedMoves != moves else { return false }
+        return ContentsIndex.sameResource(locator.href.string, link.href) && (locator.locations.progression ?? 1) == 0
+    }
+
+    /// A followed link's file named only at its start: once the page has loaded, and the link's own place has had its
+    /// chance to be reported, the page shown is where the link went. It may well be the file's first page.
+    private func keepLinksPageOnceShown() async {
+        guard let link = linkInsideFile, link.isBack, !link.isWaitedFor else { return }
+        linkInsideFile?.isWaitedFor = true
+        defer { if linkInsideFile?.move == link.move { linkInsideFile?.isWaitedFor = false } }
+        func over() -> Bool { moves != link.move || recordedMoves == moves || touchedSinceLocation || keeper.reflowing != nil || isClosed }
+        _ = await host?.waitWhileLoading()
+        await host?.waitForSettledPage(why: "a link's place never reported")
+        var looks = 0
+        while !over(), looks < Self.placeReportGraceLooks {
+            looks += 1
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !over(), let named = page?.currentLocation, let here = placeAsShown(naming: named) ?? page?.currentLocation,
+              ContentsIndex.sameResource(here.href.string, link.href) else { return }
+        await captureAnchor()
+        guard !over() else { return }
+        linkInsideFile = nil
+        readerLog.notice("place: a link back with only its file's start reported; the page shown kept at \(Self.placeTag(here), privacy: .public)")
+        await locationDidChange(anchorLocator.flatMap { $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? here, hisMove: true)
+    }
+
     /// `keepPlaceNeverReported` for a file's start named after its jump was back: once the page has loaded and
     /// painted, and the place's own report, which on a slow load comes a second or so behind the start's
     /// (gatefold#450), has had `placeReportGraceLooks` more to come and keep the move itself. A touch or a
@@ -4143,6 +4193,11 @@ final class ReaderModel {
             if placeCheckedForMove == jumpOnItsWay?.move { Task { await keepPlaceNeverReportedOnceLoaded() } }
             return
         }
+        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLinksFileStart(locator) {
+            readerLog.notice("place: the file's start on a link's way into \(locator.href.string, privacy: .public); not his move, nothing kept")
+            Task { await keepLinksPageOnceShown() }
+            return
+        }
         // A landing records its place once it has settled; the steps on the way are not places. So does a
         // test's launch jump: a report on its way (its file's first page) could finish after the landing and
         // be kept as his move, and Back then went there (gatefold#83). `load()` reports where it ended.
@@ -4214,7 +4269,7 @@ final class ReaderModel {
         // A leave still writing a jump's target (gatefold#279) hasn't kept the move: the jump's own report,
         // arriving during that write's waits, is his page with its words, and it writes. Only a page that
         // moved: a re-report of the page before the jump (the layout, the app going inactive) is not it.
-        let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(jumpOnItsWay?.from, locator)
+        let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(targetOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchedSinceLocation
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
@@ -5600,16 +5655,20 @@ final class ReaderModel {
     /// (gatefold#296). The file is read from the book, with no page to wait for.
     private func placeChosenEntry(_ link: ReadiumShared.Link, fragment: String, move: Int) {
         chosenEntryRead = Task { [weak self] in
-            guard let self, let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, link.url().removingFragment().string) }),
-                  i < resourceStarts.count else { return }
-            let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
-            let file = link.url().removingFragment()
-            guard end > start,
-                  let data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }),
-                  let fraction = FragmentPlace.fraction(of: fragment, in: data), contentsJumpOnItsWay?.move == move else { return }
-            contentsJumpOnItsWay?.placed = FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self, contentsJumpOnItsWay?.move == move else { return }
+            contentsJumpOnItsWay?.placed = placed
             readerLog.notice("contents: the chapter he chose placed inside its file as the jump goes")
         }
+    }
+    /// Where `fragment` is in the book, read from its own file.
+    private func placeInBook(of link: ReadiumShared.Link, fragment: String) async -> Double? {
+        let file = link.url().removingFragment()
+        guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }), i < resourceStarts.count else { return nil }
+        let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
+        guard end > start,
+              let data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }),
+              let fraction = FragmentPlace.fraction(of: fragment, in: data) else { return nil }
+        return FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
     }
     /// The latest such read, for tests to wait on.
     @ObservationIgnored private(set) var chosenEntryRead: Task<Void, Never>?
@@ -5660,6 +5719,7 @@ final class ReaderModel {
         var outcome = RefusedJumps.Outcome.taken
         let move = moves
         noteLinkOnItsWay(link, placed: nil, move: move)
+        placeFollowedLink(link, move: move)
         let asked = hisJumpBegins(toward: link.url().removingFragment().string)
         defer { hisJumpEnds(asked) }
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {
@@ -5670,7 +5730,26 @@ final class ReaderModel {
         }
         if endedQuietly(jump, back: back) { return }
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
+        if linkInsideFile?.move == move {
+            linkInsideFile?.isBack = true
+            if let lastReported, isLinksFileStart(lastReported) { Task { await keepLinksPageOnceShown() } }
+        }
         await captureAnchor()
+    }
+
+    /// A link to a place inside a file is placed from that file as it goes, as a chosen entry is: leaving while it loads
+    /// keeps the place he asked for, and the file's start named on the way isn't taken for it (#1561).
+    private func placeFollowedLink(_ link: ReadiumShared.Link, move: Int) {
+        guard let fragment = link.url().fragment, !fragment.isEmpty else { return linkInsideFile = nil }
+        let file = link.url().removingFragment()
+        linkInsideFile = LinkInsideFile(move: move, href: file.string, from: lastReported ?? page?.currentLocation)
+        chosenEntryRead = Task { [weak self] in
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self, linkInsideFile?.move == move,
+                  let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }) else { return }
+            let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
+            linkInsideFile?.target = Locator(href: file, mediaType: publication.readingOrder[i].mediaType ?? .xhtml,
+                                             locations: .init(progression: (placed - start) / (end - start), totalProgression: placed))
+        }
     }
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
