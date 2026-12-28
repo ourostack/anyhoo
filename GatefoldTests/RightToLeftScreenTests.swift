@@ -52,7 +52,7 @@ import WebKit
         #expect(abs(first.scrollLeft) < 1, "the chapter's first page read as \(first.scrollLeft) pt into it")
 
         // Two turns on: the screen is where Readium says it is, and moves away from the start.
-        // Each is on the screen before the next, as the app waits for a turn's page. Sent back to back, the second was
+        // Each is on the screen before the next, as the app's Curl and Fade turns wait. Sent back to back, the second was
         // undone: the page's script stood two pages on, and the page then stayed on the first turn's (run 52197266587).
         for turn in 1...2 {
             try await until { !host.navigator.isNavigating }
