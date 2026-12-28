@@ -329,7 +329,7 @@ final class ReaderModel {
     /// only to one of these, never to a landing of ours (gatefold#173).
     @ObservationIgnored private(set) var hisSteps = 0 {
         // Any move of his since: a jump that gave up is no longer the one he wants, and the pill's try again goes.
-        didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() } }
+        didSet { tappedTOCEntryID = nil; if jumpGaveUp { clearJumpRetry() }; if hisSteps > oldValue { leavePicked() } }
     }
     /// Set from the moment the reader closes; nothing moves the page or records a place after it.
     private(set) var isClosed = false
@@ -408,7 +408,12 @@ final class ReaderModel {
         self.awaitingLanding = book.localSnapshot == nil
             && ((book.remote?.totalProgression ?? 0) > JumpSuggestion.threshold || (book.cloud?.readPercent ?? 0) > 0)
         self.highlights = HighlightStore(bookID: book.id, cloudBook: book.cloud, sync: app.sync)
-        let initial = book.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        let saved = book.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        // Every book is laid out as one page first, so it opens on the place he picked; two pages put his saved place back
+        // on the left (`takePlaceOpenedOn`).
+        let picked = book.picked.flatMap { $0.isBeside(book.locatorJSON) ? (try? Locator(jsonString: $0.locatorJSON)) : nil }
+        if let picked, let saved { openedBeside = (saved, picked) }
+        let initial = picked ?? saved
         self.initialLocator = initial
         // From the first moment: Readium reports its first page while load() is still reading the
         // book, before the settle has begun, and that report must not reveal the page either.
@@ -420,10 +425,10 @@ final class ReaderModel {
         self.launchJumpOwed = launchGoTo != nil
         readerLog.notice("place read [r\(self.readerNumber, privacy: .public)]: \(book.id, privacy: .public) opening on \(initial.map(Self.placeTag) ?? "none", privacy: .public)")
         // UI tests: the place read carries his words or not (a reopen of a bare progression lands on a boundary).
-        if LaunchOptions.isUITest { self.savedWordsProbe = initial?.text.highlight.map(ReaderJS.normalize) ?? "" }
+        if LaunchOptions.isUITest { self.savedWordsProbe = saved?.text.highlight.map(ReaderJS.normalize) ?? "" }
         // UI tests: a reopen holds the place it read as kept until a move of his writes another; empty, a
         // reopen that never moved could not be judged against the place it showed.
-        if LaunchOptions.isUITest { self.savedPlaceProbe = initial.map(Self.probeTag) ?? "" }
+        if LaunchOptions.isUITest { self.savedPlaceProbe = saved.map(Self.probeTag) ?? "" }
         // His saved words are the place from the first frame. A reflow can start before the page has
         // shown any words (an iPad relaunched in landscape lays out in portrait first, then rotates);
         // with nothing held, the spread stayed where Readium's re-layout guessed: two spreads early,
@@ -880,7 +885,7 @@ final class ReaderModel {
             // 10 s later (a cold relaunch with no picture of his page, build 20).
             // A starved host can outlast the cover's bound: then the page is already in view when his
             // words are found, and it stays where it is, with his place offered as a Jump.
-            await settle(on: initialLocator, move: moves, offerOnceInView: true)
+            await settle(on: placeOpenedOn() ?? initialLocator, move: moves, offerOnceInView: true)
         }
         openSettling = false
         openSteps[.settled] = Date()
@@ -2987,6 +2992,7 @@ final class ReaderModel {
             // A page the layout named before it, its write still on its way, never lands over it. The swipe's own write, with
             // its words and exact position, still does.
             if !swipe.writes { placeWrites += 1 }
+            leavePicked()
             writeJumpTargetAtOnce(place)
             return nil
         }
@@ -3042,6 +3048,8 @@ final class ReaderModel {
         }
         swipeUnkept = nil
         turnUnkept = nil
+        // A swipe back to the page saved beside his pick writes nothing below, and still leaves the pick.
+        if swipe.move == moves { leavePicked() }
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
         // Writes from before the swipe, still on their way, give way to it.
         newestWrittenMove = max(newestWrittenMove, swipe.move)
@@ -3758,8 +3766,8 @@ final class ReaderModel {
         // The page now showing names its own chapter in the running head (a spread opened onto a
         // place is laid out by the reflow, after the first look at the words).
         Task { _ = await page?.currentAnchor() }
-        // A link's heading, whose search can run out while a long layout change holds it off.
-        if linkHeading != nil { Task { [weak self] in await self?.findLinkHeading() } }
+        // What he picked, whose search can run out while a long layout change holds it off.
+        if pickedJump != nil { Task { [weak self] in await self?.findPicked() } }
         // A jump of his not yet kept still has its own report to come, and that one is his; with none to come after all,
         // reports are the layout's again (`hisJumpEnds`).
         if !placeOwed {
@@ -5168,7 +5176,7 @@ final class ReaderModel {
     /// began, so it was let go) the turn's landing is a move the restore gives way to, as before.
     /// A jump of his asked for before the reflow comes first (`takeJumpUnderReflow`).
     func takeTurnUnderReflow() {
-        if takeJumpUnderReflow() { turnUnderReflow = nil; return }
+        if takePlaceOpenedOn() || takeJumpUnderReflow() { turnUnderReflow = nil; return }
         guard let under = turnUnderReflow, under.reflow == reflowSerial, keeper.reflowing != nil, !isClosed else { return }
         turnUnderReflow = nil
         // Its words, or the start of the chapter it opens (`turnMovedBeneath`), which needs none.
@@ -5213,8 +5221,28 @@ final class ReaderModel {
         return true
     }
 
-    /// Two pages become one: the words kept are the left page's, and the heading he picked can be on the right one, so they
-    /// brought back the page before it (anyhoo#1535). Until he moves on, the heading is what one page shows.
+    /// His saved place and the one he picked on its spread, when the book opened with both (`PickedOnSpread`).
+    @ObservationIgnored private var openedBeside: (saved: Locator, picked: Locator)?
+
+    /// Until he moves, a book opened with a place he picked shows it on one page, and his saved place, the left page's
+    /// words, on two: a spread that began with the picked place would have moved on by a page (anyhoo#1565).
+    private func placeOpenedOn() -> Locator? {
+        guard let opened = openedBeside, hisSteps == 0, hisMoves == 0, moves == 0, !hasMoved, beneathTurns == 0,
+              !touchedSinceLocation, !isClosed else { return nil }
+        return page?.showsTwoPages == true ? opened.saved : opened.picked
+    }
+
+    private func takePlaceOpenedOn() -> Bool {
+        guard let place = placeOpenedOn(), keeper.restoreMayMove(move: hisMoves) else { return false }
+        keeper.turnUnderReflow(ReadingAnchor(href: place.href.string, progression: place.locations.progression ?? 0,
+                                             text: place.text.highlight.map(ReaderJS.normalize)))
+        anchorLocator = place
+        readerLog.notice("reflow: not moved since the open; the restore puts back \(Self.placeTag(place), privacy: .public)")
+        return true
+    }
+
+    /// Two pages become one: the words kept are the left page's, and the place he picked can be on the right one, so they
+    /// brought back the page before it (anyhoo#1535). Until he moves on, that place is what one page shows.
     private func takeJumpOnSpread() {
         guard hisNewestJump == nil, let jump = jumpOnSpread, page?.showsTwoPages == false, pageTurn != .scroll,
               !isClosed, keeper.restoreMayMove(move: hisMoves) else { return }
@@ -5222,7 +5250,7 @@ final class ReaderModel {
         guard jump.count == hisSteps, jump.turns == beneathTurns else { return }
         hisJump = jump
         hisJump?.fromSpread = true
-        readerLog.notice("reflow: two pages become one; the heading he picked is what it shows")
+        readerLog.notice("reflow: two pages become one; the place he picked is what it shows")
     }
 
     /// The place of his jump that a restore puts back (`takeJumpUnderReflow`), measured again in the page as laid out now:
@@ -5233,7 +5261,7 @@ final class ReaderModel {
     /// percent from the scrubber, keeps its number, as the same jump made after the turn would; so does one not measured
     /// within `measureLimit`: a page that stops answering never answers its reads, and the restore goes on without them.
     func measureJumpAgain(stillWanted: @escaping @MainActor () -> Bool) async {
-        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, element(of: jump) != nil || jump.words != nil else { return }
+        guard let jump = hisNewestJump, jump.isBack, let place = jump.place, element(of: jump) != nil || jump.pickedWords != nil || jump.words != nil else { return }
         let measuring = Measuring(), deadline = ContinuousClock.now + measureLimit
         let reads = Task { [weak self] in
             await self?.measure(jump, at: place) { !measuring.over && stillWanted() }
@@ -5267,6 +5295,8 @@ final class ReaderModel {
             var found: Double?
             if laidOut, let fragment = element(of: jump) {
                 found = await page?.progression(ofFragment: fragment)
+            } else if laidOut, let picked = jump.pickedWords {
+                found = await measured(.words(picked), near: place.locations.progression ?? 0)
             } else if laidOut, let words = jump.words, let was = place.locations.progression,
                       let shown = await page?.pageRange(), let all = await page?.progressions(of: words) {
                 // Far from his place they are the same words elsewhere, and of two near it neither is surely his: the
@@ -5289,6 +5319,12 @@ final class ReaderModel {
             try? await Task.sleep(for: .milliseconds(160))
         }
     }
+    /// Where what he picked is in the page as laid out now, below 0 when its file doesn't show it.
+    private func measured(_ picked: PickedWhat, near: Double) async -> Double? {
+        if case let .element(id) = picked { return await page?.progression(ofFragment: id) }
+        return await page?.place(of: picked, near: near)?.p
+    }
+
     /// How many pages (or spreads) a place can be off by from one layout to another, for the words found to be its own.
     private static let wordsDrift = 3.0
 
@@ -5350,6 +5386,10 @@ final class ReaderModel {
         var askedOn: Locator?
         /// The words at that place, to find it by when it has no such element.
         var words: String?
+        /// The words he picked, found on a spread (`findPicked`), to find that place by in another layout.
+        var pickedWords: Locator.Text?
+        /// What finds the place he picked again: its element, or its words.
+        var picked: PickedWhat? { fragment.map(PickedWhat.element) ?? pickedWords.map(PickedWhat.words) }
         /// A reflow's restore gave way to it while it was out.
         var restoreGaveWay = false
         /// A reflow ended before its place was kept, its own report still to come.
@@ -5363,8 +5403,32 @@ final class ReaderModel {
     @ObservationIgnored private var jumpThatStayed: (move: Int, pageMove: Int?)?
     /// The move of the latest jump the page refused.
     @ObservationIgnored private var moveOfAJumpRefused: Int?
-    /// His last jump to a heading, once the words of the left page it landed him on are his anchor.
-    @ObservationIgnored private var jumpOnSpread: HisJump?
+    /// His last jump to a heading, a search result or a highlight, once the words of the left page it landed him on are
+    /// his anchor.
+    @ObservationIgnored private var jumpOnSpread: HisJump? {
+        didSet { if jumpOnSpread != nil { Task { [weak self] in await self?.keepPicked() } } }
+    }
+
+    /// Keeps the place he picked with his own, for a reopen on one page (`PickedOnSpread`). Only with words to find it by:
+    /// its number is a spread's, and on one page can be the page before.
+    private func keepPicked() async {
+        guard let jump = jumpOnSpread, let picked = jump.picked, let place = jump.place, let left = anchorLocator,
+              let words = left.text.highlight.map(ReaderJS.normalize), !words.isEmpty,
+              let found = await page?.place(of: picked, near: place.locations.progression ?? 0), let first = found.words,
+              jumpOnSpread?.count == jump.count, jump.count == hisSteps, jump.turns == beneathTurns,
+              page?.showsTwoPages == true, !isClosed, anchorLocator?.href.string == left.href.string,
+              anchorLocator?.text.highlight.map(ReaderJS.normalize) == words else { return }
+        let at = place.copy(locations: { $0.totalProgression = self.totalProgression(of: place) }, text: { $0 = Locator.Text(highlight: first) })
+        guard let json = try? at.jsonString() else { return }
+        app.library.keepPicked(PickedOnSpread(href: left.href.string, words: words, progression: left.locations.progression ?? 0,
+                                              locatorJSON: json), bookID: bookID)
+    }
+    /// He moved on from the place he picked. The words of his next place can't tell: a file's first page and its first spread
+    /// begin with the same ones.
+    private func leavePicked() {
+        guard !isClosed else { return }
+        app.library.keepPicked(nil, bookID: bookID)
+    }
     /// How many of his jumps have come back.
     @ObservationIgnored private(set) var hisJumpsBack = 0
     /// `hisJump`, unless a later move of his has left it behind.
@@ -5673,7 +5737,7 @@ final class ReaderModel {
     /// Reflows begun (`reflowMove`), so a turn's state is tied to the reflow it was under.
     @ObservationIgnored private(set) var reflowSerial = 0
     /// Tap turns that moved Readium onto the page beneath (`turnMovedBeneath`), and whether the latest is still to land.
-    @ObservationIgnored private var beneathTurns = 0
+    @ObservationIgnored private var beneathTurns = 0 { didSet { leavePicked() } }
     @ObservationIgnored private var beneathOpen = false
     /// The first words on the page beneath his latest tap's turn, read as it moved, and that read.
     @ObservationIgnored private(set) var beneathWords: Locator?
@@ -5746,6 +5810,7 @@ final class ReaderModel {
         } else {
             return
         }
+        leavePicked()
         // Readium naming a page the screen doesn't show (gatefold#866: its report after his last turn named the page before,
         // and the turn's write and this one both took it): the screen's own place, the page his turn shows. Not under a
         // drag of his, whose screen is a page on its way.
@@ -5795,11 +5860,11 @@ final class ReaderModel {
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
             if let jump = hisJump, jump.isBack {
-                let measured = jump.fragment != nil && jump.place?.locations.progression != nil
+                let measured = jump.picked != nil && jump.place?.locations.progression != nil
                 jumpOnSpread = measured && page?.showsTwoPages == true ? jump : nil
                 hisJump = nil
             }
-            if let linkHeading, isInFile(of: linkHeading, anchorLoc) { Task { [weak self] in await self?.findLinkHeading() } }
+            if let pickedJump, isInFile(of: pickedJump, anchorLoc) { Task { [weak self] in await self?.findPicked() } }
         }
         // The first place taken says "ready", whether or not a reflow (an unfolded Duo's first layout)
         // came before it.
@@ -6418,54 +6483,69 @@ final class ReaderModel {
         if moves == move { await captureAnchor(ifStill: { self.moves == move }) }
         // A newer link's heading is the one to find.
         guard !placed, hisSteps == asked, moves == move else { return }
-        linkHeading = LinkHeading(link: link, asked: asked, move: move, turns: turns)
-        Task { [weak self] in await self?.findLinkHeading() }
+        guard let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return pickedJump = nil }
+        pickedJump = PickedJump(what: .element(fragment), href: link.url().removingFragment().string, asked: asked, move: move, turns: turns)
+        Task { [weak self] in await self?.findPicked() }
     }
 
-    /// A link's heading still to be found in its file (`findLinkHeading`).
-    private struct LinkHeading {
-        let link: ReadiumShared.Link
+    /// A link's heading, a search result or a highlight, still to be found in its file (`findPicked`).
+    private struct PickedJump {
+        let what: PickedWhat
+        let href: String
         let asked: Int
         let move: Int
         let turns: Int
     }
-    @ObservationIgnored private var linkHeading: LinkHeading?
-    @ObservationIgnored private var findingLinkHeading = false
+    @ObservationIgnored private var pickedJump: PickedJump?
+    @ObservationIgnored private var findingPicked = false
     /// Asked to look while already looking: the reads start over.
-    @ObservationIgnored private var lookAgainForLinkHeading = false
+    @ObservationIgnored private var lookAgainForPicked = false
 
-    /// With two pages showing, finds where the heading (or note) his link named is, to keep as `jumpOnSpread`. A link's jump
-    /// can be back before its file has loaded, or been laid out, so this runs as the jump comes back and again as words in
-    /// that file are taken (`captureAnchor`), until it is found, isn't there, or he moves on. With the jump's words still to
-    /// come (a layout runs, perhaps to one page), the jump itself takes the place.
-    private func findLinkHeading() async {
-        guard !findingLinkHeading else { return lookAgainForLinkHeading = true }
-        findingLinkHeading = true
-        defer { (findingLinkHeading, lookAgainForLinkHeading) = (false, false) }
+    /// With two pages showing, finds where the heading (or note) his link named, or the words he jumped to, are, to keep as
+    /// `jumpOnSpread`. A link's jump can be back before its file has loaded, or been laid out, so this runs as the jump
+    /// comes back and again as words in that file are taken (`captureAnchor`), until it is found, isn't there, or he moves
+    /// on. With the jump's words still to come (a layout runs, perhaps to one page), the jump itself takes a heading's
+    /// place. Words count only where they are on the spread: the same ones can come more than once.
+    private func findPicked() async {
+        guard !findingPicked else { return lookAgainForPicked = true }
+        findingPicked = true
+        defer { (findingPicked, lookAgainForPicked) = (false, false) }
         var reads = Self.columnReads
-        while reads > 0 || lookAgainForLinkHeading {
-            if lookAgainForLinkHeading { (lookAgainForLinkHeading, reads) = (false, Self.columnReads) }
+        while reads > 0 || lookAgainForPicked {
+            if lookAgainForPicked { (lookAgainForPicked, reads) = (false, Self.columnReads) }
             reads -= 1
-            guard let wanted = linkHeading else { return }
+            guard let wanted = pickedJump else { return }
             func current() -> Bool {
                 hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && (page?.showsTwoPages == true || hisNewestJump != nil)
             }
-            guard current(), let fragment = wanted.link.url().fragment, !fragment.isEmpty else { return linkHeading = nil }
+            guard current() else { return pickedJump = nil }
             guard let here = page?.currentLocation, isInFile(of: wanted, here) else { return }
-            let found = await page?.progression(ofFragment: fragment)
-            guard linkHeading?.asked == wanted.asked else { continue }
-            guard current() else { return linkHeading = nil }
-            if let found, found < 0 { return linkHeading = nil }
+            var found: Double?
+            if case .words = wanted.what {
+                if keeper.reflowing == nil, hisNewestJump == nil, let range = await page?.pageRange() {
+                    found = await measured(wanted.what, near: (range.start + range.end) / 2)
+                    if let at = found, at >= 0, !range.contains(ReadingAnchor(href: range.href, progression: at, text: nil)) { found = nil }
+                }
+            } else {
+                found = await measured(wanted.what, near: 0)
+            }
+            guard pickedJump?.asked == wanted.asked else { continue }
+            guard current() else { return pickedJump = nil }
+            if let found, found < 0 { return pickedJump = nil }
             // Under a layout change with his words already taken, it is read again once that is over.
             if let found, keeper.reflowing == nil || hisNewestJump != nil {
                 let heading = Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: found))
-                if hisNewestJump != nil {
-                    linkHeading = nil
+                if hisNewestJump != nil, case let .element(fragment) = wanted.what {
+                    pickedJump = nil
                     return hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
                 }
-                linkHeading = nil
+                pickedJump = nil
                 var jump = HisJump(count: wanted.asked, turns: wanted.turns, from: nil, toward: nil)
-                (jump.isBack, jump.place, jump.fragment) = (true, heading, fragment)
+                (jump.isBack, jump.place) = (true, heading)
+                switch wanted.what {
+                case let .element(id): jump.fragment = id
+                case let .words(text): jump.pickedWords = text
+                }
                 jumpOnSpread = jump
                 return
             }
@@ -6473,14 +6553,14 @@ final class ReaderModel {
         }
     }
 
-    private func isInFile(of heading: LinkHeading, _ l: Locator) -> Bool {
-        ContentsIndex.sameResource(l.href.string, heading.link.url().removingFragment().string)
+    private func isInFile(of picked: PickedJump, _ l: Locator) -> Bool {
+        ContentsIndex.sameResource(l.href.string, picked.href)
     }
 
     /// Where a link to an element landed, by the element, to find it again in another layout (anyhoo#1503). Readium's own
     /// location still names the page he left as its go returns, and the link's chapter may not have loaded yet: it is asked
     /// until it has, for `linkPlaceLimit` at most. With no place found (false), a restore gives way to the jump,
-    /// and on a spread `findLinkHeading` goes on looking.
+    /// and on a spread `findPicked` goes on looking.
     private func placeLink(_ link: ReadiumShared.Link, jump count: Int) async -> Bool {
         guard isReflowable, pageTurn != .scroll, let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return false }
         let file = link.url().removingFragment()
@@ -6552,7 +6632,7 @@ final class ReaderModel {
         }
         awaitJump(to: locator.href.string)
         jumpOnItsWay = (locator, moves, lastReported ?? page?.currentLocation)
-        let asked = hisJumpBegins(toward: locator.href.string)
+        let asked = hisJumpBegins(toward: locator.href.string), turns = beneathTurns
         hisJump?.words = Self.words(at: locator)
         defer { hisJumpEnds(asked) }
         let move = moves
@@ -6631,6 +6711,13 @@ final class ReaderModel {
             if LaunchOptions.isUITest { lifted = await page?.visibleRange()?.text }
         }
         await captureAnchor()
+        if hisSteps == asked, moves == move {
+            pickedJump = nil
+            if locator.text.highlight?.contains(where: { !$0.isWhitespace }) == true {
+                pickedJump = PickedJump(what: .words(locator.text), href: locator.href.string, asked: asked, move: move, turns: turns)
+                Task { [weak self] in await self?.findPicked() }
+            }
+        }
         // UI tests: the words in view half a second after the landing, against those as the veil lifted.
         let movedBack = wentBack
         if let lifted {
