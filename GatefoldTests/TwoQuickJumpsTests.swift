@@ -189,7 +189,8 @@ final class LateReportPage: ReaderPage {
     private func link(to spot: Spot, in o: Opened) async throws -> (link: ReadiumShared.Link, file: Int, at: Double) {
         let i = try #require(o.publication.readingOrder.firstIndex { $0.href.contains("-h-11.htm") })
         let file = o.publication.readingOrder[i]
-        let read = try await o.publication.get(file)?.read().get()
+        nonisolated(unsafe) let resource = o.publication.get(file)
+        let read = try await resource?.read().get()
         let data = try #require(read)
         let at = try #require(FragmentPlace.fraction(of: Spot.found.rawValue, in: data))
         try #require(at > 0.02 && at < 0.9, "the spot is too near an end of its file for the pages below: \(at)")
