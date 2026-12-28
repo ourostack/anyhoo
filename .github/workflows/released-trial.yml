@@ -1,0 +1,163 @@
+name: Released fixes trial (scratch, never merged)
+# Tries the fixes listed in anyhoo#1576 on the commit TestFlight build 149 came from, against 148, the last without most
+# of them, and 147, the last without #152's Scroll part. 147's app is the one the trial for anyhoo#1524 built (run 52229868900).
+# Always ends green; the verdict is in each job's step summary and artifact.
+on:
+  push:
+    branches: ["probe/released-trial-1576"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: released-trial-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build ${{ matrix.build }}
+    outputs: { b148: "${{ steps.built.outputs.b148 }}", b149: "${{ steps.built.outputs.b149 }}" }
+    runs-on: xcode-27
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: actions/checkout@v4
+        with: { path: .trial, sparse-checkout: "trial" }
+      - name: Add the trial's hooks, books and test, the same on each
+        run: |
+          python3 -I .trial/trial/patch.py
+          cp .trial/trial/TrialUITests.swift GatefoldUITests/
+          git add -N Gatefold GatefoldUITests; git diff --stat; git diff > "$RUNNER_TEMP/patch.diff"
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40 | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          grep -A30 "Resolved source packages" "$RUNNER_TEMP/build.log" | head -32
+          tar -C "$RUNNER_TEMP/dd/Build" -czf "$RUNNER_TEMP/products.tgz" Products
+      - uses: actions/upload-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}/products.tgz", retention-days: 7, compression-level: 0 }
+      - id: built
+        run: echo "b${{ matrix.build }}=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ matrix.build }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/patch.diff
+            ${{ runner.temp }}/build.log
+  trial:
+    name: Build ${{ matrix.build }}, ${{ matrix.group }}
+    needs: build
+    if: needs.build.outputs.b148 == 'yes' && needs.build.outputs.b149 == 'yes'
+    runs-on: xcode-27
+    timeout-minutes: 300
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, tools: 148, group: iPad, tests: "test1376 test1497 test1477 test1472Turning test1525Turning", device: "iPad Pro 13-inch" }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: iPad, tests: "test1376 test1497 test1477 test1472Turning test1525Turning", device: "iPad Pro 13-inch" }
+          - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd, tools: 148, group: Duo, ouro: v1.21.1, tests: "test1472Folding test1525Folding test1497Folded", device: "iPhone Duo", hinge: true }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: Duo, ouro: v1.23.0, tests: "test1472Folding test1525Folding test1497Folded", device: "iPhone Duo", hinge: true }
+          # 147's app under 148's test bundle: the tests touch the app only from outside.
+          - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa, tools: 148, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, tools: 149, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/download-artifact@v4
+        with: { name: "products-${{ matrix.tools }}", path: "${{ runner.temp }}" }
+      - if: matrix.build == 147
+        uses: actions/download-artifact@v4
+        with: { name: products-147, path: "${{ runner.temp }}/old", run-id: "52229868900", github-token: "${{ github.token }}" }
+      - name: Put the app in place and say which it is
+        run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build" && tar -C "$RUNNER_TEMP/dd/Build" -xzf "$RUNNER_TEMP/products.tgz"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gatefold.app"
+          if [ "${{ matrix.build }}" = 147 ]; then
+            tar -C "$RUNNER_TEMP/old" -xzf "$RUNNER_TEMP/old/products.tgz"
+            mv "$APP" "$RUNNER_TEMP/app-of-148"
+            ditto "$RUNNER_TEMP/old/Products/Debug-iphonesimulator/Gatefold.app" "$APP"
+          fi
+          test -d "$APP"
+          { echo "TRIAL build ${{ matrix.build }} | this app is commit ${{ matrix.sha }}; its code's SHA-256:"; (cd "$APP" && shasum -a 256 Gatefold Gatefold.debug.dylib 2>/dev/null || true); } | tee "$RUNNER_TEMP/which.txt"
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
+      - run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
+      - name: Boot a new simulator
+        timeout-minutes: 75
+        env: { CI_SIMULATOR_BUDGET: "1740" }
+        run: |
+          for go in 1 2; do
+            python3 -I scripts/ci-simulator.py start trial-$go "${{ matrix.device }}" || continue
+            python3 -I scripts/ci-simulator.py wait trial-$go "${{ matrix.device }}" 1200 && exit 0
+          done
+          exit 1
+      - name: Build ouro-devicehub, which moves the Duo's hinge
+        if: matrix.hinge
+        run: |
+          set -eu
+          git init -q "$RUNNER_TEMP/ouro-ui-apple"
+          git -C "$RUNNER_TEMP/ouro-ui-apple" fetch -q --depth 1 https://github.com/ourostack/ouro-ui-apple "${{ matrix.ouro }}"
+          git -C "$RUNNER_TEMP/ouro-ui-apple" checkout -q FETCH_HEAD
+          cd "$RUNNER_TEMP/ouro-ui-apple"
+          swift build -c release --product ouro-devicehub 2>&1 | tail -5
+          echo "HUB=$(swift build -c release --show-bin-path)/ouro-devicehub" >> "$GITHUB_ENV"
+      - name: Open Device Hub and serve the hinge requests
+        if: matrix.hinge
+        run: |
+          set -eu
+          open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
+          sleep 20
+          "$HUB" dump | tail -20
+          dir="$RUNNER_TEMP/duo"; mkdir -p "$dir"
+          nohup "$HUB" serve "$dir" > "$RUNNER_TEMP/devicehub.log" 2>&1 &
+          echo "TEST_RUNNER_OURO_DUO_POSTURE_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Try it
+        timeout-minutes: 235
+        env:
+          TEST_RUNNER_TRIAL_BUILD: ${{ matrix.build }}
+          TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 45
+          nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
+          for t in ${{ matrix.tests }}; do
+            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + ${{ matrix.group == 'Scroll' && 95 || 60 }} * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+              "-only-testing:GatefoldUITests/TrialUITests/$t" -resultBundlePath "$RUNNER_TEMP/r-$t.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+              | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+          done
+          sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
+          xcrun simctl shutdown "$UDID" || true
+      - name: What it saw
+        if: always()
+        run: |
+          UI="$RUNNER_TEMP/logs/ui.log"
+          { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"
+            echo '```'; cat "$RUNNER_TEMP/which.txt"; echo; grep -h " SUMMARY " "$UI"; echo '```'
+            echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$UI" | grep -v " SUMMARY "; echo '```'
+            echo "In the reader's log: $(grep -c 'last resort' "$RUNNER_TEMP/logs/reader.log") lines name the last resort, $(grep -c 'restore: jumped' "$RUNNER_TEMP/logs/reader.log") say a layout's restore jumped."; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.build }}-${{ matrix.group }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/verdict.md
+            ${{ runner.temp }}/devicehub.log

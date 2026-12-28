@@ -1,0 +1,227 @@
+import Foundation
+import ObjectiveC
+import ReadiumShared
+import UIKit
+import WebKit
+
+/// Takes a word from the test through a file on this machine (`-TrialCmd <path>`): `kill` ends the web process of the page
+/// on screen, as iOS does; `all` ends every web process the app has, so a page being built again is lost too; `count` says
+/// how many web views are alive. `do <move>` makes one of the reader's own moves now; `arm size|settled <ms> <move>` makes it
+/// that long after the window next changes size, or after the next layout settles, and notes when it did in `<path>.armed`.
+/// `tops` and `where` measure a page of the Own English book. `<path>.touch` holds each touch's time since the last layout settled.
+@MainActor enum TrialCmd {
+    private static let alive = NSHashTable<WKWebView>.weakObjects()
+    private static var made = 0
+    static weak var model: ReaderModel?
+    private static var file = ""
+    private static var settledAt = Date.distantPast, sizedAt = Date.distantPast
+    private static var settles = 0, sizes = 0
+    private static var lastReflow = "", lastSize = CGSize.zero
+    static func start() {
+        guard let path = UserDefaults.standard.string(forKey: "TrialCmd") else { return }
+        file = path
+        watch(); watchTouches(); watchLayout()
+        Task { @MainActor in
+            while true {
+                if let said = try? String(contentsOfFile: path, encoding: .utf8), !said.isEmpty {
+                    try? "".write(toFile: path, atomically: false, encoding: .utf8)
+                    let answer: String
+                    switch said {
+                    case "kill": answer = killPages(all: false)
+                    case "all": answer = killPages(all: true)
+                    case "count": answer = count()
+                    case "hidden": answer = killHidden()
+                    case let word where word.hasPrefix("stall "): answer = stall(Double(word.dropFirst(6)) ?? 30)
+                    case let word where word.hasPrefix("do "): answer = act(String(word.dropFirst(3)))
+                    case let word where word.hasPrefix("arm "): answer = arm(word)
+                    case "tops": answer = await tops()
+                    case let word where word.hasPrefix("where "): answer = await place(String(word.dropFirst(6)))
+                    default: answer = "unknown"
+                    }
+                    readerLog.notice("TRIAL: \(said, privacy: .public): \(answer, privacy: .public)")
+                    try? answer.write(toFile: path + ".out", atomically: true, encoding: .utf8)
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+    // MARK: When the layout changes
+
+    private static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+    private static func watchLayout() {
+        Task { @MainActor in
+            while true {
+                if let size = window?.bounds.size, size != lastSize { if lastSize != .zero { sizes += 1; sizedAt = Date() }; lastSize = size }
+                if let now = model?.reflowProbe, now != lastReflow { lastReflow = now; if now.hasSuffix("settled") { settles += 1; settledAt = Date() } }
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+        }
+    }
+    private static func ms(_ since: Date) -> Int { since == .distantPast ? -1 : Int(Date().timeIntervalSince(since) * 1000) }
+    private static func watchTouches() {
+        let sel = #selector(UIWindow.sendEvent(_:))
+        guard let method = class_getInstanceMethod(UIWindow.self, sel) else { return }
+        typealias Send = @convention(c) (UIWindow, Selector, UIEvent) -> Void
+        let old = unsafeBitCast(method_getImplementation(method), to: Send.self)
+        let new: @convention(block) (UIWindow, UIEvent) -> Void = { me, event in
+            MainActor.assumeIsolated {
+                if event.allTouches?.contains(where: { $0.phase == .began }) == true {
+                    try? "\(ms(settledAt)) \(lastReflow)".write(toFile: file + ".touch", atomically: true, encoding: .utf8)
+                }
+            }
+            old(me, sel, event)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(new))
+    }
+    private static func arm(_ word: String) -> String {
+        let parts = word.split(separator: " ", maxSplits: 3).map(String.init)
+        guard parts.count == 4, let delay = Int(parts[2]) else { return "bad arm" }
+        let bySize = parts[1] == "size", from = bySize ? sizes : settles
+        Task { @MainActor in
+            let end = Date().addingTimeInterval(60)
+            while (bySize ? sizes : settles) == from, Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+            guard (bySize ? sizes : settles) != from else { try? "never".write(toFile: file + ".armed", atomically: true, encoding: .utf8); return }
+            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+            let when = "\(ms(sizedAt)) ms after the size, \(ms(settledAt)) ms after a layout settled, reflow \(lastReflow)"
+            let did = act(parts[3])
+            readerLog.notice("TRIAL: \(parts[3], privacy: .public) \(when, privacy: .public): \(did, privacy: .public)")
+            try? "\(did); \(when)".write(toFile: file + ".armed", atomically: true, encoding: .utf8)
+        }
+        return "armed"
+    }
+
+    // MARK: The reader's own moves, by the calls its buttons, links and gestures make
+
+    private static let words = "the lamp on the long table burned low while the rain went on over the roofs and nobody spoke of the letter".split(separator: " ").map(String.init)
+    private static func act(_ word: String) -> String {
+        guard let model else { return "no reader" }
+        let parts = word.split(separator: " ").map(String.init)
+        func link(_ href: String) -> ReadiumShared.Link? {
+            let name = href.split(separator: "#").map(String.init)
+            guard let at = model.publication.readingOrder.first(where: { $0.href.hasSuffix(name[0]) }) else { return nil }
+            return ReadiumShared.Link(href: at.href + (name.count > 1 ? "#" + name[1] : ""), mediaType: at.mediaType)
+        }
+        switch parts.first {
+        case "turn": return model.host.map { "turn \($0.turn(forward: true))" } ?? "no host"
+        case "turnback": return model.host.map { "turn back \($0.turn(forward: false))" } ?? "no host"
+        case "back": Task { await model.goBack() }; return "back"
+        case "jump":
+            guard let to = parts.last.flatMap(Double.init) else { return "bad jump" }
+            Task { await model.go(toProgression: to, rememberBack: true) }
+            return "jump"
+        case "two":
+            Task { await model.go(toProgression: 0.45, rememberBack: true) }
+            Task { try? await Task.sleep(for: .milliseconds(150)); await model.go(toProgression: 0.85, rememberBack: true) }
+            return "two jumps"
+        case "link":
+            guard let to = link(parts.last ?? "") else { return "no such link" }
+            Task { await model.follow(to) }
+            return "link"
+        case "contents":
+            let name = parts.dropFirst().joined(separator: " ")
+            guard let entry = model.toc.first(where: { $0.title.contains(name) }) else { return "no such entry" }
+            Task { await model.go(to: entry) }
+            return "contents"
+        case "place":
+            guard parts.count >= 3, let c = Int(parts[1]), let p = Int(parts[2]), let at = link("c\(c).xhtml") else { return "bad place" }
+            let ks = parts.count > 3 ? 35..<45 : 0..<10
+            let text = ks.map { words[(p + $0) % 20] + String(c * 100000 + p * 100 + $0) }.joined(separator: " ")
+            let to = Locator(href: at.url(), mediaType: at.mediaType ?? .xhtml, locations: .init(progression: parts.count > 3 ? 0.999 : Double(p - 1) / 60), text: .init(highlight: text))
+            Task { await model.go(to: to, rememberBack: true) }
+            return "place"
+        default: return "unknown move"
+        }
+    }
+
+    // MARK: Where words are
+
+    private static func js(_ web: WKWebView, _ script: String) async -> String {
+        await withCheckedContinuation { done in web.evaluateJavaScript(script) { out, _ in done.resume(returning: out as? String ?? "") } }
+    }
+    private static func bars(_ web: WKWebView) -> (y: CGFloat, top: CGFloat, bottom: CGFloat) {
+        let y = web.convert(web.bounds, to: nil).minY, safe = web.window?.safeAreaInsets ?? .zero, inset = web.scrollView.adjustedContentInset
+        return (y, max(y + inset.top, safe.top), min(y + web.bounds.height - inset.bottom, (web.window?.bounds.height ?? 0) - safe.bottom))
+    }
+    private static func tops() async -> String {
+        guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
+        let read = await js(web, "[...document.querySelectorAll('p')].map(p=>{const n=(p.textContent.match(/\\d{6,7}/)||[0])[0];return n?(Math.floor(n/100)%1000)+':'+Math.round(p.getBoundingClientRect().top+window.scrollY):''}).filter(s=>s).join(' ')")
+        return "\(Int(web.bounds.height)) \(Int(web.scrollView.adjustedContentInset.top)) \(read)"
+    }
+    /// `<chapter> <paragraph> [end]`, `#id` or `h1`: that line's place on the screen, and whether a bar covers it.
+    private static func place(_ what: String) async -> String {
+        guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
+        let parts = what.split(separator: " ").map(String.init), end = parts.count > 2
+        let script: String
+        if parts.count == 1 {
+            script = "(()=>{const e=document.querySelector('\(parts[0])');if(!e)return '';const r=e.getClientRects()[0];return r?r.top+','+r.bottom:''})()"
+        } else {
+            let n = (Int(parts[0]) ?? 0) * 100000 + (Int(parts[1]) ?? 0) * 100 + (end ? 44 : 0)
+            script = "(()=>{const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let t;while(t=w.nextNode()){const m=t.data.match(/\\d{6,7}/g);if(!m||!m.includes('\(n)'))continue;const i=t.data.indexOf('\(n)'),r=document.createRange();r.setStart(t,i);r.setEnd(t,i+6);const b=r.getClientRects()[0];return b?b.top+','+b.bottom:''}return ''})()"
+        }
+        let at = await js(web, script).split(separator: ",").compactMap { Double($0) }
+        guard at.count == 2 else { return "none" }
+        let b = bars(web), top = b.y + at[0], bottom = b.y + at[1]
+        let verdict = bottom < b.y || top > b.y + web.bounds.height ? "OFF THE SCREEN" : top < b.top - 2 ? "COVERED at the top" : bottom > b.bottom + 2 ? "COVERED at the bottom" : "CLEAR"
+        return "\(verdict): line \(Int(top)) to \(Int(bottom)), clear part \(Int(b.top)) to \(Int(b.bottom)), page at \(Int(web.scrollView.contentOffset.y))"
+    }
+    private static func watch() {
+        let sel = NSSelectorFromString("initWithFrame:configuration:")
+        guard let method = class_getInstanceMethod(WKWebView.self, sel) else { return }
+        typealias Init = @convention(c) (Unmanaged<AnyObject>, Selector, CGRect, AnyObject) -> Unmanaged<AnyObject>?
+        let old = unsafeBitCast(method_getImplementation(method), to: Init.self)
+        let new: @convention(block) (Unmanaged<AnyObject>, CGRect, AnyObject) -> Unmanaged<AnyObject>? = { me, frame, configuration in
+            let out = old(me, sel, frame, configuration)
+            if let out, let web = out.takeUnretainedValue() as? WKWebView { MainActor.assumeIsolated { alive.add(web); made += 1 } }
+            return out
+        }
+        method_setImplementation(method, imp_implementationWithBlock(new))
+    }
+    private static func pid(_ web: WKWebView) -> Int32? {
+        guard let p = (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, p > 0 else { return nil }
+        return p
+    }
+    private static func count() -> String {
+        let all = alive.allObjects
+        return "alive \(all.count) in a window \(all.filter { $0.window != nil }.count) processes \(Set(all.compactMap(pid)).count) made \(made)"
+    }
+    /// Ends the web processes of every page not on screen, as iOS does when it is short of memory.
+    private static func killHidden() -> String {
+        let seen = Set(alive.allObjects.filter(onScreen).compactMap(pid))
+        let pids = Set(alive.allObjects.compactMap(pid)).subtracting(seen)
+        return "ended \(pids.filter { kill($0, SIGKILL) == 0 }.count) of \(pids.count) hidden"
+    }
+    /// Freezes every web process the app has, and each new one, for this long: a page that never says it loaded.
+    private static func stall(_ seconds: Double) -> String {
+        Task { @MainActor in
+            let end = Date().addingTimeInterval(seconds)
+            var held: Set<Int32> = []
+            while Date() < end {
+                for p in Set(alive.allObjects.compactMap(pid)) where !held.contains(p) { if Darwin.kill(p, SIGSTOP) == 0 { held.insert(p) } }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            for p in held { _ = Darwin.kill(p, SIGCONT) }
+            readerLog.notice("TRIAL: froze \(held.count, privacy: .public) web processes for \(seconds, privacy: .public) s")
+        }
+        return "freezing for \(Int(seconds)) s"
+    }
+    private static func onScreen(_ web: WKWebView) -> Bool {
+        guard let window = web.window, !window.isHidden, web.convert(web.bounds, to: window).insetBy(dx: 20, dy: 20).intersects(window.bounds) else { return false }
+        var v: UIView? = web
+        while let u = v { if u.isHidden || u.alpha <= 0.01 { return false }; v = u.superview }
+        return true
+    }
+    private static func killPages(all: Bool) -> String {
+        var pids: Set<Int32> = []
+        for web in alive.allObjects {
+            if all { if let p = pid(web) { pids.insert(p) }; continue }
+            guard let window = web.window, !window.isHidden, let p = pid(web),
+                  web.convert(web.bounds, to: window).insetBy(dx: 20, dy: 20).intersects(window.bounds) else { continue }
+            var v: UIView? = web, seen = true
+            while let u = v { if u.isHidden || u.alpha <= 0.01 { seen = false }; v = u.superview }
+            if seen { pids.insert(p) }
+        }
+        return "ended \(pids.filter { kill($0, SIGKILL) == 0 }.count) of \(pids.count)"
+    }
+}
