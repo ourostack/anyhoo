@@ -4920,7 +4920,7 @@ final class ReaderModel {
         if counted { noteJumpFiles(toward: toward) }
         // A jump of his still out, which this one takes the place of: a swipe from before it is still owed its page.
         let replaced = hisJump.flatMap { !$0.isBack && $0.count == hisSteps - 1 ? $0.count : nil }
-        let landedUnreported = hisJump.map { $0.isBack && $0.count == hisSteps - 1 } == true && recordedMoves < moves - 1
+        let landedUnreported = lastJumpBack == hisSteps - 1 && recordedMoves < moves - 1
         landedUnreportedBefore = counted && (landedUnreported || (replaced != nil && landedUnreportedBefore == replaced)) ? hisSteps : nil
         // An offer's landing waits for the page to open, whose reports are taken in as ever.
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward,
@@ -4938,6 +4938,8 @@ final class ReaderModel {
     @ObservationIgnored private var touchedBeforeJump: (jump: Int, touches: Int, drags: Int)?
     /// The jump (its `hisSteps`) begun with the one before it landed and its page not yet reported.
     @ObservationIgnored private var landedUnreportedBefore: Int?
+    /// The last jump (its `hisSteps`) to come back on its page; `hisJump` goes once that page's words are read.
+    @ObservationIgnored private var lastJumpBack: Int?
     /// The page he was on as he asked for the jump (its `hisSteps`), reported while that was out, and the first words on it
     /// once read. `touched`: a swipe of his brought it, not the jump before.
     private struct SwipeInJump {
@@ -4975,6 +4977,7 @@ final class ReaderModel {
         guard !jump.isBack || (jump.place?.locations.progression == nil && place?.locations.progression != nil) else { return }
         guard went else { return hisJumpEnds(count) }
         if !jump.isBack { hisJumpsBack += 1 }
+        lastJumpBack = count
         // Late, but there: its place is his after all (`jumpNeverWent`).
         if targetNeverReached?.move == moves { targetNeverReached = nil }
         hisJump?.isBack = true
