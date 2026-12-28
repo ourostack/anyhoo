@@ -2088,8 +2088,16 @@ final class ReaderModel {
         let underReflow: Bool
     }
     @ObservationIgnored private var awaitedJump: AwaitedJump?
-    /// Where jumps he overtook were going, since his place was last kept.
-    @ObservationIgnored private var overtakenTargets: [(href: String, progression: Double)] = []
+    /// Where a jump he overtook was going.
+    private struct OvertakenTarget {
+        let move: Int
+        let href: String
+        /// Nil while a link's place in its file isn't read yet (`placeFollowedLink`).
+        var progression: Double?
+        func isNearer(_ at: Double, than place: Double) -> Bool { progression.map { abs($0 - at) < abs(place - at) } ?? false }
+    }
+    /// Those since his place was last kept.
+    @ObservationIgnored private var overtakenTargets: [OvertakenTarget] = []
     /// His place is kept: nothing he left before it can be named for it any more.
     private func placesLeftBehind() {
         pagesLeft = []
@@ -2101,9 +2109,11 @@ final class ReaderModel {
     /// His jump, the newest move, goes to `href`. Called in the same turn as `moves` counts it, so no report comes between.
     private func awaitJump(to href: String?, progression: Double? = nil) {
         let before = awaitedJump
-        if let before, before.move != moves, recordedMoves < before.move, let file = before.href,
-           let place = before.progression ?? jumpOnItsWay.flatMap({ $0.move == before.move ? $0.target.locations.progression : nil }) {
-            overtakenTargets.append((file, place))
+        if let before, before.move != moves, recordedMoves < before.move, let file = before.href {
+            let place = before.progression ?? placeInItsFile(ofJump: before.move)
+            if place != nil || linkInsideFile?.move == before.move {
+                overtakenTargets.append(OvertakenTarget(move: before.move, href: file, progression: place))
+            }
         }
         let same = before.flatMap { $0.move == moves ? $0 : nil }
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
@@ -2114,6 +2124,20 @@ final class ReaderModel {
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
 
+    /// Where in its file the jump for `move` goes. A link's comes from the file's text, and can be a page off.
+    private func placeInItsFile(ofJump move: Int) -> Double? {
+        if let link = linkInsideFile, link.move == move { return link.target?.locations.progression }
+        return jumpOnItsWay.flatMap { $0.move == move ? $0.target.locations.progression : nil }
+    }
+
+    /// His newest jump is a link into a file that a jump he overtook was going to as well. The link's place can be a page
+    /// off, and Readium can name the overtaken jump's page still as the link comes back, so a report turned away here is
+    /// settled by the page on screen once it stands (`keepLinksPageOnceShown`), never lost (anyhoo#1573).
+    private var linkSharesAnOvertakenJumpsFile: Bool {
+        guard let link = linkInsideFile, link.move == moves else { return false }
+        return overtakenTargets.contains { ContentsIndex.sameResource($0.href, link.href) }
+    }
+
     /// Readium's report of a page an earlier move of his went to, come once his newest jump had begun and before that
     /// jump's place is kept. Kept, it took the jump's move, the jump's own report was then turned away, and the app opened
     /// on the earlier page (anyhoo#1500: two scrubs 0.2 s apart). While the jump is out Readium can still name the earlier
@@ -2121,18 +2145,26 @@ final class ReaderModel {
     private func isReportOfAnEarlierMove(_ l: Locator) -> Bool {
         guard let jump = awaitedJump, jump.move == moves, newestMoveIsOpen else { return false }
         // Back, and Readium names this page now: it is where the jump ended.
-        if jump.isBack, page?.currentLocation.map({ Self.samePage($0, l) }) != false { return false }
+        if jump.isBack, !linkSharesAnOvertakenJumpsFile, page?.currentLocation.map({ Self.samePage($0, l) }) != false { return false }
         guard let href = jump.href else { return true }
         guard ContentsIndex.sameResource(l.href.string, href) else { return !isSpread(l, with: href) }
         // The jump's own first report is still reading its words: a second one, of a search hit found a page or more from
         // where it was looked for, is settled between them by the page on screen (`contestingReport`).
         if claimedMove == moves { return false }
         guard let at = l.locations.progression else { return false }
-        guard let target = jump.progression ?? jumpOnItsWay.flatMap({ $0.move == moves ? $0.target.locations.progression : nil }) else {
-            return pagesLeft.contains { Self.samePage($0, l) }
+        let overtaken = overtakenTargets.filter { ContentsIndex.sameResource($0.href, href) }
+        let isLink = linkInsideFile?.move == moves
+        // One of the two places isn't read yet: the page on screen as the jump ends tells whose it is.
+        if overtaken.contains(where: { $0.progression == nil }) { return true }
+        guard let target = jump.progression ?? placeInItsFile(ofJump: moves) else {
+            return (isLink && !overtaken.isEmpty) || pagesLeft.contains { Self.samePage($0, l) }
         }
-        let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression ?? -1) } + overtakenTargets
-        return earlier.contains { ContentsIndex.sameResource($0.href, href) && abs($0.progression - at) < abs(target - at) }
+        if overtaken.contains(where: { $0.isNearer(at, than: target) }) { return true }
+        return pagesLeft.contains {
+            // A link's place can be a page off, so it is never weighed against a page he left.
+            if isLink { return Self.samePage($0, l) }
+            return ContentsIndex.sameResource($0.href.string, href) && abs(($0.locations.progression ?? -1) - at) < abs(target - at)
+        }
     }
 
     /// Readium names two facing pages of a fixed layout by the first one's file: `l` names those, and `href` is the other.
@@ -2148,7 +2180,7 @@ final class ReaderModel {
         // A layout change never leaves the file.
         guard ContentsIndex.sameResource(here.href.string, from.href.string) else { return true }
         guard let at = here.locations.progression, let left = from.locations.progression else { return false }
-        return overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) && abs($0.progression - at) < abs(left - at) }
+        return overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) && $0.isNearer(at, than: left) }
     }
 
     /// His jump for `move` is over. With a report turned away and none kept, the page Readium names now is looked at again:
@@ -2156,6 +2188,7 @@ final class ReaderModel {
     private func awaitedJumpEnded(_ move: Int, went: Bool = true) async {
         guard let jump = awaitedJump, jump.move == move, moves == move, !isClosed else { return }
         if went { awaitedJump?.isBack = true } else { awaitedJump = nil }
+        if went, jump.turnedOneAway, linkSharesAnOvertakenJumpsFile { Task { await keepLinksPageOnceShown() }; return }
         guard jump.turnedOneAway, newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
         // A layout change while the jump was out has left reports to the layout (`hisJumpEnds`), and the page he is on to be
@@ -4469,6 +4502,7 @@ final class ReaderModel {
         if !hisMove, asGiven != true, !duringTurn, !leaving, !touchedSinceLocation, isReportOfAnEarlierMove(locator) {
             awaitedJump?.turnedOneAway = true
             readerLog.notice("place: a report of an earlier move's page, with his newest jump not kept yet (\(Self.placeTag(locator), privacy: .public)); not that jump's, nothing kept")
+            if awaitedJump?.isBack == true, linkSharesAnOvertakenJumpsFile { Task { await keepLinksPageOnceShown() } }
             return
         }
         if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLateLandingReport(locator) {
@@ -6314,9 +6348,13 @@ final class ReaderModel {
         let file = link.url().removingFragment()
         linkInsideFile = LinkInsideFile(move: move, href: file.string, from: lastReported ?? page?.currentLocation)
         chosenEntryRead = Task { [weak self] in
-            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self, linkInsideFile?.move == move,
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self,
                   let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }) else { return }
             let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
+            if let left = overtakenTargets.firstIndex(where: { $0.move == move }) {
+                overtakenTargets[left].progression = (placed.at - start) / (end - start)
+            }
+            guard linkInsideFile?.move == move else { return }
             linkInsideFile?.target = Locator(href: file, mediaType: publication.readingOrder[i].mediaType ?? .xhtml,
                                              // The text puts it a page off at times: a reopen goes by the spot's `id`. With
                                              // an old-style `name` Readium would stay at the file's start, so only by the text.

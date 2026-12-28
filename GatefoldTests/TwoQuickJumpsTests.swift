@@ -94,8 +94,8 @@ final class LateReportPage: ReaderPage {
         func isSaved(_ place: Locator) -> Bool {
             saved().map { $0.href == place.href && $0.locations.progression == place.locations.progression } ?? false
         }
-        func expectSaved(_ place: Locator, _ why: Comment) async throws {
-            for _ in 0..<80 where !isSaved(place) { try await Task.sleep(for: .milliseconds(25)) }
+        func expectSaved(_ place: Locator, _ why: Comment, looks: Int = 80) async throws {
+            for _ in 0..<looks where !isSaved(place) { try await Task.sleep(for: .milliseconds(25)) }
             let tag = saved().map { "\($0.href.string) @\($0.locations.progression ?? -1)" } ?? "nothing"
             #expect(isSaved(place), "\(why): saved \(tag), not \(place.href.string) @\(place.locations.progression ?? -1)")
         }
@@ -176,6 +176,104 @@ final class LateReportPage: ReaderPage {
         o.page.release()
         try await jump.value
         try await o.expectSaved(second, "the first jump's place was kept over the second's")
+    }
+
+    /// A link to a spot partway into a file, by its name there: one the file has, or one it hasn't, so the text never says
+    /// where it is.
+    enum Spot: String, CaseIterable, CustomTestStringConvertible {
+        case found = "chap06", neverFound = "nowhere"
+        var testDescription: String { rawValue }
+    }
+    private func link(to spot: Spot, in o: Opened) async throws -> (link: ReadiumShared.Link, file: Int, at: Double) {
+        let i = try #require(o.publication.readingOrder.firstIndex { $0.href.contains("-h-11.htm") })
+        let file = o.publication.readingOrder[i]
+        let data = try #require(try await o.publication.get(file)?.read().get())
+        let at = try #require(FragmentPlace.fraction(of: Spot.found.rawValue, in: data))
+        try #require(at > 0.1 && at < 0.9, "the spot is too near an end of its file for the pages below: \(at)")
+        return (ReadiumShared.Link(href: "\(file.href)#\(spot.rawValue)", mediaType: file.mediaType), i, at)
+    }
+
+    /// A jump, then at once a link to a spot in the same file. The jump's page is reported with the link on its way, or once
+    /// the link is back and Readium has yet to name its page (anyhoo#1573).
+    @Test(arguments: Spot.allCases, [false, true]) func aLinkJustAfterAJumpInItsFileIsSaved(spot: Spot, linkIsBack: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: spot, in: o)
+        let away = at > 0.5 ? at - 0.35 : at + 0.35
+        await o.model.go(to: try o.place(file, away), rememberBack: true)
+        o.page.holds = true
+        let jump = Task { await o.model.follow(link) }
+        try await o.untilHeld()
+        await o.model.chosenEntryRead?.value
+        if linkIsBack {
+            o.page.release()
+            await jump.value
+        }
+        await o.reports(try o.place(file, away - 0.01))
+        let second = try o.place(file, at - 0.01)
+        await o.reports(second)
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(second, "the first jump's place was kept over the link's", looks: 400)
+    }
+
+    /// The link first, then a jump at once in its file (anyhoo#1573).
+    @Test(arguments: Spot.allCases) func aJumpJustAfterALinkInItsFileIsSaved(spot: Spot) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: spot, in: o)
+        let away = at > 0.5 ? at - 0.35 : at + 0.35
+        await o.model.follow(link)
+        await o.model.chosenEntryRead?.value
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(file, away), rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(try o.place(file, at - 0.01))
+        let second = try o.place(file, away - 0.01)
+        await o.reports(second)
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(second, "the link's place was kept over the jump's")
+    }
+
+    /// The file's text can put a link's spot a page off, nearer the page he jumped to first than its own is: that page is
+    /// still kept (anyhoo#1573).
+    @Test func aLinksPageNearerTheFirstJumpsThanItsSpotIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: .found, in: o)
+        await o.model.go(to: try o.place(file, at + 0.05), rememberBack: true)
+        o.page.holds = true
+        let jump = Task { await o.model.follow(link) }
+        try await o.untilHeld()
+        await o.model.chosenEntryRead?.value
+        await o.reports(try o.place(file, at + 0.045))
+        let shown = try o.place(file, at + 0.03)
+        await o.reports(shown)
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(shown, "the page the link opened wasn't kept", looks: 400)
+    }
+
+    /// A link to a spot a page away from the page he is on, with no jump just before it, is kept as Readium reports it.
+    @Test func aLinkAPageFromTheOneHeLeftIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: .found, in: o)
+        let left = try o.place(file, at + 0.05)
+        await o.model.go(to: left, rememberBack: true)
+        await o.reports(left)
+        try await o.expectSaved(left, "the page he follows the link from wasn't kept")
+        o.page.holds = true
+        let jump = Task { await o.model.follow(link) }
+        try await o.untilHeld()
+        await o.model.chosenEntryRead?.value
+        let shown = try o.place(file, at + 0.03)
+        await o.reports(shown)
+        try await o.expectSaved(shown, "the link's own page was turned away")
+        o.page.release()
+        await jump.value
+        #expect(o.isSaved(shown), "the link's page was kept, then lost")
     }
 
     /// Both places on one page: Readium names that page once, while the second jump is on its way, and it is his place.
