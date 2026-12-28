@@ -40,10 +40,10 @@ private final class HeldJumpPage: ReaderPage {
         return element
     }
     func inItsColumns() async -> Bool? { inColumns }
-    /// The words looked for again on the page, in order.
-    var putBack: [ReadingAnchor] = []
+    /// The words the model asked the page to look for again.
+    var lookedForWords: [ReadingAnchor] = []
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
-        putBack.append(anchor)
+        lookedForWords.append(anchor)
         return await visibleRange()
     }
     /// Its chapter has loaded: the jump comes back on its place.
@@ -278,6 +278,29 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor == anchor, "his words were given up for the layout's page")
     }
 
+    /// The jump is refused under the layout change, whose restore puts his words back; the layout then moves the page off
+    /// them. He never left that file, so its report is still answered: his words are looked for again.
+    @Test(.timeLimit(.minutes(1))) func aLayoutReportAfterARefusedJumpAndARestoreLooksForHisWordsAgain() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let old = try #require(page.currentLocation), anchor = try #require(model.keeper.anchor)
+        model.reflowReportWindow = 0
+        let (jump, _) = try await jump(model, page)
+        beginReflow(model)
+        page.refuse()
+        await jump.value
+        #expect(startRestore(model) == anchor)
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        try await Task.sleep(for: .milliseconds(100))
+        let before = page.lookedForWords.count
+        let boundary = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.05 })
+        page.currentLocation = boundary
+        await model.locationDidChange(boundary)
+        try await until { page.lookedForWords.count > before }
+        #expect(page.lookedForWords.dropFirst(before).first == anchor, "his words weren't put back on the page he never left")
+    }
+
     /// He jumps, scrolls on, and turns the iPad before the scroll is reported: the scroll is his newer place.
     @Test(.timeLimit(.minutes(1))) func aScrollNotYetReportedAfterHisJumpIsWhatTheRestorePutsBack() async throws {
         let (model, page, _) = try await open()
@@ -495,10 +518,10 @@ private final class HeldJumpPage: ReaderPage {
         model.reflowReportWindow = 0
         beginReflow(model)
         #expect(startRestore(model) == nil, "setup: the restore gives way to a Back on its way")
-        page.putBack = []
+        page.lookedForWords = []
         try await untilBackGivesUp(model)
-        try await until { !page.putBack.isEmpty }
-        #expect(page.putBack.first == words, "his words weren't looked for again once Back gave up")
+        try await until { !page.lookedForWords.isEmpty }
+        #expect(page.lookedForWords.first == words, "his words weren't looked for again once Back gave up")
         // The page he is still on, laid out again, starts a little before them: the layout's, not his move.
         let here = try #require(page.currentLocation)
         let boundary = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.01) })
@@ -635,13 +658,13 @@ private final class HeldJumpPage: ReaderPage {
         beginReflow(model)
         page.answerWords()
         try await Task.sleep(for: .milliseconds(100))
-        page.putBack = []
+        page.lookedForWords = []
         let putsBack = startRestore(model)
         #expect(putsBack == nil, "the restore puts back \(putsBack?.progression ?? -1), the page before his turn to \(at + 0.04)")
         if began == .beforeItWasGivenUp { try await giveUp() }
         try await until { savedPlace(app)?.locations.progression == next.locations.progression }
         #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he turned to wasn't kept")
-        #expect(!page.putBack.contains { $0.progression == at }, "the page before his turn was looked for again")
+        #expect(!page.lookedForWords.contains { $0.progression == at }, "the page before his turn was looked for again")
         #expect(model.keeper.anchor?.progression == next.locations.progression)
         page.refuse()
         await jump.value
