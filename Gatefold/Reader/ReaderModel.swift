@@ -2249,7 +2249,7 @@ final class ReaderModel {
         // hung one is still out is watched too.
         // Keyed on Back's own flag, not on a step taken beforehand: a Contents jump into a chapter's
         // fragment takes its step first too, and must still let go at the limit.
-        if !keepsItsOwnWatch, Self.outerVeil == nil { watchVeil(jump: jump, toward: toward, watch) }
+        if !keepsItsOwnWatch, Self.outerVeil == nil { watchVeil(jump: jump, toward: toward, offer: from == .offer, watch) }
         // A veil inside another's (a landing's own step) is part of his jump, from where he tapped for it.
         let tappedFrom = Self.outerFrom ?? from
         await Self.$outerVeil.withValue(Self.outerVeil ?? jump) { await Self.$outerFrom.withValue(tappedFrom) {
@@ -2410,7 +2410,8 @@ final class ReaderModel {
         return JumpLanding.letsGo(onto: host.pageShowsNow, heldFor: limit.held)
     }
 
-    private func watchVeil(jump: Int, toward: AnyURL?, _ watch: VeilWatch) {
+    private func watchVeil(jump: Int, toward: AnyURL?, offer: Bool, _ watch: VeilWatch) {
+        let his = hisSteps
         // On the clock as well as in beats (`JumpLanding.VeilLimit`): a beat stretches under load, and 150
         // of them took 31.9 s on CI's iPad at load 360 (main run 46165507672).
         let limit = veilLimit()
@@ -2450,7 +2451,8 @@ final class ReaderModel {
             readerLog.notice("veil: jump \(jump, privacy: .public) still on its way after \(beats, privacy: .public) beats (\(limit.heldSeconds, privacy: .public) s\(limit.byTap ? ", his tap" : "", privacy: .public)); the veil lets go, the jump goes on")
             self.host?.abandonVeil(jump: jump, after: limit.letGo)
             // Inside the chapter he is in, no watch of the host's ends a jump whose go never returns (`watchPlacement`).
-            guard let out = self.hisNewestJump, self.steps == jump, let from = out.from, let to = out.toward,
+            // The offer counts its move once its veil is up (`land(on:)`), so only a move of his since makes it an older one (anyhoo#1558).
+            guard let out = self.hisNewestJump, self.steps == jump || (offer && self.hisSteps == his), let from = out.from, let to = out.toward,
                   ContentsIndex.sameResource(from, to) else { return }
             while self.strayJump?.jump == jump, self.page?.isLoadingChapter == true, !self.isClosed { await self.jumpBeat() }
             if self.strayJump?.jump == jump { self.hisJumpHangs(out.count) }
@@ -4446,7 +4448,8 @@ final class ReaderModel {
         // nowhere makes the landing's own report look touched (gatefold#173 re-review).
         let swipePastVeil = landing && touchedSinceLocation && (strayJump.map { $0.jump >= landingStep } ?? false)
             && Self.pageMoved(reportedBefore, locator) && !isLandingsOwnPage(locator, after: reportedBefore)
-        guard !landing || swipePastVeil, !launchJumpInFlight, fragmentJumpMove != moves || leaving else { return }
+        // Nor does a landing that hangs keep back the page he took the offer from (`keepTheWordsAHungJumpLeft`).
+        guard !landing || swipePastVeil || pageMove != nil, !launchJumpInFlight, fragmentJumpMove != moves || leaving else { return }
         // Mid-turn the navigator has moved under the overlay; the turn records the place when it lands.
         // A move reported mid-reflow (a turn or a jump while an iPad's first layout is still settling)
         // is owed: the reflow's end records it, or the place he went to is never kept (build 17 reopened

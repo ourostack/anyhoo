@@ -1258,6 +1258,56 @@ private final class HeldJumpPage: ReaderPage {
         await second.value
     }
 
+    /// Another device's place, further on in the chapter of `here`, is offered to him.
+    private func offerAPlaceAhead(of here: Locator, exact: Bool, _ model: ReaderModel, _ sync: StubSync) async throws {
+        let publication = try await ReaderSyncTests.publication()
+        let mapping = await ReaderSyncTests.mapper(publication)
+        let mapper = try #require(mapping)
+        let aim = BookLocation(href: here.href.string, progression: (here.locations.progression ?? 0) + 0.4)
+        let mapped = await mapper.position(for: aim, at: Date())
+        let made = try #require(mapped)
+        await sync.setRemote(ReadingPosition(cfi: exact ? made.cfi : nil, pointer: exact ? made.cfi.map { "pbr:/external##" + $0 } : nil,
+                                             totalProgression: 0.92, updated: Date(), source: .pocketBookNative))
+        await model.checkRemote()
+        try #require(model.suggestion != nil, "setup: the other device's place is offered")
+    }
+
+    private func takeAnOfferThatHangs(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (Task<Void, Never>, Locator) {
+        let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        try #require(model.suggestion != nil, "setup: the offer still stands")
+        let taking = Task { await model.acceptSuggestion() }
+        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the landing is past its veil")
+        let target = try #require(page.sent.last)
+        try #require(target.href == old.href && target.locations.progression != old.locations.progression, "setup: the offer is in his chapter")
+        return (taking, target)
+    }
+
+    /// He turns the page and takes the offer before that page is kept, and the landing hangs: the page he turned to is kept.
+    @Test(.timeLimit(.minutes(1))) func aTurnNotYetKeptOutlivesAnOfferThatHangs() async throws {
+        let sync = StubSync()
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: true, model, sync)
+        let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.userTurnedPage()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
+        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        func isKept() -> Bool { abs((savedPlace(app)?.locations.progression ?? -1) - (next.locations.progression ?? -2)) < 1e-9 }
+        try #require(!isKept(), "setup: the turn's page isn't kept yet")
+        page.answerWords()
+        try await until { isKept() }
+        #expect(isKept(), "the page he turned to wasn't kept")
+        page.refuse()
+        page.landsAtOnce = true
+        await taking.value
+    }
+
     /// He takes the offer of where he was on another device, in the chapter he is in, and the landing hangs. A layout change
     /// puts his words back, and the landing is his place if it comes after all. `exact`: the place has its words, or is only
     /// a percent of the book.
@@ -1267,22 +1317,8 @@ private final class HeldJumpPage: ReaderPage {
         defer { model.close() }
         model.reflowReportWindow = 0
         let old = try #require(page.currentLocation), words = try #require(model.keeper.anchor)
-        let publication = try await ReaderSyncTests.publication()
-        let mapping = await ReaderSyncTests.mapper(publication)
-        let mapper = try #require(mapping)
-        let aim = BookLocation(href: old.href.string, progression: (old.locations.progression ?? 0) + 0.4)
-        let mapped = await mapper.position(for: aim, at: Date())
-        let made = try #require(mapped)
-        await sync.setRemote(ReadingPosition(cfi: exact ? made.cfi : nil, pointer: exact ? made.cfi.map { "pbr:/external##" + $0 } : nil,
-                                             totalProgression: 0.92, updated: Date(), source: .pocketBookNative))
-        await model.checkRemote()
-        try #require(model.suggestion != nil, "setup: the other device's place is offered")
-        let before = model.jumpsPastTheVeil
-        let taking = Task { await model.acceptSuggestion() }
-        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
-        try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the landing is past its veil")
-        let target = try #require(page.sent.last)
-        try #require(target.href == old.href && target.locations.progression != old.locations.progression, "setup: the offer is in his chapter")
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
         beginReflow(model)
         let putsBack = startRestore(model)
         #expect(putsBack == words, "the layout change didn't put his words back")
