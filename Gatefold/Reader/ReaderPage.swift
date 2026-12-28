@@ -8,6 +8,8 @@ import ReadiumShared
 protocol ReaderPage: AnyObject {
     /// Where the navigator is (the page boundary Readium reports).
     var currentLocation: Locator? { get }
+    /// The files of the page in view: two for facing pages of a fixed layout, which `currentLocation` names by the first.
+    var filesInView: [String] { get }
     /// A page turn is animating: he chose it, though it hasn't landed yet.
     var isTurning: Bool { get }
     @discardableResult func go(to locator: Locator) async -> Bool
@@ -25,6 +27,8 @@ protocol ReaderPage: AnyObject {
     var isLoadingChapter: Bool { get }
     /// Readium's loading sign is up in place of the page: there are no words yet to scroll.
     var showsLoadingSign: Bool { get }
+    /// The name of the page's file while it says it didn't load, with no words to scroll.
+    var fileThatDidntLoad: String? { get }
     func go(to link: ReadiumShared.Link) async
     /// A jump of his (`ReaderHostController.go(his:)`): sent, and if Readium refuses it while its navigator is busy, held
     /// and sent again once it is idle, within `limit`. How it ended.
@@ -148,7 +152,9 @@ extension ReaderPage {
     var isUnderHisHand: Bool { false }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
+    var fileThatDidntLoad: String? { nil }
     var isTurning: Bool { false }
+    var filesInView: [String] { currentLocation.map { [$0.href.string] } ?? [] }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }
     func prepareStandby(at locator: Locator) {}

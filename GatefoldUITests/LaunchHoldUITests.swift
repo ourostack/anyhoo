@@ -15,6 +15,8 @@ final class LaunchHoldUITests: XCTestCase {
     private static let webKitsStart: Set<String> = ["web warm-up: web view", "web warm-up: window"]
     /// The launch's own measure of the host: WebKit's start, whose CPU time is a slow host's and never our code's.
     private static let hostControl = "web warm-up: web view"
+    /// Most of our own work before the first frame, in ms, counted as `Piece.counted` does.
+    private static let bar = 50
     private static let hostSlowAbove = 250, swollenBelow = 150
 
     override func setUp() { continueAfterFailure = false }
@@ -52,7 +54,7 @@ final class LaunchHoldUITests: XCTestCase {
         // Printed as well: CI's log withholds an assertion's text.
         print("LAUNCHHOLD over the bar: \(overText); starved of the CPU, not counted: \(starved); host slow: \(hostSlow); all: \(told)")
         XCTAssertTrue(over.isEmpty, "our own work held main over 100 ms after the first frame (CPU time where short of CPUs): \(overText); starved, not counted: \(starved); all: \(told)")
-        Self.ownWorkBeforeTheFirstFrameIsWithinTheBar(app, launch: "to the shelf")
+        Self.ownWorkBeforeTheFirstFrameIsWithinTheBar(app, launch: "to the shelf", relaunches: true)
         app.quit()
     }
 
@@ -128,7 +130,11 @@ final class LaunchHoldUITests: XCTestCase {
     /// first frame on CI is mostly the harness's (XCUITest's accessibility start alone took 850 to 1052 ms of it in
     /// probe runs 47795514416 and 47801915042), so the bar is on our own pieces of it. `first` checks the marker's value
     /// before the bar is.
+    /// `relaunches`: a launch over the bar is measured once more, and fails only if that one is over too. Work of ours
+    /// is over it at every launch; a runner that slows for one swells its CPU time as well (66 ms once on #1439, 12 on the
+    /// same commit's rerun, anyhoo#843).
     private static func ownWorkBeforeTheFirstFrameIsWithinTheBar(_ app: XCUIApplication, launch: String,
+                                                                 relaunches: Bool = false,
                                                                  first: (String) -> Void = { _ in }) {
         let marker = app.descendants(matching: .any)["launch.ownWorkBefore"].firstMatch
         XCTAssertTrue(marker.waitForExistence(timeout: 30), "\(launch): our own work before the first frame, listed")
@@ -139,7 +145,13 @@ final class LaunchHoldUITests: XCTestCase {
         // Printed as well: CI's log withholds an assertion's text.
         print("LAUNCHBEFORE \(launch): \(told)")
         first(told)
-        XCTAssertLessThanOrEqual(counted, 50, "\(launch): our own work before the first frame came to \(counted) ms (CPU time where short of CPUs), over 50: \(told)")
+        if relaunches, counted != .max, counted > bar {
+            app.quit()
+            app.relaunch()
+            ownWorkBeforeTheFirstFrameIsWithinTheBar(app, launch: launch + ", again after \(counted) ms")
+            return
+        }
+        XCTAssertLessThanOrEqual(counted, bar, "\(launch): our own work before the first frame came to \(counted) ms (CPU time where short of CPUs), over \(bar): \(told)")
     }
 
     private struct Piece {

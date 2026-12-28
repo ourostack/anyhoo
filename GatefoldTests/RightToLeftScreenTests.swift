@@ -52,8 +52,14 @@ import WebKit
         #expect(abs(first.scrollLeft) < 1, "the chapter's first page read as \(first.scrollLeft) pt into it")
 
         // Two turns on: the screen is where Readium says it is, and moves away from the start.
-        for _ in 0..<2 { _ = await host.navigator.goForward(options: .init(animated: false)) }
-        try await until { (host.screenNow()?.scrollLeft ?? 0) >= 2 * first.viewportWidth - 1 }
+        // Each is on the screen before the next, as the app's Curl and Fade turns wait. Sent back to back, the second was
+        // undone: the page's script stood two pages on, and the page then stayed on the first turn's (run 52197266587).
+        for turn in 1...2 {
+            try await until { !host.navigator.isNavigating }
+            let taken = await host.navigator.goForward(options: .init(animated: false))
+            try #require(taken, "Readium refused turn \(turn)")
+            try await until { (host.screenNow()?.scrollLeft ?? 0) >= Double(turn) * first.viewportWidth - 1 }
+        }
         let on = try #require(host.screenNow())
         #expect(abs(on.scrollLeft - 2 * on.viewportWidth) < 1, "two pages on read as \(on.scrollLeft) pt, a page being \(on.viewportWidth)")
         func agrees() -> Bool {
@@ -118,7 +124,7 @@ enum RightToLeftBook {
     }
 
     /// A ZIP with every file stored as it is.
-    private static func stored(_ files: [(name: String, data: Data)]) -> Data {
+    static func stored(_ files: [(name: String, data: Data)]) -> Data {
         var out = Data(), directory = Data()
         func put16(_ v: Int, _ d: inout Data) { d.append(contentsOf: [UInt8(v & 0xff), UInt8(v >> 8 & 0xff)]) }
         func put32(_ v: Int, _ d: inout Data) { put16(v & 0xffff, &d); put16(v >> 16 & 0xffff, &d) }
