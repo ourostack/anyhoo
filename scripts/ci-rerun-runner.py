@@ -33,6 +33,9 @@ newer runs for minutes, the ref can't (head_run).
 A run whose `proof` job passed is left alone: its cancelled shards already ran again and passed in the same run
 (app.yml's `retry` job, scripts/ci-retry.py), so only its conclusion, "cancelled", is stale.
 
+A shard that never ran because its main run had already failed (ci-stop-failed-run.py) says nothing either way: it runs
+in the rerun, if there is one.
+
 A test that failed next to them leaves the run as it is, for a person. Adapted from ouro-ui-apple's
 scripts/ci-rerun-broken-runner.py (#196, #202): annotations are read before logs, which GitHub stores late.
 """
@@ -66,7 +69,7 @@ def decide(failed):
     if hand:
         return False, f"@{hand.group(1)} cancelled it by hand"
     runner = [n for n, c, text in failed if n not in SUMMARIES and (c == "cancelled" or MARK.search(text))]
-    other = [n for n, c, text in failed if n not in SUMMARIES and n not in runner]
+    other = [n for n, c, text in failed if n not in SUMMARIES and n not in runner and FAULTS.STOPPED_SAYS not in text]
     if not runner:
         return False, "no job failed on the runner"
     if other:
@@ -189,6 +192,7 @@ def selftest():
     disk = ("##[error]Gatefold-2026-11-16-084152.0003.ips: KERN_MEMORY_ERROR at 0x000000010085b6d0 in a mapped file: the "
             "runner could not read it back. The runner's disk failed; rerun it on a fresh runner (gatefold#135).")
     app = '##[error]The app crashed during the tests: Gatefold-2026-11-16-070650.ips "exception" : {"type":"EXC_BREAKPOINT"}'
+    stop = f"{FAULTS.STOPPED_SAYS} (iPad (place)), so no build can come of it. Main's next run tests this."
     jumps = "iPad place shard (ipad-place-jumps) / Tests"
     portrait = "iPad place shard (ipad-place-portrait) / Tests"
     cases = [
@@ -216,6 +220,9 @@ def selftest():
         # A test that failed beside them is left for a person.
         ([(jumps, "failure", launch), (portrait, "failure", test), ("iPad (place)", "failure", "")], False),
         ([(portrait, "failure", test)], False),
+        # Shards stopped because the run had already failed: rerun with a runner fault, left with a failed test.
+        ([(jumps, "failure", launch), (portrait, "failure", stop), ("iPad (place)", "failure", "")], True),
+        ([(jumps, "failure", test), (portrait, "failure", stop), ("iPad (place)", "failure", "")], False),
         # A test runner that died mid-test (gatefold#424) is not marked: left for a person.
         ([("Duo shard (duo-turnback) / Tests", "failure", "Test crashed with signal term.")], False),
         ([("iPad (place)", "failure", "")], False),

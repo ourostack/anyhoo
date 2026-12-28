@@ -781,6 +781,7 @@ jobs:
           python3 -I scripts/ci-bootstrap.py --selftest
           python3 -I scripts/ci-rerun-runner.py --selftest
           python3 -I scripts/ci-retry.py --selftest
+          python3 -I scripts/ci-stop-failed-run.py --selftest
           python3 -I scripts/ci-failures.py --selftest
           python3 -I scripts/ci-orchestration.py --selftest
           python3 -I scripts/ci-orchestration.py check
@@ -2024,6 +2025,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-undo-gate:
@@ -2056,6 +2059,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-taps-gate:
@@ -2088,6 +2093,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-reviewer-gate:
@@ -2121,6 +2128,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   duo-gate:
@@ -2153,6 +2162,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   # xcode-27 is the only hosted image with Xcode 27.1: the first SDK with the iPhone Duo fold APIs, the iOS 27

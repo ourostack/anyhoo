@@ -474,19 +474,24 @@ def classify(jobs, prefixes, group=None):
     """`jobs`: [{name, conclusion, starved?, no_app_code?, launch_hung?, springboard_sick?, ax_lost?, log_empty?, sim_lost?, ax_crashed?, shut_down?, log_lost?, hub_lost?, host_crashed?,
     lost_runner?, failed_test?}] of one run (`starved`, `no_app_code`, `launch_hung`, `log_empty`, `sim_lost`, `shut_down`, `log_lost`,
     `lost_runner`: a failed job's annotations pass that test; `failed_test`: a cancelled job's or a lost one's log passes
-    `failed_test`, and such a shard counts as failed). Returns ({job id: "ok" | "bad"}, [shards to retry]): a cancelled
+    `failed_test`, and such a shard counts as failed). Returns ({job id: "ok" | "bad" | "stopped"}, [shards to retry]): a cancelled
     shard or place, one whose runner was lost, a failed shard that is starved, ran no app code, whose launch hung, whose
     SpringBoard never went idle, whose XCUITest lost its accessibility connection (`ax_lost`) or whose app log stream gave nothing while its tests ran, or a failed place whose
     simulator had shut down before any unfold, whose log stream died for good, whose DeviceHub lost a control it had
     pressed (`hub_lost`), or whose simulator's launch host
     crashed under it after unfolds began (`host_crashed`, from its annotations and its log); with
-    `group` (a job id of `prefixes`), only that group's shards are listed to retry."""
+    `group` (a job id of `prefixes`), only that group's shards are listed to retry. A group whose only shards without a
+    pass were never run, as the main run had already failed (`stopped`; scripts/ci-stop-failed-run.py), is "stopped":
+    its gate is red all the same, and says so."""
     first, retried = {}, {}
     for j in jobs:
         m = FIRST.match(j["name"]) or FIRST_PLACE.match(j["name"])
         if m and m["prefix"] == CANARY:
             continue
         if m and m["inner"] in ("Tests", "Place"):
+            if j.get("stopped") is True:
+                first[m["shard"]] = (m["prefix"], "stopped")
+                continue
             cancelled = j["conclusion"] == "cancelled"
             lost = j["conclusion"] == "failure" and (j.get("lost_runner") is True or j.get("unreachable") is True)
             if (cancelled or lost) and j.get("failed_test") is True:
@@ -507,14 +512,18 @@ def classify(jobs, prefixes, group=None):
             continue
         m = RETRY.match(j["name"])
         if m and m["inner"] in ("Tests", "Place"):
-            retried[m["shard"]] = j["conclusion"]
+            retried[m["shard"]] = "stopped" if j.get("stopped") is True else j["conclusion"]
     out = {job: "ok" for job in prefixes}
     byprefix = {prefix: job for job, prefix in prefixes.items()}
     for shard, (prefix, conclusion) in first.items():
         if conclusion in PASSED or (conclusion == "retry" and retried.get(shard) == "success"):
             continue
         if prefix in byprefix:
-            out[byprefix[prefix]] = "bad"
+            never_ran = conclusion == "stopped" or (conclusion == "retry" and retried.get(shard) == "stopped")
+            if not never_ran or out[byprefix[prefix]] == "bad":
+                out[byprefix[prefix]] = "bad"
+            else:
+                out[byprefix[prefix]] = "stopped"
     return out, sorted(s for s, (p, c) in first.items() if c == "retry" and (group is None or p == prefixes.get(group)))
 
 
@@ -788,6 +797,7 @@ def gh_jobs(run_id):
             annotations = gh_lines(f"repos/{{owner}}/{{repo}}/check-runs/{j['id']}/annotations", ".[]|tojson")
             j["lost_runner"] = lost_runner(annotations)
             j["unreachable"] = unreachable(annotations)
+            j["stopped"] = FAULTS.stopped(annotations)
             if m and m["inner"] == "Tests":
                 j["starved"] = starved(annotations)
                 j["no_app_code"] = no_app_code(annotations)
@@ -1831,6 +1841,21 @@ def selftest():
         check(code == 0, f"{gate}: a product pull request needs no canary: {out.strip()}")
         code, out, env = app_gate(text, {g: "skipped", "canary": "success"}, staged, "pull_request", gate, unjudged)
         check(code != 0, f"{gate}: a green canary alone never passes the full suite: {out.strip()}")
+    # A shard ci-stop-failed-run.py never ran, as its main run had already failed (gatefold#1494): not retried, never a
+    # pass, and told from a failure of the app's, which wins when a group has both.
+    halted = lambda name: {**j(name, "failure"), "stopped": True}
+    ran_out = {**t("Duo", "a", "failure"), "no_app_code": True}
+    duo = {"duo": "Duo"}
+    r = classify([halted("Duo shard (a) / Tests"), t("Duo", "b", "success")], duo)
+    check(r == ({"duo": "stopped"}, []), f"a stopped shard isn't retried, and isn't ok: {r}")
+    for pair in ([halted("Duo shard (a) / Tests"), t("Duo", "b", "failure")], [t("Duo", "b", "failure"), halted("Duo shard (a) / Tests")]):
+        check(classify(pair, duo) == ({"duo": "bad"}, []), "a failed shard beside a stopped one is still a failure")
+    r = classify([ran_out, halted("Retry (a) / Tests")], duo)
+    check(r[0] == {"duo": "stopped"}, f"a retry that was stopped judged nothing: {r}")
+    for gate, g in gates.items():
+        for verdict, titled in (("stopped", True), ("bad", False)):
+            code, out, env = app_gate(text, {g: "failure", "canary": "skipped"}, main, "push", gate, {f"needs.retry-verdict-{g}.outputs.{g}": verdict})
+            check(code != 0 and ("::error title=infra::" in out) is titled, f"{gate}: red when {verdict}, titled infra only when stopped: {out.strip()}")
     # A shard the canary ran whose full list its pull-request list covers reports instead of running twice: `changes`'
     # `shards` (each group's `passed`) carries them in a staged run, from its step `canary`, which runs only then.
     outputs = "\n".join(app_jobs["changes"])
