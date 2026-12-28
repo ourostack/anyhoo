@@ -3,6 +3,9 @@ import OuroFeelCore
 import OuroHXTesting
 import XCTest
 
+/// Ouro Feel over the shelf on the iPhone Duo, closed, open upright and open on its side: every control lies inside the
+/// window, and a Reading Now cover that runs past the side of its scrolling row is no fault (ourostack/ouro-ui-apple#67).
+/// The open postures need the hinge, as in ``FeelReaderUITests``, and their shard fails on a skip.
 @MainActor
 final class FeelShelfUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -51,31 +54,20 @@ final class FeelShelfUITests: XCTestCase {
             XCTFail("Reading Now never came up (\(posture.rawValue)), so the shelf was not checked")
             return
         }
-        let first = row.descendants(matching: .any)["book.gutenberg-moby-dick"].firstMatch
-        guard first.waitForExistence(timeout: 60) else {
-            XCTFail("the Reading Now cover never came up (\(posture.rawValue)), so the shelf was not checked")
-            return
+        // The check means something only while a cover really runs past the side, so look at that at the moment of the
+        // check. A swipe can't show it: a row whose books all fit still bounces.
+        let window = app.windows.firstMatch.frame
+        let covers = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+        var frames: [CGRect] = [], still = 0
+        let pastTheSide = readsUntil {
+            let now = covers.allElementsBoundByIndex.filter(\.exists).map(\.frame)
+            still = now == frames ? still + 1 : 0
+            frames = now
+            return still >= 3 && now.contains { $0.maxX > window.maxX + 1 }
         }
-        let before = first.frame
-        row.swipeLeft()
-        var moved = false, previous: CGFloat?, still = 0
-        guard readsUntil({
-            let x = first.exists ? first.frame.minX : nil
-            moved = moved || (x.map { $0 < before.minX - 1 } ?? true)
-            still = moved && x == previous ? still + 1 : 0
-            previous = x
-            return still >= 3
-        }) else {
-            XCTFail("Reading Now did not scroll past the side (\(posture.rawValue)), so the shelf was not checked")
-            return
-        }
-        row.swipeRight()
-        var settled = 0
-        guard readsUntil({
-            settled = first.exists && abs(first.frame.minX - before.minX) < 1 ? settled + 1 : 0
-            return settled >= 3
-        }) else {
-            XCTFail("Reading Now did not settle back at its start (\(posture.rawValue)), so the shelf was not checked")
+        print("FEEL: \(name) window \(window), Reading Now's covers \(frames) (\(posture.rawValue))")
+        guard pastTheSide else {
+            XCTFail("no Reading Now cover came to rest past the side (\(posture.rawValue)), so the shelf was not checked: window \(window), covers \(frames)")
             return
         }
 
