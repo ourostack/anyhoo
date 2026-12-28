@@ -354,6 +354,64 @@ final class LateReportPage: ReaderPage {
                 "the layout's page was kept as his: \(saved?.href.string ?? "nothing") @\(saved?.locations.progression ?? -1)")
     }
 
+    /// A layout change held the first jump's place, and he jumps again as its end reads that page's words: the page isn't
+    /// the second jump's, and the second's own report, which comes next, is his and not the layout's.
+    @Test func aJumpAsALayoutChangesEndKeepsTheFirstsPlaceIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        beginReflow(o)
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        await o.reports(try o.place(14, 0.19))
+        try #require(o.model.placeOwed, "setup: the layout change held no place")
+        o.page.holdsWords = true
+        await endReflow(o)
+        for _ in 0..<400 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.isReading, "setup: the held place's words were never read")
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        o.page.releaseWords()
+        try await Task.sleep(for: .milliseconds(300))
+        let second = try o.place(10, 0.79)
+        await o.reports(second)
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(second, "the second jump's page was taken for the layout's")
+    }
+
+    // MARK: Three moves
+
+    /// Two jumps after a jump or a turn, and neither goes: he is still on that first move's page, reported while the second
+    /// was out, and it is saved. After a turn the iPad is turned too, when only a page he went to is his.
+    @Test(arguments: [true, false]) func twoJumpsThatNeverGoLeaveTheFirstMovesPlace(afterATurn: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(afterATurn ? 5 : 14, afterATurn ? 0.43 : 0.19)
+        if afterATurn {
+            o.page.currentLocation = first
+            o.model.userTurnedPage()
+        } else {
+            await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        }
+        o.page.holds = true
+        let second = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(first)
+        let sent = o.page.sent.count
+        let third = Task { await o.model.go(to: try o.place(12, 0.5), rememberBack: true) }
+        for _ in 0..<400 where o.page.sent.count == sent { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.sent.count > sent, "setup: his third move was never sent")
+        if afterATurn {
+            beginReflow(o)
+            await endReflow(o)
+        }
+        o.page.takes = false
+        o.page.release()
+        try await second.value
+        try await third.value
+        try await o.expectSaved(first, "the page he is on wasn't kept")
+    }
+
     // MARK: The app goes inactive with the second jump on its way
 
     enum LeaveCase: String, CaseIterable, CustomTestStringConvertible {

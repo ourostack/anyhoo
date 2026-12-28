@@ -2106,9 +2106,11 @@ final class ReaderModel {
             overtakenTargets.append((file, place))
         }
         let same = before.flatMap { $0.move == moves ? $0 : nil }
-        awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: same?.turnedOneAway == true,
+        // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
+        let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
+        awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   from: same?.from ?? lastReported ?? page?.currentLocation,
-                                  followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
+                                  followsTurn: same?.followsTurn ?? (open?.followsTurn == true || (lastTurnMove == moves - 1 && recordedMoves < moves - 1)),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
 
@@ -3671,8 +3673,10 @@ final class ReaderModel {
                 // jump's file start is then still held back from being kept as its place (`isJumpsFileStart`).
                 await self.locationDidChange(here, hisMove: self.recordedMoves == self.moves, placeOnly: target != nil)
                 self.recordingOwed = false
-                // Kept: later reports with no move of his are the layout again.
-                if self.moves == movesNow, !self.touchedSinceLocation { self.layoutOnly = true }
+                // Kept: later reports with no move of his are the layout again. Turned away for a jump of his that began
+                // meanwhile, it isn't kept, and the next report is that jump's own.
+                let turnedAway = self.newestMoveIsOpen && self.awaitedJump.map { $0.move == movesNow && $0.turnedOneAway } == true
+                if self.moves == movesNow, !self.touchedSinceLocation, !turnedAway { self.layoutOnly = true }
             }
         }
     }
