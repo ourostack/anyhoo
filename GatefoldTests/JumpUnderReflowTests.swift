@@ -1268,9 +1268,11 @@ private final class HeldJumpPage: ReaderPage {
         model.reflowReportWindow = 0
         let old = try #require(page.currentLocation), words = try #require(model.keeper.anchor)
         let publication = try await ReaderSyncTests.publication()
-        let mapper = try #require(await ReaderSyncTests.mapper(publication))
+        let mapping = await ReaderSyncTests.mapper(publication)
+        let mapper = try #require(mapping)
         let aim = BookLocation(href: old.href.string, progression: (old.locations.progression ?? 0) + 0.4)
-        let made = try #require(await mapper.position(for: aim, at: Date()))
+        let mapped = await mapper.position(for: aim, at: Date())
+        let made = try #require(mapped)
         await sync.setRemote(ReadingPosition(cfi: exact ? made.cfi : nil, pointer: exact ? made.cfi.map { "pbr:/external##" + $0 } : nil,
                                              totalProgression: 0.92, updated: Date(), source: .pocketBookNative))
         await model.checkRemote()
