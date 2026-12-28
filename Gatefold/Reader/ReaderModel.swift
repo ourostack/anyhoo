@@ -4034,7 +4034,7 @@ final class ReaderModel {
             // The spot was on the page he tapped: nothing moved, and the place saved for that page stands. Not when the
             // screen shows another page of the file: Readium has yet to name it.
             if unnamed == nil, let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
-            if let shown = unnamed ?? (isHeld || screenShows(named) ? named : nil),
+            if let shown = unnamed ?? ((isHeld && keeper.reflowing == nil) || screenShows(named) ? named : nil),
                ContentsIndex.sameResource(shown.href.string, link.href) && (shown.locations.progression ?? 0) > 0 || isHeld && unnamed != nil {
                 let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
                 return (words ?? shown, link.move, link.from)
