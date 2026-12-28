@@ -923,6 +923,25 @@ final class RefusingPage: ReaderPage {
         #expect(o.saved?.locations.progression == 0.4)
     }
 
+    /// Back's reads run out with only its chapter's first page there, a step on the way: Back's page never came, so it isn't
+    /// his place, also when the app went inactive on the way.
+    @Test(.timeLimit(.minutes(1))) func aBackThatOnlyReachedItsChaptersStartIsNotHisPlace() async throws {
+        let o = try await open()
+        o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
+        let (going, held) = try await goBackSlowly(o)
+        let left = try #require(o.page.currentLocation)
+        await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving()))
+        try #require(o.saved?.locations.progression == 0.4, "setup: leaving keeps where Back was going")
+        o.page.currentLocation = place(o, 0, total: 0.27)
+        o.model.backBeat = { await Task.yield() }
+        while !o.model.backGaveUp { await Task.yield() }
+        #expect(o.saved?.href.string == left.href.string, "the place is still where Back never got to")
+        o.model.close()
+        #expect(o.saved?.locations.progression != 0.4, "closing the book kept a page Back never reached")
+        await held.open()
+        await going.value
+    }
+
     /// Back to a chapter's start gives up and is then refused, with the leave's write of it still reading the page: that
     /// write keeps nothing, and he is still where he asked from.
     @Test(.timeLimit(.minutes(1))) func aRefusedBackToAChaptersStartIsNeverWrittenLate() async throws {
@@ -944,12 +963,12 @@ final class RefusingPage: ReaderPage {
         o.model.backBeat = { await Task.yield() }
         while !o.model.backGaveUp { await Task.yield() }
         try #require(o.saved?.href.string == left.href.string, "setup: giving up put his place back")
-        await held.open()
-        for _ in 0..<50 { await Task.yield() }
+        // Only the leave's write waits on the page: Back ends first, refused.
         o.page.wordsWait = nil
+        await held.open()
+        await going.value
         await words.open()
         await writing.value
-        await going.value
         o.model.close()
         for _ in 0..<50 { await Task.yield() }
         #expect(o.saved?.href.string == left.href.string, "a Back that was refused was written as his place")

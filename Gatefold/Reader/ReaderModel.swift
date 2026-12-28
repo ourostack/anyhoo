@@ -5590,13 +5590,18 @@ final class ReaderModel {
         }
     }
 
-    /// Back's page is on screen, though its go is still out: Readium names its file, nearer its place than the page he left.
+    /// Back's page is on screen, though its go is still out: Readium names its file, nearer its place than the page he left,
+    /// and nearer than the chapter's start, a step on the way there.
     private func backsPageIsHere(_ back: Locator) -> Bool {
         guard let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, back.href.string) else { return false }
-        guard let from = jumpOnItsWay?.from, ContentsIndex.sameResource(from.href.string, back.href.string),
-              let left = from.locations.progression else { return true }
         let to = back.locations.progression ?? 0
-        return here.locations.progression.map { abs($0 - to) < abs($0 - left) } ?? false
+        var elsewhere: [Double] = to > 0 ? [0] : []
+        if let from = jumpOnItsWay?.from, ContentsIndex.sameResource(from.href.string, back.href.string) {
+            guard let left = from.locations.progression else { return false }
+            elsewhere.append(left)
+        }
+        guard let at = here.locations.progression else { return elsewhere.isEmpty }
+        return elsewhere.allSatisfy { abs(at - to) < abs(at - $0) }
     }
 
     /// The page he asked for the jump from is one he had just turned or swiped to, and its words were never read: the words kept
