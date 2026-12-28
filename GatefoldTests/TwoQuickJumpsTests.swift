@@ -94,7 +94,8 @@ final class LateReportPage: ReaderPage {
             try #require(page.isHolding, "his second move was never sent")
         }
         func isSaved(_ place: Locator) -> Bool {
-            saved().map { $0.href == place.href && $0.locations.progression == place.locations.progression } ?? false
+            // Saved as text, a number can come back a hair off.
+            saved().map { $0.href == place.href && abs(($0.locations.progression ?? -1) - (place.locations.progression ?? -2)) < 1e-9 } ?? false
         }
         func expectSaved(_ place: Locator, _ why: Comment, looks: Int = 80) async throws {
             for _ in 0..<looks where !isSaved(place) { try await Task.sleep(for: .milliseconds(25)) }
