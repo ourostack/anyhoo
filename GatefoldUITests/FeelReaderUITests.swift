@@ -10,6 +10,7 @@ import XCTest
 ///   status bar neither shows nor hides, with the controls away and with them up;
 /// - **covered content:** the running heads cover no line of the page;
 /// - **inside the window:** every control and the page itself lie inside the window;
+/// - **no loose letters in the bar:** no bits of the book's words show between the bottom controls (gatefold#1475);
 /// - **place kept through stray input:** a tap on the page, a tap at the top edge (the status bar), a swipe across
 ///   and back (scroll mode; in paged mode a swipe turns the page) and a trip to the Home Screen leave the place
 ///   where it was.
@@ -86,6 +87,8 @@ final class FeelReaderUITests: XCTestCase {
         guard controls(up: true, at) else { return }
         check(feel.stillWhileIdle(for: idleWindow(watch: [])), "still while idle, controls up", at)
         check(feel.insideWindow(poses: [.current]), "inside the window, controls up", at)
+        check(feel.noLooseLetters(between: ["reader.scrubber", "reader.contents", "reader.share", "reader.appearance", "reader.search"]),
+              "no loose letters in the bar", at)
         guard controls(up: false, at) else { return }
 
         // Stray input, read a quarter second apart (Feel's default), so a place that jumps away and comes back is
