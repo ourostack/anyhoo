@@ -1,3 +1,5 @@
+import OuroFeel
+import OuroFeelCore
 import OuroHXTesting
 import XCTest
 
@@ -146,14 +148,15 @@ final class FixedLayoutUITests: XCTestCase {
         }
         jump(to: 5)
         expect(with(5), "Contents to a right-hand page again")
-        // It holds: nothing sends the jump again, or puts another page back, a while later.
-        RunLoop.current.run(until: Date().addingTimeInterval(8))
-        expect(with(5), "8 s after the jump")
-        // Read for that long, the pages either side are ready: these two turns wait for no page to load. The jump leaves
-        // the controls up, and the first tap would only put them away.
+        // The jump leaves the controls up, and the first tap would only put them away.
         controls(up: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        // It holds: nothing sends the jump again, or puts another page back, a while later.
+        feelsRight()
+        expect(with(5), "a while after the jump")
+        // Read for that long, the pages either side are ready: these two turns wait for no page to load.
         tapEdge(forward: true)
-        expect(with(6), "a tap forward after 8 s on the page")
+        expect(with(6), "a tap forward after a while on the page")
         tapEdge(forward: false)
         expect(with(5), "a tap back to it")
 
@@ -183,6 +186,18 @@ final class FixedLayoutUITests: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5)))
         expect(with(3), "the slider to a right-hand page")
         if let first, let last { say("plate \(first.plate) at the open, \(last.plate) at the reopen") }
+    }
+
+    /// Ouro Feel on the page at rest: nothing on it comes, goes or moves with no touch, and it lies inside the window.
+    /// Watched for five of this runner's looks and never under 8 s, since Feel needs three (as `FeelReaderUITests`).
+    private func feelsRight() {
+        let feel = OuroFeel(app), page = ["reader.page"], start = Date()
+        _ = feel.stillWhileIdle(for: 0.001, every: 0, watch: page)
+        let seconds = min(max(8, Date().timeIntervalSince(start) * 5), HangGuard.seconds(reads: 5))
+        for result in [feel.stillWhileIdle(for: seconds, watch: page), feel.insideWindow(poses: [.current], also: page)] {
+            feel.record(result)
+            XCTAssertTrue(result.passed, result.text)
+        }
     }
 
     /// The left page is left of the right one, both are as tall, and they meet in the middle.
