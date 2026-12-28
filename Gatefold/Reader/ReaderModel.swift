@@ -4030,7 +4030,7 @@ final class ReaderModel {
             let isHeld = page?.isUnderHisHand == true
             let unnamed = isHeld ? pageUnderHisHand(naming: named) : placeAsShown(naming: named)
             // The screen he lifted a leaf from is the page he tapped the link on.
-            if let lifted = page?.leafUp?.screen, let from = link.from, placeAsShown(on: lifted, naming: from) == nil { return nil }
+            if keeper.reflowing == nil, let lifted = page?.leafUp?.screen, let from = link.from, placeAsShown(on: lifted, naming: from) == nil { return nil }
             // The spot was on the page he tapped: nothing moved, and the place saved for that page stands. Not when the
             // screen shows another page of the file: Readium has yet to name it.
             if unnamed == nil, let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
