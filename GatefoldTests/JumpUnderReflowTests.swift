@@ -69,7 +69,12 @@ private final class HeldJumpPage: ReaderPage {
     }
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
+    /// Reads of the first words wait until released.
+    var holdsWords = false
+    private(set) var reads: [CheckedContinuation<Void, Never>] = []
+    func releaseWords() { holdsWords = false; reads.forEach { $0.resume() }; reads = [] }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        if holdsWords { await withCheckedContinuation { reads.append($0) } }
         guard let named = currentLocation else { return nil }
         let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
@@ -518,6 +523,27 @@ private final class HeldJumpPage: ReaderPage {
         for _ in 0..<20 { await Task.yield() }
         try #require(picked.isBeside(app.library.book(id)?.locatorJSON), "setup: his place begins with the same words")
         #expect(app.library.book(id)?.picked == nil, "a reopen would show what he picked before")
+    }
+
+    /// He swipes back to the page saved beside what he picked and closes the book while that page's words are read: the
+    /// saved place is the same, and a reopen shows it.
+    @Test(.timeLimit(.minutes(1))) func aSwipeJustBeforeClosingLeavesWhatHePickedBehind() async throws {
+        let (model, page, app) = try await open()
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
+        let id = ReaderSyncTests.frankenstein.fastHash
+        try await until { app.library.book(id)?.picked != nil }
+        let left = try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }, text: { $0 = Locator.Text() })
+        page.holdsWords = true
+        model.noteInteraction()
+        page.currentLocation = left
+        let report = Task { await model.locationDidChange(left) }
+        try await until { !page.reads.isEmpty }
+        model.close()
+        let saved = app.library.book(id)
+        page.releaseWords()
+        await report.value
+        #expect(savedPlace(app)?.locations.progression == 0.15)
+        #expect(saved?.picked == nil, "a reopen would show what he picked before")
     }
 
     nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }

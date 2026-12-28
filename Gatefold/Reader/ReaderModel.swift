@@ -2965,6 +2965,7 @@ final class ReaderModel {
             // A page the layout named before it, its write still on its way, never lands over it. The swipe's own write, with
             // its words and exact position, still does.
             if !swipe.writes { placeWrites += 1 }
+            leavePicked()
             writeJumpTargetAtOnce(place)
             return nil
         }
@@ -3020,6 +3021,8 @@ final class ReaderModel {
         }
         swipeUnkept = nil
         turnUnkept = nil
+        // A swipe back to the page saved beside his pick writes nothing below, and still leaves the pick.
+        if swipe.move == moves { leavePicked() }
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
         // Writes from before the swipe, still on their way, give way to it.
         newestWrittenMove = max(newestWrittenMove, swipe.move)
@@ -5459,6 +5462,7 @@ final class ReaderModel {
         } else {
             return
         }
+        leavePicked()
         // Readium naming a page the screen doesn't show (gatefold#866: its report after his last turn named the page before,
         // and the turn's write and this one both took it): the screen's own place, the page his turn shows. Not under a
         // drag of his, whose screen is a page on its way.
