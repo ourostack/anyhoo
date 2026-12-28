@@ -3462,7 +3462,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("page: the page built again (\(cause.rawValue, privacy: .public)) was swapped in")
             // Built where his jump goes: this is its landing, as a reload's swap is. Its own go went to the page replaced.
             if jumps, self.weakModel?.hisSteps == steps, Self.sameJump(self.hisJumpsTarget, place) {
-                self.weakModel?.landedBySwap(at: place)
+                self.weakModel?.landedBySwap(at: place, fragment: Self.anchorID(of: place))
                 self.watchPlacement(toward: place, reloads: false)
             }
             if cause == .processEnded { self.markForTest("reader.pageProcess", "built again") }
@@ -6490,6 +6490,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
         await sendHis(path, limit: limit) { await self.goLink(link) }
     }
+
+    var holdsHisJump: Bool { refusedJumps.isHolding }
 
     /// A move of his, or the book closing: a held jump of his is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop) {
