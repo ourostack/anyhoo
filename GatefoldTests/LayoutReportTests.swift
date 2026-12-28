@@ -579,6 +579,27 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// His swipe's page is reported as usual once the fold is no longer recent, and then the layout names another boundary: the
+    /// swipe's page stays his place.
+    @Test(arguments: [false, true]) func aBoundaryAfterALateSwipeIsNotSavedOverIt(movedBefore: Bool) async throws {
+        let f = try await Self.dragsJustAfterAReflow(movedBefore: movedBefore)
+        f.model.reflowSettledAt = Date().addingTimeInterval(-70)
+        f.model.draggedAt = Date().addingTimeInterval(-15)
+        let next = try Self.nextChapter(f).copy(locations: { $0.progression = 0.4 })
+        f.page.words = Self.nextWords
+        f.page.currentLocation = next
+        await f.model.locationDidChange(next)
+        try #require(try await Self.saves(f, next), "setup: his swipe wasn't saved")
+        try await Task.sleep(for: .milliseconds(300))
+        let boundary = next.copy(locations: { $0.progression = 0.39 })
+        f.page.words = "a line or two from before them, then " + Self.nextWords
+        f.page.currentLocation = boundary
+        await f.model.locationDidChange(boundary)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(f.model.keptPlace?.locations.progression == 0.4, "the layout's boundary was saved over the page he swiped to")
+        f.model.close()
+    }
+
     /// The layout's boundary is still being written when his swipe's page is seen and he closes the book: the older write
     /// never lands over the swipe's page.
     @Test func anOlderWriteNeverLandsOverASwipeKeptOnClosing() async throws {
