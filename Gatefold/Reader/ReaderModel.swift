@@ -2162,11 +2162,12 @@ final class ReaderModel {
         if went { awaitedJump?.isBack = true } else { awaitedJump = nil }
         guard jump.turnedOneAway || (went && jump.turnedSwipeAway), newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
-        if !jump.turnedOneAway {
-            // Readium can still name the page he swiped to a moment after the jump has left it: his only if the screen shows it.
+        if went {
+            // Readium can still name the page before the jump a moment after the screen has left it: his only if the screen
+            // shows it. An earlier move's page is also taken when the screen can't be read, as nothing else would name it.
             let shown = await page?.pageRange()
             let place = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: nil)
-            guard shown?.contains(place) == true, moves == move, newestMoveIsOpen, claimedMove != moves, !isClosed,
+            guard shown?.contains(place) ?? jump.turnedOneAway, moves == move, newestMoveIsOpen, claimedMove != moves, !isClosed,
                   page?.currentLocation.map({ Self.samePage($0, here) }) == true else { return }
         }
         // A layout change while the jump was out has left reports to the layout (`hisJumpEnds`), and the page he is on to be

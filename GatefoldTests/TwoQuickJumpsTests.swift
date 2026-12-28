@@ -192,7 +192,10 @@ final class LateReportPage: ReaderPage {
     @Test(arguments: [false, true]) func twoPlacesOnOnePageKeepThatPage(refused: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
+        // Refused, the second is asked for on the first one's page.
+        o.page.landsWhereSent = refused
         await o.model.go(to: try o.place(10, 0.200), rememberBack: true)
+        o.page.landsWhereSent = false
         o.page.holds = true
         o.page.refusesWhileHeld = refused
         let jump = Task { await o.model.go(to: try o.place(10, 0.215), rememberBack: true) }
@@ -204,11 +207,14 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(shown, "the page both jumps go to wasn't kept")
     }
 
-    /// The second jump is back, and Readium still names the first one's page though the screen has left it: not his place.
-    @Test func aPageReadiumStillNamesOnceTheSecondIsBackIsNotKept() async throws {
+    /// The second jump is back, and Readium still names the first one's page though the screen has left it: not his place,
+    /// whether or not Readium had named that page's file when he asked for the second.
+    @Test(arguments: [false, true]) func aPageReadiumStillNamesOnceTheSecondIsBackIsNotKept(named: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
+        o.page.landsWhereSent = named
         await o.model.go(to: try o.place(10, 0.2), rememberBack: true)
+        o.page.landsWhereSent = false
         o.page.holds = true
         o.page.refusesWhileHeld = true
         let target = try o.place(10, 0.8)
