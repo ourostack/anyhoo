@@ -2844,7 +2844,7 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
-        // A touch of the page a link opened, with no report since, leaves it the link's page.
+        // A touch of the page a link opened leaves it the link's page, unless it took him off it (`targetOnItsWay`).
         let touched = touchedSinceLocation && !(linkInsideFile?.move == moves && linkInsideFile?.isBack == true)
         if let (target, move, _) = targetOnItsWay, move == moves, recordedMoves != moves, !touched,
            fragmentJumpMove != moves {
@@ -4011,14 +4011,19 @@ final class ReaderModel {
     /// Where the newest jump is going, to keep should he leave before it arrives.
     private var targetOnItsWay: (target: Locator, move: Int, from: Locator?)? {
         guard let link = linkInsideFile, link.move == moves else { return jumpOnItsWay }
+        // A turn or a swipe since the link was back took him to a page of his own, which has its own write (`keepTurnNow`,
+        // `keepSwipeNow`).
+        if link.isBack, turnFalling || (beneathOpen && page?.isTurning == true) || moveUnkept?.move == moves { return nil }
         // Its page is up, its own report still to come: that page, not where the file's text puts it. A page named at its
         // file's start may yet be a step on the way, so the text's place stands until the page is kept.
         if link.isBack, page?.isLoadingChapter != true, let named = page?.currentLocation {
+            // His hand on it: the page it set off from or has come to, never the one beneath a leaf.
+            if page?.isUnderHisHand == true, let his = pageUnderHisHand(naming: named) { return (his, link.move, link.from) }
             let unnamed = placeAsShown(naming: named)
             // The spot was on the page he tapped: nothing moved, and the place saved for that page stands. Not when the
             // screen shows another page of the file: Readium has yet to name it.
             if unnamed == nil, let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
-            if let shown = unnamed ?? (screenShows(named) ? named : nil),
+            if let shown = unnamed ?? (page?.leafUp == nil && screenShows(named) ? named : nil),
                ContentsIndex.sameResource(shown.href.string, link.href), (shown.locations.progression ?? 0) > 0 {
                 let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
                 return (words ?? shown, link.move, link.from)
