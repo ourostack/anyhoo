@@ -3777,6 +3777,12 @@ final class ReaderModel {
                     while self.hisJumpIsOut, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
                           self.keeper.reflowing == nil { try? await Task.sleep(for: .milliseconds(100)) }
                     guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
+                    movesRead = self.moves
+                    if let jump = self.hisNewestJump, jump.hangs, !jump.isBack, self.leftAPageUnread(jump) {
+                        await self.waitUntilReadiumNamesThePageShown()
+                        if self.moves != movesRead { continue }
+                        guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
+                    }
                     // One that may never come back leaves him where he was: the layout named his page.
                     if let jump = self.hisNewestJump, jump.hangs, !jump.isBack, self.owedJumpTarget?.1 != self.moves, !self.touchedSinceLocation {
                         self.placeOwed = false
@@ -5391,6 +5397,8 @@ final class ReaderModel {
             hisJump?.swipes = jump.swipes
             hisJump?.pageMove = jump.pageMove
             hisJump?.unkept = jump.pageMove
+            // Readium may have named that page only since he asked: its late report is no landing either.
+            hisJump?.askedOn = page?.currentLocation
         }
         touchedBeforeJump = nil
         swipeReportedInJump = nil

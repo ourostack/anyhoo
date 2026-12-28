@@ -785,6 +785,32 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
     }
 
+    /// His swipe settles only after he asked for the jump, on a page near where the jump goes: it is kept, its late report is
+    /// no landing, and the jump that lands after all is kept in its turn.
+    @Test(.timeLimit(.minutes(1))) func aSwipeThatSettlesAsAJumpHangsIsNotItsLanding() async throws {
+        let beat = Save()
+        let (model, page, app) = try await open(jumpBeat: { await beat.wait() })
+        defer { beat.letGo = true; model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        let old = try #require(page.currentLocation), at = old.locations.progression ?? 0
+        let next = old.copy(locations: { $0.progression = at + 0.04; $0.position = nil })
+        let target = old.copy(locations: { $0.progression = at + 0.06; $0.position = nil })
+        model.noteInteraction()
+        model.noteDrag()
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        page.currentLocation = next
+        beat.letGo = true
+        try await until { savedPlace(app)?.locations.progression == next.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
+        await model.locationDidChange(next)
+        #expect(model.hisJumpsBack == 0, "the late report of the page he swiped to was taken for the jump landing")
+        page.land()
+        await jump.value
+        try await until { savedPlace(app)?.locations.progression == target.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == target.locations.progression, "the late jump's place wasn't kept")
+    }
+
     /// The hung jump is refused after all while the page he swiped to is still being read: that page is kept.
     @Test(.timeLimit(.minutes(1))) func aSwipeNotYetReportedIsKeptWhenAHungJumpIsRefusedAsItsPageIsRead() async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
