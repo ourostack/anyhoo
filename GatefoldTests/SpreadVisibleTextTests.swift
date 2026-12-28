@@ -131,6 +131,16 @@ struct SpreadVisibleTextTests {
         #expect(hidden.p < 0 && missing.p < 0)
     }
 
+    /// Nor on a file of one page, where null, as while the file still loads, had a link ask for it until its limit (anyhoo#1503).
+    @Test func anElementNotDrawnOnAFileOfOnePageHasNoPlace() async throws {
+        let html = Self.html(columns: 1, picture: false, words: 10)
+            .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2>")
+        let (window, web) = try await load(html, columns: 1)
+        defer { window.isHidden = true }
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
+    }
+
     /// A chapter's own web view, turned or jumped into on a spread before the reader has told it the
     /// page count: the layout's two columns are read as two pages all the same.
     @Test func aChapterNotYetToldItsPagesIsReadPageByPage() async throws {
