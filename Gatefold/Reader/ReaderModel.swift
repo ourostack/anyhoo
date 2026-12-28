@@ -2844,7 +2844,9 @@ final class ReaderModel {
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
         // target: the page on screen is still the one before it, and with no report nothing was written,
         // so the reopen had no place at all (gatefold#279). Not once a touch or a report has made the page his.
-        if let (target, move, _) = targetOnItsWay, move == moves, recordedMoves != moves, !touchedSinceLocation,
+        // A touch of the page a link opened, with no report since, leaves it the link's page.
+        let touched = touchedSinceLocation && !(linkInsideFile?.move == moves && linkInsideFile?.isBack == true)
+        if let (target, move, _) = targetOnItsWay, move == moves, recordedMoves != moves, !touched,
            fragmentJumpMove != moves {
             readerLog.notice("place: leaving a jump still on its way; its target kept at \(Self.placeTag(target), privacy: .public)")
             noteTargetLeftFor(target)
@@ -2888,7 +2890,7 @@ final class ReaderModel {
             if leavingOnShownPage == nil { keepSwipeNow() }
             return leavingOnShownPage
         }
-        return owedJumpTarget.flatMap { $0.1 == moves && !touchedSinceLocation ? $0.0 : nil } ?? page?.currentLocation
+        return owedJumpTarget.flatMap { $0.1 == moves && !touched ? $0.0 : nil } ?? page?.currentLocation
     }
 
     /// Leaving with his last swipe's page not yet written (anyhoo#1534): written now, before any wait. Should the app live
@@ -3597,6 +3599,7 @@ final class ReaderModel {
         } else {
             anchorCheck = "no-anchor \(reflowCount)"
         }
+        leaveLinksPageToBeKept()
         refreshBookmarkState(visible)
         Task { await refreshScreenNumbers(recount: true) }
         // The page now showing names its own chapter in the running head (a spread opened onto a
@@ -4001,6 +4004,8 @@ final class ReaderModel {
         var isBack = false
         /// Its page is being waited for (`keepLinksPageOnceShown`).
         var isWaitedFor = false
+        /// Its page is to be kept once the jump is back, whatever has been reported by then (`leaveLinksPageToBeKept`).
+        var isToBeKept = false
     }
     @ObservationIgnored private var linkInsideFile: LinkInsideFile?
     /// Where the newest jump is going, to keep should he leave before it arrives.
@@ -4009,9 +4014,11 @@ final class ReaderModel {
         // Its page is up, its own report still to come: that page, not where the file's text puts it. A page named at its
         // file's start may yet be a step on the way, so the text's place stands until the page is kept.
         if link.isBack, page?.isLoadingChapter != true, let named = page?.currentLocation {
-            // The spot was on the page he tapped: nothing moved, and the place saved for that page stands.
-            if let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
-            if let shown = placeAsShown(naming: named) ?? (screenShows(named) ? named : nil),
+            let unnamed = placeAsShown(naming: named)
+            // The spot was on the page he tapped: nothing moved, and the place saved for that page stands. Not when the
+            // screen shows another page of the file: Readium has yet to name it.
+            if unnamed == nil, let from = link.from, ContentsIndex.sameResource(from.href.string, link.href), Self.samePage(from, named) { return nil }
+            if let shown = unnamed ?? (screenShows(named) ? named : nil),
                ContentsIndex.sameResource(shown.href.string, link.href), (shown.locations.progression ?? 0) > 0 {
                 let words = anchorLocator.flatMap { Self.samePage($0, shown) && $0.text.highlight != nil ? $0 : nil }
                 return (words ?? shown, link.move, link.from)
@@ -4024,6 +4031,17 @@ final class ReaderModel {
     private func isLinksFileStart(_ locator: Locator) -> Bool {
         guard let link = linkInsideFile, link.move == moves, recordedMoves != moves || leaveWriteMove == moves else { return false }
         return ContentsIndex.sameResource(locator.href.string, link.href) && (locator.locations.progression ?? 1) == 0
+    }
+
+    /// A reflow ended after he went inactive with a link's page not yet kept: the leave wrote where the file's text puts the
+    /// spot, good enough for a reopen but not his place now that its page is here to be read.
+    private func leaveLinksPageToBeKept() {
+        guard let link = linkInsideFile, link.move == moves, recordedMoves != moves || leaveWriteMove == moves,
+              owedJumpTarget?.1 == moves else { return }
+        owedJumpTarget = nil
+        placeOwed = false
+        linkInsideFile?.isToBeKept = true
+        if link.isBack { Task { await keepLinksPageOnceShown() } }
     }
 
     /// A followed link's file named only at its start: once the page has loaded, and the link's own place has had its
@@ -5780,7 +5798,7 @@ final class ReaderModel {
         guard outcome.went else { return jumpDidNotGo(outcome, path: .link, back: back) { [weak self] in await self?.follow(link) } }
         if linkInsideFile?.move == move {
             linkInsideFile?.isBack = true
-            if [lastReported, page?.currentLocation].contains(where: { $0.map(isLinksFileStart) == true }) { Task { await keepLinksPageOnceShown() } }
+            if linkInsideFile?.isToBeKept == true || [lastReported, page?.currentLocation].contains(where: { $0.map(isLinksFileStart) == true }) { Task { await keepLinksPageOnceShown() } }
         }
         await captureAnchor()
     }

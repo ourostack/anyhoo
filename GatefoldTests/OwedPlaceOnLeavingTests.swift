@@ -469,6 +469,9 @@ final class UnreportedJumpPage: ReaderPage {
     var words: String?
     /// Holds a followed link's jump until it opens.
     var linkGate: LeaveGate?
+    /// The web view's own scroll view; nil when it can't be read.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
     init(at location: Locator) { currentLocation = location }
     @discardableResult func go(to locator: Locator) async -> Bool { sent.append(locator); return true }
     func go(to link: ReadiumShared.Link) async { await linkGate?.wait() }
@@ -642,8 +645,8 @@ final class UnreportedJumpPage: ReaderPage {
     }
 
     /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
-    /// also when a rotation came as it loaded, or a touch that moved nothing (#1561).
-    @Test(arguments: ["left alone", "rotated", "touched"]) func aLinkToItsFilesFirstPageKeepsThatPage(_ how: String) async throws {
+    /// also when a rotation came as it loaded, a touch that moved nothing, or he went inactive for a moment (#1561).
+    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"]) func aLinkToItsFilesFirstPageKeepsThatPage(_ how: String) async throws {
         let (app, model, page) = try await open("spot-first-page-\(how)")
         let (file, link) = try linkIntoAFile(model)
         await model.follow(link)
@@ -651,7 +654,13 @@ final class UnreportedJumpPage: ReaderPage {
         let start = place(in: file, 0)
         page.currentLocation = start
         await model.locationDidChange(start)
-        if how == "rotated" {
+        if how.hasPrefix("inactive") {
+            await model.chosenEntryRead?.value
+            let owed = try #require(model.owedPlaceOnLeaving(), "leaving owed no place")
+            await model.keepOwedPlace(owed)
+            try #require((savedPlace(app)?.locations.progression ?? 0) > 0, "leaving kept no spot, so nothing is tested")
+        }
+        if how.hasSuffix("rotated") {
             model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
             model.reflowDidBegin()
             try await Task.sleep(for: .milliseconds(200))
@@ -659,9 +668,10 @@ final class UnreportedJumpPage: ReaderPage {
             model.reflowDidFinish(visible: nil)
         }
         if how == "touched" { model.noteInteraction() }
-        for _ in 0..<800 where !isKept(file, app) { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0..<800 where !isKept(file, app) || savedPlace(app)?.locations.progression != 0 { try await Task.sleep(for: .milliseconds(25)) }
         #expect(isKept(file, app), "the page the link opened was never kept")
         #expect(savedPlace(app)?.locations.progression == 0)
+        #expect(savedPlace(app)?.text.highlight == page.words)
         model.close()
     }
 
@@ -684,6 +694,40 @@ final class UnreportedJumpPage: ReaderPage {
         let saved = try #require(savedPlace(app))
         #expect(saved.locations.progression == 0.6, "kept at \(saved.locations.progression ?? -1), not his page")
         #expect(saved.text.highlight == page.words)
+    }
+
+    /// A link further into his own chapter, left before Readium names the page it opened: the page on the screen is kept,
+    /// not the one he tapped (#1561).
+    @Test func leavingBeforeALinkInHisOwnChapterIsNamedKeepsTheScreensPage() async throws {
+        let (app, model, page) = try await open("spot-same-chapter")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        page.words = "stand-in-words-of-his-page"
+        let his = place(in: file, 0.6)
+        page.currentLocation = his
+        await model.locationDidChange(his)
+        for _ in 0..<200 where savedPlace(app)?.text.highlight == nil { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(savedPlace(app)?.locations.progression == 0.6, "his page was never kept, so nothing is tested")
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 28_800, scrollWidth: 36_000, viewportWidth: 900)
+        model.close()
+        #expect(savedPlace(app)?.locations.progression == 0.8, "kept at \(savedPlace(app)?.locations.progression ?? -1), not the page on the screen")
+    }
+
+    /// A touch that moved nothing on the page a link opened, then leaving before that page is kept: still the link's file,
+    /// never the page before it (#1561).
+    @Test func leavingALinksPageAfterATouchKeepsItsFile() async throws {
+        let (app, model, page) = try await open("spot-touch-leave")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        model.noteInteraction()
+        model.close()
+        #expect(isKept(file, app), "leaving after a touch kept the page before the link")
     }
 
     /// He goes inactive as the link loads, and the file's start is named while the leave's write is under way: the start is
