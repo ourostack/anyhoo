@@ -505,4 +505,137 @@ final class TrialUITests: XCTestCase {
         }
         pause(120); say("116 two minutes on: \(command("count"))"); shot("116")
     }
+
+    // MARK: Second round, aimed at what each old fault needs
+
+    private func fileOf(_ p: String) -> String { p.split(separator: "@").first.map(String.init) ?? "" }
+    /// Every change of the place kept and the page shown, for this long.
+    private func follow(_ seconds: Double, _ began: Date) -> [String] {
+        var seen: [String] = [], last = ""
+        _ = wait(seconds) { let p = "\(saved)/shown \(shown)"; if p != last { last = p; seen.append("\(since(began))s \(p)") }; return false }
+        return seen
+    }
+
+    func test1457Again() {
+        for (r, way) in ["boundary key slide", "boundary key slide", "boundary swipe slide", "boundary key slide", "boundary key slide", "boundary key slide", "boundary key slide", "boundary key slide", "boundary swipe slide", "boundary key slide"].enumerated() { busy(r + 31, way) }
+    }
+
+    /// A turn back into the file before, whose page iOS has ended or which is still loading (#128).
+    func test128Again() {
+        for (r, way) in ["hidden tap", "hidden swipe", "hidden slow tap", "slow tap", "hidden swipe slide", "hidden late tap", "hidden slow swipe", "hidden slow swipe slide", "hidden lost tap", "slow swipe", "hidden tap", "hidden slow tap"].enumerated() {
+            let style = ["-GatefoldPageTurn", way.contains("slide") ? "slide" : "curl"]
+            let slow = way.contains("slow") ? ["-GatefoldSlowChapterSeconds", "6"] : []
+            let first = openMade("trial-book", "Trial Book", ["-TrialCmd", cmd] + style + slow + (way.contains("late") ? ["-GatefoldLateLayout", "3"] : []) + (way.contains("lost") ? ["-GatefoldLoseTurnReport", "YES"] : []))
+            guard !first.isEmpty, contents("Part six") else { say("128b \(r + 1) \(way): no result, no jump"); continue }
+            _ = wait(60) { words.contains("Chapter 6") }; _ = settled(60); down()
+            let from = shown
+            let did = way.contains("hidden") ? command("hidden") : ""
+            let began = Date()
+            if way.contains("swipe") { swipe(back: true) } else { tap(0.04) }
+            _ = wait(60) { words.contains("Chapter 5 ") }
+            let landed = since(began), places = follow(6, began)
+            let seen = settled(60), at = shown, kept = saved
+            shot("128b-\(r + 1)-left"); leave()
+            let back = reopenMade(style)
+            shot("128b-\(r + 1)-back")
+            say("128b \(r + 1) \(way): \(head(back) == head(seen) ? "SAME PAGE" : "OTHER PAGE"); \(did); from \(from), words after \(landed) s; \(places.joined(separator: " | ")); left \(at) kept \(kept) [\(head(seen))]; reopened \(shown) [\(head(back))]")
+        }
+    }
+
+    /// A chosen chapter that never comes up while he waits, then he leaves (#827).
+    func test827Again() {
+        for (r, way) in ["lose slow 60 leave 45", "slow 90 leave 45", "stall 90 leave 45", "lose slow 90 leave 60", "stall 60 leave 40", "slow 60 leave 100", "stall 60 leave 100", "lose slow 60 leave 100"].enumerated() {
+            let n = way.split(separator: " ").compactMap { Double($0) }
+            let first = open("0.31", ["-TrialCmd", cmd, "-GatefoldNoChapterKeptReady", "YES"] + (way.contains("lose") ? ["-GatefoldLoseChapterLoad", "YES"] : []) + (way.contains("slow") ? ["-GatefoldSlowChapterSeconds", "\(Int(n[0]))"] : [])), at = shown
+            guard contents("Chapter XL") else { say("827b \(r + 1) \(way): no result, no jump"); continue }
+            let began = Date()
+            let did = way.contains("stall") ? command("stall \(Int(n[0]))") : ""
+            let places = follow(max(5, n[1] - Date().timeIntervalSince(began)), began), on = shown
+            shot("827b-\(r + 1)-left"); leave()
+            let back = reopen()
+            shot("827b-\(r + 1)-back")
+            say("827b \(r + 1) \(way): \(fileOf(shown) == fileOf(at) ? "BACK IN THE CHAPTER HE LEFT" : "in the chosen chapter"); \(did); from \(at) [\(head(first))]; \(places.suffix(8).joined(separator: " | ")); left on \(on); reopened \(shown) [\(head(back))]")
+        }
+    }
+
+    /// A page whose process ended while nothing can load (#1452).
+    func test1452Again() {
+        for (r, way) in ["stall 60 turn", "stall 60 tap", "stall 60 away", "stall 60 contents", "stall 150 turn", "stall 150 away", "slow 45 turn", "stall 60 still", "stall 40 turn"].enumerated() {
+            let n = way.split(separator: " ").compactMap { Double($0) }.first ?? 60
+            let first = open("0.31", ["-TrialCmd", cmd] + (way.contains("slow") ? ["-GatefoldSlowChapterSeconds", "45"] : []))
+            guard !first.isEmpty else { say("1452b \(r + 1) \(way): no result, not opened"); continue }
+            _ = turn(); let page = settled(60), at = shown
+            pause(2)
+            var log: [String] = []
+            if way.contains("stall") { log.append(command("kill")); log.append(command("stall \(Int(n))")) } else { log.append(command("kill")) }
+            pause(n + 20)
+            shot("1452b-\(r + 1)-after")
+            let ready = settled(8), untouched = ready.isEmpty ? "NO WORDS" : head(ready) == head(page) ? "his page" : "another page"
+            var tries = 0
+            if way.contains("away") { XCUIDevice.shared.press(.home); pause(4); app.activate(); pause(15) }
+            else if way.contains("contents") { log.append("jumped \(contents("Chapter L"))") }
+            else if !way.contains("still") { while tries < 5 { if way.contains("tap") { tap(0.5) } else { tap(0.97) }; tries += 1; pause(12); if !settled(6).isEmpty { break } } }
+            else { pause(60) }
+            let now = settled(60)
+            shot("1452b-\(r + 1)-end")
+            say("1452b \(r + 1) \(way): \(log.joined(separator: ", ")); untouched \(untouched); \(tries) tries; ended \(now.isEmpty ? "EMPTY" : head(now) == head(page) ? "on his page" : "on another page") at \(shown) from \(at) [\(head(now))] process \(probe("reader.pageProcess"))")
+        }
+    }
+
+    /// Back still on its way after he has the page again; he turns several pages, and it lands (#63).
+    func test63Again() {
+        for (r, way) in ["hold slide 33", "slow slide 34", "hold curl 36", "slow scroll 36", "hold slide 40", "slow curl 38", "hold scroll 34", "slow slide 42", "hold slide 28", "slow slide 34"].enumerated() {
+            let style = way.contains("scroll") ? "scroll" : way.contains("curl") ? "curl" : "slide", at_ = Double(way.split(separator: " ").last ?? "34") ?? 34
+            let first = open("0.31", ["-GatefoldPageTurn", style, "-GatefoldNoChapterKeptReady", "YES"] + (way.hasPrefix("hold") ? ["-GatefoldHoldBackSends", "90"] : ["-GatefoldSlowChapterSeconds", "55"])), at = shown
+            guard contents("Chapter XL") else { say("63b \(r + 1) \(way): no result, no jump"); continue }
+            _ = wait(120) { !shown.isEmpty && fileOf(shown) != fileOf(at) }
+            let there = settled(120), jumped = shown
+            guard controls(), app.buttons["reader.back"].firstMatch.exists else { say("63b \(r + 1) \(way): no result, no Back"); continue }
+            app.buttons["reader.back"].firstMatch.tap()
+            let began = Date()
+            var log = follow(at_, began)
+            for _ in 0..<5 {
+                if style == "scroll" { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))) } else { swipe() }
+                pause(1); log.append("swiped \(since(began))s \(shown)")
+            }
+            let his = words, hisPlace = shown
+            shot("63b-\(r + 1)-his")
+            let later = follow(90, began), end = settled(60)
+            shot("63b-\(r + 1)-end")
+            say("63b \(r + 1) \(way): \(head(end) == head(his) ? "STOOD" : head(end) == head(first) ? "TAKEN BACK" : "MOVED"); first \(at), jumped \(jumped) [\(head(there, 20))]; \(log.joined(separator: " | ")); then \(later.joined(separator: " | ")); his \(hisPlace) [\(head(his))] end \(shown) saved \(saved) [\(head(end))]")
+        }
+    }
+
+    /// Books closed quickly, one after another, with the page's type changed just before (#116).
+    func test116Again() {
+        start(base + fresh + ["-TrialCmd", cmd, "-GatefoldSlowChapterSeconds", "8"])
+        let tile = el("book.\(pp)")
+        guard wait(90, { tile.exists }) else { say("116b: no result, no shelf"); return }
+        pause(8); say("116b shelf at first: \(command("count"))")
+        for r in 1...15 {
+            tile.tap()
+            _ = wait(30) { el("reader.page").exists }
+            if r % 3 == 0 { _ = wait(40) { probe("reader.pageReady") == "1" }; _ = contents("Chapter XL") } else { pause(Double(r % 5) * 0.7) }
+            guard controls() else { say("116b \(r): no result, no controls"); _ = wait(60) { controlsUp }; continue }
+            app.buttons["reader.close"].firstMatch.tap()
+            _ = wait(20) { !el("reader.page").exists && tile.exists }
+            if r % 5 == 0 { pause(20); say("116b after \(r) closes: \(command("count"))") }
+        }
+        pause(120); say("116b two minutes on: \(command("count"))")
+    }
+
+    /// Jumps that stay in the chapter on screen (#1418).
+    func test1418Again() {
+        let sink = dir + "/inside.jsonl"
+        _ = open("0.31", ["-TrialSink", sink]); _ = controls(); el("reader.bookmark").tap(); pause(1); down()
+        let marked = shown
+        _ = turn(); _ = settled(30)
+        let from = shown, n = reports(sink, 0, []).0
+        _ = controls(); app.buttons["reader.contents"].tap(); pause(2)
+        let tab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Bookmark'")).firstMatch
+        if tab.exists { tab.tap(); pause(1.5) }
+        app.collectionViews.firstMatch.cells.firstMatch.tap()
+        _ = settled(60); pause(4); XCUIDevice.shared.press(.home); pause(4)
+        say("1418b bookmark inside its chapter: marked \(marked), from \(from) to \(shown); \(reports(sink, n, ["jump"]).1.joined(separator: " ; "))")
+    }
 }

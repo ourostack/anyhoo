@@ -21,6 +21,8 @@ import WebKit
                     case "kill": answer = killPages(all: false)
                     case "all": answer = killPages(all: true)
                     case "count": answer = count()
+                    case "hidden": answer = killHidden()
+                    case let word where word.hasPrefix("stall "): answer = stall(Double(word.dropFirst(6)) ?? 30)
                     default: answer = "unknown"
                     }
                     readerLog.notice("TRIAL: \(said, privacy: .public): \(answer, privacy: .public)")
@@ -49,6 +51,32 @@ import WebKit
     private static func count() -> String {
         let all = alive.allObjects
         return "alive \(all.count) in a window \(all.filter { $0.window != nil }.count) processes \(Set(all.compactMap(pid)).count) made \(made)"
+    }
+    /// Ends the web processes of every page not on screen, as iOS does when it is short of memory.
+    private static func killHidden() -> String {
+        let seen = Set(alive.allObjects.filter(onScreen).compactMap(pid))
+        let pids = Set(alive.allObjects.compactMap(pid)).subtracting(seen)
+        return "ended \(pids.filter { kill($0, SIGKILL) == 0 }.count) of \(pids.count) hidden"
+    }
+    /// Freezes every web process the app has, and each new one, for this long: a page that never says it loaded.
+    private static func stall(_ seconds: Double) -> String {
+        Task { @MainActor in
+            let end = Date().addingTimeInterval(seconds)
+            var held: Set<Int32> = []
+            while Date() < end {
+                for p in Set(alive.allObjects.compactMap(pid)) where !held.contains(p) { if Darwin.kill(p, SIGSTOP) == 0 { held.insert(p) } }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            for p in held { _ = Darwin.kill(p, SIGCONT) }
+            readerLog.notice("TRIAL: froze \(held.count, privacy: .public) web processes for \(seconds, privacy: .public) s")
+        }
+        return "freezing for \(Int(seconds)) s"
+    }
+    private static func onScreen(_ web: WKWebView) -> Bool {
+        guard let window = web.window, !window.isHidden, web.convert(web.bounds, to: window).insetBy(dx: 20, dy: 20).intersects(window.bounds) else { return false }
+        var v: UIView? = web
+        while let u = v { if u.isHidden || u.alpha <= 0.01 { return false }; v = u.superview }
+        return true
     }
     private static func killPages(all: Bool) -> String {
         var pids: Set<Int32> = []

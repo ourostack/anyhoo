@@ -68,18 +68,17 @@ jobs:
       fail-fast: false
       matrix:
         build: [147, 148]
-        group: [ends, ends more, places, links, back, dead pages, web and reports, phone places]
+        group: [again ends, again places, again phone places, again chapters, again back, again empty, again closes]
         include:
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
           - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
-          - { group: ends, tests: "test1457TurnsWhileBusy test14573TheRealEnd", device: "iPad Pro 13-inch" }
-          - { group: ends more, tests: "test14572TurnsWhileBusyMore", device: "iPhone Duo" }
-          - { group: places, tests: "test128ATurnBackIntoTheChapterBefore test827AChapterThatNeverSaysItLoaded", device: "iPad Pro 13-inch" }
-          - { group: phone places, tests: "test128ATurnBackIntoTheChapterBefore test66AsThePictureLifts", device: "iPhone Duo" }
-          - { group: links, tests: "test284ATappedLink test2842ATappedLinkMore", device: "iPad Pro 13-inch" }
-          - { group: back, tests: "test63AfterAHungBack test66AsThePictureLifts", device: "iPad Pro 13-inch" }
-          - { group: dead pages, tests: "test1452AnEmptyPage test116ClosingWhileItCounts", device: "iPad Pro 13-inch" }
-          - { group: web and reports, tests: "test1192ABookThatAsksTheWeb test1418WhatAJumpReports test1456AnOpenFromTheBackground", device: "iPad Pro 13-inch" }
+          - { group: again ends, tests: "test1457Again", device: "iPad Pro 13-inch" }
+          - { group: again places, tests: "test128Again", device: "iPad Pro 13-inch" }
+          - { group: again phone places, tests: "test128Again", device: "iPhone Duo" }
+          - { group: again chapters, tests: "test827Again", device: "iPad Pro 13-inch" }
+          - { group: again back, tests: "test63Again", device: "iPad Pro 13-inch" }
+          - { group: again empty, tests: "test1452Again", device: "iPad Pro 13-inch" }
+          - { group: again closes, tests: "test116Again test1418Again", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
