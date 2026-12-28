@@ -5481,6 +5481,11 @@ final class ReaderModel {
         layoutOnly = false
         if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
         if moveOfAJumpNeverLanded == moves { moveOfAJumpNeverLanded = nil }
+        // A restore begun while it hung would still put back the page he asked from.
+        if keeper.restoreMayMove(move: hisMoves) {
+            hisJump?.restoreGaveWay = true
+            keeper.turnUnderReflowUnread()
+        }
     }
 
     /// The page isn't the one his words were read on, or, laid out again since, the one last reported. A layout change moves

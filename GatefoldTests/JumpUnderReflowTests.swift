@@ -1360,6 +1360,28 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor?.progression == target.locations.progression, "the late landing's words weren't taken")
     }
 
+    /// The same offer, landing once the layout change's restore has begun with his old words: the restore gives way to it.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOfferLandingUnderARestoreIsNotUndone(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        try #require(model.keeper.restoreMayMove(move: model.hisMoves), "setup: the restore is under way, for the page he is on")
+        page.holdWords = true
+        page.landsAtOnce = true
+        page.land()
+        try await until { !page.wordsHeld.isEmpty || !model.keeper.restoreMayMove(move: model.hisMoves) }
+        #expect(!model.keeper.restoreMayMove(move: model.hisMoves), "the restore would still put back the page he left")
+        #expect(startRestore(model) == nil, "the restore, started again, puts a page back")
+        page.answerWords()
+        await taking.value
+    }
+
     /// He turns the page, and jumps twice, and both jumps hang. The words of the page he turned from and of the one he is on are
     /// still being read, and come in either order: the page he is on is the one put back and kept.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func wordsReadLateNeverPutBackThePageBefore(newestFirst: Bool) async throws {
