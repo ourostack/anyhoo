@@ -8,6 +8,9 @@ import Testing
 @MainActor
 final class RefusingPage: ReaderPage {
     var currentLocation: Locator?
+    /// The screen as the web view's scroll view has it, when a test needs it read.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
     /// How each jump of his ends, in turn; taken once they run out.
     var outcomes: [RefusedJumps.Outcome] = []
     private(set) var paths: [RefusedJumpCounts.Path] = []
@@ -923,21 +926,39 @@ final class RefusingPage: ReaderPage {
         #expect(o.saved?.locations.progression == 0.4)
     }
 
-    /// Back's reads run out with only its chapter's first page there, a step on the way: Back's page never came, so it isn't
-    /// his place, also when the app went inactive on the way.
-    @Test(.timeLimit(.minutes(1))) func aBackThatOnlyReachedItsChaptersStartIsNotHisPlace() async throws {
+    /// Back's reads run out with only a page before Back's there, a step on the way: Back's page never came, so it isn't his
+    /// place, also when the app went inactive on the way.
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 0.25])
+    func aBackThatOnlyCamePartwayIsNotHisPlace(_ reached: Double) async throws {
         let o = try await open()
         o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
         let (going, held) = try await goBackSlowly(o)
         let left = try #require(o.page.currentLocation)
         await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving()))
         try #require(o.saved?.locations.progression == 0.4, "setup: leaving keeps where Back was going")
-        o.page.currentLocation = place(o, 0, total: 0.27)
+        o.page.currentLocation = place(o, reached, total: 0.27)
         o.model.backBeat = { await Task.yield() }
         while !o.model.backGaveUp { await Task.yield() }
         #expect(o.saved?.href.string == left.href.string, "the place is still where Back never got to")
         o.model.close()
         #expect(o.saved?.locations.progression != 0.4, "closing the book kept a page Back never reached")
+        await held.open()
+        await going.value
+    }
+
+    /// Back's page is on the screen as its reads run out, while Readium still names the chapter's first page: his place.
+    @Test(.timeLimit(.minutes(1))) func aBackOnTheScreenThatReadiumHasNotNamedStaysHisPlace() async throws {
+        let o = try await open()
+        o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
+        let (going, held) = try await goBackSlowly(o)
+        await o.model.keepOwedPlace(try #require(o.model.owedPlaceOnLeaving()))
+        o.page.currentLocation = place(o, 0, total: 0.27)
+        // The 41st of the chapter's 100 pages.
+        o.page.screen = ScreenNow(path: "/" + o.start.href.string, scrollLeft: 16_000, scrollWidth: 40_000, viewportWidth: 400)
+        o.model.backBeat = { await Task.yield() }
+        while o.model.isGoingBack { await Task.yield() }
+        #expect(o.saved?.href.string == o.start.href.string, "the page Back put on the screen was given up")
+        #expect(o.saved?.locations.progression == 0.4)
         await held.open()
         await going.value
     }

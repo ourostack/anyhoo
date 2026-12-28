@@ -5590,18 +5590,10 @@ final class ReaderModel {
         }
     }
 
-    /// Back's page is on screen, though its go is still out: Readium names its file, nearer its place than the page he left,
-    /// and nearer than the chapter's start, a step on the way there.
+    /// Back's page is on screen, though its go is still out: the scroll view shows its place, or Readium names it. Asked of
+    /// neither the page's script, which a hung load holds, nor how near the page is, which a step on the way there can be.
     private func backsPageIsHere(_ back: Locator) -> Bool {
-        guard let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, back.href.string) else { return false }
-        let to = back.locations.progression ?? 0
-        var elsewhere: [Double] = to > 0 ? [0] : []
-        if let from = jumpOnItsWay?.from, ContentsIndex.sameResource(from.href.string, back.href.string) {
-            guard let left = from.locations.progression else { return false }
-            elsewhere.append(left)
-        }
-        guard let at = here.locations.progression else { return elsewhere.isEmpty }
-        return elsewhere.allSatisfy { abs(at - to) < abs(at - $0) }
+        screenShows(back) || page?.currentLocation.map { Self.samePage($0, back) } == true
     }
 
     /// The page he asked for the jump from is one he had just turned or swiped to, and its words were never read: the words kept
