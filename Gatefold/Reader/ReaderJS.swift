@@ -158,17 +158,25 @@ enum ReaderJS {
         return into + (rightToLeft() ? window.innerWidth - rect.right : rect.left);
       }
       // The column break (`pinToTop`, `pinPage`) that parts `el` from its first words, or null when none does. Such a break
-      // starts the page those words are on, while the box of `el` still starts on the page before (anyhoo#1601). A picture
-      // that `el` names, itself or as its anchor, stays its place.
+      // starts the page those words are on, while the box of `el` still starts on the page before (anyhoo#1601). Within a
+      // heading, a picture and its caption aren't its words (`caret`); anywhere else, a picture before the break keeps the
+      // start, and so does an `el` that is the picture or the caption.
       function brokenOff(el) {
         const pin = document.getElementById("gatefold-pin");
         if (!pin || !(el.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING)) { return null; }
         const before = document.createRange();
         before.setStartBefore(el);
         before.setEndBefore(pin);
-        if (norm(before.toString())) { return null; }
-        if (!el.contains(pin) && before.cloneContents().querySelector("img, svg, video, audio, canvas, object, table, hr, math")) { return null; }
-        return pin;
+        const pictures = "img, svg, video, audio, canvas, object, table, hr, math";
+        const heading = el.closest("h1, h2, h3, h4, h5, h6");
+        const ofTitle = heading && heading.contains(pin)
+          && (el.contains(pin) || !(norm(el.textContent) || el.matches(pictures) || el.querySelector(pictures)));
+        if (!ofTitle && norm(before.toString())) { return null; }
+        const parted = before.cloneContents();
+        if (ofTitle) {
+          parted.querySelectorAll("figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum, " + pictures).forEach(function (e) { e.remove(); });
+        }
+        return norm(parted.textContent) || parted.querySelector(pictures) ? null : pin;
       }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
