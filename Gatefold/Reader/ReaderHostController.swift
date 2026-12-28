@@ -4827,6 +4827,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         await Self.onSpread { try await self.readAnchor(publish: false) }?.1
     }
 
+    /// Waits until the page's own script sees itself at the screen's place, `left` points from the chapter's start, or for
+    /// a quarter second. When it is the scroll view that is behind, that wait runs out and the next read finds them agreed.
+    private func pageSeesItself(at left: Double) async {
+        guard let web = Self.webViewOnScreen(in: navigator.view) else { return }
+        let x = navigator.settings.readingProgression == .rtl ? -left : left
+        _ = await pageCalls.ask("page sees itself on screen", web, ReaderJS.scrollComesBack,
+                                arguments: ["x": x, "ms": 250], within: .milliseconds(1250)) { $0 as? Bool }
+    }
+
+    /// His page's words (`publish`) are read only where the scroll view, the page he sees, agrees with the page's script:
+    /// WebKit can tell the script of a move late, and as a fold met a landing jump the next page's words were kept as his
+    /// place (anyhoo#1584). If the two never agree, nothing is taken and the place already held stands.
     /// `publish`: the page's heading and Contents entry become the running head's (not for a page still
     /// under a falling leaf, which isn't his page yet).
     private func readAnchor(publish: Bool = true) async throws -> (ReadingAnchor, Locator)? {
@@ -4840,6 +4852,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         struct Read: Decodable { var a: Found?; var g: Geometry? }
         let read = json.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(Read.self, from: $0) }
         let found = read?.a
+        if publish, let g = read?.g, let doc = g.doc, let screen = screenNow(), screen.down == nil,
+           (doc.removingPercentEncoding ?? doc) == screen.path, abs(g.w - screen.scrollWidth) < 1,
+           abs(abs(g.l) - screen.scrollLeft) > screen.viewportWidth / 2 {
+            readerLog.notice("anchor: words read at \(abs(g.l), privacy: .public) pt as the screen shows \(screen.scrollLeft, privacy: .public) of \(screen.scrollWidth, privacy: .public) pt; not taken, read again once the page sees itself there")
+            await pageSeesItself(at: screen.scrollLeft)
+            throw SpreadChanged()
+        }
         if publish {
             weakModel?.heading = found?.heading.map(ReaderJS.tidyHeading)
             weakModel?.contentsFragment = found?.contents

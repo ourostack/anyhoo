@@ -858,6 +858,64 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
+    /// The page's script still sees the next page as his words are read, for two reads or for every one, and the page
+    /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [2, 1000])
+    func wordsReadWhileTheScriptIsBehindTheScreenAreNotHis(lateReads: Int) async throws {
+        let rig = try await LastResortHostTests.rig("jump-late-script-\(lateReads)")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        try await expectHeadingOnPage(host)
+        _ = try await host.navigator.answer(ReaderJS.install)
+        let set = try await host.navigator.answer("""
+        (function () {
+          const g = window.gatefold, se = document.scrollingElement, anchor = g.anchor, geometry = g.geometry;
+          let left = \(lateReads), late = false;
+          window.lateReads = 0;
+          function onTheNextPage(read) {
+            const x = se.scrollLeft;
+            se.scrollLeft = x + window.innerWidth;
+            try { return read(); } finally { se.scrollLeft = x; }
+          }
+          g.anchor = function (fx, ids) {
+            if (left <= 0) { return anchor.call(g, fx, ids); }
+            left -= 1; late = true; window.lateReads += 1;
+            return onTheNextPage(function () { return anchor.call(g, fx, ids); });
+          };
+          g.geometry = function () {
+            if (!late) { return geometry.call(g); }
+            late = false;
+            return onTheNextPage(function () { return geometry.call(g); });
+          };
+          return true;
+        })()
+        """) as? Bool
+        try #require(set == true, "setup: the page's script answers from the next page")
+        let taken = await model.captureAnchor()
+        let late = try await host.navigator.answer("window.lateReads") as? Int
+        try #require((late ?? 0) > 0, "setup: his words were read while the script was behind")
+        #expect((taken == nil) == (lateReads > 2), "words are taken once the script catches up, and never before")
+        let range = await host.pageRange(), shown = try #require(range), kept = try #require(model.keeper.anchor)
+        print("JUMPREFLOW late script \(lateReads): \(late ?? -1) late reads, anchor \(kept.progression), page \(shown.start)..\(shown.end)")
+        #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)),
+                "his anchor, at \(kept.progression), is off the page on screen (\(shown.start)..\(shown.end))")
+        let size = CGSize(width: 1180, height: 560)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: size)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        try await settled()
+        try await expectHeadingOnPage(host)
+    }
+
     /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
     private struct Marked: Decodable { var at: Int; var words: String; var after: String?; var kind: String }
     /// Where a place is as laid out now, the page on screen, and one page's (or spread's) share of the chapter.
