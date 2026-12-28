@@ -932,7 +932,13 @@ private final class HeldJumpPage: ReaderPage {
         host.view.frame = rig.window.bounds
         rig.window.layoutIfNeeded()
         try await settled()
-        try await expectHeadingOnPage(host)
+        // By its words, not its element: the restore puts a column break inside the heading to start the left page with
+        // his words, and the element's own box then begins on the page before.
+        let words = await host.progression(of: "CHAPTER XXXVII."), after = await host.pageRange()
+        let at = try #require(words, "the heading's words were found in the file on screen"), end = try #require(after)
+        print("JUMPREFLOW late script \(lateReads): after the turn the heading's words at \(at), page \(end.start)..\(end.end)")
+        #expect(end.contains(ReadingAnchor(href: end.href, progression: at, text: nil)),
+                "the chapter's heading, its words at \(at), is off the page on screen (\(end.start)..\(end.end))")
     }
 
     /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
