@@ -532,6 +532,8 @@ final class RefusingPage: ReaderPage {
         let o = try await open()
         let mapping = LeaveGate(), held = LeaveGate()
         o.model.mappingWait = { await mapping.wait() }
+        // Not the save made without the exact position after a moment: only leaving keeps it here.
+        o.model.unmappedPlaceWait = .seconds(600)
         let swiped = place(o, 0.5, total: 0.32)
         o.model.noteInteraction()
         o.page.currentLocation = swiped
