@@ -542,6 +542,8 @@ final class DriftingPage: ReaderPage {
         f.page.fileThatDidntLoad = his.href.string.split(separator: "/").last.map(String.init)
         f.model.noteInteraction()
         f.model.noteDrag()
+        // The page that didn't load is named again first, unmoved: that settles nothing.
+        await f.model.locationDidChange(his)
         f.page.fileThatDidntLoad = nil
         let shown = toAnotherChapter ? try Self.nextChapter(f) : his.copy(locations: { $0.progression = 0; $0.totalProgression = 0.29 })
         f.page.words = Self.nextWords

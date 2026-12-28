@@ -3995,7 +3995,7 @@ final class ReaderModel {
         locationReports += 1
         guard !isClosed || leaving else { return }
         // Before anything below asks whether he touched the page.
-        if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly {
+        if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly, Self.pageMoved(lastReported, locator) {
             dragOffAFailedPage = nil
             let named = ReaderHostController.fileName(locator.href.string)
             if drag.move == moves, drag.file != named.removingPercentEncoding ?? named { countDrag(underThisReflow: drag.reflow == reflowCount) }
@@ -4440,7 +4440,7 @@ final class ReaderModel {
         countDrag(underThisReflow: true)
     }
     /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
-    /// it counts only if the next report names another file; the same file's is the chapter loading at last (anyhoo#345).
+    /// it counts only if the next report of another place names another file; the same file's is the chapter loading at last (anyhoo#345).
     @ObservationIgnored private var dragOffAFailedPage: (file: String, move: Int, reflow: Int)?
     private func countDrag(underThisReflow: Bool) {
         dragsSinceLocation += 1
