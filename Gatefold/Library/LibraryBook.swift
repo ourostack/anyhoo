@@ -1,4 +1,5 @@
 import Foundation
+import ReadiumShared
 import GatefoldCore
 
 /// A book on this device's shelf: from the Cloud, imported from Files, or both.
@@ -38,6 +39,8 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     var fileName: String?
     /// The Readium locator JSON of the last place read here.
     var locatorJSON: String?
+    /// The place he picked on the spread `locatorJSON` begins: the one shown when the book opens on one page.
+    var picked: PickedOnSpread?
     var totalProgression: Double = 0
     var lastOpened: Date?
     /// The other device's place, as last seen.
@@ -96,6 +99,24 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     var localSnapshot: ProgressSnapshot? {
         guard let lastOpened else { return nil }
         return ProgressSnapshot(totalProgression: totalProgression, updated: lastOpened, device: "iPhone")
+    }
+}
+
+/// A heading, a search result or a highlight he jumped to with two pages showing, and hasn't moved on from. His place is
+/// the left page's words, and one page of them can be the page before what he picked.
+struct PickedOnSpread: Codable, Equatable {
+    /// The left page: its file, its first words and where they are.
+    var href: String
+    var words: String
+    var progression: Double
+    /// What he picked, with its first words.
+    var locatorJSON: String
+
+    /// `place` is still that left page's.
+    func isBeside(_ place: String?) -> Bool {
+        guard let place = place.flatMap({ try? Locator(jsonString: $0) }), place.href.string == href else { return false }
+        if let highlight = place.text.highlight { return ReaderJS.normalize(highlight) == words }
+        return abs((place.locations.progression ?? -1) - progression) < 0.000_1
     }
 }
 
