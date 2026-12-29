@@ -737,7 +737,7 @@ private final class HeldJumpPage: ReaderPage {
         try await until { model.hisJumpsBack == 1 }
         page.showsTwoPages = false
         beginReflow(model)
-        if found == .beforeItsWordsAreTaken {
+        if found == .beforeItsWordsAreTaken || found == .swipedAndFoldedAtOnce {
             await jump.value
             page.holdWords = true
         }
@@ -765,6 +765,9 @@ private final class HeldJumpPage: ReaderPage {
             page.element = 0.2
             try await until { page.sent.count > sent }
             page.answerWords()
+        case .swipedAndFoldedAtOnce:
+            // No words are taken before the heading is found: the link's jump is still the one a fold would go to.
+            break
         default:
             await jump.value
             await model.captureAnchor()
@@ -826,6 +829,8 @@ private final class HeldJumpPage: ReaderPage {
             page.holdWords = true
             try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
             try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
+            // The words of the page the fold left him on can be the ones out so far.
+            if found == .swipedAndFoldedAtOnce { try await Task.sleep(for: .milliseconds(200)) }
             // The screen is on the next page, or can't be read as a chapter loads, and Readium hasn't said so yet.
             page.screen = found == .swipedIntoALoadingChapter ? nil : ScreenNow(path: file.href.string, scrollLeft: 300, scrollWidth: 1000, viewportWidth: 100)
             model.noteInteraction()
@@ -839,6 +844,8 @@ private final class HeldJumpPage: ReaderPage {
             try await Task.sleep(for: .milliseconds(300))
             #expect(savedPlace(app)?.locations.progression != 0.2, "the page he had swiped off was saved")
             if found == .swipedAndFoldedAtOnce {
+                try await until { model.keeper.anchor?.progression == 0.3 }
+                try #require(model.keeper.anchor?.progression == 0.3, "setup: the words of the page he swiped to weren't taken")
                 // Before Readium's report, and before the wait for a swipe that springs back is over.
                 page.showsTwoPages = false
                 beginReflow(model)
