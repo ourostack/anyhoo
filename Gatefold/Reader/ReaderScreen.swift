@@ -55,6 +55,9 @@ struct ReaderScreen: View {
     @State private var screenSafeArea = EdgeInsets()
     /// The window's size, as the reader last measured it.
     @State private var room = CGSize.zero
+    /// What the home indicator and the camera's side take of the window, read in `body` outside `.ignoresSafeArea()`:
+    /// inside it every inset is 0 (#1654). Never the top, which comes and goes with the status bar.
+    @State private var edges = EdgeInsets()
     /// The size the reader keeps while the app is in the background: the window's as he left (`body`).
     @State private var heldAway: CGSize?
 
@@ -74,6 +77,15 @@ struct ReaderScreen: View {
                 heldAway = phase == .background && room != .zero ? room : nil
             }
             .ignoresSafeArea()
+            .background {
+                GeometryReader { window in
+                    Color.clear.onChange(of: window.safeAreaInsets, initial: true) { _, now in
+                        edges = EdgeInsets(top: 0, leading: now.leading, bottom: now.bottom, trailing: now.trailing)
+                    }
+                }
+                // The foot is the home indicator's, never a keyboard's.
+                .ignoresSafeArea(.keyboard)
+            }
     }
 
     private var screen: some View {
@@ -93,9 +105,9 @@ struct ReaderScreen: View {
             // holds there when the column grows under Contents and shrinks again (gatefold#415's CI).
             let layout = Self.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), bare: !model.chromeVisible && !columnTaken, scrolling: model.scrollsReflowable,
                                      reflowable: model.isReflowable, margins: model.preferences.margins)
-            let safeTop = ReaderChrome.safeTop(proxy.safeAreaInsets)
-            // Where the top bar starts: below a band across the window's top, as ReaderChrome sets it.
-            let barTop = max(safeTop, clearance.top)
+            // Where the top bar starts: below a band across the window's top, as ReaderChrome sets it. From what the
+            // system covers, never the safe area's top: that comes and goes with the status bar, and the page would too.
+            let barTop = max(ReaderChrome.topRoom, clearance.top)
             // An open "ahead" offer gets its own band: the page slides down below it, its foot fading
             // at the screen's edge, and slides back when the offer folds. No line sits under the slip.
             let aheadOpen = model.slip != nil && model.slipKind == .ahead && !model.slipFolded && !model.chromeVisible
@@ -107,7 +119,7 @@ struct ReaderScreen: View {
             let slipX = layout.gutter.map { g in g.maxX + (proxy.size.width - g.maxX - slipWidth) / 2 } ?? (proxy.size.width - slipWidth) / 2
             // From the report as it comes: an iPad's strip is there with the status bar hidden too, and would push the
             // page down for nothing.
-            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(safeTop, size: proxy.size), occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), span: slipX...(slipX + max(1, slipWidth)))
+            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(ReaderChrome.topRoom, size: proxy.size), occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), span: slipX...(slipX + max(1, slipWidth)))
             let push: CGFloat = aheadOpen
                 ? max(0, slipTop + slipHeight + 14 - (layout.pageFrame.minY + pageTopClearance(layout, clearance: clearance)))
                 : 0
@@ -142,7 +154,7 @@ struct ReaderScreen: View {
                     }
                     .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.1), value: push)
 
-                scrims(proxy: proxy, layout: layout, safeTop: safeTop, barTop: barTop)
+                scrims(proxy: proxy, layout: layout, barTop: barTop)
                     .task(id: "\(footerNeed(proxy: proxy, layout: layout))-\(model.totalProgression)-\(model.location?.href.string ?? "")-\(model.location?.locations.progression ?? -1)-\(proxy.size.width)x\(proxy.size.height)-\(model.pageReady)") {
                         // Let a turn or a reflow settle before reading where the lines are; then again
                         // as a jump's veil lifts and its page settles on the words (the lines move, or
@@ -185,6 +197,7 @@ struct ReaderScreen: View {
                         .accessibilityHidden(true)
                         .zIndex(4)
                     // Low over the page (or the spread), inside the safe area, the top of the page in view.
+                    let foot = max(edges.bottom, 16), head = max(ReaderChrome.StatusRoom.slipSafeTop(16, size: proxy.size), clearance.top)
                     SettingsPanel(model: model, width: proxy.size.width) { showAppearance = false }
                         // VoiceOver's scrub puts it away, as it does a sheet: nothing beside the panel is there to tap.
                         .accessibilityAction(.escape) { showAppearance = false }
@@ -192,11 +205,11 @@ struct ReaderScreen: View {
                         // A height cap takes all the room it's offered, so its own alignment decides
                         // where the panel sits in it: the foot (build 14 centred it, mid-screen on the
                         // folded Duo, 120 pt above the screen's foot).
-                        .frame(maxHeight: max(200, proxy.size.height - max(proxy.safeAreaInsets.top, 16) - max(proxy.safeAreaInsets.bottom, 16) - 16),
+                        .frame(maxHeight: max(200, proxy.size.height - head - foot - 16),
                                alignment: .bottom)
-                        .padding(.leading, 16 + max(proxy.safeAreaInsets.leading, clearance.leading))
-                        .padding(.trailing, 16 + max(proxy.safeAreaInsets.trailing, clearance.trailing))
-                        .padding(.bottom, max(proxy.safeAreaInsets.bottom, 16))
+                        .padding(.leading, 16 + max(edges.leading, clearance.leading))
+                        .padding(.trailing, 16 + max(edges.trailing, clearance.trailing))
+                        .padding(.bottom, foot)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
                         // It grows out of the pill's corner, where Your Page was tapped.
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
@@ -227,7 +240,7 @@ struct ReaderScreen: View {
                     .offset(
                         x: slipX,
                         y: kind == .landed
-                            ? proxy.size.height - slipBottomBand(proxy) - slipHeight
+                            ? proxy.size.height - slipBottomBand - slipHeight
                             : (model.chromeVisible ? barTop + 8 + ReaderChrome.topBarHeight : slipTop)
                     )
                     .animation(Motion.chrome, value: model.chromeVisible)
@@ -308,7 +321,7 @@ struct ReaderScreen: View {
                 coverScreen = now.taken || (UIDevice.current.userInterfaceIdiom != .pad && StatusColumn.seen(at: now.size))
             }
             .onChange(of: occlusions(in: proxy), initial: true) { _, new in
-                readerLog.notice("occlusions \(LogText.rects(new), privacy: .public) safe top \(proxy.safeAreaInsets.top, privacy: .public) status bar \(statusBarHidden ? "hidden" : "shown", privacy: .public) size \(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
+                readerLog.notice("occlusions \(LogText.rects(new), privacy: .public) edges \(edges.leading, privacy: .public) \(edges.bottom, privacy: .public) \(edges.trailing, privacy: .public) status bar \(statusBarHidden ? "hidden" : "shown", privacy: .public) size \(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
             }
             .onChange(of: input, initial: true) { _, new in
                 // The fold as the reader reads it: telemetry's device class, should the root not have seen it yet.
@@ -466,17 +479,16 @@ struct ReaderScreen: View {
         }
     }
 
-    /// Space below a slip at the foot of the page: the home indicator, and the controls when up.
-    private func slipBottomBand(_ proxy: GeometryProxy) -> CGFloat {
-        max(proxy.safeAreaInsets.bottom, 12) + 8 + (model.chromeVisible ? ReaderChrome.bottomBarHeight : 0)
-    }
+    /// Space below a slip at the foot of the page: the home indicator's, or with the controls up their bar's, which
+    /// stands in the home indicator's band.
+    private var slipBottomBand: CGFloat { ReaderChrome.slipBottomBand(safeBottom: edges.bottom, controlsUp: model.chromeVisible) }
 
     /// The theme's own paper under a slip, so it never sits on text: at the top under an "ahead" offer shown with the
     /// controls up, fading to clear over 24 pt, and at the foot under a "landed" slip. Never for the Back pill or the
     /// controls themselves: they stand in the bands beside the page, and the page shows whole under them
     /// (gatefold build 53, where this paper hid half the page).
     @ViewBuilder
-    private func scrims(proxy: GeometryProxy, layout: ReaderLayout, safeTop: CGFloat, barTop: CGFloat) -> some View {
+    private func scrims(proxy: GeometryProxy, layout: ReaderLayout, barTop: CGFloat) -> some View {
         let fade: CGFloat = 24
         let paper = model.theme.background
         // Without the controls the page moves out of the ahead slip's way (see `push`), so it needs no paper.
@@ -511,7 +523,7 @@ struct ReaderScreen: View {
     /// scrolling page's. Paper laid under it took the page's last lines away (Ari, 2026-11-27).
     private func footerNeed(proxy: GeometryProxy, layout: ReaderLayout) -> CGFloat {
         guard model.slip != nil, model.slipKind == .landed else { return 0 }
-        return slipBottomBand(proxy) + slipHeight + 16
+        return slipBottomBand + slipHeight + 16
     }
 
     /// Measures the line the bottom paper would reach, whenever the paper or the page changes.
@@ -1050,6 +1062,7 @@ struct ReaderScreen: View {
     /// The resolved layout, measured, with its first line clear of the status bar and camera.
     /// `bare` is a page with the status bar hidden: only then does the system report the page's own
     /// clearance (with the status bar up, the folded Duo's status column reaches twice as far down).
+    /// Placed by the occlusions alone: the safe area's top comes and goes with the status bar, and would move the words (#1654).
     /// `scrolling`: a scrolling page stays at the screen's top and carries the clearance for its text inset instead,
     /// so the text runs up to the top as it scrolls (`PageSafeArea.placing`).
     /// `reflowable`: an iPhone on its side has no status bar to push the page down, so its words started behind the
@@ -1060,7 +1073,7 @@ struct ReaderScreen: View {
         let layout = measured(ReaderLayoutResolver.resolve(input), fontScale: fontScale)
         // The status column's taller report belongs to the status bar, which a bare page hides.
         let occlusions = occlusions.filter { $0.height <= 120 }
-        let fresh = PageSafeArea.clearingTop(layout, safeTop: proxy.safeAreaInsets.top, occlusions: occlusions).pageFrame.minY - layout.pageFrame.minY
+        let fresh = PageSafeArea.clearingTop(layout, safeTop: 0, occlusions: occlusions).pageFrame.minY - layout.pageFrame.minY
         let upright = reflowable && PageSafeArea.isUprightPhone(proxy.size)
         let below = upright ? PageSafeArea.uprightShift(layout, size: proxy.size, occlusions: occlusions) : nil
         // Remembered apart from the shift an earlier build kept at this size, which left the words under the buttons.
@@ -1068,9 +1081,7 @@ struct ReaderScreen: View {
         let shift = reflowable && PageSafeArea.isSidewaysPhone(proxy.size)
             ? PageSafeArea.clearingControls(layout, shift: settled, controls: ReaderChrome.sidewaysTopControls(on: proxy.size), margins: margins, screenWidth: proxy.size.width)
             : settled
-        // Only where nothing but the camera sits above the text: under a phone's status bar and island the
-        // scrolling page keeps its place below them.
-        var placed = PageSafeArea.placing(layout, shift: shift, scrolling: scrolling && proxy.safeAreaInsets.top < 1)
+        var placed = PageSafeArea.placing(layout, shift: shift, scrolling: scrolling)
         placed.startsAtControls = upright
         return placed
     }

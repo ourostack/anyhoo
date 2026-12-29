@@ -33,4 +33,10 @@ struct StatusRoomTests {
             #expect(ReaderChrome.StatusRoom.slipSafeTop(12, size: portrait) == 12)
         }
     }
+
+    /// An iPhone's home indicator takes 34 pt. The controls' bar stands in that band, so a slip over the bar adds nothing for it.
+    @Test func aSlipAtTheFootClearsTheHomeIndicatorAndTheControls() {
+        #expect(ReaderChrome.slipBottomBand(safeBottom: 34, controlsUp: false) == 42)
+        #expect(ReaderChrome.slipBottomBand(safeBottom: 34, controlsUp: true) == ReaderChrome.slipBottomBand(safeBottom: 0, controlsUp: true))
+    }
 }
