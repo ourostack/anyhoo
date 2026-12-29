@@ -665,6 +665,28 @@ final class LateReportPage: ReaderPage {
         }
     }
 
+    /// A Contents entry picked in Scroll before the open had placed it is back, and he turns the iPad before its page's words
+    /// are read: the page stays where the jump put it. The file's text puts the heading a little off (anyhoo#1604).
+    @Test func aRotationAsAContentsEntryLandsNeverMovesItToWhereTheTextPutsIt() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        o.model.setPreferences { $0.pageTurn = .scroll }
+        let (link, _, _) = try await link(to: .found, in: o)
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: TOCEntry(id: 905, title: "Partway", level: 0, link: link, progression: 0.4)) }
+        try await o.untilHeld()
+        await o.model.chosenEntryRead?.value
+        o.page.holdsWords = true
+        o.page.release()
+        for _ in 0..<400 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.isReading, "setup: the jump never came back")
+        beginReflow(o)
+        o.model.takeTurnUnderReflow()
+        #expect(!o.model.keeper.restoreMayMove(move: o.model.hisMoves), "the restore moves the page off the heading")
+        o.page.releaseWords()
+        await jump.value
+    }
+
     /// He turns the iPad with both jumps out, and the second never goes: he is on the first one's page, and it is saved.
     @Test func aRotationUnderASecondJumpThatNeverGoesLeavesTheFirstsPlace() async throws {
         let o = try await open()

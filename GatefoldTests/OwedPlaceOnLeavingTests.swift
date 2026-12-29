@@ -649,6 +649,14 @@ final class UnreportedJumpPage: ReaderPage {
         return (file, ReadiumShared.Link(href: "\(file.href)#\(spot)", mediaType: file.mediaType))
     }
 
+    enum PickedFrom: String, CaseIterable { case thePage, contents }
+    /// The link tapped on the page, or picked in Scroll's Contents before the open had placed it (#1604).
+    private func follow(_ link: ReadiumShared.Link, from: PickedFrom, _ model: ReaderModel) async {
+        guard from == .contents else { return await model.follow(link) }
+        model.setPreferences { $0.pageTurn = .scroll }
+        await model.go(to: TOCEntry(id: 904, title: "Chapter 6", level: 0, link: link, progression: 0.3))
+    }
+
     private func place(in file: ReadiumShared.Link, _ progression: Double) -> Locator {
         Locator(href: file.url(), mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.3 + progression * 0.05))
     }
@@ -703,10 +711,11 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
     /// also when a rotation came as it loaded, a touch that moved nothing, or he went inactive for a moment (#1561).
-    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"]) func aLinkToItsFilesFirstPageKeepsThatPage(_ how: String) async throws {
+    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"], PickedFrom.allCases)
+    func aLinkToItsFilesFirstPageKeepsThatPage(how: String, from: PickedFrom) async throws {
         let (app, model, page) = try await open("spot-first-page-\(how)")
         let (file, link) = try linkIntoAFile(model)
-        await model.follow(link)
+        await follow(link, from: from, model)
         await model.chosenEntryRead?.value
         page.words = "stand-in-words-of-the-first-page"
         let start = place(in: file, 0)
@@ -779,10 +788,10 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// A touch that moved nothing on the page a link opened, then leaving before that page is kept: still the link's file,
     /// never the page before it (#1561).
-    @Test func leavingALinksPageAfterATouchKeepsItsFile() async throws {
+    @Test(arguments: PickedFrom.allCases) func leavingALinksPageAfterATouchKeepsItsFile(from: PickedFrom) async throws {
         let (app, model, page) = try await open("spot-touch-leave")
         let (file, link) = try linkIntoAFile(model)
-        await model.follow(link)
+        await follow(link, from: from, model)
         await model.chosenEntryRead?.value
         let start = place(in: file, 0)
         page.currentLocation = start
