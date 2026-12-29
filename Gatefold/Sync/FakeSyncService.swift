@@ -16,11 +16,19 @@ public actor FakeSyncService: SyncService {
     }
 
     /// The shelf: every seed, or only those named in the launch argument `-GatefoldFakeShelf moby-dick,dracula,...`
-    /// (the listing screenshots show only books in the public domain everywhere).
+    /// (the listing screenshots show only books in the public domain everywhere). `emma@0.3` is Emma, read to 30%.
     public static var seeds: [Seed] {
         guard let only = UserDefaults.standard.string(forKey: "GatefoldFakeShelf") else { return allSeeds }
         let names = only.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        return names.compactMap { name in allSeeds.first { $0.resource == name } }
+        return names.compactMap { name in
+            let parts = name.split(separator: "@")
+            guard var seed = allSeeds.first(where: { $0.resource == parts.first.map(String.init) }) else { return nil }
+            if parts.count == 2, let read = Double(parts[1]) {
+                seed.remoteProgression = read
+                seed.remoteAge = 10 * 86400
+            }
+            return seed
+        }
     }
 
     public static let allSeeds: [Seed] = [
