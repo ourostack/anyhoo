@@ -16,6 +16,19 @@ public enum CameraBand {
         occlusions.filter { $0.height <= 120 && $0.minY < 80 }.min { $0.minY < $1.minY }
     }
 
+    /// The regions with an iPad's status bar where it is drawn, along the window's top. iOS keeps reporting that band where
+    /// the bar is with the iPad upright, so on its side the report is a strip down one whole side: the reader's buttons
+    /// stood under the real bar, which took their taps (gatefold#1583). An iPad has nothing in its screen's sides to clear.
+    public static func iPadBandOnTop(_ occlusions: [CGRect], size: CGSize) -> [CGRect] {
+        occlusions.map { region in
+            guard size.width > size.height, region.height >= size.height, region.width < region.height,
+                  region.width <= tallestStatusBar, region.minX <= 0 || region.maxX >= size.width else { return region }
+            return CGRect(x: 0, y: 0, width: size.width, height: region.width)
+        }
+    }
+    /// Wider than this, a strip down the side is no status bar (32 pt on an iPad Pro 13-inch).
+    static let tallestStatusBar: CGFloat = 60
+
     /// The span beside `camera` on the page, inside its side margins, on whichever side has more room, with `leadingClear`
     /// kept free at the page's leading edge (the folded "read on" tab). Nil when neither side has `leastRoom`.
     public static func room(pageFrame: CGRect, camera: CGRect, leadingClear: CGFloat = 0) -> ClosedRange<CGFloat>? {
