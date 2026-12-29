@@ -107,6 +107,20 @@ public enum FragmentPlace {
         return nil
     }
 
+    /// Whether an element's `id` is `fragment`: Readium goes to a spot by its `id` alone, never by an old-style `name`.
+    public static func isID(_ fragment: String, in data: Data) -> Bool {
+        guard !fragment.isEmpty else { return false }
+        return ["\"", "'"].contains { quote in
+            var rest = data[...]
+            while let found = rest.range(of: Data("id=\(quote)\(fragment)\(quote)".utf8)) {
+                // Its own attribute, not the end of another's name (`data-id`).
+                if found.lowerBound > data.startIndex, [0x20, 0x09, 0x0A, 0x0D].contains(data[found.lowerBound - 1]) { return true }
+                rest = data[found.upperBound...]
+            }
+            return false
+        }
+    }
+
     /// The book's progression where the fragment starts, given its file's span of the book.
     public static func progression(fileStart: Double, fileEnd: Double, fraction: Double) -> Double {
         fileStart + max(0, min(1, fraction)) * max(0, fileEnd - fileStart)

@@ -794,7 +794,12 @@ final class NavigationPlaceUITests: XCTestCase {
         XCTAssertFalse(saved.isEmpty)
 
         showChrome()
-        app.buttons["reader.close"].firstMatch.tap()
+        let close = app.buttons["reader.close"].firstMatch
+        guard readsUntil(100, { close.exists && close.isHittable }) else { XCTFail("Close never came up"); return }
+        close.tap()
+        // The shelf is there under the open book too, so it alone can't say that Close took the tap (gatefold#1583).
+        let page = app.descendants(matching: .any)["reader.page"].firstMatch
+        guard readsUntil(100, { !page.exists }) else { XCTFail("one tap on Close didn't close the book"); return }
         let cover = app.descendants(matching: .any)["book.gutenberg-pride-and-prejudice"].firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 15), "back on the shelf")
         sleep(2)
