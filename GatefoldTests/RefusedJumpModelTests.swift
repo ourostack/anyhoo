@@ -94,6 +94,27 @@ final class RefusingPage: ReaderPage {
     }
 }
 
+/// `book`, whose lookup of a place in the whole book, the scrubber's, waits at `gate`.
+private func heldPublication(_ book: Publication, findingPlacesAfter gate: LeaveGate) -> Publication {
+    struct Files: Container {
+        let book: Publication
+        var sourceURL: AbsoluteURL? { nil }
+        var entries: Set<AnyURL> { [] }
+        subscript(url: any URLConvertible) -> Resource? { book.get(url) }
+    }
+    final class HeldLocator: LocatorService {
+        let book: Publication, gate: LeaveGate
+        init(book: Publication, gate: LeaveGate) { (self.book, self.gate) = (book, gate) }
+        func locate(progression: Double) async -> Locator? {
+            await gate.wait()
+            return await book.locate(progression: progression)
+        }
+    }
+    return Publication(manifest: book.manifest, container: Files(book: book),
+                       servicesBuilder: .init(locator: { _ in HeldLocator(book: book, gate: gate) },
+                                              positions: { _ in book.findService(PositionsService.self) }))
+}
+
 /// His jump that Readium never took is never a silent flash: the pill says so, as Back's does, and one more tap sends it
 /// again. A jump that didn't go puts up no way back (he never left), and a search that didn't go never settles on a match.
 @MainActor @Suite(.serialized) struct RefusedJumpModelTests {
@@ -109,13 +130,15 @@ final class RefusingPage: ReaderPage {
         }
     }
 
-    private func open() async throws -> Open {
+    /// `finding` holds the scrubber as it finds its place in the book.
+    private func open(finding: LeaveGate? = nil) async throws -> Open {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
         let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "refused-jump-\(UUID().uuidString)"))
         await app.library.refresh()
-        let publication = try await ReaderSyncTests.publication()
+        var publication = try await ReaderSyncTests.publication()
+        if let finding { publication = heldPublication(publication, findingPlacesAfter: finding) }
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
         let start = Locator(href: try #require(AnyURL(string: publication.readingOrder[10].url().string)), mediaType: .xhtml,
                             locations: .init(progression: 0.4, totalProgression: 0.30))
@@ -814,15 +837,16 @@ final class RefusingPage: ReaderPage {
 
     /// The scrubber finds its place in the book before it sends anything: a swipe reported meanwhile isn't the jump's place.
     @Test(.timeLimit(.minutes(1))) func aSwipeReportedAsTheScrubberFindsItsPlaceIsNotTheJumpsPlace() async throws {
-        let o = try await open()
+        let finding = LeaveGate()
+        let o = try await open(finding: finding)
         let swiped = place(o, 0.5, total: 0.32)
         o.model.noteInteraction()
         o.page.currentLocation = swiped
-        let movesBefore = o.model.hisMoves
         let going = Task { try await make(.scrubber, o) }
-        while o.model.hisMoves == movesBefore { await Task.yield() }
+        await finding.arrival()
         try #require(o.page.sent.isEmpty, "setup: the jump was sent before the swipe's report")
         await o.model.locationDidChange(swiped)
+        await finding.open()
         try await going.value
         let target = try #require(o.page.sent.last)
         await o.model.locationDidChange(target)
