@@ -2206,13 +2206,14 @@ final class ReaderModel {
     /// His jump for `move` is over. With a report turned away and none kept, the page Readium names now is looked at again:
     /// the earlier move's page can be the jump's too, or, when the jump never `went`, is the page he is still on.
     private func awaitedJumpEnded(_ move: Int, went: Bool = true) async {
+        let touches = touchesMade
         guard let jump = awaitedJump, jump.move == move, moves == move, !isClosed else { return }
         if went { awaitedJump?.isBack = true } else { awaitedJump = nil }
         if went, jump.turnedOneAway || jump.turnedSwipeAway, sharesItsFileUnplaced, let href = jump.href {
             Task { await keepPageOnceShown(move: move, href: href) }
             return
         }
-        guard jump.turnedOneAway || (went ? jump.turnedSwipeAway : jump.overtookAReport), newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
+        guard jump.turnedOneAway || (went ? jump.turnedSwipeAway : jump.overtookAReport), newestMoveIsOpen, claimedMove != moves, var here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
         if went {
             // Readium can still name the page before the jump a moment after the screen has left it: his only if the screen
@@ -2227,11 +2228,17 @@ final class ReaderModel {
         // named anew: only one an earlier move of his went to is his place. One the layout still owes him is such a page.
         let relaid = !went && isRelaid(since: jump)
         if relaid, !placeOwed, !isWhereAnEarlierMoveWent(here, before: jump) { return }
+        if relaid, placeOwed {
+            // Just after a layout change Readium can still name a page that isn't the one shown.
+            await waitUntilReadiumNamesThePageShown()
+            guard placeOwed, moves == move, newestMoveIsOpen, claimedMove != moves, !isClosed, let named = page?.currentLocation else { return }
+            here = named
+        }
         let layouts = relaid && layoutOnly
         if layouts { layoutOnly = false }
         defer { if layouts, moves == move, !touchedSinceLocation { layoutOnly = true } }
         readerLog.notice("place: his jump is over with its page not kept (went \(went, privacy: .public)); the page he is on is looked at again (\(Self.placeTag(here), privacy: .public))")
-        await locationDidChange(here, duringTurn: page?.isTurning == true, leavesLaterTouches: !went)
+        await locationDidChange(here, duringTurn: page?.isTurning == true, leavesTouchesSince: went ? nil : touches)
     }
 
     /// A jump keeps the old page on screen, dimmed, until the new one has painted, then cross-fades.
@@ -4575,11 +4582,11 @@ final class ReaderModel {
         }
     }
 
-    /// `leavesLaterTouches`: touches made while this reads the page stay for the next report.
+    /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's.
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
-                           leavesLaterTouches: Bool = false) async {
+                           leavesTouchesSince touchesBefore: Int? = nil) async {
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
@@ -4779,7 +4786,7 @@ final class ReaderModel {
         // moved: a re-report of the page before the jump (the layout, the app going inactive) is not it.
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(linkInsideFile?.move == moves ? linkInsideFile?.from : jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
-        let touchedAtReport = touchedSinceLocation, touchesAtReport = touchesSinceLocation
+        let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore)
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
         if swipeReported { swipesReported += 1 }
@@ -4897,8 +4904,7 @@ final class ReaderModel {
         // No turn or jump of ours since the last report: a page move his touch brought is Readium's own
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
-        // A swipe he began while a page looked at again was being read is its own report's.
-        touchesSinceLocation = leavesLaterTouches ? max(0, touchesSinceLocation - touchesAtReport) : 0
+        touchesSinceLocation = laterTouches(than: touchesBefore)
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
@@ -5200,8 +5206,13 @@ final class ReaderModel {
     @ObservationIgnored private var touchesSinceLocation = 0 {
         didSet {
             if touchesSinceLocation == 0 { dragsSinceLocation = 0 }
+            touchesMade += max(0, touchesSinceLocation - oldValue)
         }
     }
+    /// Every touch counted above, never cleared.
+    @ObservationIgnored private var touchesMade = 0
+    /// Those not reported yet that he made once `touchesMade` was `count`; none without one.
+    private func laterTouches(than count: Int?) -> Int { count.map { min(touchesSinceLocation, touchesMade - $0) } ?? 0 }
     /// Drags on the page since the last location report: a touch without one is a tap.
     @ObservationIgnored private var dragsSinceLocation = 0
     /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).

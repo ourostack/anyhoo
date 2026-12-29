@@ -764,8 +764,9 @@ final class LateReportPage: ReaderPage {
     }
 
     /// A layout change holds the first jump's place, he jumps again as it settles, and that jump is refused with its veil still
-    /// up as the held place comes due. He is on the first one's page, and it is saved.
-    @Test func aRefusedJumpStillVeiledAsTheHeldPlaceComesDueLeavesTheFirstsPlace() async throws {
+    /// up as the held place comes due. He is on the first one's page, and it is saved. `namedLate`: Readium names the page
+    /// before it a moment longer.
+    @Test(arguments: [false, true]) func aRefusedJumpStillVeiledAsTheHeldPlaceComesDueLeavesTheFirstsPlace(namedLate: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         beginReflow(o)
@@ -787,7 +788,15 @@ final class LateReportPage: ReaderPage {
         o.page.screen = nil
         try await Task.sleep(for: .milliseconds(500))
         try #require(!o.isSaved(first), "the held place was kept under the veil, so nothing is tested")
+        if namedLate {
+            o.page.onScreen = first
+            o.page.currentLocation = try o.place(14, 0.16)
+        }
         o.page.releaseRange()
+        if namedLate {
+            try await Task.sleep(for: .milliseconds(300))
+            o.page.currentLocation = first
+        }
         try await jump.value
         try await o.expectSaved(first, "the page he is on wasn't kept")
     }
@@ -831,8 +840,9 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(first, "the page he is on wasn't kept")
     }
 
-    /// The same, and he swipes on while the page he is on is read again: the page he swiped to is saved.
-    @Test func aSwipeAsTheFirstPageIsReadAgainIsSaved() async throws {
+    /// The same, and he swipes on while the page he is on is read again: the page he swiped to is saved. `afterATap`: he
+    /// touched the page before that read, and a tap for the controls came before the swipe.
+    @Test(arguments: [false, true]) func aSwipeAsTheFirstPageIsReadAgainIsSaved(afterATap: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         let first = try o.place(14, 0.19), next = try o.place(14, 0.22)
@@ -844,10 +854,12 @@ final class LateReportPage: ReaderPage {
         o.page.takes = false
         let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
         try await o.untilHeld()
+        if afterATap { o.model.noteInteraction() }
         let reads = o.page.readsHeld
         o.page.release()
         for _ in 0..<400 where o.page.readsHeld <= reads { try await Task.sleep(for: .milliseconds(10)) }
         try #require(o.page.readsHeld > reads, "setup: the page he is on was never read again")
+        if afterATap { o.model.controlsTapped(visible: true) }
         o.model.noteInteraction()
         o.model.noteDrag()
         o.page.releaseWords()
