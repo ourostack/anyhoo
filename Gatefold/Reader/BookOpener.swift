@@ -63,6 +63,14 @@ final class BookOpener {
         return slowChapterHolds.withLock { holds($0.held, after: count, of: file) }
     }
     #if DEBUG
+    /// Tests only: WebKit's requests for the chapter whose path ends so are never answered while this is set.
+    nonisolated static let unansweredChapterForTest = OSAllocatedUnfairLock<String?>(initialState: nil)
+    nonisolated fileprivate static func waitWhileUnanswered(_ path: String) async {
+        guard !appReading.get() else { return }
+        while !Task.isCancelled, unansweredChapterForTest.withLock({ $0.map(path.hasSuffix) ?? false }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
     /// Tests only: while held, each stylesheet WebKit asks of a book (`.css`) waits until `releaseStylesheets()`, or 60 s.
     /// A page laid out before its stylesheets came is laid out again once they do (run 47676665399).
     nonisolated private static let stylesheetHold = OSAllocatedUnfairLock<(on: Bool, asked: Int, waits: [CheckedContinuation<Void, Never>])>(
@@ -157,6 +165,9 @@ final class BookOpener {
                 let path = href.normalized.string
                 return resource.mapAsString { html in
                     BookOpener.chapterAsked(launchLabel)
+                    #if DEBUG
+                    await BookOpener.waitWhileUnanswered(path)
+                    #endif
                     if let holdNextChapter { await BookOpener.waitOutNextChapterHold(path, seconds: holdNextChapter) }
                     if let slowChapter, !BookOpener.appReading.get(), BookOpener.slowChaptersArmed.withLock({ $0 }) {
                         readerLog.notice("UI test: \(path, privacy: .public) is served \(slowChapter, privacy: .public) s late")
@@ -330,13 +341,17 @@ final class OnFirstUseHTTPClient: HTTPClient, @unchecked Sendable {
 /// holds for the first `held` asks, so each of those loads stands still after its document was answered: the page's
 /// load event, which Readium's script waits on to say the spread has loaded, waits on every picture (gatefold#858). A
 /// later ask, a fresh page's past the held ones, gets it at once. A held ask ends when WebKit stops it, or after 600 s.
+/// None is held once he taps Try again (`triedAgain`): on a busy Mac the fresh page can be given up on before it asks,
+/// and Try again's own load was then the second one held (run 52121786548).
 final class FrozenPicture: Resource, @unchecked Sendable {
     static let name = "gatefold-frozen.svg"
-    private static let asks = OSAllocatedUnfairLock(initialState: 0)
+    private static let asks = OSAllocatedUnfairLock(initialState: (count: 0, triedAgain: false))
     private let held: Int
     private let data = Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>".utf8)
 
     init(held: Int) { self.held = held }
+
+    static func triedAgain() { asks.withLock { $0.triedAgain = true } }
 
     /// The chapter with the picture at the end of its body. No `&` or `<` beyond the tag, so XHTML still parses.
     static func shown(in html: String) -> String {
@@ -350,8 +365,8 @@ final class FrozenPicture: Resource, @unchecked Sendable {
     func estimatedLength() async -> ReadResult<UInt64?> { .success(UInt64(data.count)) }
 
     func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
-        let ask = Self.asks.withLock { $0 += 1; return $0 }
-        if ask <= held {
+        let (ask, triedAgain) = Self.asks.withLock { $0.count += 1; return $0 }
+        if ask <= held, !triedAgain {
             BookOpener.stallForTest.withLock { $0.held += 1 }
             readerLog.notice("UI test: the frozen chapter's picture is held, ask \(ask, privacy: .public) of \(self.held, privacy: .public) held")
             try? await Task.sleep(for: .seconds(600))

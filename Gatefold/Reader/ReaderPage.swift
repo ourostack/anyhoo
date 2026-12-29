@@ -8,6 +8,8 @@ import ReadiumShared
 protocol ReaderPage: AnyObject {
     /// Where the navigator is (the page boundary Readium reports).
     var currentLocation: Locator? { get }
+    /// The files of the page in view: two for facing pages of a fixed layout, which `currentLocation` names by the first.
+    var filesInView: [String] { get }
     /// A page turn is animating: he chose it, though it hasn't landed yet.
     var isTurning: Bool { get }
     @discardableResult func go(to locator: Locator) async -> Bool
@@ -25,11 +27,15 @@ protocol ReaderPage: AnyObject {
     var isLoadingChapter: Bool { get }
     /// Readium's loading sign is up in place of the page: there are no words yet to scroll.
     var showsLoadingSign: Bool { get }
+    /// The name of the page's file while it says it didn't load, with no words to scroll.
+    var fileThatDidntLoad: String? { get }
     func go(to link: ReadiumShared.Link) async
     /// A jump of his (`ReaderHostController.go(his:)`): sent, and if Readium refuses it while its navigator is busy, held
     /// and sent again once it is idle, within `limit`. How it ended.
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome
+    /// A jump of his is held for Readium, which has refused it so far: the page hasn't moved for it.
+    var holdsHisJump: Bool { get }
     /// A move of his, or the book closing: a jump of his still held is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop)
     /// Calls `then` once the page shows words with no veil, no loading sign and no jump on its way: at once if it does
@@ -63,11 +69,17 @@ protocol ReaderPage: AnyObject {
     func pageRange() async -> VisibleRange?
     /// Where `quote` is in the resource on screen, as a progression; nil when it isn't there.
     func progression(of quote: String) async -> Double?
+    /// Every place `quote` starts at in the resource on screen, in order; nil when the page doesn't answer or is loading.
+    func progressions(of quote: String) async -> [Double]?
     /// Where the element `id` starts in the resource on screen, as a progression, once the resource is
     /// laid out; nil when it isn't there or the layout isn't done.
     func progression(ofFragment id: String) async -> Double?
+    /// Where a place he picked is in the page as laid out now, of several the one nearest `near`; nil when it can't be read yet.
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound?
     /// Whether the page on screen is laid out in the reader's columns, at its width; nil when it doesn't answer.
     func inItsColumns() async -> Bool?
+    /// The layout is two pages side by side.
+    var showsTwoPages: Bool { get }
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)?
     /// The same words, read only: nothing on screen (the running head) takes them up.
@@ -133,6 +145,7 @@ extension ReaderPage {
         await go(to: link)
         return .taken
     }
+    var holdsHisJump: Bool { false }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}
@@ -144,7 +157,9 @@ extension ReaderPage {
     var isUnderHisHand: Bool { false }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
+    var fileThatDidntLoad: String? { nil }
     var isTurning: Bool { false }
+    var filesInView: [String] { currentLocation.map { [$0.href.string] } ?? [] }
     func wordsOnPage() async -> Locator? { await currentAnchor()?.1 }
     func wordsBeneath(chapters: [String]) async -> Locator? { await currentAnchor()?.1 }
     func prepareStandby(at locator: Locator) {}
@@ -163,7 +178,10 @@ extension ReaderPage {
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound? { nil }
+    func progressions(of quote: String) async -> [Double]? { nil }
     func inItsColumns() async -> Bool? { nil }
+    var showsTwoPages: Bool { false }
     func untilSpreadShown(within limit: Duration) async -> Bool { true }
     func countPages(_ hrefs: [String], record: @escaping @MainActor (String, Int) -> Void, finished: @escaping @MainActor () -> Void) {}
     func stopCounting() {}

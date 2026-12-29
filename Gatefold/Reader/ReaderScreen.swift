@@ -51,8 +51,6 @@ struct ReaderScreen: View {
     @State private var footerLine: CGFloat?
     /// UI tests only (`reader.lineFrames`): every line of text on screen, in window points, and its measuring pass.
     @State private var lineFrames = ""
-    /// The screen's safe area, read beside the reader, which ignores it (see `.ignoresSafeArea()` below).
-    @State private var screenSafeArea = EdgeInsets()
     /// The window's size, as the reader last measured it.
     @State private var room = CGSize.zero
     /// The size the reader keeps while the app is in the background: the window's as he left (`body`).
@@ -91,7 +89,7 @@ struct ReaderScreen: View {
             // remembered column (`StatusColumn`) keeps the status bar down but doesn't stop the open screen's page
             // settling its top; the folded Duo's page settles on its first frame, before its column is seen, and
             // holds there when the column grows under Contents and shrinks again (gatefold#415's CI).
-            let layout = Self.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: occlusions(in: proxy), bare: !model.chromeVisible && !columnTaken, scrolling: model.scrollsReflowable,
+            let layout = Self.placed(input, fontScale: model.preferences.fontScale, proxy: proxy, occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), bare: !model.chromeVisible && !columnTaken, scrolling: model.scrollsReflowable,
                                      reflowable: model.isReflowable, margins: model.preferences.margins)
             let safeTop = ReaderChrome.safeTop(proxy.safeAreaInsets)
             // Where the top bar starts: below a band across the window's top, as ReaderChrome sets it.
@@ -105,7 +103,9 @@ struct ReaderScreen: View {
             // also keeps below the status bar's room as last seen in portrait.
             let slipWidth = min(proxy.size.width - 32 - clearance.leading - clearance.trailing, 460)
             let slipX = layout.gutter.map { g in g.maxX + (proxy.size.width - g.maxX - slipWidth) / 2 } ?? (proxy.size.width - slipWidth) / 2
-            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(safeTop, size: proxy.size), occlusions: occlusions(in: proxy), span: slipX...(slipX + max(1, slipWidth)))
+            // From the report as it comes: an iPad's strip is there with the status bar hidden too, and would push the
+            // page down for nothing.
+            let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(safeTop, size: proxy.size), occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), span: slipX...(slipX + max(1, slipWidth)))
             let push: CGFloat = aheadOpen
                 ? max(0, slipTop + slipHeight + 14 - (layout.pageFrame.minY + pageTopClearance(layout, clearance: clearance)))
                 : 0
@@ -161,7 +161,6 @@ struct ReaderScreen: View {
                     model: model,
                     layout: layout,
                     screen: proxy.size,
-                    screenSafeArea: screenSafeArea,
                     occlusions: occlusions(in: proxy),
                     onClose: onClose,
                     showAppearance: $showAppearance,
@@ -302,7 +301,8 @@ struct ReaderScreen: View {
             .onChange(of: StatusColumn.Reading(taken: clearance.bookmarkLeading, size: proxy.size), initial: true) { _, now in
                 if now.taken { StatusColumn.saw(at: now.size) }
                 columnTaken = now.taken
-                coverScreen = now.taken || StatusColumn.seen(at: now.size)
+                // Never remembered for an iPad: earlier builds took its status bar's band for a column (gatefold#1583).
+                coverScreen = now.taken || (UIDevice.current.userInterfaceIdiom != .pad && StatusColumn.seen(at: now.size))
             }
             .onChange(of: occlusions(in: proxy), initial: true) { _, new in
                 readerLog.notice("occlusions \(LogText.rects(new), privacy: .public) safe top \(proxy.safeAreaInsets.top, privacy: .public) status bar \(statusBarHidden ? "hidden" : "shown", privacy: .public) size \(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
@@ -334,12 +334,6 @@ struct ReaderScreen: View {
             }
         }
         .ignoresSafeArea()
-        // Behind the reader and not ignoring the safe area, so it reads the screen's own (the controls stand in it).
-        .background {
-            GeometryReader { screen in
-                Color.clear.onChange(of: screen.safeAreaInsets, initial: true) { _, insets in screenSafeArea = insets }
-            }
-        }
         .observingHinge($hinge)
         .onChange(of: hinge) { old, new in
             // The hinge moving opens or shuts the book, and only that plays a leaf (`PostureLeaf`). Its first report
@@ -829,11 +823,14 @@ struct ReaderScreen: View {
         }
     }
 
-    /// What the system covers, as `FoldReader` reports it; in UI tests that ask, the open Duo's status column.
+    /// What the system covers, for everything that stands over the page. The page itself is placed from the report as it
+    /// comes (`placed`), so an iPad's pages on its side keep the lines they had.
     private func occlusions(in proxy: GeometryProxy) -> [CGRect] {
-        Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn)
+        let reported = Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn)
+        return UIDevice.current.userInterfaceIdiom == .pad ? CameraBand.iPadBandOnTop(reported, size: proxy.size) : reported
     }
 
+    /// As `FoldReader` reports it; in UI tests that ask, the open Duo's status column.
     static func occlusions(in proxy: GeometryProxy, statusBarDrawn: Bool) -> [CGRect] {
         guard LaunchOptions.fakeStatusColumn else { return FoldReader.occlusions(in: proxy) }
         // In place of the screen's own report, so a test on the closed Duo (whose cover screen reports its

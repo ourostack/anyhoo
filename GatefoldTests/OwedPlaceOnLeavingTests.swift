@@ -31,7 +31,7 @@ import Testing
         let turned = try #require(await ReaderSyncTests.locate(publication, 0.31))
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         #expect(model.placeOwed, "the turn under the reflow is owed")
 
         // He closes the book with the reflow still under way.
@@ -71,7 +71,7 @@ import Testing
         let turned = try #require(await ReaderSyncTests.locate(publication, 0.31))
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         func savedPlace() -> Locator? {
             app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
@@ -117,7 +117,7 @@ import Testing
         let turned = try #require(located)
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         func savedPlace() -> Locator? {
             app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
@@ -170,7 +170,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where savedPlace()?.locations.progression != read.locations.progression { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { savedPlace()?.locations.progression != read.locations.progression }
         try #require(savedPlace()?.locations.progression == read.locations.progression, "his turn was kept")
 
         // He rotates; the restore stalls, and the page is shown as it is, not the page he turned to.
@@ -230,7 +230,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where savedPlace()?.text.highlight == nil { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { savedPlace()?.text.highlight == nil }
         let his = try #require(savedPlace()?.text.highlight, "his turn was kept with his words")
         try #require(savedPlace()?.locations.progression == read.locations.progression)
 
@@ -308,7 +308,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where saved()?.text.highlight == nil { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { saved()?.text.highlight == nil }
         let his = try #require(saved()?.text.highlight, "his turn was kept with his words")
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
@@ -467,9 +467,19 @@ final class UnreportedJumpPage: ReaderPage {
     private(set) var sent: [Locator] = []
     /// The words of the page once its chapter has loaded (none while it loads).
     var words: String?
+    /// Holds a followed link's jump until it opens.
+    var linkGate: LeaveGate?
+    /// The web view's own scroll view; nil when it can't be read.
+    var screen: ScreenNow?
+    func screenNow() -> ScreenNow? { screen }
+    /// Holds a read of the page's words until it opens.
+    var wordsGate: LeaveGate?
+    /// His leaf, up under his hand.
+    var leafUp: LeafUp?
+    var isUnderHisHand: Bool { leafUp != nil }
     init(at location: Locator) { currentLocation = location }
     @discardableResult func go(to locator: Locator) async -> Bool { sent.append(locator); return true }
-    func go(to link: ReadiumShared.Link) async {}
+    func go(to link: ReadiumShared.Link) async { await linkGate?.wait() }
     func visibleRange() async -> VisibleRange? {
         guard let words, let here = currentLocation else { return nil }
         let start = here.locations.progression ?? 0
@@ -477,6 +487,7 @@ final class UnreportedJumpPage: ReaderPage {
     }
     func progression(of quote: String) async -> Double? { words == nil ? nil : currentLocation?.locations.progression }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        await wordsGate?.wait()
         guard let words, let here = currentLocation else { return nil }
         // As the host does: the place it reads carries the words it found.
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words),
@@ -488,7 +499,7 @@ final class UnreportedJumpPage: ReaderPage {
 /// no turn. Readium never reported the jump's page, so nothing was written, and the reopen had no place
 /// at all ("opening on none"). The place he chose is kept: the jump's target, never the page before it.
 @MainActor @Suite(.serialized) struct LeavingAScrubberJumpOnItsWayTests {
-    private func open(_ name: String) async throws -> (AppModel, ReaderModel, UnreportedJumpPage) {
+    private func open(_ name: String, jumpBeat: (() async -> Void)? = nil) async throws -> (AppModel, ReaderModel, UnreportedJumpPage) {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
@@ -500,7 +511,7 @@ final class UnreportedJumpPage: ReaderPage {
         let opening = Locator(href: try #require(AnyURL(string: first)), mediaType: .xhtml,
                               locations: .init(progression: 0, totalProgression: 0))
         let page = UnreportedJumpPage(at: opening)
-        let model = ReaderModel(book: book, publication: publication, app: app, page: page)
+        let model = ReaderModel(book: book, publication: publication, app: app, page: page, jumpBeat: jumpBeat)
         await model.load()
         return (app, model, page)
     }
@@ -565,7 +576,7 @@ final class UnreportedJumpPage: ReaderPage {
         model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
         model.reflowDidBegin()
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         await model.go(toProgression: 0.43, rememberBack: true)
         let target = try #require(page.sent.last, "the jump went out")
         try #require((target.locations.progression ?? 0) > 0, "the jump goes to a file's start, so nothing is tested")
@@ -591,6 +602,245 @@ final class UnreportedJumpPage: ReaderPage {
         model.close()
         for _ in 0..<50 { await Task.yield() }
         #expect(savedPlace(app).map { $0.href.string == opened.href.string } ?? true, "kept at the start of a file he never chose")
+    }
+
+    /// The file of `chap06`, a real place partway into one, and a link to it as a book writes it.
+    private func linkIntoAFile(_ model: ReaderModel, _ spot: String = "chap06") throws -> (file: ReadiumShared.Link, link: ReadiumShared.Link) {
+        let file = try #require(model.publication.readingOrder.first { $0.href.contains("-h-11.htm") })
+        return (file, ReadiumShared.Link(href: "\(file.href)#\(spot)", mediaType: file.mediaType))
+    }
+
+    private func place(in file: ReadiumShared.Link, _ progression: Double) -> Locator {
+        Locator(href: file.url(), mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.3 + progression * 0.05))
+    }
+
+    private func isKept(_ file: ReadiumShared.Link, _ app: AppModel) -> Bool {
+        savedPlace(app).map { ContentsIndex.sameResource($0.href.string, file.url().string) } ?? false
+    }
+
+    /// Leaving while a link's file loads keeps the spot it goes to, read from the file's text (#1561), also when the link
+    /// writes the spot's name with an escape.
+    @Test(arguments: ["chap06", "chap%306"]) func leavingALinkIntoAFileStillLoadingKeepsItsSpot(spot: String) async throws {
+        let (app, model, _) = try await open("spot-leave")
+        let (file, link) = try linkIntoAFile(model, spot)
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
+        #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the link's spot")
+        #expect(saved.locations.fragments == ["chap06"], "the reopen has only the text's guess to go by, a page off at times")
+    }
+
+    /// The spot's name goes with its own page only: kept with a page turned to since, it reopened the book at the link.
+    @Test func aPageMeasuredOnScreenDropsTheLinksSpot() async throws {
+        let (_, model, _) = try await open("spot-dropped")
+        let (file, _) = try linkIntoAFile(model)
+        let linked = Locator(href: file.url(), mediaType: .xhtml, locations: .init(fragments: ["chap06"], progression: 0.6))
+        let shown = model.shownLocator(linked, at: 0.7)
+        #expect(shown.locations.progression == 0.7 && shown.locations.fragments.isEmpty)
+        model.close()
+    }
+
+    /// Readium names a linked file's start, then the spot. The start took the move's one write, and the spot was refused as
+    /// already kept (#1561).
+    @Test func aLinksSpotReportedAfterItsFilesStartIsKept() async throws {
+        let (app, model, page) = try await open("spot-after-start")
+        let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
+        await model.follow(link)
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        #expect(!isKept(file, app), "the file's start was kept on the way")
+        let spot = place(in: file, 0.6)
+        page.words = "stand-in-words-of-the-linked-page"
+        page.currentLocation = spot
+        await model.locationDidChange(spot)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedPlace(app)?.locations.progression == 0.6, "kept at \(savedPlace(app)?.locations.progression ?? -1) in its file, not the link's spot")
+        model.close()
+    }
+
+    /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
+    /// also when a rotation came as it loaded, a touch that moved nothing, or he went inactive for a moment (#1561).
+    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"]) func aLinkToItsFilesFirstPageKeepsThatPage(_ how: String) async throws {
+        let (app, model, page) = try await open("spot-first-page-\(how)")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        page.words = "stand-in-words-of-the-first-page"
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        if how.hasPrefix("inactive") {
+            let owed = try #require(model.owedPlaceOnLeaving(), "leaving owed no place")
+            await model.keepOwedPlace(owed)
+            try #require((savedPlace(app)?.locations.progression ?? 0) > 0, "leaving kept no spot, so nothing is tested")
+        }
+        if how.hasSuffix("rotated") {
+            model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
+            model.reflowDidBegin()
+            try await Task.sleep(for: .milliseconds(200))
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: nil)
+        }
+        if how == "touched" { model.noteInteraction() }
+        for _ in 0..<800 where !isKept(file, app) || savedPlace(app)?.locations.progression != 0 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(isKept(file, app), "the page the link opened was never kept")
+        #expect(savedPlace(app)?.locations.progression == 0)
+        #expect(savedPlace(app)?.text.highlight == page.words)
+        model.close()
+    }
+
+    /// A link to something already on his page moves nothing: leaving keeps his page and its words, not where the file's
+    /// text puts the spot, also with a leaf held up from it (#1561).
+    @Test(arguments: [false, true]) func leavingAfterALinkToHisOwnPageKeepsItsWords(leafHeld: Bool) async throws {
+        let (app, model, page) = try await open("spot-same-page-\(leafHeld)")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        page.words = "stand-in-words-of-his-page"
+        let his = place(in: file, 0.6)
+        page.currentLocation = his
+        await model.locationDidChange(his)
+        for _ in 0..<200 where savedPlace(app)?.text.highlight == nil { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(savedPlace(app)?.text.highlight != nil, "his page was never kept, so nothing is tested")
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        if leafHeld {
+            page.leafUp = LeafUp(screen: ScreenNow(path: "/" + his.href.string, scrollLeft: 21_600, scrollWidth: 36_000, viewportWidth: 900))
+            page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 22_500, scrollWidth: 36_000, viewportWidth: 900)
+            page.currentLocation = place(in: file, 0.625)
+        }
+        model.close()
+        for _ in 0..<50 { await Task.yield() }
+        let saved = try #require(savedPlace(app))
+        #expect(saved.locations.progression == 0.6, "kept at \(saved.locations.progression ?? -1), not his page")
+        #expect(saved.text.highlight == page.words)
+    }
+
+    /// A link further into his own chapter, left before Readium names the page it opened: the page on the screen is kept,
+    /// not the one he tapped (#1561).
+    @Test func leavingBeforeALinkInHisOwnChapterIsNamedKeepsTheScreensPage() async throws {
+        let (app, model, page) = try await open("spot-same-chapter")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        page.words = "stand-in-words-of-his-page"
+        let his = place(in: file, 0.6)
+        page.currentLocation = his
+        await model.locationDidChange(his)
+        for _ in 0..<200 where savedPlace(app)?.text.highlight == nil { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(savedPlace(app)?.locations.progression == 0.6, "his page was never kept, so nothing is tested")
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 28_800, scrollWidth: 36_000, viewportWidth: 900)
+        model.close()
+        #expect(savedPlace(app)?.locations.progression == 0.8, "kept at \(savedPlace(app)?.locations.progression ?? -1), not the page on the screen")
+    }
+
+    /// A touch that moved nothing on the page a link opened, then leaving before that page is kept: still the link's file,
+    /// never the page before it (#1561).
+    @Test func leavingALinksPageAfterATouchKeepsItsFile() async throws {
+        let (app, model, page) = try await open("spot-touch-leave")
+        let (file, link) = try linkIntoAFile(model)
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        model.noteInteraction()
+        model.close()
+        #expect(isKept(file, app), "leaving after a touch kept the page before the link")
+    }
+
+    /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own
+    /// page is kept, not the link's. A leaf only held up is no turn yet: he is still on the link's page (#1561).
+    @Test(arguments: ["turned", "inactive then turned", "swiped", "leaf held"]) func leavingAsHeMovesOffALinksPageKeepsHisPage(_ how: String) async throws {
+        let (app, model, page) = try await open("spot-moved-off-\(how)")
+        let (file, link) = try linkIntoAFile(model)
+        let i = try #require(model.publication.readingOrder.firstIndex { $0.href == file.href })
+        let before = model.publication.readingOrder[i - 1]
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        let start = place(in: file, 0), his = how == "leaf held" ? place(in: file, 0.9) : place(in: before, 0.9)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        if how.hasPrefix("inactive") { await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "leaving owed no place")) }
+        model.noteInteraction()
+        page.currentLocation = his
+        page.screen = ScreenNow(path: "/" + his.href.string, scrollLeft: 32_400, scrollWidth: 36_000, viewportWidth: 900)
+        let gate = LeaveGate()
+        var swipe: Task<Void, Never>?
+        switch how {
+        case "turned", "inactive then turned": model.turnCommitted()
+        case "swiped":
+            page.wordsGate = gate
+            swipe = Task { await model.locationDidChange(his) }
+            await gate.arrival()
+        default: page.leafUp = LeafUp(screen: ScreenNow(path: "/" + start.href.string, scrollLeft: 0, scrollWidth: 36_000, viewportWidth: 900))
+        }
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        if how == "leaf held" {
+            #expect(isKept(file, app))
+            #expect(saved.locations.progression == 0, "kept at \(saved.locations.progression ?? -1), not the page he lifted the leaf from")
+        } else {
+            #expect(saved.href.string == his.href.string, "kept at \(saved.href.string), not the page he went to")
+            #expect(saved.locations.progression == 0.9)
+        }
+        await gate.open()
+        await swipe?.value
+    }
+
+    /// He goes inactive as the link loads, and the file's start is named while the leave's write is under way: the start is
+    /// still only a step, and the spot named after it is kept (#1561).
+    @Test func aLinksFileStartNamedDuringALeavesWriteIsNotKept() async throws {
+        let (app, model, page) = try await open("spot-inactive")
+        let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
+        await model.follow(link)
+        await model.chosenEntryRead?.value
+        let gate = LeaveGate()
+        model.placeWriteWait = { await gate.wait() }
+        let owed = try #require(model.owedPlaceOnLeaving(), "leaving owed no place")
+        let leave = Task { await model.keepOwedPlace(owed) }
+        await gate.arrival()
+        model.placeWriteWait = {}
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        #expect((savedPlace(app)?.locations.progression ?? 0) > 0, "the file's start was kept over the link's spot")
+        await gate.open()
+        await leave.value
+        let spot = place(in: file, 0.6)
+        page.currentLocation = spot
+        await model.locationDidChange(spot)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedPlace(app)?.locations.progression == 0.6, "kept at \(savedPlace(app)?.locations.progression ?? -1) in its file, not the link's spot")
+        model.close()
+    }
+
+    /// A link's jump back only after its veil let go, with its file's start showing: the start is not kept as his place, and
+    /// the spot named after it is (#1561).
+    @Test func aLinkBackPastItsVeilKeepsItsSpot() async throws {
+        let (app, model, page) = try await open("spot-past-veil", jumpBeat: { await Task.yield() })
+        let (file, link) = try linkIntoAFile(model)
+        model.linksPlaceGraceLooks = .max
+        let gate = LeaveGate()
+        page.linkGate = gate
+        let jump = Task { await model.follow(link) }
+        for _ in 0..<800 where model.jumpsPastTheVeil == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(model.jumpsPastTheVeil == 1, "the veil never let go, so nothing is tested")
+        page.currentLocation = place(in: file, 0)
+        await gate.open()
+        await jump.value
+        #expect(!isKept(file, app), "the file's start was kept as the jump came back")
+        let spot = place(in: file, 0.6)
+        page.currentLocation = spot
+        await model.locationDidChange(spot)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(savedPlace(app)?.locations.progression == 0.6, "kept at \(savedPlace(app)?.locations.progression ?? -1) in its file, not the link's spot")
+        model.close()
     }
 
     @Test func goingInactiveOnAScrubberJumpStillLoadingKeepsItsTarget() async throws {
@@ -658,7 +908,8 @@ final class UnreportedJumpPage: ReaderPage {
         let owed = try #require(model.owedPlaceOnLeaving(), "leaving owed no place")
         model.keepShownPageNow(owed)
         let leave = Task { await model.keepOwedPlace(owed) }
-        for _ in 0..<200 where await gate.waiters < 1 { await Task.yield() }
+        let reached = HangGuard(.seconds(60))
+        while await gate.waiters < 1, !reached.hasPassed { await Task.yield() }
         #expect(await gate.waiters == 1, "the leave's write reached its wait")
 
         // A re-report of the page before the jump (the layout as the app goes inactive) is not the jump's.
@@ -670,7 +921,8 @@ final class UnreportedJumpPage: ReaderPage {
         page.words = "stand-in-words-of-the-jumped-page"
         page.currentLocation = target
         let report = Task { await model.locationDidChange(target) }
-        for _ in 0..<400 where await gate.waiters < 2 { await Task.yield() }
+        let both = HangGuard(.seconds(60))
+        while await gate.waiters < 2, !both.hasPassed { await Task.yield() }
         #expect(await gate.waiters == 2, "the jump's report was dropped as already kept")
         await gate.open()
         await leave.value

@@ -89,20 +89,21 @@ def disk_fault(report):
     return f"{exc['subtype']} in a mapped file: the runner could not read it back"
 
 
-# The queue Apple's accessibility runtime scans the process's loaded images on, and its code.
-MONITOR_QUEUE = "AXBinaryMonitorQueue"
-MONITOR = "AXBinaryMonitor"
-# Its other image monitor's queue. Its one report (gatefold#1434) has a damaged trace, with none of the monitor's own code
-# in it, so what it is known by there is the exception it threw: the same scan's, off the end of an image's path.
-DYLD_QUEUE = "_AXDyldImageMonitor"
+# Apple's accessibility runtime watches the process's loaded images on several queues of its own, and three have crashed:
+# AXBinaryMonitorQueue (gatefold#695), _AXDyldImageMonitor (gatefold#1434) and AXCodeLoader (gatefold#1574). So the
+# queue is known by Apple's prefix, not by a list of names.
+AX_QUEUE = re.compile(r"_?AX[A-Z]")
+AX_LIBRARY = "AXCoreUtilities"
+# What it throws reading off the end of an image's path. #1434's trace is damaged, with none of Apple's accessibility
+# code left in it, so there the exception is all it is known by.
 OFF_THE_END = "characterAtIndex:"
 
 
 def accessibility_fault(report):
-    """The reason, when a crash report is one of Apple's accessibility image monitors crashing on its own queue, and
-    neither the crashing thread nor the exception it threw has a frame in the app: AXBinaryMonitorQueue running
-    AXBinaryMonitor's code (gatefold#695), or _AXDyldImageMonitor throwing from characterAtIndex: (gatefold#1434). It reads dyld's image paths without copying them and scans them on that queue, and the
-    images changed under it: an NSRangeException from characterAtIndex: (run 46175055588) or a wild pointer in CFRetain
+    """The reason, when a crash report is Apple's accessibility runtime crashing on one of its own queues, and neither
+    the crashing thread nor the exception it threw has a frame in the app. The queue alone isn't enough: a frame must be
+    in AXCoreUtilities or in characterAtIndex:. It reads dyld's image paths without copying them, and the images changed
+    under it: an NSRangeException from characterAtIndex: (runs 46175055588, 52214982768) or a wild pointer in CFRetain
     (run 43737992755). It runs only with accessibility on, as XCUITest keeps it. Any other crash is None: it stays the
     app's."""
     try:
@@ -111,8 +112,8 @@ def accessibility_fault(report):
         thread = next(t for t in d.get("threads") or [] if t.get("triggered"))
     except (IndexError, ValueError, StopIteration, AttributeError):
         return None
-    monitor, code = {MONITOR_QUEUE: (MONITOR, MONITOR), DYLD_QUEUE: (DYLD_QUEUE, OFF_THE_END)}.get(thread.get("queue"), (None, None))
-    if not monitor:
+    queue = thread.get("queue") or ""
+    if not AX_QUEUE.match(queue):
         return None
     frames = (thread.get("frames") or []) + (d.get("lastExceptionBacktrace") or [])
 
@@ -121,9 +122,9 @@ def accessibility_fault(report):
         return (images[i].get("name") or "") if isinstance(i, int) and 0 <= i < len(images) else ""
     if any(image(f).startswith("Gatefold") for f in frames):
         return None
-    if not any(code in (f.get("symbol") or "") for f in frames):
+    if not any(image(f) == AX_LIBRARY or OFF_THE_END in (f.get("symbol") or "") for f in frames):
         return None
-    return f"Apple's accessibility code ({monitor}) crashed on its own queue, with no app frame"
+    return f"Apple's accessibility code ({queue}) crashed on its own queue, with no app frame"
 
 
 # simdiskimaged's line when a mounted runtime image goes away without being asked to (an unmount it was asked for
@@ -336,7 +337,14 @@ def selftest():
     # Gatefold-2026-12-26-033632.ips, run 51857737284: the other monitor, its trace damaged below the exception.
     tagged = ("CoreFoundation", "-[NSTaggedPointerString characterAtIndex:]")
     dyld = [("libc++abi.dylib", "__cxa_throw"), ("libobjc.A.dylib", "objc_exception_throw"), tagged, (None, None)]
+    # Gatefold-2026-12-28-100131.ips, run 52214982768: a third queue, its trace whole.
+    loader = [tagged, ("AXCoreUtilities", "-[AXCodeLoader _accessibilityCodeItemMatchingName:type:path:]"),
+              ("AXCoreUtilities", "__36-[AXCodeLoader _addTrackedCodeItem:]_block_invoke"), drain]
     monitors = [
+        (monitor("AXCodeLoader", dyld[:2] + loader, thrown=loader), True),
+        (monitor("AXCodeLoader", dyld[:2] + loader, thrown=loader + [("Gatefold.debug.dylib", "ReaderModel.load()")]), False),
+        (monitor("AXCodeLoader", [("libsystem_c.dylib", "abort"), drain]), False),  # its queue, not its code
+        (monitor("bot.ouro.gatefold.AXCodeLoader", loader), False),  # not one of Apple's queues
         (monitor("_AXDyldImageMonitor", dyld, thrown=dyld[1:]), True),
         (monitor("_AXDyldImageMonitor", dyld[:3] + [("Gatefold.debug.dylib", "ReaderModel.captureAnchor()")]), False),
         (monitor("_AXDyldImageMonitor", dyld, thrown=[tagged, ("Gatefold.debug.dylib", "ReaderModel.load()")]), False),

@@ -1931,8 +1931,8 @@ def overlay_selftest(wf):
     assert set(got) == {"ipad-reviewer-smoke", "duo-pagenumber"}, got
     assert (got["duo-pagenumber"]["device"], got["duo-pagenumber"]["sim"]) == ("iPhone Duo", "gatefold-duo"), got
     assert (got["ipad-reviewer-smoke"]["device"], got["ipad-reviewer-smoke"]["sim"]) == ("iPad Pro 13-inch", "gatefold-ipad"), got
-    # ipad-reviewer-smoke's full list (the reviewer's last page, the window fit, no account) runs nowhere else.
-    assert canaried == ["duo-pagenumber"], canaried
+    # Neither smoke shard's full list is in its pull-request list, so the full suite runs both again (#1494).
+    assert canaried == [], canaried
 
 
 if __name__ == "__main__":

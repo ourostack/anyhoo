@@ -17,6 +17,10 @@ final class NamedApartPage: ReaderPage {
     /// The end the page's last read gave: its own end then, which may be a spread it has since left.
     var readEnd: Double
     private(set) var sent: [Locator] = []
+    /// Readium names the page shown once its range has been read this many more times.
+    var namesThePageAfterReads: Int?
+    /// The page really shown, in a file Readium doesn't name yet: until it does, the page gives no range.
+    var shownInNextFile: Locator?
     static let spread = 1.0 / 31
 
     init(named: Locator, pageAt: Double, readEnd: Double) {
@@ -35,8 +39,21 @@ final class NamedApartPage: ReaderPage {
 
     func go(to link: ReadiumShared.Link) async {}
 
+    private(set) var rangeReads = 0
     func pageRange() async -> VisibleRange? {
         guard let here = currentLocation else { return nil }
+        rangeReads += 1
+        if let shown = shownInNextFile, shown.href.string != here.href.string {
+            if let left = namesThePageAfterReads {
+                namesThePageAfterReads = left - 1
+                if left == 1 { currentLocation = shown }
+            }
+            return nil
+        }
+        if let left = namesThePageAfterReads {
+            namesThePageAfterReads = left - 1
+            if left == 1 { currentLocation = here.copy(locations: { $0.progression = self.pageAt }) }
+        }
         return VisibleRange(href: here.href.string, start: pageAt, end: min(1, pageAt + Self.spread))
     }
 
@@ -47,7 +64,13 @@ final class NamedApartPage: ReaderPage {
     }
 
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
-    func currentAnchor() async -> (ReadingAnchor, Locator)? { nil }
+    /// The words at the top of the page; none on a page that is a picture.
+    var words: String?
+    func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        guard let words, let here = currentLocation else { return nil }
+        return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words)),
+                here.copy(text: { $0 = Locator.Text(highlight: words) }))
+    }
 }
 
 /// gatefold#780: the bare place's check read the page as Readium's named start to the page's own end. In probe run
@@ -60,6 +83,7 @@ final class NamedApartPage: ReaderPage {
         let model: ReaderModel
         let saved: Locator
         let page: NamedApartPage
+        let app: AppModel
     }
 
     func open(at progression: Double) async throws -> Opened {
@@ -81,7 +105,7 @@ final class NamedApartPage: ReaderPage {
         let page = NamedApartPage(named: fileStart, pageAt: 0, readEnd: 0.22581)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page)
         page.model = model
-        return Opened(model: model, saved: saved, page: page)
+        return Opened(model: model, saved: saved, page: page, app: app)
     }
 
     @Test func aPageAtItsFileStartWithAWideReadIsPutBackUnderTheCover() async throws {
@@ -99,5 +123,75 @@ final class NamedApartPage: ReaderPage {
         o.model.putBackBarePlaceUnderCover()
         try await Task.sleep(for: .milliseconds(400))
         #expect(o.page.sent.isEmpty, "a page on his spread was moved because Readium named the file's start")
+    }
+
+    /// He turns the page while a rotation lays out, and Readium names a place a little before the page shown.
+    private func turnsUnderALayout(_ o: Opened) async throws {
+        o.model.keeper.reflowWillBegin(.rotation)
+        o.model.reflowDidBegin()
+        o.page.currentLocation = o.saved.copy(locations: { $0.progression = 0.18182 })
+        o.page.pageAt = 0.1875
+        o.model.userTurnedPage()
+        await PlaceInvariantTests.yieldWhile { !o.model.placeOwed }
+        try #require(o.model.placeOwed, "setup: the turn under the layout is owed")
+        o.model.keeper.restoreGaveWay()
+    }
+
+    private func kept(_ o: Opened) -> Locator? {
+        o.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+    }
+
+    /// anyhoo#1519: a turn made while a rotation lays out is saved at its end, with Readium still naming a place a little
+    /// before the page shown. A page with no words has only that number, and a jump to it opens the page before.
+    @Test func aMoveSavedAsALayoutEndsIsOnThePageShown() async throws {
+        let o = try await open(at: 0.5)
+        await o.model.load()
+        try await turnsUnderALayout(o)
+        o.page.namesThePageAfterReads = 2
+        o.model.reflowDidFinish(visible: nil)
+        for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept(o)?.locations.progression == 0.1875, "the place kept isn't on the page shown")
+        o.model.close()
+    }
+
+    /// The turn goes into the next chapter, whose first page is a picture, and Readium still names the chapter before as the
+    /// layout ends (anyhoo#1543).
+    @Test func aTurnIntoAPictureChapterSavedAsALayoutEndsIsInThatChapter() async throws {
+        let o = try await open(at: 0.5)
+        await o.model.load()
+        try await turnsUnderALayout(o)
+        let files = o.model.publication.readingOrder.map { $0.url().string }
+        let next = try #require(files.drop { $0 != o.saved.href.string }.dropFirst().first)
+        let picture = Locator(href: try #require(AnyURL(string: next)), mediaType: .xhtml, locations: .init(progression: 0))
+        o.page.pageAt = 0
+        o.page.shownInNextFile = picture
+        o.page.namesThePageAfterReads = 3
+        o.model.reflowDidFinish(visible: nil)
+        for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept(o)?.href.string == picture.href.string, "the place kept is in the chapter he turned from")
+        o.model.close()
+    }
+
+    /// The same turn onto a page with words, with Readium's report of the page coming in as soon as anything waits for it:
+    /// the place is saved with its words.
+    @Test func aMoveSavedAsALayoutEndsKeepsThePagesWords() async throws {
+        let o = try await open(at: 0.5)
+        o.page.words = "the words at the top of the page he turned from"
+        await o.model.load()
+        await o.model.captureAnchor()
+        try #require(o.model.keeper.anchor?.text != nil, "setup: the page he turns from has its words")
+        try await turnsUnderALayout(o)
+        o.page.words = "the words at the top of the page he turned to"
+        let reads = o.page.rangeReads
+        o.model.reflowDidFinish(visible: nil)
+        for _ in 0..<400 where kept(o)?.locations.progression == 0.5 && o.page.rangeReads == reads { try await Task.sleep(for: .milliseconds(5)) }
+        if kept(o)?.locations.progression == 0.5 {
+            let shown = o.saved.copy(locations: { $0.progression = 0.1875 })
+            o.page.currentLocation = shown
+            await o.model.locationDidChange(shown)
+        }
+        for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept(o)?.text.highlight == o.page.words, "the page he turned to was saved without its words")
+        o.model.close()
     }
 }

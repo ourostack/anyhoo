@@ -18,13 +18,15 @@ import WebKit
         let host: ReaderHostController
         let window: UIWindow
         /// Chapter XXXVII: about a fifth of the way into its file, h-9, never on its first page.
-        let entry: TOCEntry
+        var entry: TOCEntry
         let publication: Publication
+        let app: AppModel
     }
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    static func rig(_ name: String) async throws -> Rig {
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -33,10 +35,13 @@ import WebKit
         let root = UIViewController()
         window.rootViewController = root
         window.isHidden = false
-        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
-        let cloud = CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")
-        await app.library.merge([cloud])
+        let app = reopening ?? AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
+        if reopening == nil {
+            await app.library.merge([CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        }
         let book = try #require(app.library.book(name))
+        // Before the reader is made: its page is laid out with the settings it opens with.
+        if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
         root.addChild(host)
@@ -74,7 +79,7 @@ import WebKit
             onTime = ContinuousClock.now - asked < .milliseconds(150) ? onTime + 1 : 0
         }
         print("LASTRESORT \(name): counting \(host.countingForTest), main on time for \(onTime) looks before the jump")
-        return Rig(model: model, host: host, window: window, entry: entry, publication: publication)
+        return Rig(model: model, host: host, window: window, entry: entry, publication: publication, app: app)
     }
 
     /// Jumps to Chapter XXXVII, its load messages lost, and samples the screen every 100 ms until `done` or `seconds`:
@@ -486,6 +491,61 @@ import WebKit
         try await Self.expectHisAnchor(host, "the reload never loaded")
     }
 
+    /// The page says it didn't load while the reload is still waited on, and then the last resort shows its words: the
+    /// message goes with the reveal, not left over what he reads (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func theLastResortTakesDownTheMessageThatThePageDidntLoad() async throws {
+        let rig = try await Self.rig("last-resort-message-first")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        host.chapterLoadsToLose = 2
+        let tapped = ContinuousClock.now
+        let said = try await Self.jump(rig, until: { host.loadMessageUpForTest }, seconds: 60, skipsBlankLimit: true)
+        try #require(said.done && host.lastResortShown == nil, "the page said it didn't load before the last resort showed it; screen \(host.screenForTest)")
+        let run = try await Self.watch(rig, from: tapped, until: { host.lastResortShown != nil }, seconds: 150, skipsReloadLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 150 s; screen \(host.screenForTest)")
+        #expect(!host.loadMessageUpForTest, "the page's words are shown with \"This page didn't load\" still over them")
+        try await Self.expectHisAnchor(host, "after the message")
+    }
+
+    /// The last resort shows the page first, and its load's wait for the message runs out after: no message comes up over
+    /// the words he reads (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func noMessageComesUpOverAPageTheLastResortShowed() async throws {
+        let rig = try await Self.rig("last-resort-message-after")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        host.chapterLoadsToLose = 2
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil }, seconds: 150, skipsBlankLimit: true, skipsReloadLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 150 s; screen \(host.screenForTest)")
+        try #require(!host.aLoadSaysItDidntForTest, "the wait for the message ran out before the last resort, so this shows nothing")
+        let ranOut = await Self.waitFor(40) { host.aLoadSaysItDidntForTest }
+        try #require(ranOut, "the load's wait for the message ran out within 40 s")
+        #expect(!host.loadMessageUpForTest, "\"This page didn't load\" came up over words he was reading")
+    }
+
+    /// The chapter's document never comes, so the page the last resort shows is blank: it keeps the message and its Try
+    /// again (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func aBlankPageTheLastResortShowedKeepsTheMessage() async throws {
+        let rig = try await Self.rig("last-resort-blank")
+        let file = Self.chapterFile
+        BookOpener.unansweredChapterForTest.withLock { $0 = file }
+        defer {
+            BookOpener.unansweredChapterForTest.withLock { $0 = nil }
+            rig.model.close()
+            rig.window.isHidden = true
+        }
+        let host = rig.host
+        host.reloadFailsForTest = true
+        Task { await rig.model.go(to: rig.entry) }
+        let shown = await Self.waitFor(150) { host.lastResortShown != nil }
+        try #require(shown, "the last resort showed the page within 150 s; screen \(host.screenForTest)")
+        let web = try #require(host.webOnScreenForTest, "a page is on screen")
+        let load = try #require(host.navigator.spreadLoads.first { $0.webView === web }, "the page has a load")
+        try #require(load.committed == false, "the chapter's document came after all, so this shows nothing")
+        let said = await Self.waitFor(40) { host.aLoadSaysItDidntForTest }
+        try #require(said, "the load's wait for the message ran out within 40 s")
+        #expect(host.loadMessageUpForTest, "a blank page says nothing, with no Try again")
+    }
+
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
     /// Contents jump to another chapter goes by a reload: that chapter's words show, and he is never stuck in the one.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func fromTheLastResortsPageAJumpToAnotherChapterShowsIt() async throws {
@@ -534,6 +594,43 @@ import WebKit
         #expect(shown, "Chapter XXXIX's heading came into view within 60 s of the jump from the last resort's page")
     }
 
+    /// He turns the iPad on the last resort's page, where Readium's own jump may never return (anyhoo#1504): the chapter he
+    /// chose is still on screen in the new layout, and upright again so is the place kept there: the first words of the
+    /// spread, with his heading in its right-hand column.
+    @Test(.timeLimit(.minutes(6)), .noPageCount) func turningTheIPadOnTheLastResortsPageKeepsHisChapter() async throws {
+        let rig = try await Self.rig("last-resort-turned")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, model = rig.model
+        host.reloadFailsForTest = true
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil && !host.screenForTest.veil }, skipsBlankLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 90 s and the veil lifted; screen \(host.screenForTest)")
+        try await Self.expectHisAnchor(host, "before the turn")
+        host.reloadFailsForTest = false
+        for size in [CGSize(width: 951, height: 607), CGSize(width: 466, height: 678)] {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+            let turned = ContinuousClock.now
+            _ = await Self.waitFor(60) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            // Long enough for a restore, or a page built again, to have moved the page once more.
+            try await Task.sleep(for: .seconds(4))
+            _ = await Self.waitFor(60) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            let web = host.webOnScreenForTest, at = await Self.anchorNow("pgepubid00295", in: host)
+            print("LASTRESORT turned to \(Int(size.width)): over \(ContinuousClock.now - turned) after; \(web?.url?.lastPathComponent ?? "no page"), his anchor at \(at.map { "\($0.left) of \($0.width)" } ?? "unread"), \(host.screenForTest)")
+            #expect(web?.url?.lastPathComponent == Self.chapterFile, "turned to \(Int(size.width)) wide, the page is in \(web?.url?.lastPathComponent ?? "nothing")")
+            let left = at?.left ?? -1, width = at?.width ?? 0
+            if size.width > 466 {
+                #expect(left >= 0 && left < width, "turned to \(Int(size.width)) wide, his anchor is \(left) pt from the page in view, \(width) wide")
+            } else {
+                let kept = try #require(model.keeper.anchor), visible = await host.visibleRange(), shown = try #require(visible)
+                #expect(shown.verdict(for: kept) == .visible, "turned to \(Int(size.width)) wide, the words kept on the spread are off the page")
+            }
+            #expect(host.screenForTest.page == .words)
+        }
+    }
+
     private static func expectHisAnchor(_ host: ReaderHostController, _ why: String, id: String = "pgepubid00295",
                                         file: String = chapterFile) async throws {
         let shown = try #require(host.lastResortShown)
@@ -554,6 +651,48 @@ import WebKit
             print("LASTRESORT \(why): as revealed, the scroll view at \(revealed.x), anchor left \(left) of \(at.width)")
             #expect(left >= 0 && left < at.width, "revealed with his anchor \(left) pt from the page in view, \(at.width) wide: another page showed first")
         }
+    }
+
+    /// In Scroll the last resort goes straight to his anchor, and shows the page with it clear of the status bar and the
+    /// bottom one, not only somewhere on a screen that runs on behind them (gatefold#1497).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func inScrollTheLastResortShowsHisAnchorClearOfTheBars() async throws {
+        let rig = try await Self.rig("last-resort-scroll", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        host.reloadFailsForTest = true
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil && !host.screenForTest.veil }, skipsBlankLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 90 s and the veil lifted; screen \(host.screenForTest)")
+        #expect(host.lastResortShown?.how == "its measure")
+        #expect(host.lastAnchorMiss == 0, "the landing's own check")
+        let web = try #require(host.webOnScreenForTest)
+        let answer = try await web.evaluateJavaScript("document.getElementById('pgepubid00295').getBoundingClientRect().top + window.scrollY")
+        let inPage = try #require(answer as? Double, "the page has Chapter XXXVII's heading")
+        let revealed = try #require(host.lastResortRevealedAtForTest)
+        let insets = web.scrollView.adjustedContentInset, height = web.scrollView.bounds.height
+        let top = inPage - revealed.y
+        print("LASTRESORT in Scroll: revealed at \(revealed.y), the heading \(top) pt down a screen of \(height), insets \(insets)")
+        #expect(insets.top > 10, "nothing covers the screen's top, so this shows nothing")
+        #expect(top >= insets.top - 0.5 && top < height - insets.bottom, "revealed with his anchor \(top) pt down a screen of \(height), insets \(insets)")
+    }
+
+    /// A chapter opened at its start, with no anchor to measure: the estimate lands it, its first words clear of the
+    /// status bar (gatefold#1497).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func inScrollAChapterWithNoAnchorIsShownFromItsTop() async throws {
+        var rig = try await Self.rig("last-resort-scroll-top", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let file = try #require(rig.publication.readingOrder.first { $0.href.contains(Self.chapterFile) }, "the chapter's file")
+        rig.entry = TOCEntry(id: rig.entry.id, title: "The file's start", level: 0, link: Link(href: file.href), progression: 0)
+        let host = rig.host
+        host.reloadFailsForTest = true
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil && !host.screenForTest.veil }, skipsBlankLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 90 s and the veil lifted; screen \(host.screenForTest)")
+        #expect(host.lastResortShown?.how == "an estimate")
+        let web = try #require(host.webOnScreenForTest)
+        #expect(web.url?.lastPathComponent == Self.chapterFile)
+        let revealed = try #require(host.lastResortRevealedAtForTest), inset = web.scrollView.adjustedContentInset.top
+        print("LASTRESORT in Scroll, no anchor: revealed at \(revealed.y), top inset \(inset)")
+        #expect(inset > 10, "nothing covers the screen's top, so this shows nothing")
+        #expect(abs(revealed.y + inset) <= 0.5, "revealed at \(revealed.y), its first \(revealed.y + inset) pt under the top inset")
     }
 
     /// With the page's scripts dead too, the native estimate lands within a page of his anchor.
