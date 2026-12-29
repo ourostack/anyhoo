@@ -2169,6 +2169,10 @@ final class ReaderModel {
         if sharesItsFileUnplaced { return !isJumpsFileStart(l) && !isLinksFileStart(l) }
         guard let at = l.locations.progression else { return false }
         guard let target = placeInItsFile(of: jump) else {
+            // Where in his own chapter a link goes isn't known, and a layout change moves the boundary of the page he leaves
+            // (anyhoo#1502): till the link is back no report there is known to be its page, which is then looked at again.
+            let staysInItsFile = jump.from.map { ContentsIndex.sameResource($0.href.string, href) } == true
+            if staysInItsFile, !jump.isBack, isRelaid(since: jump), !isAHungJumpLanding(l) { return true }
             return pagesLeft.contains { Self.samePage($0, l) }
         }
         let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression) } + overtakenTargets
