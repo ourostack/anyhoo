@@ -3155,8 +3155,10 @@ final class ReaderModel {
             savedPlaceProbe = Self.probeTag(here)
             savedWordsProbe = ""
         }
+        let picked = app.library.book(bookID)?.picked
         app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: here.locations.totalProgression ?? 0,
                                 progression: here.locations.progression ?? 0, at: Date())
+        if let picked, app.library.book(bookID)?.picked == nil { pickedUnderTarget = picked }
         app.library.flushPushes()
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: the jump's target written on leaving, at once, at \(here.locations.totalProgression ?? -1, privacy: .public)")
     }
@@ -4950,6 +4952,7 @@ final class ReaderModel {
                 readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public) kept before its position is mapped: its chapter is slow to read")
                 self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
                                              progression: reported.locations.progression ?? 0, at: now)
+                if here.text.highlight != nil { self.putBackPicked(beside: json) }
                 self.placeKeptUnmappedFor = max(self.placeKeptUnmappedFor, keeping)
             }
             await mappingWait()
@@ -4984,10 +4987,7 @@ final class ReaderModel {
                 position: exact.map { var p = $0; p.totalProgression = reported.locations.totalProgression ?? p.totalProgression; return p },
                 at: now
             )
-            // A link's target, written with no words as he left, dropped what he picked on this spread (`recordPlace`).
-            if here.text.highlight != nil, jumpOnSpread != nil, app.library.book(bookID)?.picked == nil {
-                Task { [weak self] in await self?.keepPicked() }
-            }
+            if here.text.highlight != nil { putBackPicked(beside: json) }
         }
         refreshBookmarkState(await page?.visibleRange())
         // Not while Back's trip lands on it: that one's way back replaces it when the jump is done.
@@ -5576,7 +5576,17 @@ final class ReaderModel {
     /// begin with the same ones.
     private func leavePicked() {
         guard !isClosed else { return }
+        pickedUnderTarget = nil
         app.library.keepPicked(nil, bookID: bookID)
+    }
+    /// What he picked, dropped by the jump's target: that is written with no words as he leaves, so it isn't known to be
+    /// beside it (`recordPlace`).
+    @ObservationIgnored private var pickedUnderTarget: PickedOnSpread?
+    /// His place has its words again: what he picked goes back with it, unless this is another page.
+    private func putBackPicked(beside json: String) {
+        guard let picked = pickedUnderTarget else { return }
+        pickedUnderTarget = nil
+        if picked.isBeside(json), app.library.book(bookID)?.picked == nil { app.library.keepPicked(picked, bookID: bookID) }
     }
     /// How many of his jumps have come back.
     @ObservationIgnored private(set) var hisJumpsBack = 0

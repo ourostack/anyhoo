@@ -555,9 +555,10 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(book.id)?.picked == nil)
     }
 
-    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported }
+    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported, movedOn }
     /// The app goes inactive as a link's page, its heading on the right-hand side, waits to be kept: the target written then
-    /// has no words, and drops the heading. Back on that page, a reopen on one page still has it (#1561).
+    /// has no words, and drops the heading. Back on that page, a reopen on one page still has it; on another page, it doesn't
+    /// (#1561).
     @Test(.timeLimit(.minutes(1)), arguments: Return.allCases) func aLinksHeadingOutlivesAnInactiveMoment(_ how: Return) async throws {
         let (model, page, app) = try await open()
         defer { model.close() }
@@ -578,11 +579,20 @@ private final class HeldJumpPage: ReaderPage {
         await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving owed no place"))
         try #require(app.library.book(id)?.picked == nil, "setup: leaving kept the heading, so nothing is tested")
         switch how {
-        case .pageKept: model.linksPlaceGraceLooks = 2
-        case .spotReported:
-            let spot = file.copy(locations: { $0.progression = 0.15 })
-            page.currentLocation = spot
+        case .pageKept:
+            page.screen = ScreenNow(path: file.href.string, scrollLeft: 1500, scrollWidth: 10_000, viewportWidth: 500)
+            model.linksPlaceGraceLooks = 2
+        case .spotReported, .movedOn:
+            let at = how == .movedOn ? 0.5 : 0.15
+            let spot = file.copy(locations: { $0.progression = at })
+            (page.currentLocation, page.firstWords) = (spot, at)
             await model.locationDidChange(spot)
+        }
+        if how == .movedOn {
+            try await until { savedPlace(app)?.text.highlight != nil }
+            try #require(savedPlace(app)?.locations.progression == 0.5, "setup: the page he went to was never saved")
+            #expect(app.library.book(id)?.picked == nil, "a reopen on one page would go back to a heading he has left")
+            return
         }
         try await until { app.library.book(id)?.picked != nil }
         let picked = try #require(app.library.book(id)?.picked, "a reopen on one page would show the page before the heading")
