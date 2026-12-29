@@ -745,6 +745,16 @@ enum LaunchOptions {
         guard isUITest, let names = defaults.string(forKey: "GatefoldArrive") else { return nil }
         return names.split(separator: ",").map(String.init)
     }
+    #if DEBUG
+    /// UI tests: a book the test made arrives the same way, its bytes in the launch environment as base64
+    /// (`GatefoldArrivingBook`), so a book only a test needs is never in the app. Its file takes the name in
+    /// `GatefoldArrivingBookName`.
+    static var arrivingBook: (name: String, bytes: Data)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard isUITest, let bytes = environment["GatefoldArrivingBook"].flatMap({ Data(base64Encoded: $0) }) else { return nil }
+        return (environment["GatefoldArrivingBookName"] ?? "arriving-book", bytes)
+    }
+    #endif
     /// UI tests: the arrival note stays until closed, so a slow runner still finds it.
     static var holdNotes: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldNotes") }
     /// How long after the start they arrive (`GatefoldArriveAfter`, seconds), so a test can be watching first.

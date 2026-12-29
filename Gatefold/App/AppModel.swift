@@ -382,17 +382,23 @@ final class AppModel {
             }
         }
         #if DEBUG
-        // UI tests: sample books arrive as if chosen in Files (copies, since an import may take its files away).
-        if let names = LaunchOptions.arrive {
+        // UI tests: sample books, and a book the test made itself, arrive as if chosen in Files (copies, since an import
+        // may take its files away).
+        let names = LaunchOptions.arrive ?? [], made = LaunchOptions.arrivingBook
+        if !names.isEmpty || made != nil {
             try? await Task.sleep(for: .seconds(LaunchOptions.arriveAfter))
             let fm = FileManager.default
             let dir = URL.temporaryDirectory.appending(path: "GatefoldArrive", directoryHint: .isDirectory)
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let urls = names.compactMap { name -> URL? in
+            var urls = names.compactMap { name -> URL? in
                 guard let from = Bundle.main.url(forResource: name, withExtension: "epub") else { return nil }
                 let to = dir.appending(path: "\(name).epub")
                 try? fm.removeItem(at: to)
                 return (try? fm.copyItem(at: from, to: to)) == nil ? nil : to
+            }
+            if let made {
+                let to = dir.appending(path: "\(made.name).epub")
+                if (try? made.bytes.write(to: to)) != nil { urls.append(to) }
             }
             await receive(urls, source: .files)
         }
