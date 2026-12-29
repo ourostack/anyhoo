@@ -87,6 +87,51 @@ final class SlideSwipeUITests: XCTestCase {
         shoot("the end page")
     }
 
+    /// A trackpad's two fingers scroll the page and put none on the glass (anyhoo#1670). Under the loading sign they turn
+    /// nothing; once the chapter is loaded they turn its pages.
+    func testTrackpadSwipesAtALoadingChapterStayInIt() {
+        launch(["-GatefoldSlowChapterSeconds", "45", "-GatefoldStalledLoadsStay", "YES"])
+        page.swipeLeft()
+        XCTAssertTrue(readsUntil(reads: 25) { value("reader.pageLoading") == "1" }, "the swipe off the cover met a chapter still loading")
+        // A scroll counts only when the chapter was still loading after it.
+        var scrolls = 0
+        while value("reader.pageLoading") == "1", scrolls < 3 {
+            trackpadForward()
+            guard value("reader.pageLoading") == "1" else { break }
+            scrolls += 1
+        }
+        _ = ReaderReads.settle(app, "the chapter, once loaded") { print("SLIDESWIPE \($0)") }
+        let shown = value("reader.shownPlace")
+        shoot("the chapter once loaded, by trackpad")
+        print("SLIDESWIPE \(scrolls) trackpad swipes while it loaded; shown \(shown)")
+        XCTAssertGreaterThan(scrolls, 0, "no trackpad swipe was made while the chapter loaded, so this proves nothing")
+        XCTAssertTrue(shown.contains("-h-0.htm"), "the page left the chapter he swiped into, the one after the cover: \(shown)")
+
+        trackpadForward()
+        XCTAssertTrue(readsUntil(reads: 50) { value("reader.shownPlace") != shown }, "the first trackpad swipe after the load turns the page")
+        XCTAssertTrue(value("reader.shownPlace").contains("-h-0.htm"), "and only the page: \(value("reader.shownPlace"))")
+    }
+
+    /// Trackpad swipes turn the book's last pages, and one past the last brings the end page.
+    func testATrackpadSwipePastTheLastPageBringsTheEndPage() {
+        launch(["-GatefoldGoTo", "0.993"])
+        _ = ReaderReads.settle(app, "near the end") { print("SLIDESWIPE \($0)") }
+        var shown = value("reader.shownPlace"), scrolls = 0, turned = 0
+        while scrolls < 40, !endPageIsUp {
+            trackpadForward()
+            scrolls += 1
+            _ = readsUntil(reads: 8) { endPageIsUp }
+            let now = value("reader.shownPlace")
+            if !endPageIsUp, now != shown { turned += 1; shown = now }
+        }
+        print("SLIDESWIPE end page after \(scrolls) trackpad swipes, \(turned) of them page turns; shown \(value("reader.shownPlace"))")
+        XCTAssertGreaterThan(turned, 0, "no trackpad swipe turned a page, so this proves nothing about the last one")
+        XCTAssertTrue(endPageIsUp, "\(scrolls) trackpad swipes on never brought the end page; the page is \(value("reader.shownPlace"))")
+        shoot("the end page, by trackpad")
+    }
+
+    private func trackpadForward() { page.scroll(byDeltaX: -page.frame.width * 0.7, deltaY: 0) }
+
     private func shoot(_ name: String) {
         let picture = app.screenshot()
         let shot = XCTAttachment(screenshot: picture)

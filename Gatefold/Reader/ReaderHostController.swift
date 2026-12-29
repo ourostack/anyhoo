@@ -801,6 +801,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
         let pan = PagePan(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
+        // A trackpad's two fingers scroll, which only slide takes (`shouldReceive event`).
+        pan.allowedScrollTypesMask = .all
         view.addGestureRecognizer(pan)
         pagePan = pan
 
@@ -6210,14 +6212,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func slidePanned(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
+            slidePanScrolls = pan.numberOfTouches == 0
             slidePansPastTheEnd = !slideWaitsForItsChapter
             if !slidePansPastTheEnd { readerLog.notice("swipe: none in slide while the chapter loads") }
         case .ended:
             // A long press that dragged out a selection: it had none when the drag began.
             guard slidePansPastTheEnd, navigator.currentSelection == nil else { return }
             let leftward = navigator.settings.readingProgression != .rtl
-            if PageSwipe.turns(forward: leftward, travel: pan.location(in: view).x - panTouchDown.x, velocity: pan.velocity(in: view).x,
-                               width: view.bounds.width, stillFor: (pan as? PagePan)?.stillBeforeLift ?? 0) {
+            // A trackpad's scroll moves no touch and leaves the pointer where it is: only the pan's translation tells how far.
+            let travel = slidePanScrolls ? pan.translation(in: view).x : pan.location(in: view).x - panTouchDown.x
+            let still = slidePanScrolls ? 0 : (pan as? PagePan)?.stillBeforeLift ?? 0
+            if PageSwipe.turns(forward: leftward, travel: travel, velocity: pan.velocity(in: view).x, width: view.bounds.width, stillFor: still) {
                 readerLog.notice("swipe: past the last page in slide")
                 turn(forward: true)
             }
@@ -6226,6 +6231,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
     private var slidePansPastTheEnd = false
+    /// The pan under way is a trackpad's scroll, with no finger on the glass.
+    private var slidePanScrolls = false
 
     /// In slide, the page is under the loading sign. It has one blank screen, so a turn would go past the whole chapter
     /// (anyhoo#1663). A page that says it didn't load holds nobody, nor does one whose load failed: Readium leaves its
@@ -6329,6 +6336,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             panTouchDown = touch.location(in: view)
         }
         return true
+    }
+
+    /// A trackpad's scroll is the page's swipe only in slide (anyhoo#1670).
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        gestureRecognizer !== pagePan || event.type != .scroll || weakModel?.pageTurn == .slide
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
