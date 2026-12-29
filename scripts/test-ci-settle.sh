@@ -6,6 +6,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 fails=0
 export CI_SETTLE_CPUS=3 CI_SETTLE_POLL=0.1
+# Settled at its first look, with CI_SETTLE_POLL=30: a second look comes 30 s in, past the cap. The look alone can take
+# seconds on a busy Mac, where "after 0 s" failed four checks with nothing wrong.
+first_look="^settled after [12]?[0-9] s"
 
 sample() { # sample <log> <HH:MM:SS> <1-minute load> <runnable>: one whole sample, as ci-load-sample.sh writes it
   printf '== %s { %s 300.00 200.00 }\nmemory: free 40%%\n 53.1 148752 DeviceHub\ncpu: host 126%%, simulator 31%% of 300%%; threads 2429, runnable %s (simulator 78), blocked 4\n' \
@@ -23,30 +26,35 @@ expect() { # expect <name> <output> <pattern>
 log="$work/settles.log"
 sample "$log" 01:40:00 10.00 2; sample "$log" 01:40:20 10.00 2
 sample "$log" 01:41:00 742.00 829; sample "$log" 01:41:20 300.00 5; sample "$log" 01:41:40 85.44 4
-out="$(CI_SETTLE_SEEN=2 sh "$here/ci-settle.sh" "$log" 20)"
-expect "settles on two new samples under 2 x CPUs" "$out" "^settled after 0 s: 4 runnable threads, under 6 \(2 x 3 CPUs\) twice in a row; last sample 01:41:40 4 85.44"
+out="$(CI_SETTLE_POLL=30 CI_SETTLE_SEEN=2 sh "$here/ci-settle.sh" "$log" 20)"
+expect "settles on two new samples under 2 x CPUs" "$out" "$first_look: 4 runnable threads, under 6 \(2 x 3 CPUs\) twice in a row; last sample 01:41:40 4 85.44"
 
 # 2. A busy sample between quiet ones starts the count again, read in one look too.
 log="$work/again.log"; : > "$log"
 sample "$log" 01:41:00 50.00 5; sample "$log" 01:41:20 60.00 40; sample "$log" 01:41:40 50.00 3; sample "$log" 01:42:00 40.00 2
-out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
-expect "a busy sample restarts the count" "$out" "^settled after 0 s: 2 runnable.*last sample 01:42:00 2 40.00"
+out="$(CI_SETTLE_POLL=30 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
+expect "a busy sample restarts the count" "$out" "$first_look: 2 runnable.*last sample 01:42:00 2 40.00"
 log="$work/busy-last.log"; : > "$log"
 sample "$log" 01:41:00 50.00 5; sample "$log" 01:41:20 50.00 4; sample "$log" 01:41:40 60.00 40
-out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
-expect "two quiet samples settle it before a busy one after them" "$out" "^settled after 0 s: 4 runnable.*last sample 01:41:20 4 50.00"
+out="$(CI_SETTLE_POLL=30 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
+expect "two quiet samples settle it before a busy one after them" "$out" "$first_look: 4 runnable.*last sample 01:41:20 4 50.00"
 # A sample cut short (no cpu line) with others after it counts for nothing and holds nothing up.
 log="$work/cut.log"; : > "$log"
 printf '== 01:41:00 { 50.00 40.00 30.00 }\nmemory: free 40%%\n' >> "$log"; sample "$log" 01:41:20 50.00 4; sample "$log" 01:41:40 50.00 3
-out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
-expect "a sample cut short before later ones is passed over" "$out" "^settled after 0 s: 3 runnable.*last sample 01:41:40 3 50.00"
+out="$(CI_SETTLE_POLL=30 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
+expect "a sample cut short before later ones is passed over" "$out" "$first_look: 3 runnable.*last sample 01:41:40 3 50.00"
 
-# 3. A sample whose cpu line isn't written yet is read again, not taken as 0 runnable or an error. Both samples are
-# there before it starts, and the cpu line comes 0.5 s later: a look before it waits, one after it settles.
+# 3. A sample whose cpu line isn't written yet is read again, not taken as 0 runnable or an error. The script's own wait
+# writes that line (a `sleep` of this test's), so its first look always comes before it, however slow the Mac.
 log="$work/partial.log"; : > "$log"
 sample "$log" 01:41:00 50.00 4; printf '== 01:41:20 { 50.00 40.00 30.00 }\nmemory: free 40%%\n' >> "$log"
-( sleep 0.5; printf 'cpu: host 1%%, simulator 1%% of 300%%; threads 9, runnable 3 (simulator 1), blocked 0\n' >> "$log" ) &
-out="$(CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20 2>&1)"; wait
+mkdir "$work/bin"
+cat > "$work/bin/sleep" <<'SLEEP'
+#!/bin/sh
+printf 'cpu: host 1%%, simulator 1%% of 300%%; threads 9, runnable 3 (simulator 1), blocked 0\n' >> "$PARTIAL_LOG"
+SLEEP
+chmod +x "$work/bin/sleep"
+out="$(PATH="$work/bin:$PATH" PARTIAL_LOG="$log" CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20 2>&1)"
 expect "a half-written sample waits for its cpu line" "$out" "^settled after [0-9]+ s: 3 runnable threads.*last sample 01:41:20 3 50.00"
 if grep -q "expression" <<< "$out"; then echo "FAIL: a half-written sample made a shell error: $out"; fails=$((fails + 1)); else echo "ok: a half-written sample makes no shell error"; fi
 
@@ -90,9 +98,9 @@ sample_sim() { # sample_sim <log> <HH:MM:SS> <runnable> <the simulator's runnabl
 }
 log="$work/seed.log"; : > "$log"
 sample_sim "$log" 02:00:00 9 7; sample_sim "$log" 02:00:20 5 1; sample_sim "$log" 02:00:40 4 0
-out="$(CI_SETTLE_ON=simulator CI_SETTLE_CPUS=1 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
+out="$(CI_SETTLE_POLL=30 CI_SETTLE_ON=simulator CI_SETTLE_CPUS=1 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 20)"
 expect "a seed settles on the simulator's own threads" "$out" \
-  "^settled after 0 s: 0 of the simulator's runnable threads, under 2 \(2 x 1 CPUs\) twice in a row; last sample 02:00:40 0 9.00"
+  "$first_look: 0 of the simulator's runnable threads, under 2 \(2 x 1 CPUs\) twice in a row; last sample 02:00:40 0 9.00"
 out="$(CI_SETTLE_CPUS=1 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 1)"
 expect "without it, a shard still waits on the whole count" "$out" "^not settled by the cap, 1 s: last sample 02:00:40 4 9.00"
 

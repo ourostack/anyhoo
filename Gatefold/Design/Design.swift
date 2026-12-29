@@ -73,13 +73,40 @@ extension ReaderTheme {
 extension EnvironmentValues {
     /// The reader's glass is tinted with the page colour, so it stays calm over text.
     @Entry var glassTint: Color? = nil
+    /// Whether these controls lie on one piece of glass, so they draw none of their own.
+    @Entry var onOneGlass = false
+}
+
+private extension Glass {
+    static func regular(tinted tint: Color?) -> Glass { tint.map { Glass.regular.tint($0) } ?? .regular }
+}
+
+private struct ReaderGlass<S: Shape>: ViewModifier {
+    @Environment(\.onOneGlass) private var onOneGlass
+    let tint: Color?
+    let interactive: Bool
+    let shape: S
+
+    func body(content: Content) -> some View {
+        let base = Glass.regular(tinted: tint)
+        content.glassEffect(onOneGlass ? .identity : interactive ? base.interactive() : base, in: shape)
+    }
 }
 
 extension View {
-    /// Liquid Glass, tinted when the reader asks for it.
+    /// Liquid Glass, tinted when the reader asks for it. None on a control that lies on one piece with others.
     func readerGlass<S: Shape>(_ tint: Color?, interactive: Bool = false, in shape: S) -> some View {
-        let base: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
-        return glassEffect(interactive ? base.interactive() : base, in: shape)
+        modifier(ReaderGlass(tint: tint, interactive: interactive, shape: shape))
+    }
+
+    /// One piece of glass under a row of controls, in place of each one's own. It's drawn behind them, never around them:
+    /// inside another glass effect, even one that's off, a control's frame grew to its own glass (gatefold#1586).
+    func oneReaderGlass(_ on: Bool, tint: Color?) -> some View {
+        // Never turned off here: a row inside this one may lie on this one's glass.
+        transformEnvironment(\.onOneGlass) { if on { $0 = true } }
+            .background {
+                if on { Color.clear.glassEffect(.regular(tinted: tint), in: Capsule(style: .continuous)) }
+            }
     }
 }
 
@@ -380,7 +407,7 @@ enum LaunchOptions {
     /// UI tests only: each book's second chapter in its reading order (the first past the cover) needs a picture the
     /// server holds for good, so its load stands still after its document was answered, as load 14 did for 15 minutes on
     /// main's iPad (run 46657121020, gatefold#858). This many of its loads are held: 1, its own, and its fresh page
-    /// loads; 2, its fresh page's too (`BookOpener.FrozenPicture`).
+    /// loads; 2 or more, its fresh page's too. None is held once he taps Try again (`FrozenPicture`).
     static var freezeNextChapterLoads: Int? {
         guard isUITest, defaults.object(forKey: "GatefoldFreezeNextChapterLoads") != nil else { return nil }
         return defaults.integer(forKey: "GatefoldFreezeNextChapterLoads")
@@ -721,6 +748,16 @@ enum LaunchOptions {
         guard isUITest, let names = defaults.string(forKey: "GatefoldArrive") else { return nil }
         return names.split(separator: ",").map(String.init)
     }
+    #if DEBUG
+    /// UI tests: a book the test made arrives the same way, its bytes in the launch environment as base64
+    /// (`GatefoldArrivingBook`), so a book only a test needs is never in the app. Its file takes the name in
+    /// `GatefoldArrivingBookName`.
+    static var arrivingBook: (name: String, bytes: Data)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard isUITest, let bytes = environment["GatefoldArrivingBook"].flatMap({ Data(base64Encoded: $0) }) else { return nil }
+        return (environment["GatefoldArrivingBookName"] ?? "arriving-book", bytes)
+    }
+    #endif
     /// UI tests: the arrival note stays until closed, so a slow runner still finds it.
     static var holdNotes: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldNotes") }
     /// How long after the start they arrive (`GatefoldArriveAfter`, seconds), so a test can be watching first.

@@ -77,6 +77,23 @@ def decide(failed):
     return True, "the runner stopped: " + "; ".join(runner)
 
 
+RETRIED = re.compile(r"^Retry (\([^()]+\) / \w+)$")
+UNIT, UNIT_RETRY = "Unit tests (iPhone Duo)", "Unit tests (iPhone Duo), once more"
+
+
+def unsettled(jobs):
+    """`jobs`: a run's [{name, conclusion, ...}]. Those that failed or were cancelled, less the ones that passed their
+    retry in this same run when no required check is red: rerunning those would only take the green checks back. Pull
+    request run 52078994971 was rerun after its one failed shard had passed its retry, and its green check waited 32 min
+    on another Mac. With a check still red every one is kept, since a rerun is what can turn it green."""
+    failed = [j for j in jobs if j["conclusion"] in ("failure", "cancelled", "timed_out")]
+    if any(j["name"] in SUMMARIES for j in failed):
+        return failed
+    passed = {j["name"] for j in jobs if j["conclusion"] == "success"}
+    shards = tuple(" " + m.group(1) for m in map(RETRIED.match, passed) if m)
+    return [j for j in failed if not (j["name"] == UNIT and UNIT_RETRY in passed or shards and j["name"].endswith(shards))]
+
+
 def superseded(run, newest_id):
     """`run`: the App run ({id, conclusion, event, head_branch}); `newest_id`: the newest App run of its branch and
     event. True when there is nothing to rerun: a pull request's run, however it ended, once a newer push has a run
@@ -173,7 +190,7 @@ def main(run_id):
         print("Not rerunning: the cancelled shards already passed on their retries in this run (scripts/ci-retry.py)")
         return
     failed = [(j["name"], j["conclusion"], evidence(repo, j["id"]) if j["conclusion"] == "failure" else "")
-              for j in jobs if j["conclusion"] in ("failure", "cancelled", "timed_out")]
+              for j in unsettled(jobs)]
     who = cancelled_by(repo, [j for j in jobs if j["conclusion"] == "cancelled"])
     if who:
         failed.append(("(the run)", "cancelled", who))
@@ -229,6 +246,24 @@ def selftest():
         ([], False),
     ]
     bad = 0
+    # A job that passed its retry in the same run, as run 52078994971's shard did, is not run again (`unsettled`).
+    j = lambda name, conclusion: {"name": name, "conclusion": conclusion}
+    smoke = "iPad reviewer shard (ipad-reviewer-smoke) / Tests"
+    retried = [j(smoke, "failure"), j("Retry (ipad-reviewer-smoke) / Tests", "success"), j("iPad (reviewer)", "success")]
+    unit = [j(UNIT, "failure"), j(UNIT_RETRY, "success"), j("Build and unit-test the app", "success")]
+    for what, jobs, want in [
+        ("a shard that passed its retry", retried, []),
+        ("unit tests that passed their retry", unit, []),
+        ("a shard whose retry failed", [retried[0], j("Retry (ipad-reviewer-smoke) / Tests", "failure")],
+         [smoke, "Retry (ipad-reviewer-smoke) / Tests"]),
+        ("unit tests never retried", [unit[0], j(UNIT_RETRY, "skipped")], [UNIT]),
+        ("another shard's retry", [j(jumps, "failure"), *retried[1:]], [jumps]),
+        ("a check still red", [*unit, j("iPad (reviewer)", "failure")], [UNIT, "iPad (reviewer)"]),
+    ]:
+        got = [x["name"] for x in unsettled(jobs)]
+        if got != want:
+            bad += 1
+            print(f"FAIL: {what}: left {got}, want {want}")
     echoed = ('2026-11-16T07:00:00Z \x1b[36;1m  echo "::error title=The runner, not the app::No test started: $why. No app '
               'code ran; rerun it on a fresh runner (gatefold#135)."\x1b[0m\n2026-11-16T07:22:10Z ##[error]XCTAssertTrue failed')
     if MARK.search(errors(echoed)):

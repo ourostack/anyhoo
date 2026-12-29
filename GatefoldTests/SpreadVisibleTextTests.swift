@@ -1,5 +1,6 @@
 import Foundation
 import GatefoldCore
+import ReadiumShared
 import Testing
 import UIKit
 import WebKit
@@ -84,6 +85,60 @@ struct SpreadVisibleTextTests {
         let visible = VisibleRange(href: "chapter.html", start: 0, end: 0.1, text: text)
         #expect(visible.contains(anchor), "his words on the left page read as lost")
         #expect(text?.hasPrefix("Heading Nineteen.") == true, "the words on screen start with the left page's")
+    }
+
+    /// anyhoo#1535: an element the book hides has no place. Its box reads 0 wherever the page is, so it named the page on
+    /// screen, and folding took that for the heading he had picked. An empty anchor is drawn, and has one.
+    @Test func anElementTheBookHidesHasNoPlace() async throws {
+        let html = Self.html(columns: 2, picture: false, words: 400)
+            .replacingOccurrences(of: "</body>", with: "<p><a id=\"empty\"></a>last words</p><p id=\"hidden\" style=\"display: none\">a note</p></body>")
+        let (window, web) = try await load(html, columns: 2)
+        defer { window.isHidden = true }
+        let found = await eval(web, ReaderJS.progressionOfId("empty")) as? Double, empty = try #require(found)
+        #expect(empty > 0, "an empty anchor further on has a place")
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
+    }
+
+    /// anyhoo#1565: where a place he picked is, and words that find it again. Of the same words in several places, the ones
+    /// nearest; a heading whose words come earlier in the file is found by the paragraph after it.
+    @Test func aPlaceHePickedIsFoundByItsElementOrItsWords() async throws {
+        let filler = (0..<60).map { "filler\($0)" }.joined(separator: " ")
+        let html = Self.html(columns: 2, picture: false, words: 60).replacingOccurrences(of: "</body>", with: """
+        <h2>XVII.</h2><p>\(filler) his very <i>own</i> words here</p><h2 id="seven">VII.</h2><p>Only here does this begin.</p><p>Then more.</p>
+        <p>\(filler) and his very own words there</p><p id="hidden" style="display: none">never drawn at all</p></body>
+        """)
+        let (window, web) = try await load(html, columns: 2)
+        defer { window.isHidden = true }
+        func find(_ what: PickedWhat, near: Double = 0) async throws -> PickedFound {
+            let answer = await eval(web, ReaderJS.placePicked(what, near: near)) as? String
+            let json = try #require(answer)
+            return try JSONDecoder().decode(PickedFound.self, from: Data(json.utf8))
+        }
+        let seven = try await find(.element("seven"))
+        let element = await eval(web, ReaderJS.progressionOfId("seven")) as? Double
+        #expect(seven.p == element)
+        #expect(seven.words == "Only here does this begin.")
+        let own = PickedWhat.words(.init(highlight: "very own words"))
+        let before = try await find(own, near: 0), after = try await find(own, near: 1)
+        #expect(before.p < seven.p && seven.p < after.p, "\(before.p), \(seven.p), \(after.p)")
+        #expect(before.words == "very own words here")
+        let told = try await find(.words(.init(after: " there", before: "and his ", highlight: "very own words")), near: 0)
+        #expect(told.p == after.p, "what stands around the words tells them apart")
+        let across = try await find(.words(.init(highlight: "this begin.\nThen more.")))
+        #expect(across.p >= seven.p && across.p < after.p, "words picked across two paragraphs")
+        let hidden = try await find(.words(.init(highlight: "never drawn at all"))), missing = try await find(.words(.init(highlight: "not in this book")))
+        #expect(hidden.p < 0 && missing.p < 0)
+    }
+
+    /// Nor on a file of one page, where null, as while the file still loads, had a link ask for it until its limit (anyhoo#1503).
+    @Test func anElementNotDrawnOnAFileOfOnePageHasNoPlace() async throws {
+        let html = Self.html(columns: 1, picture: false, words: 10)
+            .replacingOccurrences(of: "<h2>", with: "<p id=\"hidden\" style=\"display: none\">note</p><h2>")
+        let (window, web) = try await load(html, columns: 1)
+        defer { window.isHidden = true }
+        let hidden = await eval(web, ReaderJS.progressionOfId("hidden")) as? Double
+        #expect(hidden == -1)
     }
 
     /// A chapter's own web view, turned or jumped into on a spread before the reader has told it the

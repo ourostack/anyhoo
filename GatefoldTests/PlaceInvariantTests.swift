@@ -1593,7 +1593,7 @@ import Testing
             await withCheckedContinuation { gate.held = $0 }
         }
         let taking = Task { await f.model.acceptSuggestion() }
-        for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
+        await Self.yieldWhile { gate.held == nil }
         try #require(gate.held != nil, "the landing's record was never on its way")
         let landedAt = try #require(f.page.currentLocation?.locations.totalProgression)
         // He turns to another page meanwhile: Readium moves itself and tells the reader.
@@ -1682,7 +1682,7 @@ import Testing
         // The clock as the trip starts its veil's watch: only the trip's beats move it.
         let before = clock.beats
         let trip = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 20) where f.model.tripsPastTheVeil < 1 { await Task.yield() }
         let beats = clock.beatsToTheLetGo(from: before)
         try #require(f.model.tripsPastTheVeil == 1, "the trip never got past its veil's limit")
@@ -1714,7 +1714,7 @@ import Testing
         // The clock as the trip starts its veil's watch: only the trip's beats move it.
         let before = clock.beats
         let trip = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 20) where f.model.tripsPastTheVeil < 1 && f.model.isGoingBack { await Task.yield() }
         let beats = clock.beatsToTheLetGo(from: before)
         try #require(f.model.tripsPastTheVeil == 1, "Back's veil never let go before the trip gave up, after \(beats) beats of a second each")
@@ -1739,7 +1739,7 @@ import Testing
         f.page.holdsJumps = true
         f.page.loadingChapter = true
         let trip = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         // Past the reads a trip may spend on a page that isn't loading: waited on as the event itself,
         // counted in yields as the trip's beats are (a fixed count raced them on a busy runner). Never
         // in sleeps: each beat is a yield, so a sleep spends the whole loading budget and Back rightly
@@ -1775,7 +1775,7 @@ import Testing
         f.page.holdsJumps = true
         f.page.loadingChapter = true
         let trip = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         // Waited on as the event, in yields as the trip's beats are (a fixed count raced them).
         for _ in 0..<(JumpLanding.reads * 20) where f.model.tripsPastTheVeil < 1 { await Task.yield() }
         try #require(f.model.tripsPastTheVeil >= 1, "the trip never got past its veil's limit")
@@ -1898,7 +1898,7 @@ import Testing
         f.page.holdsJumps = true
         f.page.loadingChapter = true
         let jump = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
-        for _ in 0..<(JumpLanding.reads * 4) where clock.beats < 3 { await Task.yield() }
+        await Self.yieldWhile { clock.beats < 3 }
         try #require(clock.beats >= 3, "the jump's veil was never up")
         let tapped = clock.beats
         f.model.veilTapped()
@@ -1930,7 +1930,7 @@ import Testing
         let picturing = PictureGate()
         f.model.landedPageBeingPictured = { await picturing.wait() }
         let jump = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
-        for _ in 0..<(JumpLanding.reads * 4) where !picturing.waiting { await Task.yield() }
+        await Self.yieldWhile { !picturing.waiting }
         try #require(picturing.waiting, "the jump never came back to have its page pictured")
         #expect(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03, "the jump isn't back")
         let tapped = clock.beats
@@ -1976,7 +1976,7 @@ import Testing
         }
         f.page.holdsJumps = true
         let search = Task { await f.model.go(to: match, rememberBack: true, markingTheMatch: true) }
-        for _ in 0..<(JumpLanding.reads * 4) where clock.beats < 3 { await Task.yield() }
+        await Self.yieldWhile { clock.beats < 3 }
         try #require(clock.beats >= 3, "the search's veil was never up")
         f.model.veilTapped()
         for _ in 0..<(JumpLanding.reads * 20) where f.model.jumpsPastTheVeil < 1 { await Task.yield() }
@@ -2019,7 +2019,7 @@ import Testing
         f.page.holdsLinkJumps = true
         f.page.loadingChapter = true
         let jump = Task { await f.model.go(to: entry) }
-        for _ in 0..<(JumpLanding.reads * 4) where clock.beats < 3 { await Task.yield() }
+        await Self.yieldWhile { clock.beats < 3 }
         try #require(clock.beats >= 3, "the Contents jump's veil was never up")
         let tapped = clock.beats
         f.model.veilTapped()
@@ -2050,7 +2050,7 @@ import Testing
         f.page.holdsJumps = true
         f.page.loadingChapter = true
         let trip = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack || clock.beats < 3 { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack || clock.beats < 3 }
         try #require(f.model.isGoingBack && clock.beats >= 3, "Back's veil was never up")
         let tapped = clock.beats
         f.model.veilTapped()
@@ -2390,8 +2390,9 @@ import Testing
         f.model.close()
     }
 
-    /// Readium reports each jump's page before it returns, and the overtaken first jump's report is slow
-    /// to write: the newest jump, back past its veil, keeps its page, and the slow write yields to it.
+    /// The newest jump is still out, past its veil, when Readium names another page of the file it goes to, and that
+    /// report is slow to write: the jump, back, keeps its own page, and the slow write yields to it. The overtaken
+    /// first jump's late report was the slow write here until it no longer started one (anyhoo#1500).
     @Test func aSlowLateReportWriteYieldsToTheNewestJumpPastTheVeil() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { await Task.yield() })
         await f.model.load()
@@ -2399,14 +2400,15 @@ import Testing
         f.page.reportsBeforeReturn = true
         f.page.holdsJumps = true
         f.page.loadingChapter = true
-        let first = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        let firstEnded = Ended()
+        let first = Task { await f.model.go(toProgression: 0.7, rememberBack: true); firstEnded.yet = true }
         await Self.settle { f.model.jumpsPastTheVeil == 1 }
         let second = Task { await f.model.go(toProgression: 0.5, rememberBack: true) }
         await Self.settle { f.model.jumpsPastTheVeil == 2 }
         try #require(f.model.jumpsPastTheVeil == 2, "the jumps weren't both past the veil's limit")
-        // The next write (the first jump's late report) is held before it maps its position. It keeps its
-        // own report (0.7): nothing contests it yet, and the page can't be measured, so it never takes the
-        // second jump's page as the one on screen. Only the write order can stop it.
+        // The next write is held before it maps its position. It keeps its own report: nothing contests it yet, and the
+        // page can't be measured, so it never takes the second jump's page as the one on screen. Only the write order
+        // can stop it.
         f.page.pageUnmeasured = true
         final class Gate { var armed = true; var calls = 0; var held: CheckedContinuation<Void, Never>? }
         let gate = Gate()
@@ -2419,17 +2421,25 @@ import Testing
         }
         f.page.loadingChapter = false
         f.page.holdsJumps = false
-        // Only the first jump's load comes in, so the write held is its late report's: the second is still
-        // out. Released together, either can resume first (the newest first is the next test's order).
+        // Only the first jump's load comes in: the second is still out. Its late report starts no write.
         try #require(f.page.heldJumps == 2, "both jumps weren't still out (\(f.page.heldJumps) held)")
         f.page.releaseOldestJump()
+        // Never awaited before the gate is checked: a write of its report would hold it there.
+        await Self.settle { firstEnded.yet || gate.held != nil }
+        try #require(gate.calls == 0, "the overtaken jump's late report started a write as the second jump's")
+        try #require(firstEnded.yet, "the first jump never came back")
+        await first.value
+        try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 1, "the first jump's page wasn't the one Readium names")
+        let half = await S.locate(f.publication, 0.5)
+        let target = try #require(half)
+        let slow = Task { await Self.namesAnotherPage(of: target, f) }
         for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
-        try #require(gate.held != nil, "the late report's write was never on its way")
-        try #require(gate.calls == 1 && f.page.heldJumps == 1, "the held write isn't the late report's (\(gate.calls) writes, \(f.page.heldJumps) jumps out)")
+        try #require(gate.held != nil, "the slow report's write was never on its way")
+        try #require(gate.calls == 1 && f.page.heldJumps == 1, "the held write isn't the slow report's (\(gate.calls) writes, \(f.page.heldJumps) jumps out)")
         f.page.releaseJumps()
         // Bounded, never awaited: if the held write were the newest jump's own, waiting on it would hang.
-        await Self.settle { abs((Self.kept(f) ?? -1) - 0.5) < 0.03 }
-        let keptBeforeRelease = Self.kept(f) ?? -1
+        await Self.settle { Self.keeps(target, f) }
+        #expect(Self.keeps(target, f), "the newest jump's keep didn't land while the late write was held")
         // A later report's write follows and keeps the second jump's page again, so the end state alone
         // can't tell whether the late write landed: the next write waits at the gate while the late one runs.
         // Through the gate so far: the late write (held) and the second jump's own write (its keep above).
@@ -2439,18 +2449,17 @@ import Testing
         gate.held?.resume()
         gate.held = nil
         for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
-        await Self.settle { abs((Self.kept(f) ?? -1) - 0.5) >= 0.03 }
-        let keptAfterLateWrite = Self.kept(f) ?? -1
+        await Self.settle { !Self.keeps(target, f) }
+        let keptAfterLateWrite = Self.keeps(target, f)
         gate.armed = false
         gate.held?.resume()
         gate.held = nil
-        #expect(abs(keptAfterLateWrite - 0.5) < 0.03, "the slow late write kept \(keptAfterLateWrite) over the second jump before any later write")
+        #expect(keptAfterLateWrite, "the slow late write was kept over the second jump before any later write")
         await second.value
-        await first.value
-        #expect(abs(keptBeforeRelease - 0.5) < 0.03, "the newest jump's keep didn't land while the late write was held: \(keptBeforeRelease)")
-        await Self.settle { abs((Self.kept(f) ?? -1) - 0.5) >= 0.03 }
+        await slow.value
+        await Self.settle { !Self.keeps(target, f) }
         #expect(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.5) < 0.03, "the second jump's page didn't stand")
-        #expect(abs((Self.kept(f) ?? -1) - 0.5) < 0.03, "the slow late write kept \(Self.kept(f) ?? -1) over the second jump")
+        #expect(Self.keeps(target, f), "the slow late write was kept over the second jump")
     }
 
     /// The same two jumps, the newest one's load back first: its report's write is slow, and the overtaken
@@ -2500,9 +2509,10 @@ import Testing
         #expect(abs((Self.kept(f) ?? -1) - 0.5) < 0.03, "the place kept isn't the newest jump's: \(Self.kept(f) ?? -1)")
     }
 
-    /// Three jumps past the veil's limit, the oldest one's late report written slowly while the newest is
-    /// still out, and the middle one back before the newest: the newest jump's page stands and is kept,
-    /// never the oldest's late report (gatefold#195 review).
+    /// Three jumps past the veil's limit, the oldest one back while the newest is still out, then a slow write of
+    /// another page of the newest one's file, and the middle one back before the newest: the newest jump's page stands
+    /// and is kept, never the slow write's (gatefold#195 review). The oldest's late report was that slow write until it
+    /// no longer started one (anyhoo#1500).
     @Test func threeJumpsPastTheVeilKeepTheNewestOverAnOldLateReport() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05, jumpBeat: { await Task.yield() })
         await f.model.load()
@@ -2510,7 +2520,8 @@ import Testing
         f.page.reportsBeforeReturn = true
         f.page.holdsJumps = true
         f.page.loadingChapter = true
-        let a = Task { await f.model.go(toProgression: 0.7, rememberBack: true) }
+        let oldestEnded = Ended()
+        let a = Task { await f.model.go(toProgression: 0.7, rememberBack: true); oldestEnded.yet = true }
         await Self.settle { f.model.jumpsPastTheVeil == 1 }
         let b = Task { await f.model.go(toProgression: 0.3, rememberBack: true) }
         await Self.settle { f.model.jumpsPastTheVeil == 2 }
@@ -2528,10 +2539,19 @@ import Testing
         }
         f.page.loadingChapter = false
         f.page.holdsJumps = false
-        // The oldest jump's load comes in: its late report's write is held.
+        // The oldest jump's load comes in: its late report starts no write.
         f.page.releaseOldestJump()
+        // Never awaited before the gate is checked: a write of its report would hold it there.
+        await Self.settle { oldestEnded.yet || gate.held != nil }
+        try #require(gate.calls == 0, "the oldest jump's late report started a write as the newest jump's")
+        try #require(oldestEnded.yet, "the oldest jump never came back")
+        await a.value
+        try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 2, "the oldest jump's page wasn't the one Readium names")
+        let half = await S.locate(f.publication, 0.5)
+        let target = try #require(half)
+        let slow = Task { await Self.namesAnotherPage(of: target, f) }
         for _ in 0..<10_000 where gate.held == nil { await Task.yield() }
-        try #require(gate.held != nil && gate.calls == 1 && f.page.heldJumps == 2, "the oldest jump's late write wasn't held (\(gate.calls) writes)")
+        try #require(gate.held != nil && gate.calls == 1 && f.page.heldJumps == 2, "the slow report's write wasn't held (\(gate.calls) writes)")
         // The middle one comes back while the newest is still out.
         f.page.releaseOldestJump()
         await b.value
@@ -2540,9 +2560,9 @@ import Testing
         await c.value
         gate.held?.resume()
         gate.held = nil
-        await a.value
+        await slow.value
         #expect(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.5) < 0.03, "the newest jump's page didn't stand")
-        #expect(abs((Self.kept(f) ?? -1) - 0.5) < 0.03, "the place kept isn't the newest jump's: \(Self.kept(f) ?? -1)")
+        #expect(Self.keeps(target, f), "the place kept isn't the newest jump's")
     }
 
     /// A bookmark's jump ended quietly by a move of his offers no way back, as any other jump
@@ -2588,7 +2608,7 @@ import Testing
         if how == "came back short" { f.page.dropsPlaceInFile = 100_000 } else { f.page.holdsJumps = true }
         f.page.loadingChapter = how == "loading forever"
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 20) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "a Back whose load died was never given up")
         #expect(f.model.backLabel == "Couldn't go back. Try again", "Back gave up without saying so")
@@ -2621,7 +2641,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 20) where f.model.isGoingBack { await Task.yield() }
         #expect(f.model.backLabel == "Couldn't go back. Try again", "Back gave up without saying so")
         f.page.holdsJumps = false
@@ -2649,7 +2669,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.holdsJumps = false
@@ -2692,7 +2712,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         try #require(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.currentLocation = next
@@ -2730,7 +2750,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         try #require(!f.model.isGoingBack, "the hung Back was never freed")
         var ends = from
@@ -2773,7 +2793,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         // He turns (or swipes) to the next page meanwhile: Readium moves itself and tells the reader.
@@ -2821,7 +2841,7 @@ import Testing
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         let hung = Task { await f.model.goBack() }
-        for _ in 0..<(JumpLanding.reads * 4) where !f.model.isGoingBack { await Task.yield() }
+        await Self.yieldWhile { !f.model.isGoingBack }
         for _ in 0..<(JumpLanding.reads * 4) where f.model.isGoingBack { await Task.yield() }
         #expect(!f.model.isGoingBack, "the hung Back was never freed")
         f.page.holdsJumps = false
@@ -2935,6 +2955,22 @@ import Testing
         f.model.close()
     }
 
+    /// Readium names a page of the file his jump to `target` goes to, a quarter of the file off, while the jump is out:
+    /// a page boundary on its way there (gatefold#82), which can claim the jump's move.
+    private static func namesAnotherPage(of target: Locator, _ f: S.Fixture) async {
+        let at = target.locations.progression ?? 0
+        let other = target.copy(locations: { $0.progression = at > 0.5 ? at - 0.25 : at + 0.25; $0.position = nil })
+        f.page.currentLocation = other
+        await f.model.locationDidChange(other)
+    }
+
+    /// The place kept is `place`: the page that holds it starts up to 0.02 of its file before it (`pageStartsBefore`).
+    private static func keeps(_ place: Locator, _ f: S.Fixture) -> Bool {
+        guard let kept = f.app.library.book(S.frankenstein.fastHash)?.locatorJSON.flatMap({ try? Locator(jsonString: $0) }),
+              let at = kept.locations.progression, let wanted = place.locations.progression else { return false }
+        return kept.href == place.href && abs(at - wanted) < 0.03
+    }
+
     /// The place kept for the book, as a total progression.
     private static func kept(_ f: S.Fixture) -> Double? {
         f.app.library.book(S.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }?.locations.totalProgression
@@ -2972,6 +3008,13 @@ import Testing
         try #require(f.model.screenPage(atTotal: here) != nil, "no screen page for his page")
     }
 
+    /// Yields while `waiting`: a move finds its place off the main actor, in real time, so a count of yields ran out
+    /// before it on a slow runner (anyhoo#1588).
+    private static func yieldWhile(_ waiting: () -> Bool) async {
+        let guardian = HangGuard(.seconds(60))
+        while waiting(), !guardian.hasPassed { await Task.yield() }
+    }
+
     /// Work that runs on its own tasks (a turn's write, a late Back's report) lands in its own time: wait
     /// until `done` holds, in reads 10 ms apart for at most 2 s, then a quiet 100 ms more so a late
     /// wrong write still shows in the checks that follow.
@@ -2980,6 +3023,9 @@ import Testing
         try? await Task.sleep(for: .milliseconds(100))
     }
 }
+
+/// Whether a task a test must not wait on has ended.
+@MainActor private final class Ended { var yet = false }
 
 /// Holds whoever waits on it until it is opened, and says whether anyone is waiting.
 @MainActor private final class PictureGate {
