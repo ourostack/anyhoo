@@ -2337,24 +2337,44 @@ final class ReaderModel {
     /// script and no wait: a scroll view on Readium's place is the common case and costs nothing. Off it, the page's
     /// script says which lags. The script on the scroll view's page: Readium's report is the stale one, and the screen is
     /// right (#860's stand-in answers that). The script on Readium's: the scroll view lags, and is put there and waited for.
-    /// The screen's place when it stands off Readium's stale one, the jump's page as he sees it; nil when Readium's place
-    /// is the screen's, or the scroll view was put on it.
+    /// The script on neither: it has the jump's page, and Readium's report, which comes 0.3 s after the page last moved, still
+    /// names the page an earlier jump went to. The scroll view is put on the script's page, never on that one: two jumps in
+    /// one chapter left him at the first one's place (anyhoo#1608). The scroll view can still be on that page too, so its
+    /// agreeing with Readium isn't taken unless it also holds the place he asked for.
+    /// The jump's page when it isn't Readium's place; nil when Readium's place is the screen's, or the scroll view was put on it.
     private func jumpOnScreen(_ here: Locator, jump: Int) async -> Locator? {
         let move = moves, his = hisSteps
         // Read once the scroll view has the document's length: read off a size from the page before, the screen would
         // name the wrong place, and unread it would let a lagging screen stand (gatefold#1097).
         _ = await page?.screenWhenSized(within: nil)
         guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
-        guard placeAsShown(naming: here) != nil, let page else { return nil }
+        let target = jumpOnItsWay.flatMap { $0.move == move ? $0.target : nil }
+        let shown = placeAsShown(naming: here) == nil
+        guard !shown || target.map(screenHolds) == false, let page else { return nil }
         guard let range = await page.pageRange(), range.href == here.href.string, moves == move, hisSteps == his,
               steps == jump, !isClosed else { return nil }
+        let onReadiums = range.contains(ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: nil))
+        if shown, onReadiums { return nil }
         let scripts = shownLocator(here, at: range.start)
         guard placeAsShown(naming: scripts) != nil else {
             readerLog.notice("jump \(jump, privacy: .public): the scroll view shows the page's own \(Self.placeTag(scripts), privacy: .public), off Readium's \(Self.placeTag(here), privacy: .public); the screen stands, and its place is the jump's")
             return scripts
         }
+        guard onReadiums else {
+            readerLog.notice("jump \(jump, privacy: .public): the page's own \(Self.placeTag(scripts), privacy: .public) is off Readium's \(Self.placeTag(here), privacy: .public), and the scroll view isn't there yet; it is put there")
+            return await landingOnScreen(scripts, move: move, his: his) ?? scripts
+        }
         _ = await landingOnScreen(here, move: move, his: his)
         return nil
+    }
+
+    /// The scroll view's screen holds `place`; true when it can't be read, or `place` says no more than its file.
+    private func screenHolds(_ place: Locator) -> Bool {
+        guard keeper.reflowing == nil, let at = place.locations.progression, let screen = page?.screenNow() else { return true }
+        guard ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        if let down = screen.down { return down.shows(at) }
+        return ScreenPageGeometry.holds(progression: at, scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft,
+                                        viewportWidth: screen.viewportWidth)
     }
 
     /// Sends the page to `place` under its own veil, for his move `move`, and keeps where it lands as his.

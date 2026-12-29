@@ -725,6 +725,47 @@ final class ScriptedPage: ReaderPage {
         f.model.close()
     }
 
+    /// Two jumps in one chapter, the second as the first lands (anyhoo#1608): the page has gone to the second's place, Readium
+    /// still names the first's, and the scroll view is on the first's page or on the one before both. He ends on the second's.
+    @Test(arguments: [true, false]) func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(screenOnTheFirsts: Bool) async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        let before = place(0.5), first = place(0.2), second = place(0.8)
+        f.page.currentLocation = before
+        f.page.screen = f.page.screenShowing(before)
+        await f.model.locationDidChange(before)
+        f.page.holdsJumps = true
+        let overtaken = Task { await f.model.go(to: first, rememberBack: true) }
+        for _ in 0..<400 where f.page.jumps.last?.locations.progression != 0.2 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.page.jumps.last?.locations.progression == 0.2, "setup: the first jump was never sent")
+        f.page.holdsJumps = false
+        f.page.readiumStaysPut = true
+        f.page.screenStaysPut = true
+        f.page.onGo = { [weak page = f.page] in
+            guard let page else { return }
+            page.currentLocation = first
+            if screenOnTheFirsts { page.screen = page.screenShowing(first) }
+        }
+        await f.model.go(to: second, rememberBack: true)
+        var screen = try #require(f.page.screen)
+        #expect(ScriptedPage.shows(second, on: screen),
+                "the scroll view was put on \(f.page.screenPlacements.map(ReaderModel.placeTag)), not where he went")
+        // The first jump comes back at last, then Readium names each page, the first's one late.
+        f.page.onGo = nil
+        f.page.releaseJumps()
+        await overtaken.value
+        await f.model.locationDidChange(first)
+        f.page.currentLocation = second
+        await f.model.locationDidChange(second)
+        screen = try #require(f.page.screen)
+        #expect(ScriptedPage.shows(second, on: screen), "the first jump, back late, took him to its place")
+        let saved = f.app.library.book(Self.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        #expect(saved?.locations.progression == 0.8, "saved \(saved.map(ReaderModel.placeTag) ?? "nothing"), not where he went")
+        f.model.close()
+    }
+
     /// The common case costs nothing: a scroll view already on the jump's page is never put there or waited for.
     @Test func aJumpWhoseScreenFollowsIsLeftAlone() async throws {
         let f = try await Self.make(remote: { _, _ in nil })

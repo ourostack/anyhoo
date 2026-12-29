@@ -1421,7 +1421,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// with the scroll view never moved, at 0 of 13940 pt (PR run 47817842620, gatefold#1140). It waits for the
     /// agreement again instead (`screenWhenSized`, on KVO, nothing polled), and says false if the screen still can't be
     /// read.
+    /// A move of his while it waited owns the page: the scroll view is left where that move has it (anyhoo#1608).
     func bringScreen(to place: Locator) async -> Bool {
+        let steps = weakModel?.hisSteps
         // Put on a spread by the page's own width only (gatefold#1079).
         await screenTakesThePagesWidth()
         #if DEBUG
@@ -1434,7 +1436,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("screen: bringScreen read no screen once the scroll view took the page's width, nor within \(Self.landingScreenWait, privacy: .public); it never came")
             return false
         }
-        guard ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        guard weakModel?.hisSteps == steps, ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
         // His words' spread is the one that holds them, on its left page or its right (`ScreenPageGeometry.holds`).
         let shows: @MainActor () -> Bool = { [weak self] in
             guard let self, let now = self.screenNow() else { return false }

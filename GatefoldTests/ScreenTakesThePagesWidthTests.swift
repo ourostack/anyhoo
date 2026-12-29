@@ -134,6 +134,19 @@ import WebKit
                     "the scroll view was put at \(Int(left)) of \(Int(pageWidth)) pt, not on his words' screen 6 (at \(Int(progression * pageWidth)) pt)")
         }
     }
+
+    /// anyhoo#1608: he moves on while an earlier jump's landing waits for the page's width. The scroll view is his newest
+    /// move's, and the landing leaves it alone.
+    @Test func aLandingHeHasMovedOnFromNeverMovesTheScrollView() async throws {
+        try await onALongChapter { host, scroll, _, place in
+            let before = Double(scroll.contentOffset.x)
+            host.afterTheScreenTookThePagesWidthForTest = { [weak host] in host?.weakModel?.userTurnedPage() }
+            defer { host.afterTheScreenTookThePagesWidthForTest = nil }
+            let came = await host.bringScreen(to: place)
+            #expect(!came, "a landing he had moved on from said the screen came")
+            #expect(Double(scroll.contentOffset.x) == before, "it moved the scroll view from \(before) to \(scroll.contentOffset.x) pt")
+        }
+    }
 }
 
 /// How many times a unit test's hook ran.
