@@ -517,7 +517,8 @@ import WebKit
         let run = try await Self.jump(rig, until: { host.lastResortShown != nil }, seconds: 150, skipsBlankLimit: true, skipsReloadLimit: true)
         try #require(run.done, "the last resort showed the chapter within 150 s; screen \(host.screenForTest)")
         try #require(!host.aLoadSaysItDidntForTest, "the wait for the message ran out before the last resort, so this shows nothing")
-        try #require(await Self.waitFor(40) { host.aLoadSaysItDidntForTest }, "the load's wait for the message ran out")
+        let ranOut = await Self.waitFor(40) { host.aLoadSaysItDidntForTest }
+        try #require(ranOut, "the load's wait for the message ran out within 40 s")
         #expect(!host.loadMessageUpForTest, "\"This page didn't load\" came up over words he was reading")
     }
 
