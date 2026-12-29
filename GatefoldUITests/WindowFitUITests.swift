@@ -66,7 +66,7 @@ final class WindowFitUITests: XCTestCase {
         XCTAssertTrue(fine.waitForExistence(timeout: 10), "\(shape): the panel opened")
         sleep(1)
         inside(el("appearance.panel"), "the panel", shape)
-        // The home indicator's room is 20 pt on an iPad and more on a phone. The reader read it as 0 (#1654).
+        // The home indicator takes 20 pt on an iPad, and at least that on an iPhone. The reader read it as 0 (#1654).
         let foot = app.windows.firstMatch.frame.maxY - el("appearance.panel").frame.maxY
         XCTAssertGreaterThanOrEqual(foot, 19.5, "\(shape): the panel stands \(foot) pt up, on the home indicator")
         if !fine.isHittable { el("appearance.panel").swipeUp() }

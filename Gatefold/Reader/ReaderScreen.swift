@@ -115,8 +115,10 @@ struct ReaderScreen: View {
             // a Dynamic Island leaves the safe area but stays among the occlusions (the 6.9" iPhone's
             // island sat on the catch-up offer). On an iPhone the island isn't an occlusion, so the slip
             // also keeps below the status bar's room as last seen in portrait.
-            let slipWidth = min(proxy.size.width - 32 - clearance.leading - clearance.trailing, 460)
-            let slipX = layout.gutter.map { g in g.maxX + (proxy.size.width - g.maxX - slipWidth) / 2 } ?? (proxy.size.width - slipWidth) / 2
+            // Over a spread it stands in the right page, clear of a sideways iPhone's camera side (#1654).
+            let slipRoom = layout.gutter.map { proxy.size.width - $0.maxX - edges.trailing } ?? proxy.size.width
+            let slipWidth = min(slipRoom - 32, proxy.size.width - 32 - max(edges.leading, clearance.leading) - max(edges.trailing, clearance.trailing), 460)
+            let slipX = (layout.gutter?.maxX ?? 0) + (slipRoom - slipWidth) / 2
             // From the report as it comes: an iPad's strip is there with the status bar hidden too, and would push the
             // page down for nothing.
             let slipTop = PageSafeArea.slipTop(safeTop: ReaderChrome.StatusRoom.slipSafeTop(ReaderChrome.topRoom, size: proxy.size), occlusions: Self.occlusions(in: proxy, statusBarDrawn: statusBarDrawn), span: slipX...(slipX + max(1, slipWidth)))
@@ -201,7 +203,7 @@ struct ReaderScreen: View {
                     SettingsPanel(model: model, width: proxy.size.width) { showAppearance = false }
                         // VoiceOver's scrub puts it away, as it does a sheet: nothing beside the panel is there to tap.
                         .accessibilityAction(.escape) { showAppearance = false }
-                        .frame(maxWidth: 560)
+                        .frame(maxWidth: ReaderChrome.panelWidth)
                         // A height cap takes all the room it's offered, so its own alignment decides
                         // where the panel sits in it: the foot (build 14 centred it, mid-screen on the
                         // folded Duo, 120 pt above the screen's foot).

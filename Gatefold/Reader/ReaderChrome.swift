@@ -68,7 +68,8 @@ struct ReaderChrome: View {
                     if layout.posture == .tabletop {
                         TabletopDeck(model: model, showAppearance: $showAppearance, showContents: $showContents)
                     } else {
-                        bottomBar
+                        // Under a panel as wide as the screen, only the buttons' feet would show.
+                        bottomBar.opacity(showAppearance && screen.width <= Self.panelWidth + 32 ? 0 : 1)
                     }
                 }
         }
@@ -83,6 +84,8 @@ struct ReaderChrome: View {
 
     /// The least room above anything at the screen's top.
     static let topRoom: CGFloat = 12
+    /// The widest Your Page gets.
+    static let panelWidth: CGFloat = 560
 
     /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
     /// reader ignores the safe area, so its layout can't read the camera's side: a phone over twice as wide as it is tall
