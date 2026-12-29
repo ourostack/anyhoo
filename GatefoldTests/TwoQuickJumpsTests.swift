@@ -284,25 +284,28 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(first, "the page the link opened wasn't kept")
     }
 
-    /// The same with Back as the second move, to partway into a chapter or to a chapter's start (#1561).
-    @Test(arguments: [0.4, 0]) func aBackThatNeverGoesLeavesTheLinksFirstPage(from progression: Double) async throws {
+    /// The same with Back as the second move (#1561): one to a chapter's start is refused, and one to partway into a chapter
+    /// gives up after a touch, which leaves the page to be kept only once Back is over.
+    @Test(.timeLimit(.minutes(1)), arguments: [0.42, 0]) func aBackThatNeverGoesLeavesTheLinksFirstPage(from progression: Double) async throws {
         let o = try await open()
         defer { o.model.close() }
         let left = try o.place(5, progression)
-        if progression == 0 {
-            o.model.noteInteraction()
-            await o.reports(left)
-        }
+        o.model.noteInteraction()
+        await o.reports(left)
         try await o.expectSaved(left, "setup: the page he follows the link from is kept")
         let first = try o.place(14, 0)
         await o.model.follow(ReadiumShared.Link(href: first.href.string + "#spot", mediaType: .xhtml))
         await o.reports(first)
         o.page.holds = true
         o.page.takes = false
-        o.model.backBeat = { await Task.yield() }
         let back = Task { await o.model.goBack() }
         try await o.untilHeld()
-        try #require(!o.isSaved(first), "the file's start was kept before Back was refused, so nothing is tested")
+        if progression > 0 {
+            o.model.noteInteraction()
+            o.model.backBeat = { await Task.yield() }
+            while !o.model.backGaveUp { await Task.yield() }
+        }
+        try #require(!o.isSaved(first), "the file's start was kept before Back was over, so nothing is tested")
         o.page.release()
         await back.value
         try await o.expectSaved(first, "the page the link opened wasn't kept")
