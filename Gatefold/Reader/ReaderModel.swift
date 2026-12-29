@@ -4984,6 +4984,10 @@ final class ReaderModel {
                 position: exact.map { var p = $0; p.totalProgression = reported.locations.totalProgression ?? p.totalProgression; return p },
                 at: now
             )
+            // A link's target, written with no words as he left, dropped what he picked on this spread (`recordPlace`).
+            if here.text.highlight != nil, jumpOnSpread != nil, app.library.book(bookID)?.picked == nil {
+                Task { [weak self] in await self?.keepPicked() }
+            }
         }
         refreshBookmarkState(await page?.visibleRange())
         // Not while Back's trip lands on it: that one's way back replaces it when the jump is done.

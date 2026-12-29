@@ -555,6 +555,41 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(book.id)?.picked == nil)
     }
 
+    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported }
+    /// The app goes inactive as a link's page, its heading on the right-hand side, waits to be kept: the target written then
+    /// has no words, and drops the heading. Back on that page, a reopen on one page still has it (#1561).
+    @Test(.timeLimit(.minutes(1)), arguments: Return.allCases) func aLinksHeadingOutlivesAnInactiveMoment(_ how: Return) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        let start = file.copy(locations: { $0.progression = 0 }), id = ReaderSyncTests.frankenstein.fastHash
+        model.linksPlaceGraceLooks = .max
+        (page.element, page.firstWords, page.showsTwoPages) = (0.2, 0.15, true)
+        page.picked = PickedFound(p: 0.2, words: Self.pickedWords)
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: start)
+        await jump.value
+        await model.chosenEntryRead?.value
+        await model.locationDidChange(start)
+        try await until { app.library.book(id)?.picked != nil }
+        try #require(app.library.book(id)?.picked != nil, "setup: the heading was never saved")
+
+        await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving owed no place"))
+        try #require(app.library.book(id)?.picked == nil, "setup: leaving kept the heading, so nothing is tested")
+        switch how {
+        case .pageKept: model.linksPlaceGraceLooks = 2
+        case .spotReported:
+            let spot = file.copy(locations: { $0.progression = 0.15 })
+            page.currentLocation = spot
+            await model.locationDidChange(spot)
+        }
+        try await until { app.library.book(id)?.picked != nil }
+        let picked = try #require(app.library.book(id)?.picked, "a reopen on one page would show the page before the heading")
+        #expect(picked.isBeside(app.library.book(id)?.locatorJSON))
+        #expect(try Locator(jsonString: picked.locatorJSON)?.locations.progression == 0.2)
+    }
+
     nonisolated enum Next: String, CaseIterable { case turn, jump }
     /// His next move leaves what he picked behind, even to a place that begins with the same words, as a file's first page
     /// and its first spread do: a reopen shows the page he went to.
