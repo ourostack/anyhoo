@@ -555,6 +555,54 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(book.id)?.picked == nil)
     }
 
+    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported, leftTwice, movedOn }
+    /// The app goes inactive as a link's page, its heading on the right-hand side, waits to be kept: the target written then
+    /// has no words, and drops the heading. Back on that page, a reopen on one page still has it; on another page, it doesn't
+    /// (#1561).
+    @Test(.timeLimit(.minutes(1)), arguments: Return.allCases) func aLinksHeadingOutlivesAnInactiveMoment(_ how: Return) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        let start = file.copy(locations: { $0.progression = 0 }), id = ReaderSyncTests.frankenstein.fastHash
+        model.linksPlaceGraceLooks = .max
+        (page.element, page.firstWords, page.showsTwoPages) = (0.2, 0.15, true)
+        page.picked = PickedFound(p: 0.2, words: Self.pickedWords)
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        if how == .leftTwice {
+            await model.chosenEntryRead?.value
+            await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving as it loads owed no place"))
+        }
+        page.land(naming: start)
+        await jump.value
+        await model.chosenEntryRead?.value
+        await model.locationDidChange(start)
+        try await until { app.library.book(id)?.picked != nil }
+        try #require(app.library.book(id)?.picked != nil, "setup: the heading was never saved")
+
+        await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving owed no place"))
+        try #require(app.library.book(id)?.picked == nil, "setup: leaving kept the heading, so nothing is tested")
+        if how == .spotReported || how == .movedOn {
+            let at = how == .movedOn ? 0.5 : 0.15
+            let spot = file.copy(locations: { $0.progression = at })
+            (page.currentLocation, page.firstWords) = (spot, at)
+            await model.locationDidChange(spot)
+        }
+        if how == .movedOn {
+            try await until { savedPlace(app)?.text.highlight != nil }
+            try #require(savedPlace(app)?.locations.progression == 0.5, "setup: the page he went to was never saved")
+            #expect(app.library.book(id)?.picked == nil, "a reopen on one page would go back to a heading he has left")
+            return
+        }
+        // The page shows the heading, so the link's page is kept, as it is about two seconds after the link.
+        page.screen = ScreenNow(path: file.href.string, scrollLeft: 1500, scrollWidth: 10_000, viewportWidth: 500)
+        model.linksPlaceGraceLooks = 2
+        try await until { app.library.book(id)?.picked != nil }
+        let picked = try #require(app.library.book(id)?.picked, "a reopen on one page would show the page before the heading")
+        #expect(picked.isBeside(app.library.book(id)?.locatorJSON))
+        #expect(try Locator(jsonString: picked.locatorJSON).locations.progression == 0.2)
+    }
+
     nonisolated enum Next: String, CaseIterable { case turn, jump }
     /// His next move leaves what he picked behind, even to a place that begins with the same words, as a file's first page
     /// and its first spread do: a reopen shows the page he went to.
@@ -598,13 +646,16 @@ private final class HeldJumpPage: ReaderPage {
         #expect(saved?.picked == nil, "a reopen would show what he picked before")
     }
 
-    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
+    nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, namedAtItsStart, notLaidOutYet }
     /// A link's jump is back while its chapter still loads, or before the chapter is laid out: its heading is found once the
     /// chapter is on the page, and folding shows it.
     @Test(.timeLimit(.minutes(1)), arguments: Arrival.allCases) func aLinksHeadingInASlowChapterIsWhatOnePageShows(_ arrival: Arrival) async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
-        let (entry, file) = try await entry(model, page)
+        let (entry, loaded) = try await entry(model, page)
+        // Else a page named only at its file's start is read after two seconds anyway.
+        model.linksPlaceGraceLooks = .max
+        let file = arrival == .namedAtItsStart ? loaded.copy(locations: { $0.progression = 0 }) : loaded
         page.showsTwoPages = true
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
@@ -620,6 +671,7 @@ private final class HeldJumpPage: ReaderPage {
         let readsBefore = page.elementReads
         await model.locationDidChange(file)
         try await until { page.elementReads > readsBefore }
+        try #require(page.elementReads > readsBefore, "the chapter's words weren't taken as it was named")
         for _ in 0..<20 { await Task.yield() }
         try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
         page.showsTwoPages = false
@@ -1010,15 +1062,35 @@ private final class HeldJumpPage: ReaderPage {
         return (jump, target)
     }
 
+    /// The same for a link to a spot at or near the start of his chapter (anyhoo#1561).
+    private func aHungLinkInHisChapter(_ model: ReaderModel, _ page: HeldJumpPage, landingAt landing: Double) async throws -> (Task<Void, Never>, Locator) {
+        let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        try #require((old.locations.progression ?? 0) > landing + 0.1, "setup: he is well past the link's spot")
+        let target = old.copy(locations: { $0.progression = landing; $0.position = nil })
+        page.element = landing
+        model.linksPlaceGraceLooks = 0
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(old.href.string)#chap04", mediaType: .xhtml)) }
+        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the link's jump is past its veil")
+        await model.chosenEntryRead?.value
+        return (jump, target)
+    }
+
     /// It hangs, a layout change ends and names his page by its new boundary, and then it lands, Readium's report of it
     /// coming before its go returns or after. The boundary is never his place; the jump's is, and the next layout change
     /// keeps that page.
-    @Test(.timeLimit(.minutes(1)), arguments: Report.allCases) func aHungJumpThatLandsAfterALayoutChangeIsKept(_ report: Report) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: Report.allCases, [nil, 0.05, 0] as [Double?])
+    func aHungJumpThatLandsAfterALayoutChangeIsKept(_ report: Report, linkLandsAt: Double?) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
         model.reflowReportWindow = 0
         let words = try #require(model.keeper.anchor), savedBefore = savedPlace(app)?.locations.progression
-        let (jump, target) = try await aHungJumpInHisChapter(model, page)
+        let jump: Task<Void, Never>, target: Locator
+        if let linkLandsAt {
+            (jump, target) = try await aHungLinkInHisChapter(model, page, landingAt: linkLandsAt)
+        } else {
+            (jump, target) = try await aHungJumpInHisChapter(model, page)
+        }
         beginReflow(model)
         let putsBack = startRestore(model)
         #expect(putsBack == words, "the layout change didn't put his words back")
@@ -1039,7 +1111,7 @@ private final class HeldJumpPage: ReaderPage {
             await model.locationDidChange(target)
             #expect(model.keeper.anchor?.progression == to, "the jump's own report was taken for the layout's")
         }
-        page.land()
+        page.land(naming: target)
         await jump.value
         if report == .afterItsGoReturns { await model.locationDidChange(target) }
         try await until { savedPlace(app)?.locations.progression == to }
