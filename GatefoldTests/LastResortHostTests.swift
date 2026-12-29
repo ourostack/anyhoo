@@ -526,7 +526,8 @@ import WebKit
     /// again (gatefold#1620).
     @Test(.timeLimit(.minutes(5)), .noPageCount) func aBlankPageTheLastResortShowedKeepsTheMessage() async throws {
         let rig = try await Self.rig("last-resort-blank")
-        BookOpener.unansweredChapterForTest.withLock { $0 = Self.chapterFile }
+        let file = Self.chapterFile
+        BookOpener.unansweredChapterForTest.withLock { $0 = file }
         defer {
             BookOpener.unansweredChapterForTest.withLock { $0 = nil }
             rig.model.close()
