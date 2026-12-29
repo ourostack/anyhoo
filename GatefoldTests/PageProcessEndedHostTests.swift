@@ -321,21 +321,25 @@ import WebKit
     }
 
     /// In slide a turn waits for the chapter in front to load. One whose load fails never will, and Readium leaves its
-    /// spinner up: his next turn leaves it (anyhoo#1663).
+    /// spinner up: his next turn leaves it (anyhoo#1663). He turns to it: after a jump Readium itself takes no turn until
+    /// the chapter has loaded.
     @Test(.timeLimit(.minutes(5)), .noPageCount) func inSlideATurnWaitsForAChapterUntilItsLoadFails() async throws {
         let rig = try await LastResortHostTests.rig("slide-failed-load")
         defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
-        let host = rig.host, page = host.navigator, file = "909196632077550380_1342-h-9.htm.html"
+        let host = rig.host, page = host.navigator
         rig.model.setPreferences { $0.pageTurn = .slide }
         host.stalledLoadsStayForTest = true
         func inFront() -> WKWebView? { ReaderHostController.webViewOnScreen(in: page.view) }
+        func loading() -> Bool { host.showsLoadingSign && page.spreadLoads.contains { $0.webView === inFront() && !$0.isLoaded } }
+        let cover = inFront()
         BookOpener.holdStylesheets()
-        Task { await rig.model.go(to: rig.entry) }
         var guardEnds = ContinuousClock.now + .seconds(60)
-        while rig.model.jumpsPastTheVeil == 0 || host.jumpUnderWay || inFront()?.url?.lastPathComponent != file || !host.showsLoadingSign,
-              ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        while inFront() === cover || !loading() || page.isNavigating || host.isTurningForTest, ContinuousClock.now < guardEnds {
+            if inFront() === cover, !host.isTurningForTest { _ = host.turn(forward: true) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let web = try #require(inFront(), "setup: a chapter is in front")
-        try #require(web.url?.lastPathComponent == file && host.showsLoadingSign, "setup: his chapter is in front, still loading")
+        try #require(web !== cover && loading() && !page.isNavigating, "setup: the chapter after the cover is in front, still loading")
 
         _ = host.turn(forward: true)
         try await Task.sleep(for: .seconds(3))
@@ -343,7 +347,7 @@ import WebKit
 
         web.stopLoading()
         try await Task.sleep(for: .seconds(1))
-        try #require(inFront() === web && host.showsLoadingSign, "setup: the failed chapter is in front, its spinner still up")
+        try #require(inFront() === web && loading() && !page.isNavigating, "setup: the failed chapter is in front, its spinner still up")
         _ = host.turn(forward: true)
         guardEnds = ContinuousClock.now + .seconds(20)
         while inFront() === web, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
