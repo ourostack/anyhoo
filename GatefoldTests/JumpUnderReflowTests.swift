@@ -230,10 +230,13 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     nonisolated enum Named: String, CaseIterable { case duringTheLayout, afterIt }
+    /// A refused Contents entry is sent again, so it has no case of its own.
+    nonisolated enum InHisChapter: String, CaseIterable { case placeLands, placeRefused, linkLands, linkRefused, entryLands }
     /// A jump within his chapter, still out as he turns the iPad: the layout names the page he is leaving, at its new
     /// boundary, and that is never the jump's place (anyhoo#1502). Landed, its own page is saved; refused, his words are.
-    @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, [true, false])
-    func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, lands: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, InHisChapter.allCases)
+    func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, _ kind: InHisChapter) async throws {
+        let lands = kind != .placeRefused && kind != .linkRefused
         let (model, page, app) = try await open()
         defer { model.close() }
         let here = try #require(page.currentLocation)
@@ -244,14 +247,27 @@ private final class HeldJumpPage: ReaderPage {
         let to = at > 0.5 ? at - 0.4 : at + 0.4
         let target = here.copy(locations: { $0.progression = to; $0.position = nil })
         let boundary = here.copy(locations: { $0.progression = max(0, at - 0.01); $0.position = nil })
-        let jump = Task { await model.go(to: target, rememberBack: true) }
+        // Reports past the time in which any report is the layout's.
+        model.reflowReportWindow = 0
+        page.element = to
+        let link = ReadiumShared.Link(href: "\(here.href.string)#partway", mediaType: .xhtml)
+        let jump = Task {
+            switch kind {
+            case .placeLands, .placeRefused: await model.go(to: target, rememberBack: true)
+            case .linkLands, .linkRefused: await model.follow(link)
+            case .entryLands: await model.go(to: TOCEntry(id: 902, title: "Partway", level: 0, link: link, progression: 0.4))
+            }
+        }
         try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the jump is out")
+        page.landsAtOnce = true
         beginReflow(model)
         page.currentLocation = boundary
         if named == .duringTheLayout { await model.locationDidChange(boundary) }
         _ = startRestore(model)
         if named == .afterIt { await model.locationDidChange(boundary) }
         try await Task.sleep(for: .milliseconds(300))
+        #expect(savedPlace(app)?.locations.progression == before?.locations.progression, "the page he is leaving was saved with the jump still out")
         if lands {
             page.land(naming: target)
             await model.locationDidChange(target)
@@ -259,6 +275,7 @@ private final class HeldJumpPage: ReaderPage {
             page.refuse()
         }
         await jump.value
+        if lands { try await until { savedPlace(app)?.locations.progression == to } }
         try await Task.sleep(for: .milliseconds(600))
         let saved = savedPlace(app)
         if lands {
