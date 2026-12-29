@@ -121,14 +121,14 @@ final class LateReportPage: ReaderPage {
         }
     }
 
-    /// The book open partway into its sixth file, that place kept.
-    private func open() async throws -> Opened {
+    /// The book open partway into its sixth file, that place kept. `fixed`: with the pages of a fixed-layout one.
+    private func open(fixed: Bool = false) async throws -> Opened {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
         let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "two-quick-jumps-\(UUID().uuidString)"))
         await app.library.refresh()
-        let publication = try await ReaderSyncTests.publication()
+        let publication = fixed ? try await BookOpener.shared.open(try FacingPagesBook.write()) : try await ReaderSyncTests.publication()
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
         let start = Locator(href: try #require(AnyURL(string: publication.readingOrder[5].url().string)), mediaType: .xhtml,
                             locations: .init(progression: 0.4, totalProgression: 0.2))
@@ -347,6 +347,7 @@ final class LateReportPage: ReaderPage {
         o.model.noteInteraction()
         o.page.isTurning = true
         o.page.currentLocation = turned
+        o.page.screen = ScreenNow(path: "/\(link.href.prefix { $0 != "#" })", scrollLeft: (away + 0.05) * 40_000, scrollWidth: 40_000, viewportWidth: 400)
         o.model.turnMovedBeneath()
         o.model.close()
         try await o.expectSaved(turned, "leaving didn't keep the page his tap turned to")
@@ -624,6 +625,24 @@ final class LateReportPage: ReaderPage {
         o.page.release()
         await jump.value
         try await o.expectSaved(first, "the facing pages he is on weren't kept")
+    }
+
+    /// A jump to a page, then at once a Contents entry inside that page. A fixed-layout page is one place, so its report is his
+    /// place though nothing says where in it the entry is, and leaving at once keeps it.
+    @Test func aContentsEntryInsideAFixedPageHeJustWentToIsSaved() async throws {
+        let o = try await open(fixed: true)
+        defer { o.model.close() }
+        try #require(!o.model.isReflowable, "setup: the book isn't a fixed layout")
+        let shown = try o.place(7, 0)
+        o.page.answersPageRange = false
+        o.page.spread = [shown.href.string, try o.place(8, 0).href.string]
+        await o.model.go(to: shown, rememberBack: true)
+        let file = o.publication.readingOrder[7]
+        await o.model.go(to: TOCEntry(id: 904, title: "Inside", level: 0,
+                                      link: ReadiumShared.Link(href: "\(file.href)#inside", mediaType: file.mediaType), progression: 0.7))
+        await o.reports(shown)
+        o.model.close()
+        try await o.expectSaved(shown, "the page he went to wasn't kept")
     }
 
     // MARK: A layout change while the jumps are out

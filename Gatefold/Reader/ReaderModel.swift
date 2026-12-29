@@ -2145,9 +2145,9 @@ final class ReaderModel {
 
     /// His newest jump and one he overtook go to the same file, and where in it one of them goes isn't known: a link names
     /// its spot, and the place read for it from the file's text can be a page off. No report there tells whose page it is,
-    /// so the page on screen once it stands is kept (`keepPageOnceShown`, anyhoo#1573).
+    /// so the page on screen once it stands is kept (`keepPageOnceShown`, anyhoo#1573). A fixed-layout page is one place.
     private var sharesItsFileUnplaced: Bool {
-        guard let jump = awaitedJump, jump.move == moves, !jump.namesItsPage, let href = jump.href else { return false }
+        guard isReflowable, let jump = awaitedJump, jump.move == moves, !jump.namesItsPage, let href = jump.href else { return false }
         let overtaken = overtakenTargets.filter { ContentsIndex.sameResource($0.href, href) }
         return !overtaken.isEmpty && (placeInItsFile(of: jump) == nil || overtaken.contains { $0.progression == nil })
     }
