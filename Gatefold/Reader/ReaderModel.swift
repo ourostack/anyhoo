@@ -6873,11 +6873,10 @@ final class ReaderModel {
         // its own report, and no fold brings the heading back. One that springs back has no report, so it is waited for.
         let ends = ContinuousClock.now + .seconds(2)
         while !isUntouched(since: picked), !screenShows(heading) {
-            guard ContinuousClock.now < ends else {
-                if hisJump?.count == picked.asked { hisJump = nil }
-                if jumpOnSpread?.count == picked.asked { jumpOnSpread = nil }
-                return false
-            }
+            // At once: he can fold during the wait. Sprung back, `findPicked` keeps it again.
+            if hisJump?.count == picked.asked { hisJump = nil }
+            if jumpOnSpread?.count == picked.asked { jumpOnSpread = nil }
+            guard ContinuousClock.now < ends else { return false }
             try? await Task.sleep(for: .milliseconds(50))
             guard current() else { return true }
         }
