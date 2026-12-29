@@ -229,6 +229,113 @@ private final class HeldJumpPage: ReaderPage {
         #expect(putsBack?.progression == target.locations.progression)
     }
 
+    nonisolated enum Named: String, CaseIterable { case duringTheLayout, afterIt }
+    /// A refused Contents entry is sent again, so it has no case of its own.
+    nonisolated enum InHisChapter: String, CaseIterable { case placeLands, placeRefused, linkLands, linkRefused, linkNamedFirst, entryLands }
+    /// A jump within his chapter, still out as he turns the iPad: the layout names the page he is leaving, at its new
+    /// boundary, and that is never the jump's place (anyhoo#1502). Landed, its own page is saved; refused, his words are.
+    @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, InHisChapter.allCases)
+    func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, _ kind: InHisChapter) async throws {
+        let lands = kind != .placeRefused && kind != .linkRefused
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let here = try #require(page.currentLocation)
+        let at = try #require(here.locations.progression)
+        // Off his boundary, so the opening is known to be kept with its words.
+        await model.captureAnchor()
+        let before = savedPlace(app)
+        let to = at > 0.5 ? at - 0.4 : at + 0.4
+        let target = here.copy(locations: { $0.progression = to; $0.position = nil })
+        let boundary = here.copy(locations: { $0.progression = max(0, at - 0.01); $0.position = nil })
+        // Reports past the time in which any report is the layout's.
+        model.reflowReportWindow = 0
+        page.element = to
+        // The link's name isn't in the file, so only the screen tells how much of it a page holds.
+        page.screen = ScreenNow(path: here.href.string, scrollLeft: boundary.locations.progression! * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+        let link = ReadiumShared.Link(href: "\(here.href.string)#partway", mediaType: .xhtml)
+        let jump = Task {
+            switch kind {
+            case .placeLands, .placeRefused: await model.go(to: target, rememberBack: true)
+            case .linkLands, .linkRefused, .linkNamedFirst: await model.follow(link)
+            case .entryLands: await model.go(to: TOCEntry(id: 902, title: "Partway", level: 0, link: link, progression: 0.4))
+            }
+        }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the jump is out")
+        page.landsAtOnce = true
+        beginReflow(model)
+        page.currentLocation = boundary
+        if named == .duringTheLayout { await model.locationDidChange(boundary) }
+        _ = startRestore(model)
+        if named == .afterIt { await model.locationDidChange(boundary) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(savedPlace(app)?.locations.progression == before?.locations.progression, "the page he is leaving was saved with the jump still out")
+        if lands {
+            page.screen = ScreenNow(path: here.href.string, scrollLeft: to * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+            if kind == .linkNamedFirst {
+                // The link's page is up and named, and its go may never return: nothing else would save it.
+                page.currentLocation = target
+                await model.locationDidChange(target)
+                try await until { savedPlace(app)?.locations.progression == to }
+                #expect(savedPlace(app)?.locations.progression == to, "the link's own page wasn't saved with its go still out")
+            }
+            page.land(naming: target)
+            await model.locationDidChange(target)
+        } else {
+            page.refuse()
+        }
+        await jump.value
+        if lands { try await until { savedPlace(app)?.locations.progression == to } }
+        try await Task.sleep(for: .milliseconds(600))
+        let saved = savedPlace(app)
+        if lands {
+            #expect(saved?.locations.progression == to, "the page he left was saved as the jump's: \(saved?.locations.progression ?? -1), left \(at), asked for \(to)")
+        } else {
+            #expect(saved?.locations.progression == before?.locations.progression && saved?.text.highlight == before?.text.highlight,
+                    "a refused jump changed his place from \(before?.locations.progression ?? -1) to \(saved?.locations.progression ?? -1)")
+        }
+    }
+
+    /// Readium still names a page he has left as he follows a link, and the link goes to just before that page: the link's
+    /// own page is saved, not taken for the page he left (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkFromAPageReadiumHasntNamedYetIsSavedOnItsOwnPage(overtakes: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let named = try #require(page.currentLocation)
+        let at = try #require(named.locations.progression)
+        try #require(at > 0.01, "setup: a page before the one Readium names")
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        func show(_ at: Double) { page.screen = ScreenNow(path: named.href.string, scrollLeft: at * 10_000, scrollWidth: 10_000, viewportWidth: 300) }
+        var first: Task<Void, Never>?
+        if overtakes {
+            // A jump to another chapter from that page, while it was still on screen, hasn't come back.
+            show(at)
+            let other = try #require(model.publication.readingOrder.last { !ContentsIndex.sameResource($0.url().string, named.href.string) })
+            first = Task { await model.follow(other) }
+            try await until { page.out == 1 }
+            await model.locationDidChange(named)
+        }
+        show(at > 0.5 ? at - 0.4 : at + 0.4)
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(named.href.string)#partway", mediaType: .xhtml)) }
+        let out = overtakes ? 2 : 1
+        try await until { page.out == out }
+        try #require(page.out == out, "setup: the link is out")
+        page.landsAtOnce = true
+        beginReflow(model)
+        _ = startRestore(model)
+        let its = named.copy(locations: { $0.progression = at - 0.01; $0.position = nil })
+        show(at - 0.01)
+        page.currentLocation = its
+        await model.locationDidChange(its)
+        try await until { savedPlace(app)?.locations.progression == at - 0.01 }
+        #expect(savedPlace(app)?.locations.progression == at - 0.01, "the link's page was taken for the page he left")
+        if overtakes { page.refuse() }
+        page.land(naming: its)
+        await first?.value
+        await jump.value
+    }
+
     /// The layout's own report of the page he is leaving, after the restore gave way and with the jump still out: it is
     /// neither his anchor nor the jump's place.
     @Test(.timeLimit(.minutes(1))) func aLayoutReportOfThePageHeIsLeavingIsNeverKeptAsTheJumps() async throws {

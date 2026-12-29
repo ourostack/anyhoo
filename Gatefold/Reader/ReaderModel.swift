@@ -2105,6 +2105,8 @@ final class ReaderModel {
         var turnedSwipeAway = false
         /// The page last reported as his before it, never an overtaken jump's.
         let from: Locator?
+        /// The screen showed `from` as he asked: Readium can still name a page he has left.
+        let fromWasShown: Bool
         /// He asked for it on a page he had just turned to, not kept yet.
         let followsTurn: Bool
         /// The reflows begun by then, and whether one was under way.
@@ -2132,9 +2134,10 @@ final class ReaderModel {
         let same = before.flatMap { $0.move == moves ? $0 : nil }
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
+        let from = same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
-                                  from: same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
+                                  from: from, fromWasShown: same?.fromWasShown ?? (from.map(screenShows) == true),
                                   followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
@@ -2169,10 +2172,25 @@ final class ReaderModel {
         if sharesItsFileUnplaced { return !isJumpsFileStart(l) && !isLinksFileStart(l) }
         guard let at = l.locations.progression else { return false }
         guard let target = placeInItsFile(of: jump) else {
+            if isRelaid(since: jump), jump.fromWasShown, let from = jump.from, holds(l, thePlaceHeLeft: from) { return true }
             return pagesLeft.contains { Self.samePage($0, l) }
         }
         let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression) } + overtakenTargets
         return earlier.contains { ContentsIndex.sameResource($0.href, href) && abs(($0.progression ?? -1) - at) < abs(target - at) }
+    }
+
+    /// `l` is the page he followed a link from, laid out anew at another boundary (anyhoo#1502): the place he left is on the
+    /// screen that starts there. The link's spot, when read from the file's text, can only say it isn't: that can be far off.
+    /// The link's own page fits only within a screen before the place he left, and is looked at again once the link is back.
+    private func holds(_ l: Locator, thePlaceHeLeft from: Locator) -> Bool {
+        guard ContentsIndex.sameResource(l.href.string, from.href.string), let at = l.locations.progression,
+              let left = from.locations.progression, at <= left,
+              let screen = page?.screenNow() ?? page?.screenAsItIs(),
+              ScreenPageGeometry.document(screen.path, isChapter: l.href.string) else { return false }
+        let (shown, length) = screen.down.map { ($0.viewport, $0.length) } ?? (screen.viewportWidth, screen.scrollWidth)
+        guard length > 0, left < at + shown / length else { return false }
+        guard let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression else { return true }
+        return left - at < abs(spot - at)
     }
 
     /// Readium names two facing pages of a fixed layout by the first one's file: `l` names those, and `href` is the other.
