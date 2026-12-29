@@ -333,6 +333,14 @@ enum ReaderJS {
           }
           return JSON.stringify({ s: s, e: e, doc: location.pathname });
         },
+        standOnAPage: function () {
+          const se = document.scrollingElement, v = se.clientWidth, x = Math.abs(se.scrollLeft);
+          if (document.readyState !== "complete" || !v || se.scrollWidth <= v + 1) { return 0; }
+          const page = Math.floor((x + 2) / v) * v;
+          if (Math.abs(x - page) <= 2) { return 0; }
+          se.scrollLeft = se.scrollLeft < 0 ? -page : page;
+          return 1;
+        },
         // Where the page ends in the resource, as a progression (paginated and scrolled).
         pageEnd: function () {
           const se = document.scrollingElement;
@@ -1017,6 +1025,8 @@ enum ReaderJS {
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
+    /// 1 when the page was between two pages and is now on the one it began in, as Readium's `snapCurrentPosition` puts it.
+    static let standOnAPage = "window.gatefold ? window.gatefold.standOnAPage() : null"
 
     /// Readium's script reports where the page is on each scroll (`progressionChanged`); a scroll event with no scroll
     /// makes it report the page as it stands.

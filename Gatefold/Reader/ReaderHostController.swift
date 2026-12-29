@@ -3731,7 +3731,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             while current(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
             return
         }
-        let visible = await laidOutRange(within: .seconds(3), stillWanted: current)
+        await standOnAPage()
+        guard current() else { return }
+        var visible = await laidOutRange(within: .seconds(3), stillWanted: current)
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
         guard current() else { return }
@@ -3739,6 +3741,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         placingGeneration = generation
         await model.measureJumpAgain(stillWanted: current)
         if placingGeneration == generation { placingGeneration = -1 }
+        guard current() else { return }
+        await beforeRestoreJudgesForTest?()
+        if await standOnAPage(), let now = await visibleRange() { visible = now }
         guard current() else { return }
         // A place with no words is judged by the page's own columns, both ends, as a bare one is below: Readium can still
         // name the page from before the turn, and a range from there to this page's end held a heading pages back.
@@ -4002,6 +4007,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var staleWait: Task<Void, Never>?
     /// UI tests only: while the restore's first cover waits for the stale-report hook's place, each location Readium names.
     private var staleReportArrived: ((Locator) -> Void)?
+
+    /// A layout change leaves the page at its old offset, between two pages of the new layout, until Readium's script
+    /// moves it back to the start of the page it is partly on. Judged in between, a page can hold his place and then lose
+    /// it (anyhoo#1636: his chapter's heading, a spread on), so Readium's move is made first. True when the page moved.
+    @discardableResult
+    private func standOnAPage() async -> Bool {
+        guard !isFixedLayout, pagesRunAcross else { return false }
+        if let scroll = navigator.viewIfLoaded.flatMap({ Self.webViewOnScreen(in: $0) })?.scrollView,
+           scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return false }
+        let moved = await Self.onSpread { () async throws -> Int? in
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            return (try await navigator.answer(ReaderJS.standOnAPage) as? NSNumber)?.intValue
+        }
+        guard moved == 1 else { return false }
+        readerLog.notice("restore: the page was between two pages of the new layout; put on the one it began in")
+        return true
+    }
 
     /// Whether the page was still laid out in other columns than the reader's when the restore judged it. If so,
     /// waits (8 s at most) for the new columns to land and the page to stand still in them, with the reflow still
@@ -7897,6 +7920,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// unfold (main runs 47602411844, 47661572439 and 47667449232: brought there, then back on the spread before his as
     /// the restore called the page placed). Once.
     var pageTakesBackTheMoveForTest = false
+    /// Tests: asked just before a restore judges whether the page shows his place.
+    var beforeRestoreJudgesForTest: (@MainActor () async -> Void)?
     /// Tests: how many restores have placed the page.
     private(set) var restoresPlacedForTest = 0
     /// Tests: how many times the late look has brought the scroll view to his words' spread, and how many late looks

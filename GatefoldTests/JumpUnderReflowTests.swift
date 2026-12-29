@@ -1809,6 +1809,61 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
+    /// anyhoo#1636: the old layout's offset, carried over, left the page between two spreads with the heading on it. The
+    /// restore took that for his place, and Readium then moved the page to the spread before. The page is put there each
+    /// time a restore judges it, so he must still end on a whole page with the heading on it.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [turns[0], turns[2]])
+    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize]) async throws {
+        struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
+        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+        }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        if sizes[0] != Self.upright { turn(to: sizes[0]); try await settled() }
+        var turned = false, puts: [Put] = []
+        host.beforeRestoreJudgesForTest = {
+            let script = """
+            (function () {
+              const h = document.getElementById("pgepubid00295"), se = document.scrollingElement, v = se.clientWidth;
+              if (!h || !v) { return null; }
+              const heading = h.getBoundingClientRect().left + se.scrollLeft;
+              se.scrollLeft = Math.floor((heading + 1) / v) * v - v / 10;
+              return JSON.stringify({ x: se.scrollLeft, heading: heading, v: v });
+            })()
+            """
+            guard turned, let json = try? await host.navigator.answer(script) as? String,
+                  let put = try? JSONDecoder().decode(Put.self, from: Data(json.utf8)) else { return }
+            print("JUMPREFLOW put between two pages, at \(put.x) of pages \(put.v) wide, the heading at \(put.heading)")
+            puts.append(put)
+        }
+        model.jumpBackForTest = { _ in
+            guard !turned else { return }
+            turned = true
+            turn(to: sizes[1])
+        }
+        await model.go(to: rig.entry)
+        try #require(turned, "setup: the page turned during the landing")
+        try await settled()
+        let put = try #require(puts.last, "setup: a restore judged the page between two pages")
+        try #require(put.heading >= put.x && put.heading < put.x + put.v, "setup: the heading was on the page between two pages")
+        try #require(abs(put.x - (put.x / put.v).rounded() * put.v) > 10, "setup: the page was between two pages")
+        try await expectHeadingOnPage(host)
+        let now = try #require(host.screenNow())
+        let offset = abs(now.scrollLeft), page = (offset / now.viewportWidth).rounded() * now.viewportWidth
+        #expect(abs(offset - page) <= 2, "he ended between two pages, at \(offset) pt of pages \(now.viewportWidth) pt wide")
+    }
+
     /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
     private struct Marked: Decodable { var at: Int; var words: String; var after: String?; var kind: String }
     /// Where a place is as laid out now, the page on screen, and one page's (or spread's) share of the chapter.
