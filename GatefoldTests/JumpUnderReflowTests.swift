@@ -1761,11 +1761,11 @@ private final class HeldJumpPage: ReaderPage {
     nonisolated enum Moment: String { case measured, back, link }
     private nonisolated static let upright = CGSize(width: 466, height: 678)
     private nonisolated static let narrow = CGSize(width: 951, height: 607), wide = CGSize(width: 1180, height: 560)
-    /// Each moment turned both ways, not every moment by every size. With the fixes off, `measured` and `back` fail from
-    /// `narrow` to `upright`; `back` from `wide` is the one that found anyhoo#1584.
+    /// Each moment turned both ways. `back` takes every size: three of its turns have each found a fault of their own. With
+    /// the fixes off, `measured` and `back` fail from `narrow` to `upright`; the rest pass, and are here for what they cover.
     private nonisolated static let turns: [(Moment, [CGSize])] = [
         (.measured, [upright, narrow]), (.measured, [narrow, upright]),
-        (.back, [upright, wide]), (.back, [narrow, upright]), (.back, [wide, upright]),
+        (.back, [upright, narrow]), (.back, [upright, wide]), (.back, [narrow, upright]), (.back, [wide, upright]),
         (.link, [upright, narrow]), (.link, [narrow, upright]),
     ]
 
