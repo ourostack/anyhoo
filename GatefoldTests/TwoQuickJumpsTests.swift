@@ -22,6 +22,9 @@ final class LateReportPage: ReaderPage {
     /// Whether a held jump waits because Readium has refused it so far.
     var refusesWhileHeld = false
     var holdsHisJump: Bool { refusesWhileHeld && isHolding }
+    var heldNow: Int { held.count }
+    /// The first jump sent comes back, the ones after it still held.
+    func releaseFirst() { if !held.isEmpty { held.removeFirst().resume() } }
     func release() { let all = held; held = []; holds = false; all.forEach { $0.resume() } }
 
     /// The files in view, when they aren't only the one Readium names.
@@ -643,6 +646,63 @@ final class LateReportPage: ReaderPage {
         await o.reports(shown)
         o.model.close()
         try await o.expectSaved(shown, "the page he went to wasn't kept")
+    }
+
+    enum InsideAPage: String, CaseIterable, CustomTestStringConvertible {
+        case entry, entryPlaced, link
+        var testDescription: String { rawValue }
+    }
+    /// A slow jump, then a Contents entry or a link to a place inside another page, both past their veils. The slow one's page
+    /// comes up last, and Readium still names it as the second is back: the second is sent again, and its page is saved
+    /// (anyhoo#1659).
+    @Test(arguments: InsideAPage.allCases) func aSlowJumpLandingLateNeverTakesThePlaceInsideAFixedPage(_ second: InsideAPage) async throws {
+        let o = try await open(fixed: true)
+        defer { o.model.close() }
+        try #require(!o.model.isReflowable, "setup: the book isn't a fixed layout")
+        let slow = try o.place(2, 0), page = try o.place(7, 0)
+        let file = o.publication.readingOrder[7]
+        let link = ReadiumShared.Link(href: "\(file.href)#inside", mediaType: file.mediaType)
+        func untilPastItsVeil(_ n: Int) async throws {
+            for _ in 0..<1000 where o.page.heldNow < n || o.model.jumpsPastTheVeil < n { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(o.page.heldNow == n && o.model.jumpsPastTheVeil == n, "setup: jump \(n) is out, past its veil")
+        }
+        o.page.holds = true
+        o.page.landsWhereSent = true
+        let first = Task { await o.model.go(to: slow, rememberBack: true) }
+        try await untilPastItsVeil(1)
+        let jump = Task {
+            switch second {
+            case .link: await o.model.follow(link)
+            case .entry, .entryPlaced:
+                await o.model.go(to: TOCEntry(id: 908, title: "Inside", level: 0, link: link, progression: 0.75, placedInFile: second == .entryPlaced))
+            }
+        }
+        try await untilPastItsVeil(2)
+        o.page.releaseFirst()
+        for _ in 0..<400 where o.page.currentLocation?.href != slow.href { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.currentLocation?.href == slow.href, "setup: the slow jump never landed")
+        o.page.release()
+        await jump.value
+        await first.value
+        #expect(o.page.sent.count == 3, "the second jump was not sent again: \(o.page.sent)")
+        try await o.expectSaved(page, "the slow jump's page was kept over the one he picked")
+    }
+
+    /// He leaves with a Contents entry inside a page still on its way: that page is kept, as for an entry to a whole page.
+    @Test func leavingAContentsJumpInsideAFixedPageKeepsThatPage() async throws {
+        let o = try await open(fixed: true)
+        defer { o.model.close() }
+        let file = o.publication.readingOrder[7]
+        o.page.holds = true
+        let jump = Task {
+            await o.model.go(to: TOCEntry(id: 909, title: "Inside", level: 0,
+                                          link: ReadiumShared.Link(href: "\(file.href)#inside", mediaType: file.mediaType), progression: 0.7))
+        }
+        try await o.untilHeld()
+        o.model.close()
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(try o.place(7, 0), "the page he picked wasn't kept")
     }
 
     // MARK: A layout change while the jumps are out

@@ -7079,14 +7079,15 @@ final class ReaderModel {
 
     /// A link to a whole file is a jump to its start, and leaving while it loads keeps that, as leaving a scrubber jump
     /// keeps its target (gatefold#284). A link to a place inside a file is noted only when that place is known (`placed`, a
-    /// Contents entry's place in the book): the file's start is a place he never chose (gatefold#254).
+    /// Contents entry's place in the book): the file's start is a place he never chose (gatefold#254). A fixed-layout page is
+    /// whole on screen, so a place inside it is that page (anyhoo#1659).
     private func noteLinkOnItsWay(_ link: ReadiumShared.Link, placed: Double?, move: Int) {
         guard !resourceStarts.isEmpty else { return }
         let href = link.url().removingFragment()
         guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, href.string) }), i < resourceStarts.count else { return }
         let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
         var inFile = 0.0
-        if !(link.url().fragment ?? "").isEmpty {
+        if isReflowable, !(link.url().fragment ?? "").isEmpty {
             guard let placed, placed >= start, placed < end else { return }
             inFile = (placed - start) / (end - start)
         }
