@@ -2398,7 +2398,8 @@ final class ReaderModel {
         jumpsPutBack += 1
         let restore = await veiled { _ = await self.send(place, forMove: move, "a put-back") }
         overtakenJumps.remove(restore)
-        if steps == restore, !isClosed, let here = page?.currentLocation { await locationDidChange(here, hisMove: true) }
+        // A link's file start can be a step on the way: `linkIsBack` waits past it.
+        if steps == restore, !isClosed, let here = page?.currentLocation, !isLinksFileStart(here) { await locationDidChange(here, hisMove: true) }
     }
     /// Where to send his newest jump again, back with Readium naming `late`. A place known only from the file's text can be a
     /// page off, so it is good enough only over another chapter.

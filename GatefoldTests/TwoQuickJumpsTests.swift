@@ -32,6 +32,8 @@ final class LateReportPage: ReaderPage {
     var filesInView: [String] { spread ?? currentLocation.map { [$0.href.string] } ?? [] }
     /// A jump moves the page to where it was sent as it comes back.
     var landsWhereSent = false
+    /// The file's start is named first, as Readium can on its way to a spot.
+    var namesTheStartFirst = false
     /// Reads of the first words wait here until released.
     var holdsWords = false
     private var reads: [CheckedContinuation<Void, Never>] = []
@@ -53,7 +55,7 @@ final class LateReportPage: ReaderPage {
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator.href.string)
         if holds { await withCheckedContinuation { held.append($0) } }
-        if landsWhereSent { currentLocation = locator.copy(text: { $0 = Locator.Text() }) }
+        if landsWhereSent { currentLocation = locator.copy(locations: { if namesTheStartFirst { ($0.progression, $0.fragments) = (0, []) } }, text: { $0 = Locator.Text() }) }
         return takes
     }
     func go(to link: ReadiumShared.Link) async {
@@ -698,13 +700,13 @@ final class LateReportPage: ReaderPage {
         var testDescription: String { rawValue }
     }
     /// A slow jump, then in Scroll a link or a Contents entry to another chapter, both past their veils. The slow one's page
-    /// comes up last, and Readium still names it as the second is back: the second is sent again, and its chapter is saved
-    /// (anyhoo#1653).
-    @Test(arguments: ToASpot.allCases) func aSlowJumpLandingLateNeverTakesTheSpotsPlace(_ second: ToASpot) async throws {
+    /// comes up last, and Readium still names it as the second is back: the second is sent again, and its page is saved,
+    /// never its file's start named on the way (anyhoo#1653).
+    @Test(arguments: ToASpot.allCases, [false, true]) func aSlowJumpLandingLateNeverTakesTheSpotsPlace(_ second: ToASpot, startFirst: Bool) async throws {
         let o = try await open(jumpBeat: { await Task.yield() })
         defer { o.model.close() }
         o.model.setPreferences { $0.pageTurn = .scroll }
-        let (link, file, _) = try await link(to: .found, in: o)
+        let (link, file, inFile) = try await link(to: .found, in: o)
         nonisolated(unsafe) let publication = o.publication
         let positions = try await publication.positionsByReadingOrder().get()
         let at = try #require(positions[file].first?.locations.totalProgression) + 0.002
@@ -730,13 +732,16 @@ final class LateReportPage: ReaderPage {
         o.page.releaseFirst()
         for _ in 0..<400 where o.page.currentLocation?.href != slow.href { try await Task.sleep(for: .milliseconds(10)) }
         try #require(o.page.currentLocation?.href == slow.href, "setup: the slow jump never landed")
+        o.page.namesTheStartFirst = startFirst
         o.page.release()
         await jump.value
         await first.value
         #expect(o.page.sent.count == 3, "the second jump was not sent again: \(o.page.sent)")
-        let href = o.publication.readingOrder[file].url().string
-        for _ in 0..<80 where o.saved()?.href.string != href { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(o.saved()?.href.string == href, "the slow jump's chapter was saved")
+        let spot = try o.place(file, inFile)
+        if startFirst { await o.reports(spot) }
+        for _ in 0..<80 where o.saved()?.href != spot.href || (o.saved()?.locations.progression ?? 0) == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(o.saved()?.href == spot.href, "the slow jump's chapter was saved")
+        #expect(abs((o.saved()?.locations.progression ?? 0) - inFile) < 0.01, "saved at \(o.saved()?.locations.progression ?? -1) in its chapter, not the spot at \(inFile)")
     }
 
     /// He turns the iPad with both jumps out, and the second never goes: he is on the first one's page, and it is saved.
