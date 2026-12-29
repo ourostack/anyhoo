@@ -185,7 +185,7 @@ jobs:
             ${{ steps.warm-key.outputs.restore }}
             ${{ steps.warm-key.outputs.restore_before }}
       - id: early
-        name: Take the build now, if it has passed (before the simulator's boot freezes the runner, #1645)
+        name: "Take the build now, if it has passed (before the simulator's boot freezes the runner; #1645)"
         continue-on-error: true
         timeout-minutes: 2
         uses: ./.github/actions/build-if-ready
