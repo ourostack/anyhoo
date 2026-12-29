@@ -649,12 +649,20 @@ final class UnreportedJumpPage: ReaderPage {
         return (file, ReadiumShared.Link(href: "\(file.href)#\(spot)", mediaType: file.mediaType))
     }
 
-    enum PickedFrom: String, CaseIterable { case thePage, contents }
-    /// The link tapped on the page, or picked in Scroll's Contents before the open had placed it (#1604).
+    enum PickedFrom: String, CaseIterable { case thePage, contents, contentsPlaced }
+    /// The link tapped on the page, or picked in Scroll's Contents before the open had placed it (#1604) or once it had (#1653).
     private func follow(_ link: ReadiumShared.Link, from: PickedFrom, _ model: ReaderModel) async {
-        guard from == .contents else { return await model.follow(link) }
+        guard from != .thePage else { return await model.follow(link) }
         model.setPreferences { $0.pageTurn = .scroll }
-        await model.go(to: TOCEntry(id: 904, title: "Chapter 6", level: 0, link: link, progression: 0.3))
+        await model.go(to: TOCEntry(id: 904, title: "Chapter 6", level: 0, link: link, progression: from == .contents ? 0.3 : await placeInBook(link, model),
+                                   placedInFile: from == .contentsPlaced))
+    }
+
+    /// A place in the book a little into the link's file, as the open works one out from the text.
+    private func placeInBook(_ link: ReadiumShared.Link, _ model: ReaderModel) async -> Double {
+        let i = model.publication.readingOrder.firstIndex { ContentsIndex.sameResource($0.href, link.url().removingFragment().string) }
+        let positions = (try? await model.publication.positionsByReadingOrder().get()) ?? []
+        return (i.flatMap { positions[$0].first?.locations.totalProgression } ?? 0) + 0.002
     }
 
     private func place(in file: ReadiumShared.Link, _ progression: Double) -> Locator {
@@ -803,7 +811,7 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// A spot that isn't in its file's text opens the file's start: leaving right away keeps that page, also after a touch
     /// (#1655). Should the page find the spot after all, that is his place.
-    @Test(arguments: PickedFrom.allCases, ["closed", "touched", "found later"])
+    @Test(arguments: [PickedFrom.thePage, .contents], ["closed", "touched", "found later"])
     func leavingAsASpotNotInItsFileOpensKeepsTheFile(from: PickedFrom, how: String) async throws {
         let (app, model, page) = try await open("no-spot-leave")
         let (file, link) = try linkIntoAFile(model, "no-such-spot")
