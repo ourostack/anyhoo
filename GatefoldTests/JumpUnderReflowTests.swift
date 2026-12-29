@@ -1817,7 +1817,7 @@ private final class HeldJumpPage: ReaderPage {
         struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
         let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))")
         let model = rig.model, host = rig.host
-        defer { model.close(); rig.window.isHidden = true }
+        defer { host.beforeRestoreJudgesForTest = nil; model.close(); rig.window.isHidden = true }
         func turn(to size: CGSize) {
             model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
             rig.window.frame = CGRect(origin: .zero, size: size)

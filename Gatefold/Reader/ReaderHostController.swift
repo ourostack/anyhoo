@@ -4014,11 +4014,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     @discardableResult
     private func standOnAPage() async -> Bool {
         guard !isFixedLayout, pagesRunAcross else { return false }
-        if let scroll = navigator.viewIfLoaded.flatMap({ Self.webViewOnScreen(in: $0) })?.scrollView,
-           scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return false }
         let moved = await Self.onSpread { () async throws -> Int? in
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
+            // A page he is turning or dragging is between two pages on its way.
+            guard !self.isUnderHisHand else { return nil }
             return (try await navigator.answer(ReaderJS.standOnAPage) as? NSNumber)?.intValue
         }
         guard moved == 1 else { return false }
