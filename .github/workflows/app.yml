@@ -2404,9 +2404,18 @@ jobs:
           name: unit-xcresults-${{ github.run_attempt }}${{ github.job == 'unit-retry' && '-retry' || '' }}
           path: ${{ runner.temp }}/unit.xcresult
       # Merge queue only: a failed job cancels the other runs on this commit, so the queue drops it now
-      # (.github/actions/fail-fast). Last, so the logs above are uploaded first.
+      # (.github/actions/fail-fast). After the uploads, so the logs above are kept.
       - if: failure() && github.event_name == 'merge_group'
         uses: ./.github/actions/fail-fast
+      - name: Stop the simulator, so the runner can end the job
+        # A job that ends during the first boot kept its Mac 195 to 222 s more while the runner cleaned up around it; with
+        # the simulator stopped first, 63 to 85 s (probe run 52506503843; #1648). After every log is uploaded. Each stop has
+        # its own limit: a timed-out step leaves an error that scripts/ci-retry.py could take for the shard's.
+        if: failure() || cancelled()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          for who in '-f boot-sim.sh' launchd_sim; do perl -e 'alarm 75; exec @ARGV' pkill -9 $who || true; done
 
   # Unit tests once more, on a fresh runner and only once the build has passed, when the first try gave its Mac back to
   # that build, or its tests never started for a reason in the machine,
