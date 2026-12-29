@@ -4,7 +4,7 @@ import OuroHXTesting
 import XCTest
 
 /// Ouro Feel over the shelf on the iPhone Duo, closed, open upright and open on its side: every control lies inside the
-/// window, and a Reading Now cover that runs past the side of its scrolling row is no fault (ourostack/ouro-ui-apple#67).
+/// window, and a Reading Now cover past the side of its scrolling row is no fault (ourostack/ouro-ui-apple#67).
 /// The open postures need the hinge, as in ``FeelReaderUITests``, and their shard fails on a skip.
 @MainActor
 final class FeelShelfUITests: XCTestCase {
@@ -54,26 +54,18 @@ final class FeelShelfUITests: XCTestCase {
             XCTFail("Reading Now never came up (\(posture.rawValue)), so the shelf was not checked")
             return
         }
-        // The check means something only while a cover really runs past the side, so look at that at the moment of the
-        // check, with the row at rest: a row whose books all fit still bounces.
+        // The check means something only while a cover lies past the side, so look at that at the moment of the check, with
+        // the row at rest: a row whose books all fit still bounces. The open Duo upright is just as wide as four covers and
+        // their gaps, and the row rests only on whole covers, so there the fifth lies past the side entirely.
         let window = app.windows.firstMatch.frame
         let covers = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
         var frames: [CGRect] = [], still = 0
-        let settles = {
+        let pastTheSide = readsUntil {
             let now = covers.allElementsBoundByIndex.filter(\.exists).map(\.frame)
             still = now == frames ? still + 1 : 0
             frames = now
-            return still >= 3 && !now.isEmpty
+            return still >= 3 && now.contains { $0.maxX > window.maxX + 1 }
         }
-        let runsPast = { frames.contains { $0.minX < window.maxX - 1 && $0.maxX > window.maxX + 1 } }
-        _ = readsUntil(settles)
-        if !runsPast() {
-            // The open Duo upright is just as wide as four covers and their gaps, so the fifth starts out of sight.
-            let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            still = 0
-        }
-        let pastTheSide = readsUntil { settles() && runsPast() }
         print("FEEL: \(name) window \(window), Reading Now's covers \(frames) (\(posture.rawValue))")
         guard pastTheSide else {
             XCTFail("no Reading Now cover came to rest past the side (\(posture.rawValue)), so the shelf was not checked: window \(window), covers \(frames)")
