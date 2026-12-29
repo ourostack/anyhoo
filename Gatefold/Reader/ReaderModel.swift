@@ -2140,7 +2140,7 @@ final class ReaderModel {
     }
 
     private func placeInItsFile(of jump: AwaitedJump) -> Double? {
-        jump.progression ?? jumpOnItsWay.flatMap { $0.move == jump.move ? $0.target.locations.progression : nil }
+        jump.progression ?? jumpOnItsWay.flatMap { $0.move == jump.move && entryPlacedByText != jump.move ? $0.target.locations.progression : nil }
     }
 
     /// His newest jump and one he overtook go to the same file, and where in it one of them goes isn't known: a link names
@@ -4261,6 +4261,7 @@ final class ReaderModel {
         // A fixed-layout page is whole on screen: its start is where a jump inside it lands. Back settles its own reports
         // (`goBack`).
         guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, jump.move != backMove, recordedMoves != moves,
+              !(entryPlacedByText == moves && sharesItsFileUnplaced),
               ContentsIndex.sameResource(locator.href.string, jump.target.href.string), (locator.locations.progression ?? 1) == 0,
               (jump.target.locations.progression ?? 0) > 0 else { return false }
         return true
@@ -4282,6 +4283,9 @@ final class ReaderModel {
     @ObservationIgnored private var linkInsideFile: LinkInsideFile?
     /// The `id` a Contents entry picked in Scroll goes to, once its file is read. Only the place kept on leaving carries it.
     @ObservationIgnored private var entrySpot: (move: Int, id: String)?
+    /// The move of a Contents entry whose place was read from its file's text as the jump went: good enough to keep on leaving
+    /// before its page is up, never to tell its page from an earlier jump's in the same file (`sharesItsFileUnplaced`).
+    @ObservationIgnored private var entryPlacedByText: Int?
     /// A turn or a swipe since a link was back took him to a page of his own, which has its own write (`keepTurnNow`,
     /// `keepSwipeNow`, `swipeBeingSaved`).
     private var isOffTheLinksPage: Bool {
@@ -4296,7 +4300,9 @@ final class ReaderModel {
     /// Where the newest jump is going, to keep should he leave before it arrives.
     private var targetOnItsWay: (target: Locator, move: Int, from: Locator?)? {
         guard let link = linkInsideFile, link.move == moves else {
-            if let jump = jumpOnItsWay, jump.move == moves { return namingItsSpot(jump) }
+            if let jump = jumpOnItsWay, jump.move == moves {
+                return (entryPlacedByText == moves ? pageOfAJumpNotReported : nil) ?? namingItsSpot(jump)
+            }
             return pageOfAJumpNotReported ?? jumpOnItsWay.map(namingItsSpot)
         }
         if isOffTheLinksPage { return nil }
@@ -6694,7 +6700,10 @@ final class ReaderModel {
         let fragment = raw.removingPercentEncoding ?? raw, from = lastReported ?? page?.currentLocation
         chosenEntryRead = Task { [weak self] in
             guard let placed = await self?.placeInBook(of: link, fragment: fragment), !Task.isCancelled, let self, moves == move else { return }
-            if jumpOnItsWay?.move != move, recordedMoves != move { noteLinkOnItsWay(link, placed: placed.at, move: move, from: from) }
+            if jumpOnItsWay?.move != move, recordedMoves != move {
+                entryPlacedByText = move
+                noteLinkOnItsWay(link, placed: placed.at, move: move, from: from)
+            }
             if placed.isID { entrySpot = (move, fragment) }
         }
     }

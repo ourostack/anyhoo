@@ -304,6 +304,8 @@ final class LateReportPage: ReaderPage {
         let entry = TOCEntry(id: 903, title: "Partway", level: 0, link: link, progression: 0.4)
         let jump = Task { await o.model.go(to: entry) }
         try await o.untilHeld()
+        // The entry's place, read from the file's text, is for a leave before the page is up (anyhoo#1604).
+        await o.model.chosenEntryRead?.value
         await o.reports(first)
         // The page goes there, and Readium still names the first one.
         func shows(_ progression: Double) {
