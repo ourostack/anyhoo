@@ -4770,6 +4770,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound? {
+        return await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            guard let json = try await navigator.answer(ReaderJS.placePicked(picked, near: near)) as? String else { return nil }
+            return try? JSONDecoder().decode(PickedFound.self, from: Data(json.utf8))
+        }
+    }
+
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         await Self.onSpread { try await self.readAnchor() }
@@ -6490,6 +6499,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
         await sendHis(path, limit: limit) { await self.goLink(link) }
     }
+
+    var holdsHisJump: Bool { refusedJumps.isHolding }
 
     /// A move of his, or the book closing: a held jump of his is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop) {
