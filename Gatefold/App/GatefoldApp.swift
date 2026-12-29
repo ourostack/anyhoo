@@ -876,9 +876,11 @@ struct RootView: View {
                     readerHeldBack = LaunchOptions.reopenStall != nil
                     withTransaction(still) { reader = model }
                     if let stall = LaunchOptions.reopenStall {
-                        Task { [still] in
+                        Task {
                             await ReopenCover.stall(stall)
-                            withTransaction(still) { readerHeldBack = false }
+                            // Not in `still`: UIKit slid the reader up although it was asked for in that, and a test
+                            // that hands it over in that never slides, whatever the hold does.
+                            readerHeldBack = false
                         }
                     }
                 } else {
