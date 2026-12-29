@@ -57,7 +57,7 @@
 <ul>
 <li>Never a title, author, file name, link, highlight, note, email, password or error message.</li>
 <li>Every copy of Anyhoo sends the same fixed name in place of an ID. Nothing in a report names your device or your PocketBook account.</li>
-<li>PostHog receives the internet address each report comes from. Starting with version 1.1.1 (build 149), Anyhoo sends <code>0.0.0.0</code> in its place, so PostHog doesn't store the address with the report. Reports from earlier versions, and from TestFlight build 136 (also called 1.1.1), still have the address stored with them. We don't use it. Anyhoo tells PostHog not to work out where you are from it and not to build a profile.</li>
+<li>PostHog receives the internet address each report comes from, as any website you visit does. Starting with version 1.1.1, each report tells PostHog to record <code>0.0.0.0</code> instead, so your address isn't stored with it. Reports from earlier versions, and from TestFlight builds of 1.1.1 before build 143, still have the address stored with them. We don't use these addresses. Anyhoo tells PostHog not to work out where you are from them and not to build a profile.</li>
 </ul>
 <p>This is what App Store Connect lists under App Privacy as diagnostics, product interaction and performance data, all "not linked to you" and none used for tracking. Every report goes out through <a href="https://github.com/ourostack/anyhoo/blob/main/Gatefold/Sync/GatefoldTelemetry.swift">GatefoldTelemetry.swift</a>.</p>
 
