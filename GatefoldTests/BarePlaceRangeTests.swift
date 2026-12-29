@@ -123,7 +123,7 @@ final class NamedApartPage: ReaderPage {
         o.page.currentLocation = o.saved.copy(locations: { $0.progression = 0.18182 })
         o.page.pageAt = 0.1875
         o.model.userTurnedPage()
-        for _ in 0..<200 where !o.model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !o.model.placeOwed }
         try #require(o.model.placeOwed, "setup: the turn under the layout is owed")
         o.model.keeper.restoreGaveWay()
     }
