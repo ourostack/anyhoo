@@ -2268,19 +2268,26 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha }}
       - uses: ./.github/actions/select-xcode
+      - id: early
+        name: "Take the build now, if it has passed (before the simulator's boot freezes the runner; #1645)"
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/build-if-ready
       - name: Keep the runner's agent ahead of the simulator for the whole job (gatefold#404)
         run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
       - name: Start an iPhone Duo booting
         run: python3 -I scripts/ci-simulator.py start gatefold-duo "iPhone Duo"
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
+        if: steps.early.outputs.whole != 'true'
         timeout-minutes: 36
         uses: ./.github/actions/await-build
         with:
           queued-limit: "1320" # the UI shards'; `unit-retry` then runs the tests once the build has passed
       - id: fetch
-        # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
-        # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.
+        # Only when the build hadn't passed before the boot. Usually 4 s, but beside a boot that is still settling, up to
+        # this limit (gatefold#144, #1645). A download cut off here tries once more, rather than eating the tests' time.
+        if: steps.early.outputs.whole != 'true'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         continue-on-error: true
@@ -2295,7 +2302,7 @@ jobs:
         timeout-minutes: 2
         run: gzip -t "$RUNNER_TEMP/products.tgz"
       - name: Download the build again (the first try failed, ran past 4 min or came truncated; gatefold#144, gatefold#89)
-        if: steps.fetch.outcome != 'success' || steps.whole.outcome != 'success'
+        if: steps.early.outputs.whole != 'true' && (steps.fetch.outcome != 'success' || steps.whole.outcome != 'success')
         uses: actions/download-artifact@v4
         timeout-minutes: 6
         with:

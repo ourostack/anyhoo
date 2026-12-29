@@ -184,6 +184,11 @@ jobs:
           restore-keys: |
             ${{ steps.warm-key.outputs.restore }}
             ${{ steps.warm-key.outputs.restore_before }}
+      - id: early
+        name: "Take the build now, if it has passed (before the simulator's boot freezes the runner; #1645)"
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/build-if-ready
       - name: Keep the runner's agent ahead of the simulator for the whole job (gatefold#404)
         # A first boot freezes this 3-CPU runner for 10 min and more (load 500 to 760); GitHub then loses the agent and
         # cancels the job from outside. scripts/ci-runner-priority.py raises the agent's priority and lowers the
@@ -220,6 +225,7 @@ jobs:
         run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
+        if: steps.early.outputs.whole != 'true'
         # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
         # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
         timeout-minutes: 36
@@ -249,8 +255,9 @@ jobs:
           nohup "$HUB" serve "$dir" > "$RUNNER_TEMP/devicehub.log" 2>&1 &
           echo "TEST_RUNNER_OURO_DUO_POSTURE_DIR=$dir" >> "$GITHUB_ENV"
       - id: fetch
-        # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
-        # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.
+        # Only when the build hadn't passed before the boot. Usually 4 s, but beside a boot that is still settling, up to
+        # this limit (gatefold#144, #1645). A download cut off here tries once more, rather than eating the tests' time.
+        if: steps.early.outputs.whole != 'true'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         continue-on-error: true
@@ -265,7 +272,7 @@ jobs:
         timeout-minutes: 2
         run: gzip -t "$RUNNER_TEMP/products.tgz"
       - name: Download the build again (the first try failed, ran past 4 min or came truncated; gatefold#144, gatefold#89)
-        if: steps.fetch.outcome != 'success' || steps.whole.outcome != 'success'
+        if: steps.early.outputs.whole != 'true' && (steps.fetch.outcome != 'success' || steps.whole.outcome != 'success')
         uses: actions/download-artifact@v4
         timeout-minutes: 6
         with:
