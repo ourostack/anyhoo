@@ -8,7 +8,8 @@ inputs:
   queued-limit:
     description: >-
       Seconds after which a build still waiting for a Mac fails this job, so it gives its own Mac back; 0 waits on. The
-      error says no app code ran, so scripts/ci-retry.py runs a UI shard again once the build is done (#1397).
+      error says no app code ran, so scripts/ci-retry.py runs a UI shard again once the build is done (#1397). It sets
+      BUILD_QUEUED=true for the job's later steps, which is how the unit tests' job asks for its own retry.
     default: "0"
 outputs:
   artifact:
@@ -51,6 +52,7 @@ runs:
           waited=$(( $(date +%s) - started ))
           if [ "$build" = "queued null" ] && [ "$QUEUED_LIMIT" -gt 0 ] && [ "$waited" -ge "$QUEUED_LIMIT" ]; then
             echo "::error::No app code ran: Build for testing was still waiting for a Mac after $waited s, so this job gave its own back (#1397)"
+            echo "BUILD_QUEUED=true" >> "$GITHUB_ENV"
             exit 1
           fi
           if [ $(( waited % 60 )) -lt 15 ] && [ "$waited" -ge 60 ]; then echo "$(date -u +%T) Build for testing is ${build:-unknown} after $waited s"; fi

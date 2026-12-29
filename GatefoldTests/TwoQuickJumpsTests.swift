@@ -19,6 +19,9 @@ final class LateReportPage: ReaderPage {
     var takes = true
     private var held: [CheckedContinuation<Void, Never>] = []
     var isHolding: Bool { !held.isEmpty }
+    /// Whether a held jump waits because Readium has refused it so far.
+    var refusesWhileHeld = false
+    var holdsHisJump: Bool { refusesWhileHeld && isHolding }
     func release() { let all = held; held = []; holds = false; all.forEach { $0.resume() } }
 
     /// The files in view, when they aren't only the one Readium names.
@@ -56,7 +59,16 @@ final class LateReportPage: ReaderPage {
         let start = here.locations.progression ?? 0
         return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: Self.words(on: here))
     }
-    func pageRange() async -> VisibleRange? { await visibleRange() }
+    /// The page the screen shows, when Readium still names an earlier one.
+    var onScreen: Locator?
+    /// Two facing pages of a fixed layout never answer.
+    var answersPageRange = true
+    func pageRange() async -> VisibleRange? {
+        guard answersPageRange else { return nil }
+        guard let onScreen else { return await visibleRange() }
+        let start = onScreen.locations.progression ?? 0
+        return VisibleRange(href: onScreen.href.string, start: start, end: min(1, start + 0.03))
+    }
     func progression(of quote: String) async -> Double? { found ?? currentLocation?.locations.progression }
     func progression(ofFragment id: String) async -> Double? { 0.5 }
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
@@ -178,12 +190,17 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(second, "the first jump's place was kept over the second's")
     }
 
-    /// Both places on one page: Readium names that page once, while the second jump is on its way, and it is his place.
-    @Test func twoPlacesOnOnePageKeepThatPage() async throws {
+    /// Both places on one page: Readium names that page once, while the second jump is on its way or Readium
+    /// still refuses it, and it is his place.
+    @Test(arguments: [false, true]) func twoPlacesOnOnePageKeepThatPage(refused: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
+        // Refused, the second is asked for on the first one's page.
+        o.page.landsWhereSent = refused
         await o.model.go(to: try o.place(10, 0.200), rememberBack: true)
+        o.page.landsWhereSent = false
         o.page.holds = true
+        o.page.refusesWhileHeld = refused
         let jump = Task { await o.model.go(to: try o.place(10, 0.215), rememberBack: true) }
         try await o.untilHeld()
         let shown = try o.place(10, 0.195)
@@ -191,6 +208,27 @@ final class LateReportPage: ReaderPage {
         o.page.release()
         try await jump.value
         try await o.expectSaved(shown, "the page both jumps go to wasn't kept")
+    }
+
+    /// The second jump is back, and Readium still names the first one's page though the screen has left it: not his place,
+    /// whether or not Readium had named that page's file when he asked for the second.
+    @Test(arguments: [false, true]) func aPageReadiumStillNamesOnceTheSecondIsBackIsNotKept(named: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        o.page.landsWhereSent = named
+        await o.model.go(to: try o.place(10, 0.2), rememberBack: true)
+        o.page.landsWhereSent = false
+        o.page.holds = true
+        o.page.refusesWhileHeld = true
+        let target = try o.place(10, 0.8)
+        let jump = Task { await o.model.go(to: target, rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(try o.place(10, 0.195))
+        o.page.onScreen = target
+        o.page.release()
+        await jump.value
+        await o.reports(target)
+        try await o.expectSaved(target, "the page Readium named late was kept over the second jump's")
     }
 
     /// He leaves with the second jump still on its way, the first one's page just reported: the second's place is kept.
@@ -284,6 +322,26 @@ final class LateReportPage: ReaderPage {
         try await jump.value
         try await o.expectSaved(first, "the facing pages he jumped to weren't kept")
         #expect(o.model.location?.href == first.href, "the running head and the scrubber stay on \(o.model.location?.href.string ?? "nothing")")
+    }
+
+    /// A jump lands on two facing pages, and he asks for the second of them before Readium has named them: they are his place.
+    @Test func aJumpWithinTwoFacingPagesNotNamedYetKeepsThem() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(10, 0), second = try o.place(11, 0)
+        o.page.answersPageRange = false
+        o.page.landsWhereSent = true
+        await o.model.go(to: first, rememberBack: true)
+        o.page.landsWhereSent = false
+        o.page.spread = [first.href.string, second.href.string]
+        o.page.holds = true
+        o.page.refusesWhileHeld = true
+        let jump = Task { await o.model.go(to: second, rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(first)
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(first, "the facing pages he is on weren't kept")
     }
 
     // MARK: A layout change while the jumps are out
@@ -535,10 +593,10 @@ final class LateReportPage: ReaderPage {
             await model.go(to: target, rememberBack: true)
             try await until(20) { saved() == file(left) || saved() == file(right) }
             print("FACING jumped to \(file(right)): Readium names \(host.currentLocation?.href.string ?? "nothing"), in view \(host.filesInView), saved \(saved() ?? "nothing"), head \(model.location?.href.string ?? "nothing")")
-            #expect(host.currentLocation?.href.string == file(left), "Readium doesn't name facing pages by the first")
+            #expect(host.navigator.currentLocation?.href.string == file(left), "Readium doesn't name facing pages by the first")
             #expect(host.filesInView == [file(left), file(right)], "the files in view are \(host.filesInView)")
-            #expect(saved() == file(left), "his place is \(saved() ?? "nothing"), not the facing pages he jumped to")
-            #expect(model.location?.href.string == file(left), "the head stays on \(model.location?.href.string ?? "nothing")")
+            #expect(saved() == file(right), "his place is \(saved() ?? "nothing"), not the facing pages he jumped to")
+            #expect(model.location?.href.string == file(right), "the head stays on \(model.location?.href.string ?? "nothing")")
         }
     }
 }

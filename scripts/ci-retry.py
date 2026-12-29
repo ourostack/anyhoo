@@ -174,8 +174,10 @@ if [ "$(wc -l < {d}/looks)" -le 3 ]; then echo "{status}"; else echo "completed 
                 f.write(text)
             os.chmod(os.path.join(d, name), 0o755)
         env = {"PATH": f"{d}:/usr/bin:/bin", "GATEFOLD_XCODE_ID": "x", "GITHUB_SHA": "s", "GITHUB_REPOSITORY": "o/r",
-               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "QUEUED_LIMIT": limit}
+               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "GITHUB_ENV": os.path.join(d, "env"), "QUEUED_LIMIT": limit}
         ran = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+        said = os.path.exists(env["GITHUB_ENV"]) and "BUILD_QUEUED=true\n" in open(env["GITHUB_ENV"], encoding="utf-8").read()
+        assert said == (ran.returncode != 0), "a job that gives its Mac back, and no other, sets BUILD_QUEUED"
     return ran.returncode, [{"annotation_level": "failure", "title": "", "message": m}
                             for m in re.findall(r"^::error::(.+)$", ran.stdout, re.M)]
 
@@ -541,12 +543,13 @@ def proof_job(text):
             "python3 -I scripts/ci-retry.py proof" in block)
 
 
-# Unit tests' one retry (app.yml's `unit-retry`): only when the first try's tests never started, for a reason in the
+# Unit tests' one retry (app.yml's `unit-retry`): only once the build has passed, and when the first try gave its Mac back
+# to that build while it was queued (await-build's BUILD_QUEUED; pull request run 52214982768), its tests never started, for a reason in the
 # machine (scripts/ci-bootstrap.py `why`), or our own stop ended them at the time limit with no test failed (`stopped`),
 # never after a test failed or crashed. Main's App run 46238422178 (job 141273691229) failed Unit tests on "Mach error
 # -308 - (ipc/mig) server died" as GatefoldTests launched, and 46689373993 (job 142809689532) when they ran out of time
 # with every test passed; nothing ran either again.
-UNIT_RETRY_IF = "${{ !cancelled() && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}"
+UNIT_RETRY_IF = "${{ !cancelled() && needs.build.result == 'success' && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}"
 UNIT_GATE = "UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}"
 
 
@@ -568,8 +571,16 @@ def unit_retry_problems(text):
                      r'\s+echo "launch=true"', body):
         problems.append("unit's step `launch` must write launch=true when ci-bootstrap.py finds our own stop with no test "
                         "failed")
-    if body.count("launch=true") != 2:
-        problems.append("unit's step `launch` writes launch=true in those two places only")
+    if "steps.tests.outcome == 'failure' || env.BUILD_QUEUED == 'true'" not in body or (
+            'if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi' not in body):
+        problems.append("unit's step `launch` must write launch=true when the job gave its Mac back to a queued build")
+    if body.count("launch=true") != 3:
+        problems.append("unit's step `launch` writes launch=true in those three places only")
+    if not re.search(r"uses: \./\.github/actions/await-build\n        with:\n          queued-limit: \"[1-9]\d*\"", unit):
+        problems.append("unit must give its Mac back to a build still queued for one (await-build's `queued-limit`)")
+    waits = re.search(r"^    needs: \[(.*)\]$", retry, re.M)
+    if not waits or "build" not in [n.strip() for n in waits.group(1).split(",")]:
+        problems.append("unit-retry must need `build`, so it never holds a Mac while that is queued")
     cond = re.search(r"^    if: (.*)$", retry, re.M)
     if not cond or cond.group(1) != UNIT_RETRY_IF:
         problems.append(f"unit-retry's `if` must be {UNIT_RETRY_IF}: {cond.group(1) if cond else 'none'}")
@@ -1114,7 +1125,7 @@ def selftest():
     code, gave_back = await_build("queued null", "1")
     check(code == 1 and no_app_code(gave_back + [exit65]), "a build still queued at the limit: the job gives its Mac back, to be retried")
     check(await_build("in_progress null", "1") == (0, []), "a build under way at the limit: the job waits for it")
-    check(await_build("queued null", "0") == (0, []), "no limit (the unit tests' job): it waits for a queued build")
+    check(await_build("queued null", "0") == (0, []), "no limit: it waits for a queued build")
     n = lambda p, name, v: {**t(p, name, "failure"), "no_app_code": v}
     r = classify([n("Duo", "duo-reviewer-numbers", True), t("Duo", "b", "success")], prefixes, "duo")
     check(r == ({**{k: "ok" for k in prefixes}, "duo": "bad"}, ["duo-reviewer-numbers"]),
@@ -1680,6 +1691,8 @@ def selftest():
                                               'echo "launch=true" >> "$GITHUB_OUTPUT"\n          if why=$(python3 -I scripts/ci-bootstrap.py why "$RUNNER_TEMP/unit.log"); then'),
         "a stop with a failed test retried": text.replace('elif stopped=$(python3 -I scripts/ci-bootstrap.py stopped "$RUNNER_TEMP/unit.log"); then',
                                                            'elif grep -q "Still running" "$RUNNER_TEMP/unit.log"; then'),
+        "a queued build never retried": text.replace('if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi', "true"),
+        "a retry that waits beside the build": text.replace("    needs: [changes, build, unit]\n", "    needs: [changes, unit]\n"),
         "a retry with steps of its own": text.replace("    steps: *unit-steps", "    steps:\n      - run: true"),
         "no retry at all": re.sub(r"^  unit-retry:\n(?:(?:    .*|\s*)\n)+?(?=^  \S)", "", text, flags=re.M),
     }
