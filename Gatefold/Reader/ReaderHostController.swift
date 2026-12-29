@@ -4255,11 +4255,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var restBeforeDrag: (stand: PageStand, mark: ReaderModel.DragMark)?
     /// Runs from a drag in slide until the page rests. A finger put down meanwhile is judged with it.
     private var springBackWatch: Task<Void, Never>?
-    /// What that watch waits for the page to come back to, and where the page last was with his finger off it.
-    private var watchedDrag: (rest: PageStand, mark: ReaderModel.DragMark, fingerOff: PageStand?)?
+    /// What that watch waits for the page to come back to, where the page last was with his finger off it, and whether
+    /// another finger has gone down since.
+    private var watchedDrag: (rest: PageStand, mark: ReaderModel.DragMark, fingerOff: PageStand?, touchedAgain: Bool)?
 
     private func noteWhereThePageRests() {
-        guard springBackWatch == nil else { return }
+        guard springBackWatch == nil else {
+            watchedDrag?.touchedAgain = true
+            return
+        }
         restBeforeDrag = nil
         guard let model = weakModel, model.pageTurn == .slide, !dragging, !isTurning, let stand = pageStand() else { return }
         var view: UIView? = Self.webViewOnScreen(in: navigator.view)?.scrollView
@@ -4274,7 +4278,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func watchForTheDragToSpringBack() {
         guard springBackWatch == nil, let rest = restBeforeDrag else { return }
         restBeforeDrag = nil
-        watchedDrag = (rest.stand, rest.mark, nil)
+        watchedDrag = (rest.stand, rest.mark, nil, false)
         // Only once his hand has been seen on the page is its going the end of the drag.
         var handSeen = isUnderHisHand
         springBackWatch = Task { [weak self] in
@@ -4295,10 +4299,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// The iPad turns while a drag in slide is still springing back: judged now, in the layout he dragged in, for the turn's
-    /// reflow counts any drag left as a move of his.
+    /// reflow counts any drag left as a move of his. After a second drag only a page back at rest will do: one that swiped on
+    /// and sprang back there is also nearer to where the first began.
     private func judgeTheDragAsHeTurns() {
         guard let watched = watchedDrag, !isFingerOnThePage, let stand = pageStand(),
-              stand.isGoingBack(to: watched.rest, last: watched.fingerOff) else { return }
+              stand.isGoingBack(to: watched.rest, last: watched.touchedAgain ? nil : watched.fingerOff) else { return }
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
