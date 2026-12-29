@@ -70,8 +70,14 @@ final class LateReportPage: ReaderPage {
     var onScreen: Locator?
     /// Two facing pages of a fixed layout never answer.
     var answersPageRange = true
+    /// Reads of the page's range wait here until released: a jump's veil waits for one before it lifts.
+    var holdsRange = false
+    private var ranges: [CheckedContinuation<Void, Never>] = []
+    var isReadingRange: Bool { !ranges.isEmpty }
+    func releaseRange() { let all = ranges; ranges = []; holdsRange = false; all.forEach { $0.resume() } }
     func pageRange() async -> VisibleRange? {
         guard answersPageRange else { return nil }
+        if holdsRange { await withCheckedContinuation { ranges.append($0) } }
         guard let onScreen else { return await visibleRange() }
         let start = onScreen.locations.progression ?? 0
         return VisibleRange(href: onScreen.href.string, start: start, end: min(1, start + 0.03))
@@ -645,6 +651,25 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(shown, "the page he went to wasn't kept")
     }
 
+    /// He asks for the first of two facing pages, then the second, and the first is reported late, once the page already names
+    /// the second: the second is his place.
+    @Test func theSecondOfTwoFacingPagesIsSavedOverALateReportOfTheFirst() async throws {
+        let o = try await open(fixed: true)
+        defer { o.model.close() }
+        let first = try o.place(7, 0), second = try o.place(8, 0)
+        o.page.answersPageRange = false
+        await o.model.go(to: first, rememberBack: true)
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: second, rememberBack: true) }
+        try await o.untilHeld()
+        o.page.spread = [first.href.string, second.href.string]
+        o.page.currentLocation = second
+        await o.model.locationDidChange(first)
+        o.page.release()
+        await jump.value
+        try await o.expectSaved(second, "the page he asked for second wasn't kept")
+    }
+
     // MARK: A layout change while the jumps are out
 
     private func beginReflow(_ o: Opened) {
@@ -738,13 +763,80 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(second, "the second jump's page was taken for the layout's")
     }
 
+    /// A layout change holds the first jump's place, he jumps again as it settles, and that jump is refused with its veil still
+    /// up as the held place comes due. He is on the first one's page, and it is saved.
+    @Test func aRefusedJumpStillVeiledAsTheHeldPlaceComesDueLeavesTheFirstsPlace() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        beginReflow(o)
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        let first = try o.place(14, 0.19)
+        await o.reports(first)
+        try #require(o.model.placeOwed, "setup: the layout change held no place")
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        await endReflow(o)
+        // The screen stands off the place named, so the veil waits to read the page.
+        o.page.screen = ScreenNow(path: "/\(first.href.string)", scrollLeft: 0.5 * 40_000, scrollWidth: 40_000, viewportWidth: 400)
+        o.page.holdsRange = true
+        o.page.takes = false
+        o.page.release()
+        for _ in 0..<400 where !o.page.isReadingRange { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.isReadingRange, "setup: the refused jump's veil never waited")
+        o.page.screen = nil
+        try await Task.sleep(for: .milliseconds(500))
+        try #require(!o.isSaved(first), "the held place was kept under the veil, so nothing is tested")
+        o.page.releaseRange()
+        try await jump.value
+        try await o.expectSaved(first, "the page he is on wasn't kept")
+    }
+
+    /// The first jump's page is being saved, its words still being read or its write under way, as he jumps again. He leaves the
+    /// app for a moment or not, and the second jump is refused: he is on the first one's page, and it is saved.
+    @Test(arguments: [true, false], [true, false]) func aSecondJumpThatNeverGoesAsTheFirstIsSavedLeavesIt(writing: Bool, leaves: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(14, 0.19), gate = LeaveGate()
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        if writing { o.model.placeWriteWait = { await gate.wait() } } else { o.page.holdsWords = true }
+        let saving = Task { await o.reports(first) }
+        if writing {
+            for _ in 0..<400 where await gate.waiters < 1 { try await Task.sleep(for: .milliseconds(10)) }
+        } else {
+            for _ in 0..<400 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        let underWay = writing ? await gate.waiters > 0 : o.page.isReading
+        try #require(underWay, "setup: the first page's save never began")
+        o.page.holds = true
+        o.page.takes = false
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        var leave: Task<Void, Never>?
+        if leaves {
+            let owed = try #require(o.model.owedPlaceOnLeaving(), "setup: leaving owed no place")
+            leave = Task { await o.model.keepOwedPlace(owed) }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        o.page.release()
+        try await jump.value
+        await gate.open()
+        o.page.releaseWords()
+        await saving.value
+        await leave?.value
+        try await Task.sleep(for: .milliseconds(300))
+        try await o.expectSaved(first, "the page he is on wasn't kept")
+    }
+
     // MARK: Three moves
 
     /// Two jumps after a jump or a turn, and neither goes: he is still on that first move's page, reported while the second
     /// was out, and it is saved. After a turn the iPad is turned too, when only a page he went to is his.
-    @Test(arguments: [true, false]) func twoJumpsThatNeverGoLeaveTheFirstMovesPlace(afterATurn: Bool) async throws {
+    /// `wordsLate`: the page he turned to is still being read as he asks for both, so the turn isn't kept.
+    @Test(arguments: [(true, false), (true, true), (false, false)]) func twoJumpsThatNeverGoLeaveTheFirstMovesPlace(afterATurn: Bool, wordsLate: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
+        o.page.holdsWords = wordsLate
         let first = try o.place(afterATurn ? 5 : 14, afterATurn ? 0.43 : 0.19)
         if afterATurn {
             o.page.currentLocation = first
@@ -760,6 +852,10 @@ final class LateReportPage: ReaderPage {
         let third = Task { await o.model.go(to: try o.place(12, 0.5), rememberBack: true) }
         for _ in 0..<400 where o.page.sent.count == sent { try await Task.sleep(for: .milliseconds(10)) }
         try #require(o.page.sent.count > sent, "setup: his third move was never sent")
+        if wordsLate {
+            try #require(!o.isSaved(first), "setup: the turn was kept at once")
+            o.page.releaseWords()
+        }
         if afterATurn {
             beginReflow(o)
             await endReflow(o)

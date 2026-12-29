@@ -2105,7 +2105,7 @@ final class ReaderModel {
         var turnedSwipeAway = false
         /// The page last reported as his before it, never an overtaken jump's.
         let from: Locator?
-        /// He asked for it on a page he had just turned to, not kept yet.
+        /// He asked for it, or for a jump it overtook, on a page he had just turned to, not kept yet.
         let followsTurn: Bool
         /// The reflows begun by then, and whether one was under way.
         let reflows: Int
@@ -2135,7 +2135,7 @@ final class ReaderModel {
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
                                   from: same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
-                                  followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
+                                  followsTurn: same?.followsTurn ?? (open?.followsTurn == true || (lastTurnMove == moves - 1 && recordedMoves < moves - 1)),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
 
@@ -2161,7 +2161,10 @@ final class ReaderModel {
         // Back, and Readium names this page now: it is where the jump ended.
         if jump.isBack, !sharesItsFileUnplaced, page?.currentLocation.map({ Self.samePage($0, l) }) != false { return false }
         guard let href = jump.href else { return true }
-        guard ContentsIndex.sameResource(l.href.string, href) else { return !isSpread(l, with: href) }
+        guard ContentsIndex.sameResource(l.href.string, href) else {
+            // Of two facing pages, the one the page names now is his: a report of the other is an earlier jump's.
+            return !isSpread(l, with: href) || page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, href) } == true
+        }
         // The jump's own first report is still reading its words: a second one, of a search hit found a page or more from
         // where it was looked for, is settled between them by the page on screen (`contestingReport`).
         if claimedMove == moves { return false }
@@ -2215,9 +2218,9 @@ final class ReaderModel {
                   page?.currentLocation.map({ Self.samePage($0, here) }) == true else { return }
         }
         // A layout change while the jump was out has left reports to the layout (`hisJumpEnds`), and the page he is on to be
-        // named anew: only one an earlier move of his went to is his place.
+        // named anew: only one an earlier move of his went to is his place. One the layout still owes him is such a page.
         let relaid = !went && isRelaid(since: jump)
-        if relaid, !isWhereAnEarlierMoveWent(here, before: jump) { return }
+        if relaid, !placeOwed, !isWhereAnEarlierMoveWent(here, before: jump) { return }
         let layouts = relaid && layoutOnly
         if layouts { layoutOnly = false }
         defer { if layouts, moves == move, !touchedSinceLocation { layoutOnly = true } }
