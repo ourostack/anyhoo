@@ -1,2 +1,2 @@
 main|iPad Pro 13-inch
-iPad Pro 13-inch	180	# estimate until CI has run it (one launch, four turns of the iPad)
+iPad Pro 13-inch	145	# the slowest of 3 passes in probe 52412037220 (145, 134 and 127)
