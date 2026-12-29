@@ -135,7 +135,8 @@ targets:
   GatefoldTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [GatefoldTests]
+    # The fixed-layout book both kinds of test open is written by one file.
+    sources: [GatefoldTests, GatefoldUITests/FixedLayoutBook.swift]
     dependencies:
       - target: Gatefold
     settings:
