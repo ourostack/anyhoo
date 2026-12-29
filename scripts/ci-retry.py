@@ -157,9 +157,10 @@ NO_PROCESS = re.compile(r"made no app process in \d+ s|started no test runner or
 CANCELED = re.compile(r"^Testing was canceled$")
 
 
-def await_build(status, limit):
+def await_build(status, limit, once="false"):
     """For the selftest: (exit code, its errors as annotations) of the await-build action's own script, its build at
-    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never)."""
+    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never). With `once` "true", what one look says
+    in place of the errors: whether the build is ready."""
     with open(os.path.join(HERE, "..", ".github", "actions", "await-build", "action.yml"), encoding="utf-8") as f:
         script = textwrap.dedent(f.read().split("      run: |\n", 1)[1])
     with tempfile.TemporaryDirectory() as d:
@@ -173,10 +174,14 @@ if [ "$(wc -l < {d}/looks)" -le 3 ]; then echo "{status}"; else echo "completed 
                 f.write(text)
             os.chmod(os.path.join(d, name), 0o755)
         env = {"PATH": f"{d}:/usr/bin:/bin", "GATEFOLD_XCODE_ID": "x", "GITHUB_SHA": "s", "GITHUB_REPOSITORY": "o/r",
-               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "GITHUB_ENV": os.path.join(d, "env"), "QUEUED_LIMIT": limit}
+               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "GITHUB_ENV": os.path.join(d, "env"), "QUEUED_LIMIT": limit, "ONCE": once}
         ran = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
         said = os.path.exists(env["GITHUB_ENV"]) and "BUILD_QUEUED=true\n" in open(env["GITHUB_ENV"], encoding="utf-8").read()
         assert said == (ran.returncode != 0), "a job that gives its Mac back, and no other, sets BUILD_QUEUED"
+        if once == "true":
+            with open(os.path.join(d, "looks"), encoding="utf-8") as looks, open(env["GITHUB_OUTPUT"], encoding="utf-8") as output:
+                assert len(looks.readlines()) == 1, "one look, never a wait"
+                return ran.returncode, "ready=true\n" in output.read()
     return ran.returncode, [{"annotation_level": "failure", "title": "", "message": m}
                             for m in re.findall(r"^::error::(.+)$", ran.stdout, re.M)]
 
@@ -1125,6 +1130,9 @@ def selftest():
     check(code == 1 and no_app_code(gave_back + [exit65]), "a build still queued at the limit: the job gives its Mac back, to be retried")
     check(await_build("in_progress null", "1") == (0, []), "a build under way at the limit: the job waits for it")
     check(await_build("queued null", "0") == (0, []), "no limit: it waits for a queued build")
+    check(await_build("completed success", "0", once="true") == (0, True), "one look at a build that has passed: ready")
+    for state in ("in_progress null", "queued null", "completed failure", "unknown"):
+        check(await_build(state, "0", once="true") == (0, False), f"one look at a build that is {state}: not ready, and no red")
     n = lambda p, name, v: {**t(p, name, "failure"), "no_app_code": v}
     r = classify([n("Duo", "duo-reviewer-numbers", True), t("Duo", "b", "success")], prefixes, "duo")
     check(r == ({**{k: "ok" for k in prefixes}, "duo": "bad"}, ["duo-reviewer-numbers"]),
