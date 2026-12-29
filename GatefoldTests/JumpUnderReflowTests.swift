@@ -229,6 +229,46 @@ private final class HeldJumpPage: ReaderPage {
         #expect(putsBack?.progression == target.locations.progression)
     }
 
+    nonisolated enum Named: String, CaseIterable { case duringTheLayout, afterIt }
+    /// A jump within his chapter, still out as he turns the iPad: the layout names the page he is leaving, at its new
+    /// boundary, and that is never the jump's place (anyhoo#1502). Landed, its own page is saved; refused, his words are.
+    @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, [true, false])
+    func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, lands: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let here = try #require(page.currentLocation)
+        let at = try #require(here.locations.progression)
+        // Off his boundary, so the opening is known to be kept with its words.
+        await model.captureAnchor()
+        let before = savedPlace(app)
+        let to = at > 0.5 ? at - 0.4 : at + 0.4
+        let target = here.copy(locations: { $0.progression = to; $0.position = nil })
+        let boundary = here.copy(locations: { $0.progression = max(0, at - 0.01); $0.position = nil })
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        beginReflow(model)
+        page.currentLocation = boundary
+        if named == .duringTheLayout { await model.locationDidChange(boundary) }
+        _ = startRestore(model)
+        if named == .afterIt { await model.locationDidChange(boundary) }
+        try await Task.sleep(for: .milliseconds(300))
+        if lands {
+            page.land(naming: target)
+            await model.locationDidChange(target)
+        } else {
+            page.refuse()
+        }
+        await jump.value
+        try await Task.sleep(for: .milliseconds(600))
+        let saved = savedPlace(app)
+        if lands {
+            #expect(saved?.locations.progression == to, "the page he left was saved as the jump's: \(saved?.locations.progression ?? -1), left \(at), asked for \(to)")
+        } else {
+            #expect(saved?.locations.progression == before?.locations.progression && saved?.text.highlight == before?.text.highlight,
+                    "a refused jump changed his place from \(before?.locations.progression ?? -1) to \(saved?.locations.progression ?? -1)")
+        }
+    }
+
     /// The layout's own report of the page he is leaving, after the restore gave way and with the jump still out: it is
     /// neither his anchor nor the jump's place.
     @Test(.timeLimit(.minutes(1))) func aLayoutReportOfThePageHeIsLeavingIsNeverKeptAsTheJumps() async throws {
