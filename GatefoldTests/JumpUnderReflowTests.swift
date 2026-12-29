@@ -2146,6 +2146,80 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
+    /// anyhoo#1636: the old layout's offset, carried over, left the page between two spreads with the heading on it. The
+    /// restore took that for his place, and Readium then moved the page to the spread before. The page is put there each
+    /// time a restore judges it, so he must still end on a whole page with the heading on it. Put `ahead` of the heading's
+    /// page, its first move off there is put back for 300 ms, as WebKit does with a page scrolled twice in a row: seen
+    /// still between the pages, the heading was taken for his page's, and he ended on the page before (run 52515230044).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [[upright, narrow], [narrow, upright]], [true, false])
+    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize], ahead: Bool) async throws {
+        struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
+        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))-\(ahead)")
+        let model = rig.model, host = rig.host
+        defer { host.beforeRestoreJudgesForTest = nil; model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+        }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        if sizes[0] != Self.upright { turn(to: sizes[0]); try await settled() }
+        var turned = false, puts: [Put] = []
+        host.beforeRestoreJudgesForTest = {
+            let script = """
+            (function () {
+              const h = document.getElementById("pgepubid00295"), se = document.scrollingElement, v = se.clientWidth;
+              if (!h || !v) { return null; }
+              const heading = h.getBoundingClientRect().left + se.scrollLeft;
+              delete se.scrollLeft;
+              se.scrollLeft = Math.floor((heading + 1) / v) * v + v * \(ahead ? -0.1 : 0.04);
+              if (\(ahead)) {
+                const at = se.scrollLeft, own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft");
+                let putBack = false;
+                Object.defineProperty(se, "scrollLeft", {
+                  configurable: true,
+                  get: function () { return own.get.call(this); },
+                  set: function (x) {
+                    const between = own.get.call(this) === at;
+                    own.set.call(this, x);
+                    if (putBack || !between) { return; }
+                    putBack = true;
+                    own.set.call(this, at);
+                    setTimeout(() => { if (own.get.call(this) === at) { own.set.call(this, x); } }, 300);
+                  },
+                });
+              }
+              return JSON.stringify({ x: se.scrollLeft, heading: heading, v: v });
+            })()
+            """
+            guard turned, let json = try? await host.navigator.answer(script) as? String,
+                  let put = try? JSONDecoder().decode(Put.self, from: Data(json.utf8)) else { return }
+            print("JUMPREFLOW put between two pages, at \(put.x) of pages \(put.v) wide, the heading at \(put.heading)")
+            puts.append(put)
+        }
+        model.jumpBackForTest = { _ in
+            guard !turned else { return }
+            turned = true
+            turn(to: sizes[1])
+        }
+        await model.go(to: rig.entry)
+        try #require(turned, "setup: the page turned during the landing")
+        try await settled()
+        let put = try #require(puts.last, "setup: a restore judged the page between two pages")
+        try #require(put.heading >= put.x && put.heading < put.x + put.v, "setup: the heading was on the page between two pages")
+        try #require(abs(put.x - (put.x / put.v).rounded() * put.v) > 10, "setup: the page was between two pages")
+        try await expectHeadingOnPage(host)
+        let now = try #require(host.screenNow())
+        let offset = abs(now.scrollLeft), page = (offset / now.viewportWidth).rounded() * now.viewportWidth
+        #expect(abs(offset - page) <= 2, "he ended between two pages, at \(offset) pt of pages \(now.viewportWidth) pt wide")
+    }
+
     /// The page's script still sees the next page as his words are read, for two reads or for every one, and the page
     /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584). When it
     /// is the scroll view that is behind, as after a Cloud landing, the script's words are taken (gatefold#793), unless the
