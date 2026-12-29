@@ -31,7 +31,7 @@ import Testing
         let turned = try #require(await ReaderSyncTests.locate(publication, 0.31))
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         #expect(model.placeOwed, "the turn under the reflow is owed")
 
         // He closes the book with the reflow still under way.
@@ -71,7 +71,7 @@ import Testing
         let turned = try #require(await ReaderSyncTests.locate(publication, 0.31))
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         func savedPlace() -> Locator? {
             app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
@@ -117,7 +117,7 @@ import Testing
         let turned = try #require(located)
         page.currentLocation = turned
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         func savedPlace() -> Locator? {
             app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
@@ -170,7 +170,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where savedPlace()?.locations.progression != read.locations.progression { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { savedPlace()?.locations.progression != read.locations.progression }
         try #require(savedPlace()?.locations.progression == read.locations.progression, "his turn was kept")
 
         // He rotates; the restore stalls, and the page is shown as it is, not the page he turned to.
@@ -230,7 +230,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where savedPlace()?.text.highlight == nil { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { savedPlace()?.text.highlight == nil }
         let his = try #require(savedPlace()?.text.highlight, "his turn was kept with his words")
         try #require(savedPlace()?.locations.progression == read.locations.progression)
 
@@ -308,7 +308,7 @@ import Testing
         page.currentLocation = read
         model.userTurnedPage()
         await model.locationDidChange(read)
-        for _ in 0..<200 where saved()?.text.highlight == nil { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { saved()?.text.highlight == nil }
         let his = try #require(saved()?.text.highlight, "his turn was kept with his words")
         model.keeper.reflowWillBegin(.rotation)
         model.reflowDidBegin()
@@ -565,7 +565,7 @@ final class UnreportedJumpPage: ReaderPage {
         model.keeper.reflowWillBegin(.rotation, move: model.hisMoves)
         model.reflowDidBegin()
         model.userTurnedPage()
-        for _ in 0..<200 where !model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !model.placeOwed }
         await model.go(toProgression: 0.43, rememberBack: true)
         let target = try #require(page.sent.last, "the jump went out")
         try #require((target.locations.progression ?? 0) > 0, "the jump goes to a file's start, so nothing is tested")
@@ -658,7 +658,8 @@ final class UnreportedJumpPage: ReaderPage {
         let owed = try #require(model.owedPlaceOnLeaving(), "leaving owed no place")
         model.keepShownPageNow(owed)
         let leave = Task { await model.keepOwedPlace(owed) }
-        for _ in 0..<200 where await gate.waiters < 1 { await Task.yield() }
+        let reached = HangGuard(.seconds(60))
+        while await gate.waiters < 1, !reached.hasPassed { await Task.yield() }
         #expect(await gate.waiters == 1, "the leave's write reached its wait")
 
         // A re-report of the page before the jump (the layout as the app goes inactive) is not the jump's.
@@ -670,7 +671,8 @@ final class UnreportedJumpPage: ReaderPage {
         page.words = "stand-in-words-of-the-jumped-page"
         page.currentLocation = target
         let report = Task { await model.locationDidChange(target) }
-        for _ in 0..<400 where await gate.waiters < 2 { await Task.yield() }
+        let both = HangGuard(.seconds(60))
+        while await gate.waiters < 2, !both.hasPassed { await Task.yield() }
         #expect(await gate.waiters == 2, "the jump's report was dropped as already kept")
         await gate.open()
         await leave.value
