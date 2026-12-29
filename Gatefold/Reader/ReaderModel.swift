@@ -6794,7 +6794,7 @@ final class ReaderModel {
         var outcome = RefusedJumps.Outcome.taken
         let move = moves, inputs = unveiledInputs
         noteLinkOnItsWay(link, placed: nil, move: move)
-        placeFollowedLink(link, move: move)
+        if isReflowable { placeFollowedLink(link, move: move) } else { linkInsideFile = nil }
         let asked = hisJumpBegins(toward: link.url().removingFragment().string), turns = beneathTurns
         defer { hisJumpEnds(asked) }
         let jump = await veiled(toward: AnyURL(url: link.url().removingFragment().url), from: .link) {

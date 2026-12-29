@@ -688,15 +688,19 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(page, "the slow jump's page was kept over the one he picked")
     }
 
-    /// He leaves with a Contents entry inside a page still on its way: that page is kept, as for an entry to a whole page.
-    @Test func leavingAContentsJumpInsideAFixedPageKeepsThatPage() async throws {
+    /// He leaves with a jump inside a page still on its way: that page is kept, as for a jump to a whole page.
+    @Test(arguments: InsideAPage.allCases) func leavingAJumpInsideAFixedPageKeepsThatPage(_ how: InsideAPage) async throws {
         let o = try await open(fixed: true)
         defer { o.model.close() }
         let file = o.publication.readingOrder[7]
+        let link = ReadiumShared.Link(href: "\(file.href)#inside", mediaType: file.mediaType)
         o.page.holds = true
         let jump = Task {
-            await o.model.go(to: TOCEntry(id: 909, title: "Inside", level: 0,
-                                          link: ReadiumShared.Link(href: "\(file.href)#inside", mediaType: file.mediaType), progression: 0.7))
+            switch how {
+            case .link: await o.model.follow(link)
+            case .entry, .entryPlaced:
+                await o.model.go(to: TOCEntry(id: 909, title: "Inside", level: 0, link: link, progression: 0.75, placedInFile: how == .entryPlaced))
+            }
         }
         try await o.untilHeld()
         o.model.close()
