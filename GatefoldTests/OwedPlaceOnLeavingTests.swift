@@ -801,21 +801,29 @@ final class UnreportedJumpPage: ReaderPage {
         #expect(isKept(file, app), "leaving after a touch kept the page before the link")
     }
 
-    /// A Contents entry whose heading isn't in its file opens at the file's start: leaving right away keeps that page, named
-    /// before the file was read for the heading or after (#1604).
-    @Test(arguments: [false, true]) func leavingAScrollModeContentsEntryWithNoHeadingKeepsItsFile(readFirst: Bool) async throws {
-        let (app, model, page) = try await open("no-heading-leave")
-        let (file, link) = try linkIntoAFile(model, "no-such-heading")
+    /// A spot that isn't in its file's text opens the file's start: leaving right away keeps that page, also after a touch
+    /// (#1655). Should the page find the spot after all, that is his place.
+    @Test(arguments: PickedFrom.allCases, ["closed", "touched", "found later"])
+    func leavingAsASpotNotInItsFileOpensKeepsTheFile(from: PickedFrom, how: String) async throws {
+        let (app, model, page) = try await open("no-spot-leave")
+        let (file, link) = try linkIntoAFile(model, "no-such-spot")
         model.linksPlaceGraceLooks = .max
-        await follow(link, from: .contents, model)
-        if readFirst { await model.chosenEntryRead?.value }
+        await follow(link, from: from, model)
+        await model.chosenEntryRead?.value
         let start = place(in: file, 0)
         page.currentLocation = start
         await model.locationDidChange(start)
-        await model.chosenEntryRead?.value
+        if how == "touched" { model.noteInteraction() }
+        if how == "found later" {
+            let spot = place(in: file, 0.6)
+            page.currentLocation = spot
+            await model.locationDidChange(spot)
+            for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        }
         model.close()
         for _ in 0..<80 where !isKept(file, app) { try await Task.sleep(for: .milliseconds(25)) }
         #expect(isKept(file, app), "leaving kept the page before the jump")
+        #expect(savedPlace(app)?.locations.progression == (how == "found later" ? 0.6 : 0))
     }
 
     /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own

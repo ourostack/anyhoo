@@ -4318,7 +4318,8 @@ final class ReaderModel {
                 return (words ?? shown, link.move, link.from)
             }
         }
-        return link.target.map { ($0, link.move, link.from) }
+        // With no such spot in the file's text, its start once Readium has named it: the page before the link was kept (#1655).
+        return (link.target ?? lastReported.flatMap { isLinksFileStart($0) ? $0 : nil }).map { ($0, link.move, link.from) }
     }
 
     /// His newest jump is back with no place known for it, and its page is still to be kept (`keepPageOnceShown`): the page on
@@ -6874,17 +6875,8 @@ final class ReaderModel {
         let file = link.url().removingFragment()
         linkInsideFile = LinkInsideFile(move: move, isEntry: isEntry, href: file.string, from: lastReported ?? page?.currentLocation)
         chosenEntryRead = Task { [weak self] in
-            let read = await self?.placeInBook(of: link, fragment: fragment)
-            guard let self, linkInsideFile?.move == move else { return }
-            guard let placed = read else {
-                // No such spot in the file: the entry opens at the file's start, which is no step on the way then.
-                guard isEntry, moves == move else { return }
-                let start = lastReported.flatMap { self.isLinksFileStart($0) ? $0 : nil }
-                linkInsideFile = nil
-                if let start { await locationDidChange(start) }
-                return
-            }
-            guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }) else { return }
+            guard let placed = await self?.placeInBook(of: link, fragment: fragment), let self, linkInsideFile?.move == move,
+                  let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, file.string) }) else { return }
             let start = resourceStarts[i], end = i + 1 < resourceStarts.count ? resourceStarts[i + 1] : 1
             linkInsideFile?.target = Locator(href: file, mediaType: publication.readingOrder[i].mediaType ?? .xhtml,
                                              // The text puts it a page off at times: a reopen goes by the spot's `id`. With
