@@ -1683,6 +1683,22 @@ private final class HeldJumpPage: ReaderPage {
         }
         await model.go(to: rig.entry)
         try await settled()
+        // How far down its column the title falls differs from device to device, and it gets a break only when it is more
+        // than two lines down. On two pages it follows six lines here, so every device gives it one.
+        let lines = """
+        (function(){
+          const heading = document.getElementById("pgepubid00295"), style = document.createElement("style"), above = document.createElement("p");
+          style.textContent = "#lines-above{display:none} @media (min-width:1000px){#lines-above{display:block;break-before:column}"
+            + " #pgepubid00295{break-before:auto!important;page-break-before:auto!important}}";
+          above.id = "lines-above";
+          above.innerHTML = Array(6).fill("The chapter before.").join("<br/>");
+          document.head.append(style);
+          heading.before(above);
+          return true;
+        })()
+        """
+        let added = try await host.navigator.answer(lines) as? Bool
+        try #require(added == true, "setup: six lines go above the title")
         _ = await model.captureAnchor()
         let spread = CGSize(width: 1180, height: 560)
         model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: spread)), reason: .rotation)
