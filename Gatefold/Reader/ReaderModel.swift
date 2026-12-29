@@ -2266,7 +2266,7 @@ final class ReaderModel {
             if watch.letGo, self.hisSteps == his, self.moves == movesAtStart, self.steps == jump, !self.isClosed,
                self.resentTargetForMove != movesAtStart,
                let here, self.lateLandings.contains(where: { Self.samePage($0, here) }),
-               let (target, move, _) = self.jumpOnItsWay, move == movesAtStart {
+               let target = self.targetToSendAgain(over: here) {
                 watch.backOnLateLanding = target
                 return
             }
@@ -2399,6 +2399,14 @@ final class ReaderModel {
         let restore = await veiled { _ = await self.send(place, forMove: move, "a put-back") }
         overtakenJumps.remove(restore)
         if steps == restore, !isClosed, let here = page?.currentLocation { await locationDidChange(here, hisMove: true) }
+    }
+    /// Where to send his newest jump again, back with Readium naming `late`. A place known only from the file's text can be a
+    /// page off, so it is good enough only over another chapter.
+    private func targetToSendAgain(over late: Locator) -> Locator? {
+        if let jump = jumpOnItsWay, jump.move == moves { return jump.target }
+        guard let link = linkInsideFile, link.move == moves, let target = link.target,
+              !target.locations.fragments.isEmpty || !ContentsIndex.sameResource(late.href.string, link.href) else { return nil }
+        return target
     }
     /// The move whose newest jump has had its target sent again (`backOnLateLanding`), once.
     @ObservationIgnored private var resentTargetForMove: Int?
