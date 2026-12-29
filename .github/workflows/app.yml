@@ -1790,6 +1790,7 @@ jobs:
       extra: ${{ needs.changes.outputs.edited-duo }}
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
+      hinge: ${{ matrix.hinge }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
       lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"

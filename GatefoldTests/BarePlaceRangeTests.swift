@@ -19,6 +19,8 @@ final class NamedApartPage: ReaderPage {
     private(set) var sent: [Locator] = []
     /// Readium names the page shown once its range has been read this many more times.
     var namesThePageAfterReads: Int?
+    /// The page really shown, in a file Readium doesn't name yet: until it does, the page gives no range.
+    var shownInNextFile: Locator?
     static let spread = 1.0 / 31
 
     init(named: Locator, pageAt: Double, readEnd: Double) {
@@ -41,6 +43,13 @@ final class NamedApartPage: ReaderPage {
     func pageRange() async -> VisibleRange? {
         guard let here = currentLocation else { return nil }
         rangeReads += 1
+        if let shown = shownInNextFile, shown.href.string != here.href.string {
+            if let left = namesThePageAfterReads {
+                namesThePageAfterReads = left - 1
+                if left == 1 { currentLocation = shown }
+            }
+            return nil
+        }
         if let left = namesThePageAfterReads {
             namesThePageAfterReads = left - 1
             if left == 1 { currentLocation = here.copy(locations: { $0.progression = self.pageAt }) }
@@ -123,7 +132,7 @@ final class NamedApartPage: ReaderPage {
         o.page.currentLocation = o.saved.copy(locations: { $0.progression = 0.18182 })
         o.page.pageAt = 0.1875
         o.model.userTurnedPage()
-        for _ in 0..<200 where !o.model.placeOwed { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !o.model.placeOwed }
         try #require(o.model.placeOwed, "setup: the turn under the layout is owed")
         o.model.keeper.restoreGaveWay()
     }
@@ -142,6 +151,24 @@ final class NamedApartPage: ReaderPage {
         o.model.reflowDidFinish(visible: nil)
         for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
         #expect(kept(o)?.locations.progression == 0.1875, "the place kept isn't on the page shown")
+        o.model.close()
+    }
+
+    /// The turn goes into the next chapter, whose first page is a picture, and Readium still names the chapter before as the
+    /// layout ends (anyhoo#1543).
+    @Test func aTurnIntoAPictureChapterSavedAsALayoutEndsIsInThatChapter() async throws {
+        let o = try await open(at: 0.5)
+        await o.model.load()
+        try await turnsUnderALayout(o)
+        let files = o.model.publication.readingOrder.map { $0.url().string }
+        let next = try #require(files.drop { $0 != o.saved.href.string }.dropFirst().first)
+        let picture = Locator(href: try #require(AnyURL(string: next)), mediaType: .xhtml, locations: .init(progression: 0))
+        o.page.pageAt = 0
+        o.page.shownInNextFile = picture
+        o.page.namesThePageAfterReads = 3
+        o.model.reflowDidFinish(visible: nil)
+        for _ in 0..<200 where kept(o)?.locations.progression == 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(kept(o)?.href.string == picture.href.string, "the place kept is in the chapter he turned from")
         o.model.close()
     }
 
