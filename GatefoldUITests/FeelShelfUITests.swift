@@ -43,7 +43,7 @@ final class FeelShelfUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
                                "-GatefoldSignedIn", "YES", "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES",
-                               "-GatefoldFakeShelf", "moby-dick,pride-and-prejudice,frankenstein,dracula"]
+                               "-GatefoldFakeShelf", "moby-dick,pride-and-prejudice,frankenstein,dracula,emma@0.3"]
         app.launch()
         guard app.descendants(matching: .any)["library.grid"].firstMatch.waitForExistence(timeout: 60) else {
             XCTFail("the shelf never came up (\(posture.rawValue)), so it was not checked")
@@ -55,16 +55,25 @@ final class FeelShelfUITests: XCTestCase {
             return
         }
         // The check means something only while a cover really runs past the side, so look at that at the moment of the
-        // check. A swipe can't show it: a row whose books all fit still bounces.
+        // check, with the row at rest: a row whose books all fit still bounces.
         let window = app.windows.firstMatch.frame
         let covers = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
         var frames: [CGRect] = [], still = 0
-        let pastTheSide = readsUntil {
+        let settles = {
             let now = covers.allElementsBoundByIndex.filter(\.exists).map(\.frame)
             still = now == frames ? still + 1 : 0
             frames = now
-            return still >= 3 && now.contains { $0.maxX > window.maxX + 1 }
+            return still >= 3 && !now.isEmpty
         }
+        let runsPast = { frames.contains { $0.minX < window.maxX - 1 && $0.maxX > window.maxX + 1 } }
+        _ = readsUntil(settles)
+        if !runsPast() {
+            // The open Duo upright is just as wide as four covers and their gaps, so the fifth starts out of sight.
+            let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            still = 0
+        }
+        let pastTheSide = readsUntil { settles() && runsPast() }
         print("FEEL: \(name) window \(window), Reading Now's covers \(frames) (\(posture.rawValue))")
         guard pastTheSide else {
             XCTFail("no Reading Now cover came to rest past the side (\(posture.rawValue)), so the shelf was not checked: window \(window), covers \(frames)")
