@@ -835,10 +835,15 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         #expect(o.saved?.locations.progression == (jump == .neverGoes ? 0.5 : 0.8))
     }
 
-    /// The scrubber finds its place in the book before it sends anything: a swipe reported meanwhile isn't the jump's place.
-    @Test(.timeLimit(.minutes(1))) func aSwipeReportedAsTheScrubberFindsItsPlaceIsNotTheJumpsPlace() async throws {
+    enum TheScrub: String, CaseIterable, Sendable { case stillFindingAsHeCloses, lands, neverGoes }
+
+    /// The scrubber finds its place in the book before it sends anything: a swipe reported meanwhile isn't the jump's place,
+    /// and is his if the jump never goes.
+    @Test(.timeLimit(.minutes(1)), arguments: TheScrub.allCases)
+    func aSwipeReportedAsTheScrubberFindsItsPlaceIsNotTheJumpsPlace(_ scrub: TheScrub) async throws {
         let finding = LeaveGate()
         let o = try await open(finding: finding)
+        if scrub == .neverGoes { o.page.outcomes = [.gaveUp] }
         let swiped = place(o, 0.5, total: 0.32)
         o.model.noteInteraction()
         o.page.currentLocation = swiped
@@ -846,13 +851,18 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         await finding.arrival()
         try #require(o.page.sent.isEmpty, "setup: the jump was sent before the swipe's report")
         await o.model.locationDidChange(swiped)
+        if scrub == .stillFindingAsHeCloses { o.model.close() }
         await finding.open()
         try await going.value
-        let target = try #require(o.page.sent.last)
-        await o.model.locationDidChange(target)
+        var his = swiped
+        if scrub == .lands {
+            his = try #require(o.page.sent.last)
+            await o.model.locationDidChange(his)
+        }
         o.model.close()
-        #expect(o.saved?.href.string == target.href.string, "the book reopens at his swipe, not where he dragged to")
-        #expect(o.saved?.locations.progression == target.locations.progression)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == his.href.string)
+        #expect(o.saved?.locations.progression == his.locations.progression)
     }
 
     /// He jumps to another chapter, whose place is kept, and goes Back, whose page is slow to come.
