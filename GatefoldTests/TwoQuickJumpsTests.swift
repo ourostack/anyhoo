@@ -642,10 +642,10 @@ final class LateReportPage: ReaderPage {
             await model.go(to: target, rememberBack: true)
             try await until(20) { saved() == file(left) || saved() == file(right) }
             print("FACING jumped to \(file(right)): Readium names \(host.currentLocation?.href.string ?? "nothing"), in view \(host.filesInView), saved \(saved() ?? "nothing"), head \(model.location?.href.string ?? "nothing")")
-            #expect(host.currentLocation?.href.string == file(left), "Readium doesn't name facing pages by the first")
+            #expect(host.navigator.currentLocation?.href.string == file(left), "Readium doesn't name facing pages by the first")
             #expect(host.filesInView == [file(left), file(right)], "the files in view are \(host.filesInView)")
-            #expect(saved() == file(left), "his place is \(saved() ?? "nothing"), not the facing pages he jumped to")
-            #expect(model.location?.href.string == file(left), "the head stays on \(model.location?.href.string ?? "nothing")")
+            #expect(saved() == file(right), "his place is \(saved() ?? "nothing"), not the facing pages he jumped to")
+            #expect(model.location?.href.string == file(right), "the head stays on \(model.location?.href.string ?? "nothing")")
         }
     }
 }

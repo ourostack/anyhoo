@@ -553,7 +553,8 @@ final class ReaderModel {
         return "\(page) of \(total)"
     }
     var pagesLeftLabel: String? {
-        guard let (href, geometry) = lastGeometry, let left = screenPages?.pagesLeft(href: href, column: geometry.column - (geometry.verso ? 1 : 0)) else { return nil }
+        // A fixed-layout book's file is one page, always the last in its file.
+        guard isReflowable, let (href, geometry) = lastGeometry, let left = screenPages?.pagesLeft(href: href, column: geometry.column - (geometry.verso ? 1 : 0)) else { return nil }
         switch left {
         case 0, 1: return "Last page in chapter"
         default: return "\(left) pages left in chapter"
@@ -695,7 +696,7 @@ final class ReaderModel {
         guard prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
         let epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width)
         return ScreenPageLayout(width: layout.pageFrame.width, height: layout.pageFrame.height,
-                                columnsPerScreen: layout.columns == .two ? 2 : 1, fontScale: prefs.fontScale,
+                                columnsPerScreen: layout.columns == .two && isReflowable ? 2 : 1, fontScale: prefs.fontScale,
                                 lineHeight: epub.lineHeight ?? 0, margins: appliedPageMargins ?? epub.pageMargins ?? 1,
                                 font: prefs.font.rawValue, justify: prefs.justify)
     }
@@ -732,6 +733,8 @@ final class ReaderModel {
         }
         if screenPages?.layout != key {
             screenPages = pageStore.load(book: bookID, layout: key, readingOrder: readingOrderHrefs)
+            // A fixed-layout book's files are its pages: numbered at once. Laid out to be counted, a pair never settled.
+            if !isReflowable { readingOrderHrefs.forEach { screenPages?.record(href: $0, columns: 1) } }
             screenNumbers = nil
             lastGeometry = nil
             // A new layout's count owes nothing to the last one's.
@@ -756,12 +759,20 @@ final class ReaderModel {
         }
         guard screenPages?.layout == key else { return }
         lastGeometry = (href, looked)
-        screenNumbers = screenPages?.screen(href: href, geometry: looked)
+        screenNumbers = isReflowable ? screenPages?.screen(href: href, geometry: looked) : fixedNumbers(from: href)
         // A count kept from before, or the chapter in view just counted, can be the last piece the slip needed.
         recountAheadSlip()
         if screenNumbers == nil {
             readerLog.debug("pages: no number yet for \(href, privacy: .public): \(self.screenPages?.uncounted.count ?? -1, privacy: .public) uncounted, clean \(geometry.isClean, privacy: .public), this chapter \(self.screenPages?.pages(of: href).map(String.init) ?? "nil", privacy: .public)")
         }
+    }
+
+    /// A fixed-layout book's numbers: each page on screen its own. A page alone where two fit, such as a cover,
+    /// stands between the two places a number goes, and has none.
+    private func fixedNumbers(from href: String) -> [Int?]? {
+        guard let first = screenPages?.number(href: href, progression: 0) else { return nil }
+        guard layout.columns == .two else { return [first] }
+        return host?.pagesOnScreen == 2 ? [first, first + 1] : [nil, nil]
     }
 
     private func startCounting() {
@@ -4225,8 +4236,9 @@ final class ReaderModel {
     /// `locator` is the start of the file his newest jump is bound for, with the jump's place further in and
     /// its move not yet kept: the first of a two-step jump's reports (gatefold#450).
     private func isJumpsFileStart(_ locator: Locator) -> Bool {
-        // Back settles its own reports (`goBack`).
-        guard let jump = jumpOnItsWay, jump.move == moves, jump.move != backMove, recordedMoves != moves,
+        // A fixed-layout page is whole on screen: its start is where a jump inside it lands. Back settles its own reports
+        // (`goBack`).
+        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, jump.move != backMove, recordedMoves != moves,
               ContentsIndex.sameResource(locator.href.string, jump.target.href.string), (locator.locations.progression ?? 1) == 0,
               (jump.target.locations.progression ?? 0) > 0 else { return false }
         return true
@@ -5163,6 +5175,7 @@ final class ReaderModel {
 
     /// A turn landed or sprang back: take the place from where the navigator is now.
     func userTurnedPage() {
+        host?.pairTurned()
         if LaunchOptions.lateLayout != nil || LaunchOptions.lateParagraphs != nil { BookOpener.lateLayoutArmed.withLock { $0 = true } }
         // The turn counts itself; its tap or swipe is no second move under a reflow.
         reflowTouches = 0
@@ -6305,7 +6318,8 @@ final class ReaderModel {
         let asked = hisJumpBegins(toward: entry.link.url().removingFragment().string)
         defer { hisJumpEnds(asked) }
         // Scrolled, Readium's own fragment scroll finds the chapter: only columns lose it.
-        if pageTurn != .scroll, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
+        // A fixed-layout page is whole on screen, so an entry inside it is the page: there is no place in it to look for.
+        if pageTurn != .scroll, isReflowable, let fragment = entry.link.url().fragment?.removingPercentEncoding, !fragment.isEmpty {
             let step = takeStep()
             var outcome = RefusedJumps.Outcome.taken
             let jump = await veiled(step: step, toward: toward, from: .contents) {
@@ -6355,6 +6369,7 @@ final class ReaderModel {
     /// How its first send ended (`RefusedJumps`): one Readium refused and never took is not landed, and nothing is read.
     private func land(on link: ReadiumShared.Link, inside fragment: String, placed: Double?, move: Int, jump: Int) async -> RefusedJumps.Outcome {
         fragmentJumpMove = move
+        entrySearchForTest?()
         let href = link.url().removingFragment().string
         // His page from the moment he takes it: a turn (a new move), or, with no veil over the page (one
         // that let go, or a jump that ran unveiled), a touch or Contents. The chapter's place arriving
@@ -6593,6 +6608,9 @@ final class ReaderModel {
     @ObservationIgnored private var contentsJumpOnItsWay: ContentsJumpOnItsWay?
     /// The contents jump whose target was written as he left.
     @ObservationIgnored private var contentsLeftMove: Int?
+    /// Tests only: runs as a Contents jump starts to look for its entry's place inside the file (the reads, and the waits
+    /// for the page's columns, are all in that search).
+    @ObservationIgnored var entrySearchForTest: (@MainActor () -> Void)?
     /// Tests only: runs once the leave's write has returned, so a landing can be made to come inside it.
     @ObservationIgnored var afterLeaveWrite: (@MainActor () async -> Void)?
     /// Tests only: runs as a landing left on its way starts its write, so another report can come during it.
@@ -7541,7 +7559,8 @@ final class ReaderModel {
         // chapter's start under his page until his next move, and a range from there held every bookmark before his
         // page, so his tap removed them, unseen, and marked nothing. The same rule as the stand-in's (`placeAsShown`).
         var onHisPage: ClosedRange<Double>? = visible.start ... max(visible.start, anchor.progression + 0.0001)
-        if let screen = page.screenNow() {
+        // A fixed-layout page is its whole file, and a pair's web view holds neither page's file by name.
+        if isReflowable, let screen = page.screenNow() {
             let inFile = ScreenPageGeometry.document(screen.path, isChapter: visible.href), end = anchor.progression + 0.0001
             if let down = screen.down {
                 onHisPage = down.rangeShown(named: visible.start, end: end, inShownFile: inFile)
@@ -7558,6 +7577,7 @@ final class ReaderModel {
         }
         let change = bookmarks.toggle(
             at: anchor,
+            // Without the other page of a pair: its bookmark lights no ribbon here, so his tap would remove it unseen.
             visible: VisibleRange(href: visible.href, start: onHisPage.lowerBound, end: onHisPage.upperBound, text: visible.text),
             title: chapterTitle ?? title,
             totalProgression: totalProgression

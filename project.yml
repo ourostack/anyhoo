@@ -85,7 +85,7 @@ packages:
   OuroUIApple:
     # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
-    exactVersion: 1.25.0
+    exactVersion: 1.26.0
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:
@@ -135,7 +135,8 @@ targets:
   GatefoldTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [GatefoldTests]
+    # The fixed-layout book both kinds of test open is written by one file.
+    sources: [GatefoldTests, GatefoldUITests/FixedLayoutBook.swift]
     dependencies:
       - target: Gatefold
     settings:
