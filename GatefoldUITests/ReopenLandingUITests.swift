@@ -168,8 +168,8 @@ final class ReopenLandingUITests: XCTestCase {
         XCTAssertTrue(misses.isEmpty, "\(book) reopened off his page \(misses.count) of \(reopens) times:\n" + misses.joined(separator: "\n"))
     }
 
-    /// Reopened, his page never slides up over the picture of it, even when the launch keeps main busy as the reader is
-    /// asked for (anyhoo#1615).
+    /// Reopened, his page never slides up over the picture of it, even when the launch keeps main busy once the reader
+    /// is asked for (anyhoo#1615).
     func testTheReopenedPageComesUpStillOnABusyLaunch() {
         app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                         "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.74"]
@@ -183,8 +183,7 @@ final class ReopenLandingUITests: XCTestCase {
         app.quit()
         app.launchArguments = common + ["-GatefoldReopenStall", "0.5"]
         app.relaunch()
-        XCTAssertTrue(app.descendants(matching: .any)["reader.reopenPicture"].firstMatch.waitForExistence(timeout: 15),
-                      "the picture of his page never showed")
+        // Only a reopened reader says this, so no look for the picture, which can lift before it is looked for.
         let moved = app.descendants(matching: .any)["reader.reopenMoved"].firstMatch
         guard moved.waitForExistence(timeout: 40) else { return XCTFail("the reader never said how it came up") }
         let told = moved.value as? String ?? ""

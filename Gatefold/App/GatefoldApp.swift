@@ -438,6 +438,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var covers
     @State private var reader: ReaderModel?
+    /// UI tests only: the reader has been asked for and isn't given to UIKit yet (`LaunchOptions.reopenStall`).
+    @State private var readerHeldBack = false
     @State private var opening = false
     /// The books most likely to be opened next (Reading Now's first few), already open behind the shelf.
     @State private var warm: [ReaderModel] = []
@@ -584,7 +586,7 @@ struct RootView: View {
             if let tour = LaunchOptions.openTour { await openTour(tour) }
         }
         .onChange(of: reader == nil, initial: true) { _, none in app.readerShowing = !none }
-        .fullScreenCover(item: $reader) { model in
+        .fullScreenCover(item: readerHeldBack ? .constant(nil) : $reader) { model in
             ReaderScreen(model: model) { closeReader(model) }
             .background {
                 if let cover = model.reopenCover { ReopenCoverUp(cover: cover).ignoresSafeArea() }
@@ -871,8 +873,14 @@ struct RootView: View {
                     var still = Transaction()
                     still.disablesAnimations = true
                     cover.hold()
-                    if let stall = LaunchOptions.reopenStall { await ReopenCover.stall(stall) }
+                    readerHeldBack = LaunchOptions.reopenStall != nil
                     withTransaction(still) { reader = model }
+                    if let stall = LaunchOptions.reopenStall {
+                        Task { [still] in
+                            await ReopenCover.stall(stall)
+                            withTransaction(still) { readerHeldBack = false }
+                        }
+                    }
                 } else {
                     model.zoomsFromCover = app.zoomsFromCover(book.id)
                     reader = model
