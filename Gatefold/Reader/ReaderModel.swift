@@ -2185,12 +2185,16 @@ final class ReaderModel {
     private func holds(_ l: Locator, thePlaceHeLeft from: Locator) -> Bool {
         guard ContentsIndex.sameResource(l.href.string, from.href.string), let at = l.locations.progression,
               let left = from.locations.progression, at <= left,
-              let screen = page?.screenNow() ?? page?.screenAsItIs(),
-              ScreenPageGeometry.document(screen.path, isChapter: l.href.string) else { return false }
-        let (shown, length) = screen.down.map { ($0.viewport, $0.length) } ?? (screen.viewportWidth, screen.scrollWidth)
-        guard length > 0, left < at + shown / length else { return false }
+              let screen = screenInItsFile(l.href.string), left < at + screen else { return false }
         guard let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression else { return true }
         return left - at < abs(spot - at)
+    }
+
+    /// How much of `href` one screen shows, when it is the file on screen.
+    private func screenInItsFile(_ href: String) -> Double? {
+        guard let screen = page?.screenNow() ?? page?.screenAsItIs(), ScreenPageGeometry.document(screen.path, isChapter: href) else { return nil }
+        let (shown, length) = screen.down.map { ($0.viewport, $0.length) } ?? (screen.viewportWidth, screen.scrollWidth)
+        return length > 0 ? shown / length : nil
     }
 
     /// Readium names two facing pages of a fixed layout by the first one's file: `l` names those, and `href` is the other.
@@ -2420,11 +2424,13 @@ final class ReaderModel {
         if steps == restore, !isClosed, let here = page?.currentLocation, !isLinksFileStart(here) { await locationDidChange(here, hisMove: true) }
     }
     /// Where to send his newest jump again, back with Readium naming `late`. A place known only from the file's text can be a
-    /// page off, so it is good enough only over another chapter.
+    /// page off, so within its chapter it is good enough only over a page more than a screen away.
     private func targetToSendAgain(over late: Locator) -> Locator? {
         if let jump = jumpOnItsWay, jump.move == moves { return jump.target }
-        guard let link = linkInsideFile, link.move == moves, let target = link.target,
-              !target.locations.fragments.isEmpty || !ContentsIndex.sameResource(late.href.string, link.href) else { return nil }
+        guard let link = linkInsideFile, link.move == moves, let target = link.target else { return nil }
+        if target.locations.fragments.isEmpty, ContentsIndex.sameResource(late.href.string, link.href),
+           let at = late.locations.progression, let to = target.locations.progression, let screen = screenInItsFile(link.href),
+           abs(to - at) <= screen { return nil }
         return target
     }
     /// The move whose newest jump has had its target sent again (`backOnLateLanding`), once.
