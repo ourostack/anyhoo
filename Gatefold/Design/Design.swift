@@ -99,11 +99,14 @@ extension View {
         modifier(ReaderGlass(tint: tint, interactive: interactive, shape: shape))
     }
 
-    /// One piece of glass under a row of controls, in place of each one's own.
+    /// One piece of glass under a row of controls, in place of each one's own. It's drawn behind them, never around them:
+    /// inside another glass effect, even one that's off, a control's frame grew to its own glass (gatefold#1586).
     func oneReaderGlass(_ on: Bool, tint: Color?) -> some View {
         // Never turned off here: a row inside this one may lie on this one's glass.
         transformEnvironment(\.onOneGlass) { if on { $0 = true } }
-            .glassEffect(on ? .regular(tinted: tint) : .identity, in: Capsule(style: .continuous))
+            .background {
+                if on { Color.clear.glassEffect(.regular(tinted: tint), in: Capsule(style: .continuous)) }
+            }
     }
 }
 

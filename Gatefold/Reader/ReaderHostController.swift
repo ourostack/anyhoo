@@ -950,7 +950,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     let shown = ((try? await next.evaluateJavaScript(ReaderJS.visibleText).get()) as? String).map(ReaderJS.normalize) ?? ""
                     if shown.contains(probe) { break }
                     guard let exact = (try? await next.evaluateJavaScript(ReaderJS.progressionOf(words)).get()) as? Double else { break }
-                    _ = await next.go(to: locator.copy(locations: { $0.progression = exact }, text: { $0 = Locator.Text() }), options: .init(animated: false))
+                    _ = await next.go(to: locator.copy(locations: { $0.fragments = []; $0.progression = exact }, text: { $0 = Locator.Text() }), options: .init(animated: false))
                     try? await Task.sleep(for: .milliseconds(150))
                 }
             }
@@ -2684,7 +2684,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return
             }
             model.takeScrollUnderTurn(here.copy(
-                locations: { $0.progression = range.s },
+                locations: { $0.fragments = []; $0.progression = range.s },
                 text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }), jumpsBack: jumpsBack)
         }
     }
