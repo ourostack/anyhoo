@@ -16,13 +16,20 @@ private final class HeldJumpPage: ReaderPage {
 
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator)
-        if landsAtOnce { currentLocation = locator; return true }
+        if landsAtOnce {
+            if namesLate { shown = locator } else { currentLocation = locator }
+            return true
+        }
         return await withCheckedContinuation { held.append($0) }
     }
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
         await go(to: locator) ? .taken : .refused
     }
     func go(to link: ReadiumShared.Link) async {}
+    /// A send shows its page at once, and Readium names the page before it until `name`.
+    var namesLate = false
+    private(set) var shown: Locator?
+    func name() { (currentLocation, shown) = (shown ?? currentLocation, nil) }
     /// Later sends land at once, with no `land`.
     var landsAtOnce = false
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
@@ -70,7 +77,7 @@ private final class HeldJumpPage: ReaderPage {
     /// The number first: words are found on a page by their opening ones, so two pages opening alike pass for one.
     private func words(_ here: Locator) -> String { "\(here.locations.progression ?? -1) is where these words are in \(here.href.string)" }
     func visibleRange() async -> VisibleRange? {
-        guard let here = currentLocation else { return nil }
+        guard let here = shown ?? currentLocation else { return nil }
         let start = here.locations.progression ?? 0
         return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: words(here))
     }
@@ -96,7 +103,7 @@ private final class HeldJumpPage: ReaderPage {
         wordReads += 1
         let asked = currentLocation
         if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
-        guard let named = readsAsAsked ? asked : currentLocation else { return nil }
+        guard let named = readsAsAsked ? asked : shown ?? currentLocation else { return nil }
         let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
@@ -698,12 +705,18 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == 0.2, "folding doesn't show the heading")
     }
 
-    nonisolated enum Found: String, CaseIterable { case onAnotherPage, onThePageShown, afterHisTurn }
-    /// He folds before the link's chapter can say where its heading is, and it can only once the page is laid out and its
-    /// words are taken: the page goes on to the heading and is saved there, unless it shows it already or he has turned (anyhoo#1543).
+    nonisolated enum Found: String, CaseIterable {
+        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds
+        case onThePageShown, afterHisTurn, afterATap, tooLate
+        var isGoneTo: Bool { [.onAnotherPage, .namedLate, .beforeItsWordsAreTaken, .asTheLinkEnds].contains(self) }
+    }
+    /// He folds before the link's chapter can say where its heading is, and it can only once the restore has given way: the
+    /// page goes on to the heading and is saved there, but not if it shows it already, once he has turned the page or tapped
+    /// it, or so late that he is reading (anyhoo#1543).
     @Test(.timeLimit(.minutes(1)), arguments: Found.allCases) func aLinksHeadingFoundOnlyAfterTheFoldIsGoneTo(_ found: Found) async throws {
         let (model, page, app) = try await open()
         defer { model.close() }
+        model.lateHeadingLimit = found == .tooLate ? .zero : .seconds(30)
         let (entry, file) = try await entry(model, page)
         page.showsTwoPages = true
         let jump = Task { await model.follow(entry.link) }
@@ -712,27 +725,52 @@ private final class HeldJumpPage: ReaderPage {
         try await until { model.hisJumpsBack == 1 }
         page.showsTwoPages = false
         beginReflow(model)
+        if found == .beforeItsWordsAreTaken {
+            await jump.value
+            page.holdWords = true
+        }
         try #require(startRestore(model) == nil, "setup: the restore knew the heading's place")
-        await jump.value
-        await model.captureAnchor()
-        try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the fold left him on weren't taken")
-        page.landsAtOnce = true
+        (page.landsAtOnce, page.namesLate) = (true, found == .namedLate)
         let sent = page.sent.count
+        switch found {
+        case .asTheLinkEnds:
+            page.element = 0.2
+            await jump.value
+        case .beforeItsWordsAreTaken:
+            page.element = 0.2
+            try await until { page.sent.count > sent }
+            page.answerWords()
+        default:
+            await jump.value
+            await model.captureAnchor()
+            try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the fold left him on weren't taken")
+        }
         if found == .afterHisTurn {
             page.currentLocation = file.copy(locations: { $0.progression = 0.1 })
             model.userTurnedPage()
             await model.turnLook?.value
+        } else if found == .afterATap {
+            // The tap for the controls, up and down again, clears its touch.
+            model.noteInteraction()
+            model.controlsTapped(visible: true)
+            model.controlsTapped(visible: false)
         }
         page.element = found == .onThePageShown ? 0.06 : 0.2
-        if found == .onAnotherPage {
-            try await until { savedPlace(app)?.locations.progression == 0.2 }
-            #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
-            #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
-            #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
-        } else {
+        guard found.isGoneTo else {
             try await Task.sleep(for: .milliseconds(800))
             #expect(page.sent.count == sent, "the page moved under him")
+            return
         }
+        if found == .namedLate {
+            try await until { page.shown != nil }
+            try await Task.sleep(for: .milliseconds(200))
+            page.name()
+            await model.locationDidChange(try #require(page.currentLocation))
+        }
+        try await until { savedPlace(app)?.locations.progression == 0.2 }
+        #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
+        #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
+        #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
     }
 
     nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
