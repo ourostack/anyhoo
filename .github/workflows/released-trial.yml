@@ -1,0 +1,117 @@
+name: Released build trial (scratch, never merged)
+# anyhoo#1551 and #1561 in the commit TestFlight build 150 was made from. Always ends green; the verdict is in each job's step summary and artifact.
+on:
+  push:
+    branches: ["probe/released-150*"]
+permissions:
+  contents: read
+concurrency:
+  group: released-150-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build ${{ matrix.build }}
+    outputs: { released: "${{ steps.built.outputs.released }}" }
+    runs-on: xcode-27
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [released]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Add the trial's hooks, books and test
+        run: |
+          python3 -I trial/patch.py
+          cp trial/TrialUITests.swift GatefoldUITests/
+          cp trial/QuickSlideProbe.swift GatefoldTests/
+          git status --short
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40 | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          tar -C "$RUNNER_TEMP/dd/Build" -czf "$RUNNER_TEMP/products.tgz" Products
+      - uses: actions/upload-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}/products.tgz", retention-days: 3, compression-level: 0 }
+      - id: built
+        run: echo "${{ matrix.build }}=yes" >> "$GITHUB_OUTPUT"
+  trial:
+    name: Try ${{ matrix.what }}, ${{ matrix.device }}
+    needs: build
+    if: always() && needs.build.outputs.released == 'yes'
+    runs-on: xcode-27
+    timeout-minutes: 180
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [released]
+        device: [iPad Pro 13-inch, iPhone Duo]
+        what: [links, slide]
+        exclude: [{ device: iPad Pro 13-inch, what: slide }]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/download-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}" }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build" && tar -C "$RUNNER_TEMP/dd/Build" -xzf "$RUNNER_TEMP/products.tgz"
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
+      - run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
+      - name: Boot a new simulator
+        timeout-minutes: 75
+        env: { CI_SIMULATOR_BUDGET: "1740" }
+        run: |
+          for go in 1 2; do
+            python3 -I scripts/ci-simulator.py start trial-${{ matrix.what }}-$go "${{ matrix.device }}" || continue
+            python3 -I scripts/ci-simulator.py wait trial-${{ matrix.what }}-$go "${{ matrix.device }}" 1200 && exit 0
+          done
+          exit 1
+      - name: Quick Slide turns
+        if: matrix.what == 'slide'
+        timeout-minutes: 90
+        env: { TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "3" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 85 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+            -only-testing:GatefoldTests/QuickSlideProbe -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
+            -resultBundlePath "$RUNNER_TEMP/r-unit.xcresult" > "$RUNNER_TEMP/logs/unit.log" 2>&1 || true
+          grep -E "QUICKSLIDE|✘|✔ Test|Test run with" "$RUNNER_TEMP/logs/unit.log" | cut -c1-500 | tail -80 || true
+      - name: Try it
+        if: matrix.what == 'links'
+        timeout-minutes: 90
+        env:
+          TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 45
+          nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
+          python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 80 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+            "-only-testing:GatefoldUITests/TrialUITests/test1561LinksToASpot" -resultBundlePath "$RUNNER_TEMP/r-ui.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+            | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+          sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
+          xcrun simctl shutdown "$UDID" || true
+      - name: What it saw
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"; touch "$RUNNER_TEMP/logs/ui.log" "$RUNNER_TEMP/logs/unit.log"
+          { echo "## ${{ matrix.build }}, simulated ${{ matrix.device }}"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$RUNNER_TEMP/logs/ui.log"; grep -hE "QUICKSLIDE|✘|Test run with" "$RUNNER_TEMP/logs/unit.log"; echo '```'; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 -I scripts/ci-failures.py --report "$RUNNER_TEMP/failures.md" "$RUNNER_TEMP"/r-*.xcresult || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.what }}-${{ matrix.device }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/verdict.md
+            ${{ runner.temp }}/failures.md
