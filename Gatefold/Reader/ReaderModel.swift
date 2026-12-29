@@ -5375,6 +5375,7 @@ final class ReaderModel {
               keeper.restoreMayMove(move: hisMoves) else { return false }
         guard jump.isBack, let place = jump.place, let progression = place.locations.progression else {
             if !jump.isBack { hisJump?.restoreGaveWay = true }
+            restoreGaveWayToJump = jump.count
             keeper.turnUnderReflowUnread()
             readerLog.notice("reflow: his jump is \(jump.isBack ? "back with no place known in its file" : "still on its way", privacy: .public); the restore gives way to it")
             return true
@@ -6722,6 +6723,9 @@ final class ReaderModel {
     }
     @ObservationIgnored private var pickedJump: PickedJump?
     @ObservationIgnored private var findingPicked = false
+    /// The newest jump a restore gave way to with no place known in its file (`takeJumpUnderReflow`): the page the layout
+    /// leaves him on can be another than its link's heading.
+    @ObservationIgnored private var restoreGaveWayToJump: Int?
     /// Asked to look while already looking: the reads start over.
     @ObservationIgnored private var lookAgainForPicked = false
 
@@ -6730,17 +6734,23 @@ final class ReaderModel {
     /// comes back and again as words in that file are taken (`captureAnchor`), until it is found, isn't there, or he moves
     /// on. With the jump's words still to come (a layout runs, perhaps to one page), the jump itself takes a heading's
     /// place. Words count only where they are on the spread: the same ones can come more than once.
+    /// A heading found only after a layout change left him where it could is gone to, until he touches the page (anyhoo#1543).
     private func findPicked() async {
         guard !findingPicked else { return lookAgainForPicked = true }
         findingPicked = true
         defer { (findingPicked, lookAgainForPicked) = (false, false) }
-        var reads = Self.columnReads
+        var reads = Self.columnReads, last: Double?
         while reads > 0 || lookAgainForPicked {
-            if lookAgainForPicked { (lookAgainForPicked, reads) = (false, Self.columnReads) }
+            if lookAgainForPicked { (lookAgainForPicked, reads, last) = (false, Self.columnReads, nil) }
             reads -= 1
             guard let wanted = pickedJump else { return }
+            var isOwed: Bool {
+                guard case .element = wanted.what else { return false }
+                return restoreGaveWayToJump == wanted.asked && pageTurn != .scroll && !touchedSinceLocation
+            }
             func current() -> Bool {
-                hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed && (page?.showsTwoPages == true || hisNewestJump != nil)
+                hisSteps == wanted.asked && moves == wanted.move && beneathTurns == wanted.turns && !isClosed
+                    && (page?.showsTwoPages == true || hisNewestJump != nil || isOwed)
             }
             guard current() else { return pickedJump = nil }
             guard let here = page?.currentLocation, isInFile(of: wanted, here) else { return }
@@ -6759,6 +6769,23 @@ final class ReaderModel {
             // Under a layout change with his words already taken, it is read again once that is over.
             if let found, keeper.reflowing == nil || hisNewestJump != nil {
                 let heading = Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: found))
+                if hisNewestJump == nil, isOwed {
+                    // Just laid out again, the page can still be settling: two reads agree before it moves.
+                    let laidOut = await page?.inItsColumns() != false, agrees = last.map { abs($0 - found) < 0.001 } == true
+                    last = laidOut ? found : nil
+                    guard laidOut, agrees else {
+                        try? await Task.sleep(for: .milliseconds(160))
+                        continue
+                    }
+                    let shown = await page?.pageRange()
+                    guard pickedJump?.asked == wanted.asked, keeper.reflowing == nil, hisNewestJump == nil else { continue }
+                    guard current() else { return pickedJump = nil }
+                    if shown?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) != true {
+                        pickedJump = nil
+                        await goToHeadingFoundLate(heading, move: wanted.move)
+                    }
+                    guard current(), page?.showsTwoPages == true else { return pickedJump = nil }
+                }
                 if hisNewestJump != nil, case let .element(fragment) = wanted.what {
                     pickedJump = nil
                     return hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
@@ -6775,6 +6802,20 @@ final class ReaderModel {
             }
             try? await Task.sleep(for: .milliseconds(160))
         }
+    }
+
+    /// The same jump, sent on to its heading, and its page kept with its words.
+    private func goToHeadingFoundLate(_ heading: Locator, move: Int) async {
+        func current() -> Bool { moves == move && !isClosed && !touchedSinceLocation && keeper.reflowing == nil }
+        readerLog.notice("reflow: the heading his link named is found once the layout is over; gone to at \(Self.placeTag(heading), privacy: .public)")
+        guard await page?.go(correcting: heading) == true, current() else { return }
+        await captureAnchor(ifStill: current)
+        guard current(), let here = page?.currentLocation else { return }
+        layoutOnly = false
+        recordingOwedMove = move
+        await locationDidChange(here, hisMove: true)
+        recordingOwedMove = nil
+        if current() { layoutOnly = true }
     }
 
     private func isInFile(of picked: PickedJump, _ l: Locator) -> Bool {

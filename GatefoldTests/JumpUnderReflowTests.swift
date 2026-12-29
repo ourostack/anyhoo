@@ -698,6 +698,43 @@ private final class HeldJumpPage: ReaderPage {
         #expect(startRestore(model)?.progression == 0.2, "folding doesn't show the heading")
     }
 
+    nonisolated enum Found: String, CaseIterable { case onAnotherPage, onThePageShown, afterHisTurn }
+    /// He folds before the link's chapter can say where its heading is, and it can only once the page is laid out and its
+    /// words are taken: the page goes on to the heading and is saved there, unless it shows it already or he has turned (anyhoo#1543).
+    @Test(.timeLimit(.minutes(1)), arguments: Found.allCases) func aLinksHeadingFoundOnlyAfterTheFoldIsGoneTo(_ found: Found) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let (entry, file) = try await entry(model, page)
+        page.showsTwoPages = true
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        try await until { model.hisJumpsBack == 1 }
+        page.showsTwoPages = false
+        beginReflow(model)
+        try #require(startRestore(model) == nil, "setup: the restore knew the heading's place")
+        await jump.value
+        await model.captureAnchor()
+        try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the fold left him on weren't taken")
+        page.landsAtOnce = true
+        let sent = page.sent.count
+        if found == .afterHisTurn {
+            page.currentLocation = file.copy(locations: { $0.progression = 0.1 })
+            model.userTurnedPage()
+            await model.turnLook?.value
+        }
+        page.element = found == .onThePageShown ? 0.06 : 0.2
+        if found == .onAnotherPage {
+            try await until { savedPlace(app)?.locations.progression == 0.2 }
+            #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
+            #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
+            #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
+        } else {
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(page.sent.count == sent, "the page moved under him")
+        }
+    }
+
     nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
     /// The spread laid out again as two pages keeps its left page's words, and once he turns on, the heading is behind him.
     @Test(.timeLimit(.minutes(1)), arguments: Since.allCases) func hisWordsStandWhenTheHeadingIsNotWhatHeWouldLose(_ since: Since) async throws {
