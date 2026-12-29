@@ -25,6 +25,15 @@ final class ReopenCover {
         }
     }
 
+    /// UI tests only: main busy for `seconds`, then what waited for it runs before the reader is asked for. A busy
+    /// launch took that order only some of the time, and slid only then.
+    static func stall(_ seconds: Double) async {
+        hang(seconds)
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    private static func hang(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+
     fileprivate func up() {
         Task {
             try? await Task.sleep(for: .milliseconds(100))

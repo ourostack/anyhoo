@@ -871,8 +871,8 @@ struct RootView: View {
                     var still = Transaction()
                     still.disablesAnimations = true
                     cover.hold()
+                    if let stall = LaunchOptions.reopenStall { await ReopenCover.stall(stall) }
                     withTransaction(still) { reader = model }
-                    if let stall = LaunchOptions.reopenStall { DispatchQueue.main.async { Thread.sleep(forTimeInterval: stall) } }
                 } else {
                     model.zoomsFromCover = app.zoomsFromCover(book.id)
                     reader = model

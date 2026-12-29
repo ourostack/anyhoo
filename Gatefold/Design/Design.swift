@@ -489,7 +489,7 @@ enum LaunchOptions {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenPicture") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenPicture")
     }
-    /// UI tests only: main is held this many seconds as a reopen asks for its reader, as a busy launch can hold it.
+    /// UI tests only: main is held this many seconds before a reopen asks for its reader (`ReopenCover.stall`).
     static var reopenStall: Double? {
         guard isUITest, defaults.object(forKey: "GatefoldReopenStall") != nil else { return nil }
         return defaults.double(forKey: "GatefoldReopenStall")
