@@ -112,7 +112,7 @@ import WebKit
         let from = lifts, place = model?.location
         Task { @MainActor in
             let end = Date().addingTimeInterval(60)
-            func came() -> Bool {
+            @MainActor func came() -> Bool {
                 if kind == "touch" { return lifts != from }
                 guard let now = model?.location else { return false }
                 return now.href.string != place?.href.string

@@ -1,4 +1,5 @@
 import OuroHXTesting
+import UIKit
 import XCTest
 
 /// Tries the fixes listed in anyhoo#1668 on the builds' commits, the same steps on each. Prints what it saw as lines starting TRIAL; never fails.

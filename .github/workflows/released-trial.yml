@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 60
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+          xcodebuild build-for-testing -IDEBuildingContinueBuildingAfterErrors=YES -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
             -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40 | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           grep -A30 "Resolved source packages" "$RUNNER_TEMP/build.log" | head -32
           tar -C "$RUNNER_TEMP/dd/Build" -czf "$RUNNER_TEMP/products.tgz" Products
