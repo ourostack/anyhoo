@@ -2098,6 +2098,9 @@ final class ReaderModel {
         let progression: Double?
         var isBack = false
         var turnedOneAway = false
+        /// The page of the move before was reported, and its words were still being read as he asked for this one: that report
+        /// keeps nothing (`noteOvertaken`), so should this jump never go, the page he is on is still to be kept.
+        var overtookAReport = false
         /// It has found its own page (a Contents entry inside a file), and names it itself.
         var namesItsPage = false
         /// The one turned away was his swipe's, or his last landed jump's. A jump that never goes makes it his place again
@@ -2132,13 +2135,12 @@ final class ReaderModel {
         let same = before.flatMap { $0.move == moves ? $0 : nil }
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
-        // The page of the move before is reported, and its words are still being read: that report now keeps nothing
-        // (`noteOvertaken`), so it counts as turned away.
         let overtakesAReport = claimedMove == moves - 1 && recordedMoves < moves - 1
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression,
-                                  turnedOneAway: same?.turnedOneAway ?? (overtakesAReport || open?.turnedOneAway == true),
+                                  turnedOneAway: (same ?? open)?.turnedOneAway == true,
+                                  overtookAReport: same?.overtookAReport ?? (overtakesAReport || open?.overtookAReport == true),
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
-                                  from: same?.from ?? (overtakesAReport || open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
+                                  from: same?.from ?? (overtakesAReport || open?.turnedOneAway == true || open?.overtookAReport == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
                                   followsTurn: same?.followsTurn ?? (open?.followsTurn == true || (lastTurnMove == moves - 1 && recordedMoves < moves - 1)),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
@@ -2210,7 +2212,7 @@ final class ReaderModel {
             Task { await keepPageOnceShown(move: move, href: href) }
             return
         }
-        guard jump.turnedOneAway || (went && jump.turnedSwipeAway), newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
+        guard jump.turnedOneAway || (went ? jump.turnedSwipeAway : jump.overtookAReport), newestMoveIsOpen, claimedMove != moves, let here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
         if went {
             // Readium can still name the page before the jump a moment after the screen has left it: his only if the screen
@@ -2229,7 +2231,7 @@ final class ReaderModel {
         if layouts { layoutOnly = false }
         defer { if layouts, moves == move, !touchedSinceLocation { layoutOnly = true } }
         readerLog.notice("place: his jump is over with its page not kept (went \(went, privacy: .public)); the page he is on is looked at again (\(Self.placeTag(here), privacy: .public))")
-        await locationDidChange(here, duringTurn: page?.isTurning == true)
+        await locationDidChange(here, duringTurn: page?.isTurning == true, leavesLaterTouches: !went)
     }
 
     /// A jump keeps the old page on screen, dimmed, until the new one has painted, then cross-fades.
@@ -4573,9 +4575,11 @@ final class ReaderModel {
         }
     }
 
+    /// `leavesLaterTouches`: touches made while this reads the page stay for the next report.
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
-                           leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil) async {
+                           leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
+                           leavesLaterTouches: Bool = false) async {
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
@@ -4775,7 +4779,7 @@ final class ReaderModel {
         // moved: a re-report of the page before the jump (the layout, the app going inactive) is not it.
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(linkInsideFile?.move == moves ? linkInsideFile?.from : jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
-        let touchedAtReport = touchedSinceLocation
+        let touchedAtReport = touchedSinceLocation, touchesAtReport = touchesSinceLocation
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
         if swipeReported { swipesReported += 1 }
@@ -4893,7 +4897,8 @@ final class ReaderModel {
         // No turn or jump of ours since the last report: a page move his touch brought is Readium's own
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
-        touchesSinceLocation = 0
+        // A swipe he began while a page looked at again was being read is its own report's.
+        touchesSinceLocation = leavesLaterTouches ? max(0, touchesSinceLocation - touchesAtReport) : 0
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the

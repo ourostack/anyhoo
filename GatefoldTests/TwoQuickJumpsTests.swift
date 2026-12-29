@@ -818,14 +818,66 @@ final class LateReportPage: ReaderPage {
             leave = Task { await o.model.keepOwedPlace(owed) }
             try await Task.sleep(for: .milliseconds(200))
         }
+        let reads = o.page.readsHeld
         o.page.release()
-        try await jump.value
+        // The page looked at again waits for its words too, and the jump for it.
+        if !writing { for _ in 0..<200 where o.page.readsHeld <= reads { try await Task.sleep(for: .milliseconds(10)) } }
         await gate.open()
         o.page.releaseWords()
+        try await jump.value
         await saving.value
         await leave?.value
         try await Task.sleep(for: .milliseconds(300))
         try await o.expectSaved(first, "the page he is on wasn't kept")
+    }
+
+    /// The same, and he swipes on while the page he is on is read again: the page he swiped to is saved.
+    @Test func aSwipeAsTheFirstPageIsReadAgainIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(14, 0.19), next = try o.place(14, 0.22)
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        o.page.holdsWords = true
+        let saving = Task { await o.reports(first) }
+        for _ in 0..<400 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        o.page.holds = true
+        o.page.takes = false
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        let reads = o.page.readsHeld
+        o.page.release()
+        for _ in 0..<400 where o.page.readsHeld <= reads { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.readsHeld > reads, "setup: the page he is on was never read again")
+        o.model.noteInteraction()
+        o.model.noteDrag()
+        o.page.releaseWords()
+        try await jump.value
+        await saving.value
+        await o.reports(next)
+        try await o.expectSaved(next, "his swipe's page wasn't kept")
+    }
+
+    /// The second jump goes, in the same chapter, and Readium names the first one's page a moment longer, with no range to
+    /// tell them apart: the first page isn't taken for the second's.
+    @Test func aSecondJumpThatGoesAsTheFirstIsReadIsSaved() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(14, 0.19), second = try o.place(14, 0.8)
+        await o.model.go(to: try o.place(14, 0.2), rememberBack: true)
+        o.page.holdsWords = true
+        let saving = Task { await o.reports(first) }
+        for _ in 0..<400 where !o.page.isReading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(o.page.isReading, "setup: the first page's save never began")
+        o.page.holds = true
+        o.page.answersPageRange = false
+        let jump = Task { await o.model.go(to: second, rememberBack: true) }
+        try await o.untilHeld()
+        o.page.releaseWords()
+        await saving.value
+        o.page.release()
+        try await jump.value
+        await o.reports(second)
+        try await o.expectSaved(second, "the second jump's page wasn't kept")
     }
 
     // MARK: Three moves
