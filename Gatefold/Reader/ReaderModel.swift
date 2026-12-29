@@ -4319,7 +4319,9 @@ final class ReaderModel {
             }
         }
         // With no such spot in the file's text, its start once Readium has named it: the page before the link was kept (#1655).
-        return (link.target ?? lastReported.flatMap { isLinksFileStart($0) ? $0 : nil }).map { ($0, link.move, link.from) }
+        // Not a start already named as he tapped, the page he is on: his own place there stands.
+        let start = lastReported.flatMap { start in isLinksFileStart(start) && link.from.map { Self.samePage($0, start) } != true ? start : nil }
+        return (link.target ?? start).map { ($0, link.move, link.from) }
     }
 
     /// His newest jump is back with no place known for it, and its page is still to be kept (`keepPageOnceShown`): the page on

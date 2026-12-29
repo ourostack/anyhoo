@@ -826,6 +826,33 @@ final class UnreportedJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == (how == "found later" ? 0.6 : 0))
     }
 
+    /// A layout change named his page at its chapter's start, his words a little further in. He follows a link in that chapter
+    /// to a spot its text doesn't have, and leaves before the jump is back: his own place stands (#1655).
+    @Test func leavingMidLinkInHisOwnChapterKeepsHisPlace() async throws {
+        let (app, model, page) = try await open("no-spot-own-chapter")
+        let (file, link) = try linkIntoAFile(model, "no-such-spot")
+        page.words = "stand-in-words-of-his-page"
+        let his = place(in: file, 0.02)
+        page.currentLocation = his
+        model.userTurnedPage()
+        await model.locationDidChange(his)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.02 { try await Task.sleep(for: .milliseconds(25)) }
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        try #require(savedPlace(app)?.locations.progression == 0.02, "setup: the layout's report moved his place")
+        let gate = LeaveGate()
+        page.linkGate = gate
+        let jump = Task { await model.follow(link) }
+        await gate.arrival()
+        await model.chosenEntryRead?.value
+        model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(savedPlace(app)?.locations.progression == 0.02, "kept at \(savedPlace(app)?.locations.progression ?? -1), not his place")
+        await gate.open()
+        await jump.value
+    }
+
     /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own
     /// page is kept, not the link's. A leaf only held up is no turn yet: he is still on the link's page (#1561).
     @Test(arguments: ["turned", "inactive then turned", "swiped", "leaf held"]) func leavingAsHeMovesOffALinksPageKeepsHisPage(_ how: String) async throws {
