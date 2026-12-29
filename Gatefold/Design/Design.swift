@@ -492,6 +492,11 @@ enum LaunchOptions {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenPicture") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenPicture")
     }
+    /// UI tests only: main is held this many seconds once a reopen has asked for its reader (`ReopenCover.stall`).
+    static var reopenStall: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldReopenStall") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldReopenStall")
+    }
     /// UI tests only: a tap's turn holds this many seconds once Readium is on the page beneath, before its leaf
     /// falls and it lands, so a turn of the iPad straight after the tap always begins under the turn (gatefold#534).
     static var holdTapTurnLanding: Double? {

@@ -60,19 +60,34 @@ struct TurnZoneHitMapTests {
         #expect(map == nil, "read \(String(describing: map))")
     }
 
-    /// Readium draws a new highlight in its next animation frame: a map read straight after it is applied has it.
+    /// Readium draws a new highlight in its next animation frame: a map read straight after it is applied has it. On a
+    /// busy machine that frame can come after the read has stopped waiting (100 ms): then, and only then, the page says it
+    /// moved, and the read the host makes at that word has it.
     @Test func aHighlightDrawnInTheNextFrameIsInTheMap() async throws {
         let (window, web) = try await load("<p>words</p>")
         defer { window.isHidden = true }
         _ = try? await web.evaluateJavaScript("""
+        const asked = performance.now();
         requestAnimationFrame(() => {
+          window.frameCameAfter = performance.now() - asked;
           const group = document.createElement('div'); group.setAttribute('data-group', 'highlights');
           const item = document.createElement('div'); const box = document.createElement('div');
           box.style.cssText = 'position: absolute; left: 350px; top: 60px; width: 30px; height: 20px';
           item.appendChild(box); group.appendChild(item); document.body.appendChild(group);
         }); 0
         """)
-        let map = try #require(await TurnZoneTaps.readHitMap(in: window))
+        var moves = 0
+        let watch = PageMoveWatch { _ in moves += 1 }
+        let first = await TurnZoneTaps.readHitMap(in: window, watch: watch)
+        var map = try #require(first)
+        if map.isEmpty {
+            for _ in 0..<60 where moves == 0 { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(moves > 0, "the highlight came after the read, and the page never said so")
+            let late = try await web.evaluateJavaScript("window.frameCameAfter") as? Double ?? 0
+            try #require(late > 95, "the map was read before the page's next frame, which came in \(late) ms")
+            let second = await TurnZoneTaps.readHitMap(in: window, watch: watch)
+            map = try #require(second)
+        }
         #expect(map.contains { $0.rect.minX == 350 && $0.rect.minY == 60 && !$0.inBook }, "read \(map)")
     }
 

@@ -120,7 +120,7 @@ final class LeafReadyUITests: XCTestCase {
 
     func testASpreadsCurlIsTheSameAtItsLeafsFrame() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let (c, line) = checkTopFrames("spread", extra: ["-GatefoldForcePosture", "spread"])
         // A spread's leaf may be the whole page (two web views are drawn again on the paper); either way none differs.
         XCTAssertGreaterThanOrEqual((c.first ?? 0) + (c.dropFirst(2).first ?? 0), 3, "the reader's turns were checked: \(line)")

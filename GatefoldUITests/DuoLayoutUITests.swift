@@ -49,28 +49,31 @@ final class DuoLayoutUITests: XCTestCase {
         add(a)
     }
 
-    /// One look at the top chrome: Close's frame, the status bar's state and the reflows so far.
+    /// One look at the top chrome: both buttons, the status bar's state and the reflows so far.
     private struct Look: Equatable, CustomStringConvertible {
         var close: CGRect?
+        var bookmark: CGRect?
         var statusBar: String
         var reflow: String
-        var description: String { "close \(close.map { "\($0)" } ?? "gone") status bar \(statusBar) reflow \(reflow)" }
+        var description: String { "close \(close.map { "\($0)" } ?? "gone") bookmark \(bookmark.map { "\($0)" } ?? "gone") status bar \(statusBar) reflow \(reflow)" }
     }
 
     private func look() -> Look {
         let close = el("reader.close")
+        let bookmark = el("reader.bookmark")
         let status = el("reader.statusBar")
         let reflow = el("reader.reflow")
         return Look(close: close.exists ? close.frame : nil,
+                    bookmark: bookmark.exists ? bookmark.frame : nil,
                     statusBar: status.exists ? status.label : "gone",
                     reflow: reflow.exists ? (reflow.value as? String) ?? "" : "gone")
     }
 
-    /// With the controls up and nothing touched, Close, the status bar and the page hold still: 30 looks in a row
+    /// With the controls up and nothing touched, Close, the bookmark, the status bar and the page hold still: 30 looks in a row
     /// (about 3 s or more) the same, once they have settled. Before the fix they changed several times a second.
     private func checkTheChromeHoldsStill(_ extra: [String], file: StaticString = #filePath, line: UInt = #line) {
         open(["-GatefoldStatusColumn", "YES", "-GatefoldShowChrome", "YES"] + extra)
-        let up = readsUntil(reads: 100) { el("reader.close").exists }
+        let up = readsUntil(reads: 100) { el("reader.close").exists && el("reader.bookmark").exists }
         XCTAssertTrue(up.ok, "the controls came up", file: file, line: line)
         // Let the controls' arrival and any first settle pass: up to 30 reads for 5 equal looks running.
         var last = look(), same = 0
@@ -90,14 +93,15 @@ final class DuoLayoutUITests: XCTestCase {
         shot("chrome-held")
         XCTAssertTrue(changes.isEmpty, "the controls held still for 30 looks from \(settled); they changed: \(changes.joined(separator: "; "))",
                       file: file, line: line)
-        // Close sits inside the window and clear of the status bar's column whenever the status bar is up.
-        if let close = settled.close {
-            let window = app.windows.firstMatch.frame
-            XCTAssertTrue(window.insetBy(dx: -0.5, dy: -0.5).contains(close), "Close \(close) inside the window \(window)", file: file, line: line)
-            if settled.statusBar == "shown" {
-                let column = CGRect(x: window.maxX - 144, y: window.minY, width: 144, height: 82)
-                XCTAssertFalse(close.intersects(column), "Close \(close) clear of the status column \(column)", file: file, line: line)
+        // The remembered column keeps the status bar down (`StatusColumn`), so nothing stands over the buttons.
+        XCTAssertEqual(settled.statusBar, "hidden", "the status bar stays down beside a status column", file: file, line: line)
+        for (name, frame) in [("Close", settled.close), ("Bookmark", settled.bookmark)] {
+            guard let frame else {
+                XCTFail("\(name) was not on screen", file: file, line: line)
+                continue
             }
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(window.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(name) \(frame) inside the window \(window)", file: file, line: line)
         }
     }
 
