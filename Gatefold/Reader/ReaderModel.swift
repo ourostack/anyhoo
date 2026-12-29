@@ -2105,6 +2105,8 @@ final class ReaderModel {
         var turnedSwipeAway = false
         /// The page last reported as his before it, never an overtaken jump's.
         let from: Locator?
+        /// The screen showed `from` as he asked: Readium can still name a page he has left.
+        let fromWasShown: Bool
         /// He asked for it on a page he had just turned to, not kept yet.
         let followsTurn: Bool
         /// The reflows begun by then, and whether one was under way.
@@ -2132,9 +2134,11 @@ final class ReaderModel {
         let same = before.flatMap { $0.move == moves ? $0 : nil }
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
+        let carried = same ?? (open?.turnedOneAway == true && open?.from != nil ? open : nil)
+        let from = carried?.from ?? lastReported ?? page?.currentLocation
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
-                                  from: same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation,
+                                  from: from, fromWasShown: carried?.from != nil ? carried?.fromWasShown == true : from.map(screenShows) == true,
                                   followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
@@ -2169,9 +2173,7 @@ final class ReaderModel {
         if sharesItsFileUnplaced { return !isJumpsFileStart(l) && !isLinksFileStart(l) }
         guard let at = l.locations.progression else { return false }
         guard let target = placeInItsFile(of: jump) else {
-            // Only when Readium named the page last reported as he asked: behind the screen, it isn't the page he left.
-            if isRelaid(since: jump), let from = jump.from, pagesLeft.contains(where: { Self.samePage($0, from) }),
-               holds(l, thePlaceHeLeft: from) { return true }
+            if isRelaid(since: jump), jump.fromWasShown, let from = jump.from, holds(l, thePlaceHeLeft: from) { return true }
             return pagesLeft.contains { Self.samePage($0, l) }
         }
         let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression) } + overtakenTargets

@@ -296,6 +296,34 @@ private final class HeldJumpPage: ReaderPage {
         }
     }
 
+    /// Readium still names a page he has left as he follows a link, and the link goes to just before that page: the link's
+    /// own page is saved, not taken for the page he left (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1))) func aLinkFromAPageReadiumHasntNamedYetIsSavedOnItsOwnPage() async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let named = try #require(page.currentLocation)
+        let at = try #require(named.locations.progression)
+        try #require(at > 0.01, "setup: a page before the one Readium names")
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        func show(_ at: Double) { page.screen = ScreenNow(path: named.href.string, scrollLeft: at * 10_000, scrollWidth: 10_000, viewportWidth: 300) }
+        show(at > 0.5 ? at - 0.4 : at + 0.4)
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(named.href.string)#partway", mediaType: .xhtml)) }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the link is out")
+        page.landsAtOnce = true
+        beginReflow(model)
+        _ = startRestore(model)
+        let its = named.copy(locations: { $0.progression = at - 0.01; $0.position = nil })
+        show(at - 0.01)
+        page.currentLocation = its
+        await model.locationDidChange(its)
+        try await until { savedPlace(app)?.locations.progression == at - 0.01 }
+        #expect(savedPlace(app)?.locations.progression == at - 0.01, "the link's page was taken for the page he left")
+        page.land(naming: its)
+        await jump.value
+    }
+
     /// The layout's own report of the page he is leaving, after the restore gave way and with the jump still out: it is
     /// neither his anchor nor the jump's place.
     @Test(.timeLimit(.minutes(1))) func aLayoutReportOfThePageHeIsLeavingIsNeverKeptAsTheJumps() async throws {
