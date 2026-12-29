@@ -104,6 +104,8 @@ final class ReaderModel {
     var reopenLeaf: CGRect?
     var reopenSpread = false
     var reopenCurl: CurlModel { app.reopenCurl }
+    /// A reopen's: set before the reader is asked for, and never changed.
+    @ObservationIgnored var reopenCover: ReopenCover?
     /// The live page laid out differently from the picture (the first launch after an install can
     /// place the page a little lower): the picture then fades out instead of being swapped away.
     private(set) var reopenFades = false

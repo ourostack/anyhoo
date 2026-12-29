@@ -168,6 +168,30 @@ final class ReopenLandingUITests: XCTestCase {
         XCTAssertTrue(misses.isEmpty, "\(book) reopened off his page \(misses.count) of \(reopens) times:\n" + misses.joined(separator: "\n"))
     }
 
+    /// Reopened, his page never slides up over the picture of it, even when the launch keeps main busy once the reader
+    /// is asked for (anyhoo#1615).
+    func testTheReopenedPageComesUpStillOnABusyLaunch() {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.74"]
+        app.launch()
+        XCTAssertFalse(settledText(timeout: 90).isEmpty, "the page never came up")
+        XCUIDevice.shared.press(.home)
+        if !app.wait(for: .runningBackground, timeout: 3) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+        }
+        sleep(4)
+        app.quit()
+        app.launchArguments = common + ["-GatefoldReopenStall", "0.5"]
+        app.relaunch()
+        // Only a reopened reader says this, so no look for the picture, which can lift before it is looked for.
+        let moved = app.descendants(matching: .any)["reader.reopenMoved"].firstMatch
+        guard moved.waitForExistence(timeout: 40) else { return XCTFail("the reader never said how it came up") }
+        let told = moved.value as? String ?? ""
+        print("REOPEN-MOVED \(told)")
+        let points = told.split(separator: " ").first.flatMap { Double($0) }
+        XCTAssertLessThan(points ?? .infinity, 1, "his page slid as the reader came up over its picture: \(told)")
+    }
+
     /// The screenshot drawn upright (a landscape screenshot's pixels are stored in portrait) as RGBA.
     private static func pixels(_ image: UIImage) -> (data: [UInt8], w: Int, h: Int)? {
         let format = UIGraphicsImageRendererFormat()
