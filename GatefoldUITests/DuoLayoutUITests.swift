@@ -69,7 +69,7 @@ final class DuoLayoutUITests: XCTestCase {
                     reflow: reflow.exists ? (reflow.value as? String) ?? "" : "gone")
     }
 
-    /// With the controls up and nothing touched, Close, the status bar and the page hold still: 30 looks in a row
+    /// With the controls up and nothing touched, Close, the bookmark, the status bar and the page hold still: 30 looks in a row
     /// (about 3 s or more) the same, once they have settled. Before the fix they changed several times a second.
     private func checkTheChromeHoldsStill(_ extra: [String], file: StaticString = #filePath, line: UInt = #line) {
         open(["-GatefoldStatusColumn", "YES", "-GatefoldShowChrome", "YES"] + extra)
@@ -93,7 +93,8 @@ final class DuoLayoutUITests: XCTestCase {
         shot("chrome-held")
         XCTAssertTrue(changes.isEmpty, "the controls held still for 30 looks from \(settled); they changed: \(changes.joined(separator: "; "))",
                       file: file, line: line)
-        // Both buttons sit inside the window and clear of the status bar's column whenever the status bar is up.
+        // The remembered column keeps the status bar down (`StatusColumn`), so nothing stands over the buttons.
+        XCTAssertEqual(settled.statusBar, "hidden", "the status bar stays down beside a status column", file: file, line: line)
         for (name, frame) in [("Close", settled.close), ("Bookmark", settled.bookmark)] {
             guard let frame else {
                 XCTFail("\(name) was not on screen", file: file, line: line)
@@ -101,10 +102,6 @@ final class DuoLayoutUITests: XCTestCase {
             }
             let window = app.windows.firstMatch.frame
             XCTAssertTrue(window.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(name) \(frame) inside the window \(window)", file: file, line: line)
-            if settled.statusBar == "shown" {
-                let column = CGRect(x: window.maxX - 144, y: window.minY, width: 144, height: 82)
-                XCTAssertFalse(frame.intersects(column), "\(name) \(frame) clear of the status column \(column)", file: file, line: line)
-            }
         }
     }
 
