@@ -434,7 +434,7 @@ def _shards():
 
 
 def app_shards(text, placed=None):
-    """([{shard, device, sim, tests, skip, pr_tests, pr_when, cold, lane}], {job id: its name's prefix, "iPad place"}). A retry's limit is
+    """([{shard, device, sim, tests, skip, pr_tests, pr_when, cold, hinge, lane}], {job id: its name's prefix, "iPad place"}). A retry's limit is
     its shard's, which its caller reads from `changes` (scripts/ci-shards.py `timeouts`), as the first try's does. Its
     lists are its shard's merged ones, app.yml's with the tests scripts/ci-shards/ places in it (ci-shards.py `shards`;
     `placed` as there), the ones its first try ran (`changes`' `lists`)."""
@@ -455,7 +455,7 @@ def app_shards(text, placed=None):
                 "shard": e["shard"], "device": ci.scalar(device.group(1)), "sim": ci.scalar(sim.group(1)),
                 "tests": e.get("tests", "").strip(), "skip": e.get("skip", "").strip(),
                 "pr_tests": e.get("pr_tests", "").strip(), "pr_when": e.get("pr_when", "").strip(),
-                "cold": e.get("cold") == "true", "lane": int(e["lane"]),
+                "cold": e.get("cold") == "true", "hinge": e.get("hinge") == "true", "lane": int(e["lane"]),
             })
     return entries, prefixes
 
@@ -592,15 +592,19 @@ def unit_retry_problems(text):
 # A UI shard's retry (app.yml's `retry-<job>`) runs what its first try (`<job>`) ran: both tiers' lists from its plan's
 # entry (app_shards), and the inputs that choose between them (`full`, and on a pull request `fired` and `extra`) as its
 # first try passes them. Without `pr_tests`, ui-tests.yml's default `none` makes a retry on a pull request report from
-# its no-op job, so the verdict never sees it pass and the shard stays red.
+# its no-op job, so the verdict never sees it pass and the shard stays red. Every other input its first try passes is
+# there too: without `hinge`, the open Duo's tests all skip on the retry and it goes green (#1619). `passed` is only the
+# first try's: it names the shards a canary already passed, and a retried one hasn't.
 RETRY_LISTS = {k: "${{ matrix.%s }}" % k for k in ("tests", "skip", "pr_tests", "pr_when")}
 RETRY_SAME = ("full", "fired", "extra")
+FIRST_ONLY = {"passed"}
 
 
 def retry_caller_problems(text):
-    """What is wrong with app.yml's UI shard retries, as written: [] when each passes RETRY_LISTS, and RETRY_SAME as its
-    first try does."""
+    """What is wrong with app.yml's UI shard retries, as written: [] when each passes RETRY_LISTS, RETRY_SAME as its
+    first try does, and every other input its first try passes, from a key its plan's entries have."""
     jobs = _shards().jobs(text)
+    planned = set.intersection(*(set(e) for e in app_shards(text)[0]))
 
     def inputs(job):
         body = "\n".join(jobs.get(job, []))
@@ -623,6 +627,12 @@ def retry_caller_problems(text):
             if mine.get(key) != theirs.get(key):
                 problems.append(f"{job} must pass `{key}` as {first} does ({theirs.get(key, 'nothing')}), "
                                 f"not {mine.get(key, 'nothing')}")
+        for key in sorted(set(theirs) - set(mine) - FIRST_ONLY - set(RETRY_LISTS) - set(RETRY_SAME)):
+            problems.append(f"{job} must pass `{key}`, as {first} does")
+        for key, value in mine.items():
+            for name in re.findall(r"\bmatrix\.(\w+)", value):
+                if name not in planned:
+                    problems.append(f"{job} passes `{key}` from `matrix.{name}`, which its plan doesn't have")
     return problems
 
 
@@ -1004,6 +1014,12 @@ def selftest():
     }
     for what, (old, new) in retry_breaks.items():
         broken = text.replace(caller, caller.replace(old, new))
+        check(broken != text and retry_caller_problems(broken), f"{what} is caught")
+    hinged = {e["shard"] for e in entries if e["hinge"]}
+    check("duo-feel-open" in hinged and "duo-scroll" not in hinged, f"a hinge shard's retry has its hinge (#1619): {hinged}")
+    caller = "\n".join(_shards().jobs(text)["retry-duo"])
+    for what, new in {"a retry with no hinge": "", "a retry with an input its plan lacks": "      hinge: ${{ matrix.hinges }}\n"}.items():
+        broken = text.replace(caller, caller.replace("      hinge: ${{ matrix.hinge }}\n", new))
         check(broken != text and retry_caller_problems(broken), f"{what} is caught")
     places, groups = real_places(text)
     check([p["place"] for p in places] == ["0.12", "0.31", "0.47", "0.66", "0.83"] and groups == {"unfold": "Unfold"}, f"places: {places}")

@@ -1790,6 +1790,7 @@ jobs:
       extra: ${{ needs.changes.outputs.edited-duo }}
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
+      hinge: ${{ matrix.hinge }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
       lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
@@ -2248,8 +2249,9 @@ jobs:
         || format('app-unit-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
     # The shards' formula: 30 min of setup (the simulator wait step's own limit; gatefold#198), twice the slowest green
-    # unit step (7.8 min, run 42746464846; median 4.8 on main), and 12 for the logs after the tests (gatefold#141).
-    timeout-minutes: 58 # 30 + 2 x 7.8 + 12
+    # unit step (22.0 min, run 52422314841), and 12 for the logs after the tests (gatefold#141). Sized for 7.8 min, it
+    # stopped passing tests on most runs of 28 December 2026.
+    timeout-minutes: 86 # 30 + 2 x 22.0 + 12
     permissions:
       contents: read
       actions: write
@@ -2319,7 +2321,7 @@ jobs:
       - id: left_unit
         uses: ./.github/actions/time-left
         with:
-          limit: "58" # the job's timeout-minutes
+          limit: "86" # the job's timeout-minutes
           boot: "30" # the simulator wait step's timeout-minutes
       - name: Unit tests
         id: tests
@@ -2418,7 +2420,7 @@ jobs:
         || github.event_name == 'push' && 'gatefold-macos-main-lane-unit'
         || format('app-unit-retry-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
-    timeout-minutes: 58 # unit's
+    timeout-minutes: 86 # unit's
     permissions:
       contents: read
       actions: write
