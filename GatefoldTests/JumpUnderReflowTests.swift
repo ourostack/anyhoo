@@ -587,7 +587,7 @@ private final class HeldJumpPage: ReaderPage {
         try await until { app.library.book(id)?.picked != nil }
         let picked = try #require(app.library.book(id)?.picked, "a reopen on one page would show the page before the heading")
         #expect(picked.isBeside(app.library.book(id)?.locatorJSON))
-        #expect(try Locator(jsonString: picked.locatorJSON)?.locations.progression == 0.2)
+        #expect(try Locator(jsonString: picked.locatorJSON).locations.progression == 0.2)
     }
 
     nonisolated enum Next: String, CaseIterable { case turn, jump }
