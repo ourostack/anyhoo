@@ -26,7 +26,7 @@ jobs:
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
           - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
-          - { build: 1620, sha: c1647e37db2cb39455e522d8be971cb2e3df3c0b }
+          - { build: 1620, sha: eb11a6fb1beb530717afaa6a79be1cebe7cebc21 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -79,7 +79,7 @@ jobs:
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Duo, ouro: v1.23.0, tests: "test1497Folded", device: "iPhone Duo", hinge: true }
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
-          - { build: 1620, sha: c1647e37db2cb39455e522d8be971cb2e3df3c0b, group: iPad, tests: "test1620", device: "iPad Pro 13-inch" }
+          - { build: 1620, sha: eb11a6fb1beb530717afaa6a79be1cebe7cebc21, group: iPad, tests: "test1620", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
