@@ -1112,6 +1112,15 @@ def selftest():
                                  "78", "30", "12", "17", "600"], capture_output=True, text=True)
     errors = said(late_setup.stdout + late_setup.stderr)
     check(late_setup.returncode != 0 and errors and no_app_code(errors + [exit1]), "setup past its 30 min (#1372): no app code ran")
+    # App run 52473533734's ipad-reviewer-rest (job 162454299997): the runtime's image was still moving after 900 s. The
+    # settle's own words were near the mark, not on it, so the shard booted nothing, ran nothing and wasn't retried.
+    unsettled = subprocess.run([sys.executable, "-I", "-c", "import importlib.util as u, sys\n"
+                                "s = u.spec_from_file_location('sim', sys.argv[1]); sim = u.module_from_spec(s); s.loader.exec_module(sim)\n"
+                                "sim.settle('iOS-27-2', limit=0, images=lambda: {'a': {'runtimeIdentifier': 'iOS-27-2', 'state': 'Ready', "
+                                "'mountPath': '/Library/Developer/CoreSimulator/Volumes/iOS_24B8117'}})",
+                                os.path.join(HERE, "ci-simulator.py")], capture_output=True, text=True)
+    errors = said(unsettled.stdout)
+    check(errors and no_app_code(errors + [exit1]), f"a runtime that never settled: no app code ran: {unsettled.stdout}{unsettled.stderr}")
     launch = {"annotation_level": "failure", "title": "The runner, not the app", "message": "No test started: the test "
               "runner could not be installed or launched. No app code ran; rerun it on a fresh runner (gatefold#135)."}
     check(no_app_code([unbooted[0], launch, unbooted[2]]), "a test runner that never launched: no app code ran")

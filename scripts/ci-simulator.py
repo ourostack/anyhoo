@@ -147,7 +147,7 @@ def settle(runtime, limit=None, images=runtime_images, clock=time.time, nap=time
             print(f"Waiting for {runtime} to settle before booting: {why}", flush=True)
         if waited >= limit:
             print(f"::error title=The runner, not the app::{runtime} had not settled after {int(waited)} s ({why}). "
-                  "simdiskimaged was still moving its image, so no simulator was booted and no app code ran.",
+                  "simdiskimaged was still moving its image, so no simulator was booted. No app code ran.",
                   flush=True)
             return None
         nap(min(SETTLE_NAP, max(1, limit - waited)))
