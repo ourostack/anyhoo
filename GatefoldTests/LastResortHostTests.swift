@@ -20,11 +20,13 @@ import WebKit
         /// Chapter XXXVII: about a fifth of the way into its file, h-9, never on its first page.
         var entry: TOCEntry
         let publication: Publication
+        let app: AppModel
     }
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    static func rig(_ name: String, inScroll: Bool = false) async throws -> Rig {
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -33,9 +35,10 @@ import WebKit
         let root = UIViewController()
         window.rootViewController = root
         window.isHidden = false
-        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
-        let cloud = CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")
-        await app.library.merge([cloud])
+        let app = reopening ?? AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
+        if reopening == nil {
+            await app.library.merge([CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        }
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
@@ -76,7 +79,7 @@ import WebKit
             onTime = ContinuousClock.now - asked < .milliseconds(150) ? onTime + 1 : 0
         }
         print("LASTRESORT \(name): counting \(host.countingForTest), main on time for \(onTime) looks before the jump")
-        return Rig(model: model, host: host, window: window, entry: entry, publication: publication)
+        return Rig(model: model, host: host, window: window, entry: entry, publication: publication, app: app)
     }
 
     /// Jumps to Chapter XXXVII, its load messages lost, and samples the screen every 100 ms until `done` or `seconds`:
