@@ -226,7 +226,6 @@ def main(run_id):
         print(f"Leaving #{number}: {why_not}")
         return 0
     verdict, why = classify(gather(runs))
-    verdict, why = classify(jobs)
     print(f"#{number} at {sha[:8]}: {verdict}: {why}")
     head = f"The merge queue dropped this pull request: merge-group runs {links} on {sha[:8]}."
     if verdict != "requeue":
