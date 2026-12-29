@@ -4683,7 +4683,7 @@ final class ReaderModel {
         guard keeper.reflowing == nil || leaving, !duringTurn else { return }
         // Judged beside this report, which waits for none of it.
         let hisDragsPageStillToCome = dragOutlastsTheReflow
-        if hisMove { dragOwesItsPage = false } else if !leaving, !placeOnly { lookForThePageHisDragBrought(locator, from: reportedBefore) }
+        if hisMove { if !leavesTouches { dragOwesItsPage = false } } else if !leaving, !placeOnly { lookForThePageHisDragBrought(locator, from: reportedBefore) }
         let owedByAReflow = placeOwed
         // A reader still open keeps the debt for its reflow's end (`keepOwedPlace`).
         if !leaving || isClosed { placeOwed = false }
@@ -6757,7 +6757,8 @@ final class ReaderModel {
             if lookAgainForPicked { (lookAgainForPicked, reads, last) = (false, Self.columnReads, nil) }
             reads -= 1
             guard let wanted = pickedJump else { return }
-            let layout = reflowCount, gaveWay = restoreGaveWayToJump?.count == wanted.asked
+            let layout = reflowCount
+            var gaveWay: Bool { restoreGaveWayToJump?.count == wanted.asked }
             var isOwed: Bool {
                 restoreGaveWayToJump.map { $0.count == wanted.asked && ContinuousClock.now < $0.until } == true && isUntouched(since: wanted)
             }
@@ -6774,6 +6775,12 @@ final class ReaderModel {
                     if let at = found, at >= 0, !range.contains(ReadingAnchor(href: range.href, progression: at, text: nil)) { found = nil }
                 }
             } else {
+                // Readium can name the link's file with the one before still answering, and an element of the same name in it.
+                if gaveWay, await page?.pageRange() == nil {
+                    last = nil
+                    try? await Task.sleep(for: .milliseconds(160))
+                    continue
+                }
                 found = await measured(wanted.what, near: 0)
             }
             guard pickedJump?.asked == wanted.asked else { continue }
@@ -6796,8 +6803,9 @@ final class ReaderModel {
                         try? await Task.sleep(for: .milliseconds(160))
                         continue
                     }
-                    var isThere = await page?.pageRange()?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
-                    guard pickedJump?.asked == wanted.asked, keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
+                    let shown = await page?.pageRange()
+                    var isThere = shown?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
+                    guard shown != nil, pickedJump?.asked == wanted.asked, keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
                     guard current() else { return pickedJump = nil }
                     if !isThere, isOwed {
                         isThere = await goToHeadingFoundLate(heading, fragment: fragment, wanted)
@@ -6858,7 +6866,15 @@ final class ReaderModel {
         let takenBefore = anchorsTaken
         await captureAnchor(ifStill: current)
         guard current() else { return true }
-        var here = landingRead(since: takenBefore, readium: heading)
+        // With no words read, the heading's place needs its place in the book: saved without, the book is at its start.
+        var here = landingRead(since: takenBefore, readium: shownLocator(heading, at: inFile))
+        // Swiped off it already, the page he goes to is the one to save, by its own report; one that springs back has none.
+        let ends = ContinuousClock.now + .seconds(2)
+        while !isUntouched(since: picked), placeAsShown(naming: here) != nil {
+            guard ContinuousClock.now < ends else { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard current() else { return true }
+        }
         if isUntouched(since: picked), let shown = placeAsShown(naming: here) {
             here = shown
             keeper.userSettled(on: ReadingAnchor(href: shown.href.string, progression: shown.locations.progression ?? 0, text: nil))
@@ -6915,6 +6931,7 @@ final class ReaderModel {
                 there = ContentsIndex.sameResource(range.href, file.string)
             }
             var found: Double?
+            let layout = reflowCount
             if there, await page?.inItsColumns() != false { found = await page?.progression(ofFragment: fragment) }
             guard current() else { return false }
             // Laid out, with no such element drawn.
@@ -6924,7 +6941,6 @@ final class ReaderModel {
                 let place = Locator(href: file, mediaType: link.mediaType ?? .xhtml, locations: .init(progression: found))
                 // After a restore gave way to it the page can be another than its heading's (`findPicked` goes on to it).
                 if restoreGaveWayToJump?.count == count {
-                    let layout = reflowCount
                     let isThere = await page?.pageRange()?.contains(ReadingAnchor(href: file.string, progression: found, text: nil)) == true
                     guard isThere, current(), reflowCount == layout else { return true }
                 }

@@ -100,10 +100,13 @@ private final class HeldJumpPage: ReaderPage {
     func answerWords() { holdWords = false; wordsHeld.forEach { $0.resume() }; wordsHeld = [] }
     /// The words of one held read, by the order they were asked for in.
     func answer(_ read: Int) { wordsHeld.remove(at: read).resume() }
+    /// A page with no words to read, such as a picture's.
+    var wordless = false
     /// A held read's words are those of the page as it was asked, not as it is answered.
     var readsAsAsked = false
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         wordReads += 1
+        if wordless { return nil }
         let asked = currentLocation
         if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
         guard let named = readsAsAsked ? asked : shown ?? currentLocation else { return nil }
@@ -709,9 +712,9 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     nonisolated enum Found: String, CaseIterable {
-        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff
+        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff, swipedOffBeforeItsSave, onAPageWithNoWords, whileThePageLeftAnswers
         case onThePageShown, afterHisTurn, afterATap, tooLate
-        var isGoneTo: Bool { [.onAnotherPage, .namedLate, .beforeItsWordsAreTaken, .asTheLinkEnds, .oldWordsReadLast, .thenSwipedOff].contains(self) }
+        var isGoneTo: Bool { ![.onThePageShown, .afterHisTurn, .afterATap, .tooLate].contains(self) }
     }
     /// He folds before the link's chapter can say where its heading is, and it can only once the restore has given way: the
     /// page goes on to the heading and is saved there, but not if it shows it already, once he has turned the page or tapped
@@ -720,7 +723,7 @@ private final class HeldJumpPage: ReaderPage {
         let (model, page, app) = try await open()
         defer { model.close() }
         model.lateHeadingLimit = found == .tooLate ? .zero : .seconds(30)
-        if found == .thenSwipedOff {
+        if [.thenSwipedOff, .swipedOffBeforeItsSave].contains(found) {
             model.setPreferences { $0.pageTurn = .slide }
             model.reflowReportWindow = 0
         }
@@ -775,6 +778,15 @@ private final class HeldJumpPage: ReaderPage {
             model.controlsTapped(visible: true)
             model.controlsTapped(visible: false)
         }
+        if found == .whileThePageLeftAnswers {
+            // Readium names the link's file, and the one before still answers, with an element of the same name.
+            (page.leftPageAnswers, page.element) = (true, 0.3)
+            await model.captureAnchor()
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(page.sent.count == sent, "the page went to where the heading is in another chapter")
+            page.leftPageAnswers = false
+        }
+        page.wordless = found == .onAPageWithNoWords
         page.element = found == .onThePageShown ? 0.06 : 0.2
         guard found.isGoneTo else {
             // Words taken start the search again.
@@ -807,6 +819,23 @@ private final class HeldJumpPage: ReaderPage {
             #expect(savedPlace(app)?.locations.progression == 0.25, "the page he swiped to wasn't saved")
             return
         }
+        if found == .swipedOffBeforeItsSave {
+            page.holdWords = true
+            try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
+            try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
+            // The screen is on the next page, and Readium hasn't said so yet.
+            page.screen = ScreenNow(path: file.href.string, scrollLeft: 300, scrollWidth: 1000, viewportWidth: 100)
+            model.noteInteraction()
+            model.noteDrag()
+            page.answerWords()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(savedPlace(app)?.locations.progression != 0.2, "the page he had swiped off was saved")
+            page.currentLocation = file.copy(locations: { $0.progression = 0.3 })
+            await model.locationDidChange(file.copy(locations: { $0.progression = 0.3 }))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(savedPlace(app)?.locations.progression == 0.3, "the page he swiped to wasn't saved")
+            return
+        }
         if found == .namedLate {
             try await until { page.shown != nil }
             try await Task.sleep(for: .milliseconds(200))
@@ -816,6 +845,8 @@ private final class HeldJumpPage: ReaderPage {
         #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
         #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
         #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
+        let kept = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+        #expect(kept.totalProgression > 0, "the book was saved as at its start")
     }
 
     nonisolated enum NeverShown: String, CaseIterable { case sentButStayed, foundTooLateOnTwoPages, foundUnderTheNextLayout }
