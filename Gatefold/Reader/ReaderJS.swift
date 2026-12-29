@@ -160,6 +160,27 @@ enum ReaderJS {
         const into = Math.abs(document.scrollingElement.scrollLeft);
         return into + (rightToLeft() ? window.innerWidth - rect.right : rect.left);
       }
+      // The column break (`pinToTop`, `pinPage`) that parts `el` from its first words, or null when none does. Such a break
+      // starts the page those words are on, while the box of `el` still starts on the page before (anyhoo#1601). Within a
+      // heading, a picture and its caption aren't its words (`caret`); anywhere else, a picture before the break keeps the
+      // start, and so does an `el` that is the picture or the caption.
+      function brokenOff(el) {
+        const pin = document.getElementById("gatefold-pin");
+        if (!pin || !(el.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING)) { return null; }
+        const before = document.createRange();
+        before.setStartBefore(el);
+        before.setEndBefore(pin);
+        const pictures = "img, svg, video, audio, canvas, object, table, hr, math";
+        const heading = el.closest("h1, h2, h3, h4, h5, h6");
+        const ofTitle = heading && heading.contains(pin)
+          && (el.contains(pin) || !(norm(el.textContent) || el.matches(pictures) || el.querySelector(pictures)));
+        if (!ofTitle && norm(before.toString())) { return null; }
+        const parted = before.cloneContents();
+        if (ofTitle) {
+          parted.querySelectorAll("figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum, " + pictures).forEach(function (e) { e.remove(); });
+        }
+        return norm(parted.textContent) || parted.querySelector(pictures) ? null : pin;
+      }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
         if (!r || !r.startContainer || r.startContainer.nodeType !== Node.TEXT_NODE) { return null; }
@@ -414,8 +435,13 @@ enum ReaderJS {
             const onScreen = r.width + r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
             return onScreen ? 0 : null;
           }
-          const rect = el.getBoundingClientRect();
-          return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
+          return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
+        },
+        // `progressionOfId`, only when a column break parts the element from its first words, and the file it is in.
+        placeAtBreak: function (id) {
+          const el = document.getElementById(id) || document.getElementsByName(id)[0];
+          const p = el && brokenOff(el) ? this.progressionOfId(id) : null;
+          return p === null || p < 0 ? null : { doc: location.pathname, p: p };
         },
         // A place he picked, by its element (`id`) or its words (`highlight`, with some of what stands before and after):
         // `p` as `progressionOfId` gives it, and `words`, the first words there, null when the same words come earlier in
@@ -1002,6 +1028,9 @@ enum ReaderJS {
         let q = (try? JSONEncoder().encode(id)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
         return "window.gatefold ? window.gatefold.progressionOfId(\(q)) : null"
     }
+
+    /// The body of an async function that takes `id`.
+    static let placeAtBreak = "return window.gatefold ? window.gatefold.placeAtBreak(id) : null"
 
     static func placePicked(_ picked: PickedWhat, near: Double) -> String {
         struct Spec: Encodable { var id: String?; var highlight: String?; var before: String?; var after: String?; var near: Double }

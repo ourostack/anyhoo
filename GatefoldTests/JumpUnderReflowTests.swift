@@ -2355,6 +2355,62 @@ private final class HeldJumpPage: ReaderPage {
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
     }
 
+    /// anyhoo#1601: the turn to two pages starts the left page at the chapter's title, by a column break inside its heading,
+    /// and the chapter picked again, in Contents or by a link, opened the pages before its title.
+    @Test(.timeLimit(.minutes(4)), .noPageCount)
+    func aChapterPickedAgainAfterATurnShowsItsTitle() async throws {
+        let rig = try await LastResortHostTests.rig("jump-again-after-turn")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        func expectTitleOnPage(_ when: String) async throws {
+            let words = await host.progression(of: "CHAPTER XXXVII."), range = await host.pageRange()
+            let at = try #require(words), shown = try #require(range)
+            print("JUMPREFLOW again: \(when), the title at \(at), page \(shown.start)..\(shown.end)")
+            #expect(shown.contains(ReadingAnchor(href: shown.href, progression: at, text: nil)),
+                    "\(when), the title, at \(at), is off the page on screen (\(shown.start)..\(shown.end))")
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        // How far down its column the title falls differs from device to device, and it gets a break only when it is more
+        // than two lines down. On two pages it follows six lines here, so every device gives it one.
+        let lines = """
+        (function(){
+          const heading = document.getElementById("pgepubid00295"), style = document.createElement("style"), above = document.createElement("p");
+          style.textContent = "#lines-above{display:none} @media (min-width:1000px){#lines-above{display:block;break-before:column}"
+            + " #pgepubid00295{break-before:auto!important;page-break-before:auto!important}}";
+          above.id = "lines-above";
+          above.innerHTML = Array(6).fill("The chapter before.").join("<br/>");
+          document.head.append(style);
+          heading.before(above);
+          return true;
+        })()
+        """
+        let added = try await host.navigator.answer(lines) as? Bool
+        try #require(added == true, "setup: six lines go above the title")
+        _ = await model.captureAnchor()
+        let spread = CGSize(width: 1180, height: 560)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: spread)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: spread)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        try await settled()
+        let broken = try await host.navigator.answer("!!document.getElementById('gatefold-pin')") as? Bool
+        try #require(broken == true, "setup: a column break starts the left page at the title")
+        try await expectTitleOnPage("after the turn")
+        await model.go(to: rig.entry)
+        try await settled()
+        try await expectTitleOnPage("picked again in Contents")
+        await model.follow(rig.entry.link)
+        try await settled()
+        try await expectTitleOnPage("picked again by a link")
+    }
+
     nonisolated enum Way: String { case contents, link, search, highlight }
     /// anyhoo#1535, anyhoo#1565: he picks the chapter on a spread, in Contents, by a link in the book or by its words, its heading on the right-hand page, and then goes to one page: that page
     /// has the heading, and it is his place. So does the one page the book opens on if he closes it on the spread.
