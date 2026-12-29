@@ -1,5 +1,6 @@
 import GatefoldCore
 import Foundation
+import ReadiumShared
 
 /// JavaScript run in the book's web view. Readium's own first-visible locator returns a whole block
 /// element, whose start is often on the previous page (the drift in Readium #645). These helpers find
@@ -12,7 +13,9 @@ enum ReaderJS {
     !!document.getElementById('readium-virtual-page')])
     """
 
-    /// Our helpers, installed on each page once; in a UI test that asks, `lateSelection` before them.
+    /// Our helpers, installed on each page once; in a UI test that asks, `lateSelection` before them. Never a `$` straight
+    /// before a `{` in a script: Readium sends a fixed-layout page its scripts inside a JavaScript template, where that
+    /// is a placeholder, and none of our helpers ran on such a page (gatefold#75).
     static let install = LaunchOptions.lateSelectionMs.map { lateSelection(ms: $0) + helpers } ?? helpers
 
     /// UI tests only: Readium's script hears the page's selection change `ms` late, or with 0 never, so a long press's
@@ -348,7 +351,7 @@ enum ReaderJS {
         // Where words are in this resource, as the progression that puts their page on screen
         // (paginated). Whitespace may differ from the book file's, so words match across any run of it.
         progressionOf: function (quote) {
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -370,7 +373,7 @@ enum ReaderJS {
         // Every place `quote` starts at in this resource, as `progressionOf`'s first one; null until the page has loaded.
         progressionsOf: function (quote) {
           if (document.readyState !== "complete") { return null; }
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -414,9 +417,73 @@ enum ReaderJS {
           const rect = el.getBoundingClientRect();
           return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
         },
+        // A place he picked, by its element (`id`) or its words (`highlight`, with some of what stands before and after):
+        // `p` as `progressionOfId` gives it, and `words`, the first words there, null when the same words come earlier in
+        // the file (they would be found there instead). Of words that come more than once, the ones nearest `near`.
+        placePicked: function (spec) {
+          const nodes = []; let text = "";
+          const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          while (all.nextNode()) { nodes.push([all.currentNode, text.length]); text += all.currentNode.data; }
+          const firstWords = function (from) {
+            let tried = 0;
+            for (let i = from; i < nodes.length && tried < 3; i++) {
+              const [node, start] = nodes[i], offset = node.data.search(/\S/);
+              if (offset < 0 || !node.parentElement || !node.parentElement.getClientRects().length) { continue; }
+              tried++;
+              const found = wordsAt(node, offset, -Infinity, []);
+              const at = found ? text.search(pattern(norm(found.highlight).split(" ").slice(0, 8))) : -1;
+              if (at >= start && at < start + node.data.length) { return found.highlight; }
+            }
+            return null;
+          };
+          const pattern = function (words) {
+            return new RegExp(words.map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); }).join("\\s+"));
+          };
+          if (spec.id) {
+            const p = window.gatefold.progressionOfId(spec.id);
+            if (p === null) { return null; }
+            const el = document.getElementById(spec.id) || document.getElementsByName(spec.id)[0];
+            const i = p < 0 ? -1 : nodes.findIndex(function (n) {
+              return el.contains(n[0]) || (el.compareDocumentPosition(n[0]) & Node.DOCUMENT_POSITION_FOLLOWING);
+            });
+            return JSON.stringify({ p: p, words: i < 0 ? null : firstWords(i) });
+          }
+          const se = document.scrollingElement;
+          if (document.readyState !== "complete" || se.scrollWidth <= window.innerWidth + 1 && se.scrollHeight > window.innerHeight + 1) { return null; }
+          const tokens = function (s) { return norm(s).split(" ").filter(Boolean); };
+          const picked = tokens(spec.highlight).slice(0, 12);
+          if (!picked.length) { return JSON.stringify({ p: -1, words: null }); }
+          const match = pattern(picked).source;
+          const places = function (before, after, match) {
+            const re = new RegExp((before ? "(" + pattern(tokens(before)).source + "\\s*)" : "()") + match + (after ? "\\s*" + pattern(tokens(after)).source : ""), "g");
+            const found = [];
+            for (let m = re.exec(text); m; m = re.exec(text)) {
+              const at = m.index + m[1].length;
+              const i = nodes.findIndex(function (n) { return n[1] + n[0].data.length > at; }), node = nodes[i][0], offset = at - nodes[i][1];
+              const range = document.createRange();
+              range.setStart(node, offset);
+              range.setEnd(node, offset + 1);
+              if (!range.getClientRects().length) { continue; }
+              const p = se.scrollWidth > window.innerWidth + 1 ? alongColumns(range.getBoundingClientRect()) / se.scrollWidth : 0;
+              found.push({ p: Math.max(0, Math.min(1, p)), node: node, offset: offset, at: at });
+            }
+            return found;
+          };
+          const whole = tokens(spec.highlight).length <= picked.length;
+          let found = places(spec.before, whole ? spec.after : "", match);
+          if (!found.length) { found = places("", "", match); }
+          // Words picked across two paragraphs, with no space between them in the file.
+          if (!found.length) { found = places("", "", match.split("\\s+").join("\\s*")); }
+          if (!found.length) { return JSON.stringify({ p: -1, words: null }); }
+          const near = found.reduce(function (a, b) { return Math.abs(b.p - spec.near) < Math.abs(a.p - spec.near) ? b : a; });
+          const at = wordsAt(near.node, near.offset, -Infinity, []);
+          // The match can be one short word: the place's own words run on from it.
+          const first = at ? text.search(pattern(norm(at.highlight).split(" ").slice(0, 8))) : -1;
+          return JSON.stringify({ p: near.p, words: at && first <= near.at && first > near.at - 40 ? at.highlight : null });
+        },
         // Which page of the spread `quote` starts on: 0 left, 1 right, -1 before the spread, 2 after it.
         sideOf: function (quote) {
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -439,6 +506,7 @@ enum ReaderJS {
         // A blank verso before the file's first page, which moves every page one side over, so a
         // spread can keep the reader's sentence on its left page. Returns 1 when the verso is in.
         toggleVerso: function () {
+          if (window.parent !== window) { return 0; } // a fixed-layout page is painted in its place
           const old = document.getElementById("gatefold-verso");
           if (old) { old.remove(); return 0; }
           const d = document.createElement("div");
@@ -464,12 +532,13 @@ enum ReaderJS {
         // never inside it, so the page still holds his opening words (`VisibleRange.contains`).
         // Returns 1 when a break went in.
         pinPage: function (quote) {
+          if (window.parent !== window) { return 0; } // a fixed-layout page is painted in its place
           const laidOut = parseInt(getComputedStyle(document.documentElement).columnCount, 10);
           if (!isNaN(laidOut) && laidOut !== 1) { return 0; }
           // Taking an earlier break out moves the page under the reader, so the new one then always goes in.
           const old = document.getElementById("gatefold-pin");
           if (old) { const parent = old.parentNode; old.remove(); if (parent) { parent.normalize(); } }
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -510,13 +579,14 @@ enum ReaderJS {
         // of sitting halfway down it. Only when they would be more than two lines down. Returns 1 when
         // a break went in.
         pinToTop: function (quote) {
+          if (window.parent !== window) { return 0; } // a fixed-layout page is painted in its place
           if (document.getElementById("gatefold-pin")) { return 0; }
           // Judged only on a page laid out in two columns: a break placed from one wide column's lines lands
           // wherever those put it, and once two columns arrive the spread can open past his page's first words
           // (gatefold#482, the columns reaching Readium after the restore).
           const laidOut = parseInt(getComputedStyle(document.documentElement).columnCount, 10);
           if (!isNaN(laidOut) && laidOut !== 2) { return 0; }
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -933,6 +1003,17 @@ enum ReaderJS {
         return "window.gatefold ? window.gatefold.progressionOfId(\(q)) : null"
     }
 
+    static func placePicked(_ picked: PickedWhat, near: Double) -> String {
+        struct Spec: Encodable { var id: String?; var highlight: String?; var before: String?; var after: String?; var near: Double }
+        let spec = switch picked {
+        case let .element(id): Spec(id: id, near: near)
+        case let .words(text): Spec(highlight: text.highlight ?? "", before: String((text.before ?? "").suffix(20)),
+                                    after: String((text.after ?? "").prefix(20)), near: near)
+        }
+        let json = (try? JSONEncoder().encode(spec)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "window.gatefold ? window.gatefold.placePicked(\(json)) : null"
+    }
+
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
@@ -1056,6 +1137,19 @@ enum ReaderJS {
     static func normalize(_ s: String) -> String {
         s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
+}
+
+/// What a jump of his went to: an element of the file, or words in it (a search result's, a highlight's).
+enum PickedWhat: Equatable, Sendable {
+    case element(String)
+    case words(Locator.Text)
+}
+
+/// Where that is in the page as laid out now, below 0 when the file doesn't show it, and the first words there, when
+/// they can be found again by themselves.
+struct PickedFound: Decodable, Equatable, Sendable {
+    var p: Double
+    var words: String?
 }
 
 /// Whether a page is laid out in the reader's columns: one definition for the restore's wait for the page to take its

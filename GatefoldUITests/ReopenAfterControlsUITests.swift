@@ -120,15 +120,22 @@ final class ReopenAfterControlsUITests: XCTestCase {
         }
     }
 
-    private func toShelf() {
+    /// Whether the book closed on one tap.
+    private func toShelf() -> Bool {
         let close = el("reader.close")
         for _ in 0..<4 where !(close.exists && close.isHittable) {
             el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            _ = close.waitForExistence(timeout: 3)
+            // Until a finger can reach it: another tap on the page would put the controls away again.
+            _ = readsUntil(reads: 30) { close.exists && close.isHittable }
         }
+        guard close.exists && close.isHittable else { XCTFail("Close never came up"); return false }
         close.tap()
+        // The shelf is there under the open book too, so it alone can't say that Close took the tap (gatefold#1583).
+        let closed = readsUntil(reads: 200) { !el("reader.page").exists }
+        guard closed.ok else { XCTFail("one tap on Close didn't close the book (\(closed.reads) reads)"); return false }
         XCTAssertTrue(el("library.grid").waitForExistence(timeout: 20), "back on the shelf")
         sleep(2)
+        return true
     }
 
     /// One tap that only brings up the controls, then Page Numbers on in Fine-Tune.
@@ -224,7 +231,7 @@ final class ReopenAfterControlsUITests: XCTestCase {
             _ = el("reader.pageNumber").waitForExistence(timeout: 180)
             let left = settle(round: round, "leave").words
             print("REOPEN round \(round) leaves \(clock.string(from: Date()))")
-            toShelf()
+            guard toShelf() else { return }
             print("REOPEN round \(round) reopens \(clock.string(from: Date()))")
             open()
             let (back, backReads) = settle(round: round, "reopen")
