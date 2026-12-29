@@ -106,6 +106,55 @@ final class FeelEveryScreenUITests: XCTestCase {
         check("The end of a book", clock: false)
     }
 
+    /// With the keyboard up, wherever a reader types: a Duo folded shut keeps little room above the keys. Upright and on
+    /// its side, as every other screen here.
+    func testTyping() {
+        launch(Self.base)
+        guard shown("welcome.signIn", "the welcome") else { return }
+        el("welcome.signIn").tap()
+        if typed("reader@example.com", into: app.textFields["signIn.email"], "Sign in") {
+            check("Sign in, typing an email", clock: false)
+            XCUIDevice.shared.orientation = .portrait
+            el("signIn.continue").tap()
+            let store = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'signIn.store.'")).firstMatch
+            if store.waitForExistence(timeout: 5) { store.tap() }
+            if typed("wrong", into: app.secureTextFields.firstMatch, "The password") { check("Sign in, typing a password", clock: false) }
+        }
+
+        launch(Self.signedIn)
+        if shown("library.import", "the shelf's add button") {
+            el("library.import").tap()
+            if shown("library.import.catalogs", "the add menu's Catalogs") {
+                el("library.import.catalogs").tap()
+                if shown("catalogs.add", "Catalogs") {
+                    el("catalogs.add").tap()
+                    if typed("https://books.example.com/opds", into: app.textFields["catalog.address"], "Add a Catalog") {
+                        check("Add a Catalog, typing", clock: false)
+                    }
+                }
+            }
+        }
+
+        guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldSheet", "search"]),
+              typed("Darcy", into: app.searchFields.firstMatch, "Search") else { return }
+        check("Search, typing", clock: false)
+    }
+
+    /// Types into `field` and leaves the keyboard up. False, with the test failed, when the field or the keyboard never came.
+    private func typed(_ words: String, into field: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard field.waitForExistence(timeout: 60) else {
+            XCTFail("\(what)'s field never came up, so it was not checked", file: file, line: line)
+            return false
+        }
+        field.tap()
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 60) else {
+            XCTFail("\(what): the keyboard never came up, so it was not checked", file: file, line: line)
+            return false
+        }
+        field.typeText(words)
+        return true
+    }
+
     private static let topButtons = ["reader.close", "reader.bookmark"]
 
     /// The page's lines on screen, once they stop changing (`reader.lineFrames`, as `ControlsOverPageUITests` reads it).

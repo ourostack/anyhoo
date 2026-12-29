@@ -63,6 +63,14 @@ final class BookOpener {
         return slowChapterHolds.withLock { holds($0.held, after: count, of: file) }
     }
     #if DEBUG
+    /// Tests only: WebKit's requests for the chapter whose path ends so are never answered while this is set.
+    nonisolated static let unansweredChapterForTest = OSAllocatedUnfairLock<String?>(initialState: nil)
+    nonisolated fileprivate static func waitWhileUnanswered(_ path: String) async {
+        guard !appReading.get() else { return }
+        while !Task.isCancelled, unansweredChapterForTest.withLock({ $0.map(path.hasSuffix) ?? false }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
     /// Tests only: while held, each stylesheet WebKit asks of a book (`.css`) waits until `releaseStylesheets()`, or 60 s.
     /// A page laid out before its stylesheets came is laid out again once they do (run 47676665399).
     nonisolated private static let stylesheetHold = OSAllocatedUnfairLock<(on: Bool, asked: Int, waits: [CheckedContinuation<Void, Never>])>(
@@ -157,6 +165,9 @@ final class BookOpener {
                 let path = href.normalized.string
                 return resource.mapAsString { html in
                     BookOpener.chapterAsked(launchLabel)
+                    #if DEBUG
+                    await BookOpener.waitWhileUnanswered(path)
+                    #endif
                     if let holdNextChapter { await BookOpener.waitOutNextChapterHold(path, seconds: holdNextChapter) }
                     if let slowChapter, !BookOpener.appReading.get(), BookOpener.slowChaptersArmed.withLock({ $0 }) {
                         readerLog.notice("UI test: \(path, privacy: .public) is served \(slowChapter, privacy: .public) s late")

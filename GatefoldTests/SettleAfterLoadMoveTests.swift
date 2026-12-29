@@ -84,6 +84,8 @@ final class LoadMovePage: ReaderPage {
 
     @Test func anOpensSettleSendsNoGoBeforeReadiumHasMovedThePageToHisPlace() async throws {
         let (model, page) = try await open(showsAfter: .milliseconds(600))
+        // The page shows first even when another suite holds the main thread past the app's own bound.
+        model.settleShownBound = .seconds(60)
         await model.load()
         let sent = page.sent.count
         #expect(sent == 0, "the settle sent \(sent) gos before Readium's own move to his place")
