@@ -2169,7 +2169,9 @@ final class ReaderModel {
         if sharesItsFileUnplaced { return !isJumpsFileStart(l) && !isLinksFileStart(l) }
         guard let at = l.locations.progression else { return false }
         guard let target = placeInItsFile(of: jump) else {
-            if isRelaid(since: jump), let from = jump.from, holds(l, thePlaceHeLeft: from) { return true }
+            // Only when Readium named the page last reported as he asked: behind the screen, it isn't the page he left.
+            if isRelaid(since: jump), let from = jump.from, pagesLeft.contains(where: { Self.samePage($0, from) }),
+               holds(l, thePlaceHeLeft: from) { return true }
             return pagesLeft.contains { Self.samePage($0, l) }
         }
         let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression) } + overtakenTargets
