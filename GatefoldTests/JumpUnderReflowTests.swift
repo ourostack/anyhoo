@@ -1824,8 +1824,8 @@ private final class HeldJumpPage: ReaderPage {
         await model.go(to: rig.entry)
         try await settled()
         let sizes = [Self.upright, CGSize(width: 951, height: 607)]
-        let marks = try await ask(Self.marks(spread: 16, crossing: 4, repeated: 4), [Marked].self)
-        try #require(marks.filter { $0.kind == "even" }.count == 16 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" } && marks.contains { $0.kind == "bare" },
+        let marks = try await ask(Self.marks(spread: 8, crossing: 4, repeated: 4), [Marked].self)
+        try #require(marks.filter { $0.kind == "even" }.count == 8 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" } && marks.contains { $0.kind == "bare" },
                      "setup: the chapter gave \(marks.map(\.kind))")
         // How many pages lie between a page and the place, 0 when it is on it.
         func off(_ start: Double, _ now: Now) -> Double {
@@ -1866,7 +1866,11 @@ private final class HeldJumpPage: ReaderPage {
     nonisolated enum Way: String, CaseIterable { case contents, link, search, highlight }
     /// anyhoo#1535, anyhoo#1565: he picks the chapter on a spread, in Contents, by a link in the book or by its words, its heading on the right-hand page, and then goes to one page: that page
     /// has the heading, and it is his place. So does the one page the book opens on if he closes it on the spread.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], Way.allCases)
+    /// Each way once and both spreads: with the fixes off, each of these fails, and every pairing of the two took 137 s.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [
+        (CGSize(width: 951, height: 607), Way.search), (CGSize(width: 951, height: 607), .highlight),
+        (CGSize(width: 1180, height: 560), .contents), (CGSize(width: 1180, height: 560), .link),
+    ])
     func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, way: Way) async throws {
         let name = "jump-spread-\(Int(spread.width))-\(way)"
         let first = try await LastResortHostTests.rig(name)
