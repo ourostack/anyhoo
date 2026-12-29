@@ -231,7 +231,7 @@ private final class HeldJumpPage: ReaderPage {
 
     nonisolated enum Named: String, CaseIterable { case duringTheLayout, afterIt }
     /// A refused Contents entry is sent again, so it has no case of its own.
-    nonisolated enum InHisChapter: String, CaseIterable { case placeLands, placeRefused, linkLands, linkRefused, entryLands }
+    nonisolated enum InHisChapter: String, CaseIterable { case placeLands, placeRefused, linkLands, linkRefused, linkNamedFirst, entryLands }
     /// A jump within his chapter, still out as he turns the iPad: the layout names the page he is leaving, at its new
     /// boundary, and that is never the jump's place (anyhoo#1502). Landed, its own page is saved; refused, his words are.
     @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, InHisChapter.allCases)
@@ -250,11 +250,13 @@ private final class HeldJumpPage: ReaderPage {
         // Reports past the time in which any report is the layout's.
         model.reflowReportWindow = 0
         page.element = to
+        // The link's name isn't in the file, so only the screen tells how much of it a page holds.
+        page.screen = ScreenNow(path: here.href.string, scrollLeft: boundary.locations.progression! * 10_000, scrollWidth: 10_000, viewportWidth: 300)
         let link = ReadiumShared.Link(href: "\(here.href.string)#partway", mediaType: .xhtml)
         let jump = Task {
             switch kind {
             case .placeLands, .placeRefused: await model.go(to: target, rememberBack: true)
-            case .linkLands, .linkRefused: await model.follow(link)
+            case .linkLands, .linkRefused, .linkNamedFirst: await model.follow(link)
             case .entryLands: await model.go(to: TOCEntry(id: 902, title: "Partway", level: 0, link: link, progression: 0.4))
             }
         }
@@ -269,6 +271,14 @@ private final class HeldJumpPage: ReaderPage {
         try await Task.sleep(for: .milliseconds(300))
         #expect(savedPlace(app)?.locations.progression == before?.locations.progression, "the page he is leaving was saved with the jump still out")
         if lands {
+            page.screen = ScreenNow(path: here.href.string, scrollLeft: to * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+            if kind == .linkNamedFirst {
+                // The link's page is up and named, and its go may never return: nothing else would save it.
+                page.currentLocation = target
+                await model.locationDidChange(target)
+                try await until { savedPlace(app)?.locations.progression == to }
+                #expect(savedPlace(app)?.locations.progression == to, "the link's own page wasn't saved with its go still out")
+            }
             page.land(naming: target)
             await model.locationDidChange(target)
         } else {

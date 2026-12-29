@@ -2169,14 +2169,24 @@ final class ReaderModel {
         if sharesItsFileUnplaced { return !isJumpsFileStart(l) && !isLinksFileStart(l) }
         guard let at = l.locations.progression else { return false }
         guard let target = placeInItsFile(of: jump) else {
-            // Where in his own chapter a link goes isn't known, and a layout change moves the boundary of the page he leaves
-            // (anyhoo#1502): till the link is back no report there is known to be its page, which is then looked at again.
-            let staysInItsFile = jump.from.map { ContentsIndex.sameResource($0.href.string, href) } == true
-            if staysInItsFile, !jump.isBack, isRelaid(since: jump), !isAHungJumpLanding(l) { return true }
+            if isRelaid(since: jump), let from = jump.from, holds(l, thePlaceHeLeft: from) { return true }
             return pagesLeft.contains { Self.samePage($0, l) }
         }
         let earlier = pagesLeft.map { (href: $0.href.string, progression: $0.locations.progression) } + overtakenTargets
         return earlier.contains { ContentsIndex.sameResource($0.href, href) && abs(($0.progression ?? -1) - at) < abs(target - at) }
+    }
+
+    /// `l` is the page he followed a link from, laid out anew at another boundary (anyhoo#1502). It starts at or before the
+    /// place he left, and either that place is nearer it than the link's spot, or, with the spot not read, is on its screen.
+    /// The link's own page never fits, unless it is that same page: ahead it starts past the place, behind it is nearer the spot.
+    private func holds(_ l: Locator, thePlaceHeLeft from: Locator) -> Bool {
+        guard ContentsIndex.sameResource(l.href.string, from.href.string), let at = l.locations.progression,
+              let left = from.locations.progression, at <= left else { return false }
+        if let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression { return left - at < abs(spot - at) }
+        guard let screen = page?.screenNow() ?? page?.screenAsItIs(),
+              ScreenPageGeometry.document(screen.path, isChapter: l.href.string) else { return false }
+        let (shown, length) = screen.down.map { ($0.viewport, $0.length) } ?? (screen.viewportWidth, screen.scrollWidth)
+        return length > 0 && left < at + shown / length
     }
 
     /// Readium names two facing pages of a fixed layout by the first one's file: `l` names those, and `href` is the other.
