@@ -90,7 +90,7 @@ final class PageNumberUITests: XCTestCase {
     /// The iPad on its side: a spread, two numbers in a row, each turn two on. (Run on the iPad only.)
     func testOnASpreadEveryTurnMovesOnTwoPages() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         turnsAndReopen()
     }
 

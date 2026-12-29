@@ -2146,6 +2146,80 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
+    /// anyhoo#1636: the old layout's offset, carried over, left the page between two spreads with the heading on it. The
+    /// restore took that for his place, and Readium then moved the page to the spread before. The page is put there each
+    /// time a restore judges it, so he must still end on a whole page with the heading on it. Put `ahead` of the heading's
+    /// page, its first move off there is put back for 300 ms, as WebKit does with a page scrolled twice in a row: seen
+    /// still between the pages, the heading was taken for his page's, and he ended on the page before (run 52515230044).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [[upright, narrow], [narrow, upright]], [true, false])
+    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize], ahead: Bool) async throws {
+        struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
+        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))-\(ahead)")
+        let model = rig.model, host = rig.host
+        defer { host.beforeRestoreJudgesForTest = nil; model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+        }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        if sizes[0] != Self.upright { turn(to: sizes[0]); try await settled() }
+        var turned = false, puts: [Put] = []
+        host.beforeRestoreJudgesForTest = {
+            let script = """
+            (function () {
+              const h = document.getElementById("pgepubid00295"), se = document.scrollingElement, v = se.clientWidth;
+              if (!h || !v) { return null; }
+              const heading = h.getBoundingClientRect().left + se.scrollLeft;
+              delete se.scrollLeft;
+              se.scrollLeft = Math.floor((heading + 1) / v) * v + v * \(ahead ? -0.1 : 0.04);
+              if (\(ahead)) {
+                const at = se.scrollLeft, own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft");
+                let putBack = false;
+                Object.defineProperty(se, "scrollLeft", {
+                  configurable: true,
+                  get: function () { return own.get.call(this); },
+                  set: function (x) {
+                    const between = own.get.call(this) === at;
+                    own.set.call(this, x);
+                    if (putBack || !between) { return; }
+                    putBack = true;
+                    own.set.call(this, at);
+                    setTimeout(() => { if (own.get.call(this) === at) { own.set.call(this, x); } }, 300);
+                  },
+                });
+              }
+              return JSON.stringify({ x: se.scrollLeft, heading: heading, v: v });
+            })()
+            """
+            guard turned, let json = try? await host.navigator.answer(script) as? String,
+                  let put = try? JSONDecoder().decode(Put.self, from: Data(json.utf8)) else { return }
+            print("JUMPREFLOW put between two pages, at \(put.x) of pages \(put.v) wide, the heading at \(put.heading)")
+            puts.append(put)
+        }
+        model.jumpBackForTest = { _ in
+            guard !turned else { return }
+            turned = true
+            turn(to: sizes[1])
+        }
+        await model.go(to: rig.entry)
+        try #require(turned, "setup: the page turned during the landing")
+        try await settled()
+        let put = try #require(puts.last, "setup: a restore judged the page between two pages")
+        try #require(put.heading >= put.x && put.heading < put.x + put.v, "setup: the heading was on the page between two pages")
+        try #require(abs(put.x - (put.x / put.v).rounded() * put.v) > 10, "setup: the page was between two pages")
+        try await expectHeadingOnPage(host)
+        let now = try #require(host.screenNow())
+        let offset = abs(now.scrollLeft), page = (offset / now.viewportWidth).rounded() * now.viewportWidth
+        #expect(abs(offset - page) <= 2, "he ended between two pages, at \(offset) pt of pages \(now.viewportWidth) pt wide")
+    }
+
     /// The page's script still sees the next page as his words are read, for two reads or for every one, and the page
     /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584). When it
     /// is the scroll view that is behind, as after a Cloud landing, the script's words are taken (gatefold#793), unless the
@@ -2353,6 +2427,62 @@ private final class HeldJumpPage: ReaderPage {
         print("JUMPWORDS total: \(missed) of \(tried) ended off his words' page, and \(undecided) with bare words also near by; by its number alone \(byNumber); further than that number \(worse)")
         #expect(missed == 0, "\(missed) of \(tried) turns ended off the page with the words he jumped to")
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
+    }
+
+    /// anyhoo#1601: the turn to two pages starts the left page at the chapter's title, by a column break inside its heading,
+    /// and the chapter picked again, in Contents or by a link, opened the pages before its title.
+    @Test(.timeLimit(.minutes(4)), .noPageCount)
+    func aChapterPickedAgainAfterATurnShowsItsTitle() async throws {
+        let rig = try await LastResortHostTests.rig("jump-again-after-turn")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        func expectTitleOnPage(_ when: String) async throws {
+            let words = await host.progression(of: "CHAPTER XXXVII."), range = await host.pageRange()
+            let at = try #require(words), shown = try #require(range)
+            print("JUMPREFLOW again: \(when), the title at \(at), page \(shown.start)..\(shown.end)")
+            #expect(shown.contains(ReadingAnchor(href: shown.href, progression: at, text: nil)),
+                    "\(when), the title, at \(at), is off the page on screen (\(shown.start)..\(shown.end))")
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        // How far down its column the title falls differs from device to device, and it gets a break only when it is more
+        // than two lines down. On two pages it follows six lines here, so every device gives it one.
+        let lines = """
+        (function(){
+          const heading = document.getElementById("pgepubid00295"), style = document.createElement("style"), above = document.createElement("p");
+          style.textContent = "#lines-above{display:none} @media (min-width:1000px){#lines-above{display:block;break-before:column}"
+            + " #pgepubid00295{break-before:auto!important;page-break-before:auto!important}}";
+          above.id = "lines-above";
+          above.innerHTML = Array(6).fill("The chapter before.").join("<br/>");
+          document.head.append(style);
+          heading.before(above);
+          return true;
+        })()
+        """
+        let added = try await host.navigator.answer(lines) as? Bool
+        try #require(added == true, "setup: six lines go above the title")
+        _ = await model.captureAnchor()
+        let spread = CGSize(width: 1180, height: 560)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: spread)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: spread)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        try await settled()
+        let broken = try await host.navigator.answer("!!document.getElementById('gatefold-pin')") as? Bool
+        try #require(broken == true, "setup: a column break starts the left page at the title")
+        try await expectTitleOnPage("after the turn")
+        await model.go(to: rig.entry)
+        try await settled()
+        try await expectTitleOnPage("picked again in Contents")
+        await model.follow(rig.entry.link)
+        try await settled()
+        try await expectTitleOnPage("picked again by a link")
     }
 
     nonisolated enum Way: String { case contents, link, search, highlight }

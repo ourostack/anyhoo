@@ -160,6 +160,27 @@ enum ReaderJS {
         const into = Math.abs(document.scrollingElement.scrollLeft);
         return into + (rightToLeft() ? window.innerWidth - rect.right : rect.left);
       }
+      // The column break (`pinToTop`, `pinPage`) that parts `el` from its first words, or null when none does. Such a break
+      // starts the page those words are on, while the box of `el` still starts on the page before (anyhoo#1601). Within a
+      // heading, a picture and its caption aren't its words (`caret`); anywhere else, a picture before the break keeps the
+      // start, and so does an `el` that is the picture or the caption.
+      function brokenOff(el) {
+        const pin = document.getElementById("gatefold-pin");
+        if (!pin || !(el.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING)) { return null; }
+        const before = document.createRange();
+        before.setStartBefore(el);
+        before.setEndBefore(pin);
+        const pictures = "img, svg, video, audio, canvas, object, table, hr, math";
+        const heading = el.closest("h1, h2, h3, h4, h5, h6");
+        const ofTitle = heading && heading.contains(pin)
+          && (el.contains(pin) || !(norm(el.textContent) || el.matches(pictures) || el.querySelector(pictures)));
+        if (!ofTitle && norm(before.toString())) { return null; }
+        const parted = before.cloneContents();
+        if (ofTitle) {
+          parted.querySelectorAll("figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum, " + pictures).forEach(function (e) { e.remove(); });
+        }
+        return norm(parted.textContent) || parted.querySelector(pictures) ? null : pin;
+      }
       function caret(x, y) {
         const r = document.caretRangeFromPoint(x, y);
         if (!r || !r.startContainer || r.startContainer.nodeType !== Node.TEXT_NODE) { return null; }
@@ -333,6 +354,27 @@ enum ReaderJS {
           }
           return JSON.stringify({ s: s, e: e, doc: location.pathname });
         },
+        // The start of the page Readium's script moves it to, null when it stands on one: the page it is partly on, or the
+        // last one once that is partly in view (`isInsideTheLastScreen`, left to right only).
+        pageStartBehind: function () {
+          const se = document.scrollingElement, v = se.clientWidth, x = Math.abs(se.scrollLeft);
+          if (document.readyState !== "complete" || !v || se.scrollWidth <= v + 1) { return null; }
+          const page = Math.floor((x + 2) / v) * v, last = se.scrollWidth - v;
+          if (Math.abs(x - page) <= 2) { return null; }
+          return !rightToLeft() && x > last - v ? Math.floor((last + 2) / v) * v : page;
+        },
+        pageItBeganIn: function () {
+          const se = document.scrollingElement, page = this.pageStartBehind();
+          if (page === null) { return null; }
+          return JSON.stringify({ s: Math.max(0, (page - 2) / se.scrollWidth),
+                                  e: Math.min(1, (page + se.clientWidth) / se.scrollWidth), doc: location.pathname });
+        },
+        standOnAPage: function () {
+          const se = document.scrollingElement, page = this.pageStartBehind();
+          if (page === null) { return 0; }
+          se.scrollLeft = se.scrollLeft < 0 ? -page : page;
+          return 1;
+        },
         // Where the page ends in the resource, as a progression (paginated and scrolled).
         pageEnd: function () {
           const se = document.scrollingElement;
@@ -414,8 +456,13 @@ enum ReaderJS {
             const onScreen = r.width + r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
             return onScreen ? 0 : null;
           }
-          const rect = el.getBoundingClientRect();
-          return Math.max(0, Math.min(1, alongColumns(rect) / se.scrollWidth));
+          return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
+        },
+        // `progressionOfId`, only when a column break parts the element from its first words, and the file it is in.
+        placeAtBreak: function (id) {
+          const el = document.getElementById(id) || document.getElementsByName(id)[0];
+          const p = el && brokenOff(el) ? this.progressionOfId(id) : null;
+          return p === null || p < 0 ? null : { doc: location.pathname, p: p };
         },
         // A place he picked, by its element (`id`) or its words (`highlight`, with some of what stands before and after):
         // `p` as `progressionOfId` gives it, and `words`, the first words there, null when the same words come earlier in
@@ -1003,6 +1050,9 @@ enum ReaderJS {
         return "window.gatefold ? window.gatefold.progressionOfId(\(q)) : null"
     }
 
+    /// The body of an async function that takes `id`.
+    static let placeAtBreak = "return window.gatefold ? window.gatefold.placeAtBreak(id) : null"
+
     static func placePicked(_ picked: PickedWhat, near: Double) -> String {
         struct Spec: Encodable { var id: String?; var highlight: String?; var before: String?; var after: String?; var near: Double }
         let spec = switch picked {
@@ -1017,6 +1067,10 @@ enum ReaderJS {
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
+    /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
+    static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"
+    /// 1 when the page was between two pages and is now on the one it began in.
+    static let standOnAPage = "window.gatefold ? window.gatefold.standOnAPage() : null"
 
     /// Readium's script reports where the page is on each scroll (`progressionChanged`); a scroll event with no scroll
     /// makes it report the page as it stands.
