@@ -51,8 +51,6 @@ struct ReaderScreen: View {
     @State private var footerLine: CGFloat?
     /// UI tests only (`reader.lineFrames`): every line of text on screen, in window points, and its measuring pass.
     @State private var lineFrames = ""
-    /// The screen's safe area, read beside the reader, which ignores it (see `.ignoresSafeArea()` below).
-    @State private var screenSafeArea = EdgeInsets()
     /// The window's size, as the reader last measured it.
     @State private var room = CGSize.zero
     /// The size the reader keeps while the app is in the background: the window's as he left (`body`).
@@ -163,7 +161,6 @@ struct ReaderScreen: View {
                     model: model,
                     layout: layout,
                     screen: proxy.size,
-                    screenSafeArea: screenSafeArea,
                     occlusions: occlusions(in: proxy),
                     onClose: onClose,
                     showAppearance: $showAppearance,
@@ -337,12 +334,6 @@ struct ReaderScreen: View {
             }
         }
         .ignoresSafeArea()
-        // Behind the reader and not ignoring the safe area, so it reads the screen's own (the controls stand in it).
-        .background {
-            GeometryReader { screen in
-                Color.clear.onChange(of: screen.safeAreaInsets, initial: true) { _, insets in screenSafeArea = insets }
-            }
-        }
         .observingHinge($hinge)
         .onChange(of: hinge) { old, new in
             // The hinge moving opens or shuts the book, and only that plays a leaf (`PostureLeaf`). Its first report
