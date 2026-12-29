@@ -99,11 +99,14 @@ extension View {
         modifier(ReaderGlass(tint: tint, interactive: interactive, shape: shape))
     }
 
-    /// One piece of glass under a row of controls, in place of each one's own.
+    /// One piece of glass under a row of controls, in place of each one's own. It's drawn behind them, never around them:
+    /// inside another glass effect, even one that's off, a control's frame grew to its own glass (gatefold#1586).
     func oneReaderGlass(_ on: Bool, tint: Color?) -> some View {
         // Never turned off here: a row inside this one may lie on this one's glass.
         transformEnvironment(\.onOneGlass) { if on { $0 = true } }
-            .glassEffect(on ? .regular(tinted: tint) : .identity, in: Capsule(style: .continuous))
+            .background {
+                if on { Color.clear.glassEffect(.regular(tinted: tint), in: Capsule(style: .continuous)) }
+            }
     }
 }
 
@@ -750,6 +753,16 @@ enum LaunchOptions {
         guard isUITest, let names = defaults.string(forKey: "GatefoldArrive") else { return nil }
         return names.split(separator: ",").map(String.init)
     }
+    #if DEBUG
+    /// UI tests: a book the test made arrives the same way, its bytes in the launch environment as base64
+    /// (`GatefoldArrivingBook`), so a book only a test needs is never in the app. Its file takes the name in
+    /// `GatefoldArrivingBookName`.
+    static var arrivingBook: (name: String, bytes: Data)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard isUITest, let bytes = environment["GatefoldArrivingBook"].flatMap({ Data(base64Encoded: $0) }) else { return nil }
+        return (environment["GatefoldArrivingBookName"] ?? "arriving-book", bytes)
+    }
+    #endif
     /// UI tests: the arrival note stays until closed, so a slow runner still finds it.
     static var holdNotes: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldNotes") }
     /// How long after the start they arrive (`GatefoldArriveAfter`, seconds), so a test can be watching first.

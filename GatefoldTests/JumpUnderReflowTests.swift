@@ -41,6 +41,9 @@ private final class HeldJumpPage: ReaderPage {
         if silent { await withCheckedContinuation { unanswered.append($0) } }
         return element
     }
+    /// Where the place he picked is, with its first words.
+    var picked: PickedFound?
+    func place(of what: PickedWhat, near: Double) async -> PickedFound? { picked }
     func inItsColumns() async -> Bool? { inColumns }
     var showsTwoPages = false
     /// Where the page's first words are, when the place Readium names is further on: the left page of a spread.
@@ -85,10 +88,15 @@ private final class HeldJumpPage: ReaderPage {
     var holdWords = false
     private(set) var wordsHeld: [CheckedContinuation<Void, Never>] = []
     func answerWords() { holdWords = false; wordsHeld.forEach { $0.resume() }; wordsHeld = [] }
+    /// The words of one held read, by the order they were asked for in.
+    func answer(_ read: Int) { wordsHeld.remove(at: read).resume() }
+    /// A held read's words are those of the page as it was asked, not as it is answered.
+    var readsAsAsked = false
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         wordReads += 1
+        let asked = currentLocation
         if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
-        guard let named = currentLocation else { return nil }
+        guard let named = readsAsAsked ? asked : currentLocation else { return nil }
         let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
@@ -99,15 +107,14 @@ private final class HeldJumpPage: ReaderPage {
 /// page before the jump, so it came back once the chapter had shown, and was saved as his. A restore never puts back the
 /// page he asked to leave, whether the jump lands before it, during it or after it.
 @MainActor @Suite(.serialized) struct JumpUnderReflowTests {
-    private func open(jumpBeat: (() async -> Void)? = nil) async throws -> (ReaderModel, HeldJumpPage, AppModel) {
-        let sync = StubSync()
+    private func open(jumpBeat: (() async -> Void)? = nil, at total: Double = 0.2, sync: StubSync = StubSync()) async throws -> (ReaderModel, HeldJumpPage, AppModel) {
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
         let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "jump-reflow-\(UUID().uuidString)"))
         await app.library.refresh()
         let publication = try await ReaderSyncTests.publication()
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
-        let found = await ReaderSyncTests.locate(publication, 0.2)
+        let found = await ReaderSyncTests.locate(publication, total)
         let opening = try #require(found)
         let page = HeldJumpPage(at: opening)
         let model = ReaderModel(book: book, publication: publication, app: app, page: page, jumpBeat: jumpBeat)
@@ -474,6 +481,121 @@ private final class HeldJumpPage: ReaderPage {
         #expect(savedPlace(app)?.locations.progression == 0.21, "a reopen would show the page before the heading")
         #expect(model.keeper.anchor?.progression == 0.21)
         #expect(model.keeper.anchor?.text != nil)
+    }
+
+    private static let pickedWords = "the words he picked in the chapter"
+
+    /// He goes to words on the right-hand page of a spread, from a search or his highlights.
+    private func goToWordsOnTheRightHandPage(_ model: ReaderModel, _ page: HeldJumpPage, fromSearch: Bool) async throws {
+        let file = try await entry(model, page).1
+        (page.landsAtOnce, page.showsTwoPages, page.firstWords) = (true, true, 0.15)
+        page.picked = PickedFound(p: 0.2, words: Self.pickedWords)
+        let words = file.copy(locations: { $0.progression = 0.18 }, text: { $0 = Locator.Text(highlight: "words he picked") })
+        await model.go(to: words, rememberBack: true, markingTheMatch: fromSearch)
+        try #require(model.keeper.anchor?.progression == 0.15, "setup: his words are the left page's")
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// anyhoo#1565: a search result or a highlight on the right-hand page is what one page shows, as a heading is.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func wordsOnTheRightHandPageAreWhatOnePageShows(fromSearch: Bool) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: fromSearch)
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.2, "folding puts back the page before the words")
+        page.picked = PickedFound(p: 0.22, words: Self.pickedWords)
+        await model.measureJumpAgain(stillWanted: { true })
+        #expect(model.keeper.anchor?.progression == 0.22)
+    }
+
+    /// The same words elsewhere in the chapter are not the ones he went to.
+    @Test(.timeLimit(.minutes(1))) func theSameWordsOffTheSpreadAreNotWhatOnePageShows() async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
+        page.picked = PickedFound(p: 0.5, words: nil)
+        let here = try #require(page.currentLocation).copy(locations: { $0.progression = 0.17 }, text: { $0 = Locator.Text(highlight: "words he picked") })
+        await model.go(to: here, rememberBack: true)
+        try await Task.sleep(for: .milliseconds(300))
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.15)
+    }
+
+    /// anyhoo#1565: he closes the book on that spread. Opened again on one page it shows what he picked, and on two the
+    /// same spread, whichever way it is turned until he moves on.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aReopenShowsWhatHePicked(onOnePage: Bool) async throws {
+        let (first, page, app) = try await open()
+        try await goToWordsOnTheRightHandPage(first, page, fromSearch: false)
+        await first.locationDidChange(try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }))
+        try await until { savedPlace(app)?.locations.progression == 0.15 }
+        try #require(savedPlace(app)?.locations.progression == 0.15, "setup: the place kept is the left page's")
+        try await until { app.library.book(ReaderSyncTests.frankenstein.fastHash)?.picked != nil }
+        first.close()
+        let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+        let again = HeldJumpPage(at: try #require(savedPlace(app)))
+        (again.landsAtOnce, again.showsTwoPages) = (true, !onOnePage)
+        let model = ReaderModel(book: book, publication: try await ReaderSyncTests.publication(), app: app, page: again)
+        defer { model.close() }
+        await model.load()
+        for onePage in [onOnePage, !onOnePage, onOnePage] {
+            again.showsTwoPages = !onePage
+            beginReflow(model)
+            let shown = startRestore(model)
+            #expect(shown?.progression == (onePage ? 0.2 : 0.15), "\(onePage ? "one page" : "two pages")")
+            if onePage { #expect(shown?.text == Self.pickedWords) }
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await again.visibleRange())
+        }
+        #expect(savedPlace(app)?.locations.progression == 0.15, "opening it moved his place")
+        // His next place leaves it behind.
+        let next = try #require(savedPlace(app)).copy(locations: { $0.progression = 0.3 }, text: { $0 = Locator.Text(highlight: "further on") })
+        app.library.recordPlace(bookID: book.id, locatorJSON: try next.jsonString(), totalProgression: 0.3, progression: 0.3, at: Date())
+        #expect(app.library.book(book.id)?.picked == nil)
+    }
+
+    nonisolated enum Next: String, CaseIterable { case turn, jump }
+    /// His next move leaves what he picked behind, even to a place that begins with the same words, as a file's first page
+    /// and its first spread do: a reopen shows the page he went to.
+    @Test(.timeLimit(.minutes(1)), arguments: Next.allCases) func hisNextMoveLeavesWhatHePickedBehind(_ next: Next) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
+        let id = ReaderSyncTests.frankenstein.fastHash
+        try await until { app.library.book(id)?.picked != nil }
+        let picked = try #require(app.library.book(id)?.picked)
+        let left = try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }, text: { $0 = Locator.Text() })
+        switch next {
+        case .turn: model.userTurnedPage()
+        case .jump: await model.go(to: left, rememberBack: true)
+        }
+        await model.locationDidChange(left)
+        for _ in 0..<20 { await Task.yield() }
+        try #require(picked.isBeside(app.library.book(id)?.locatorJSON), "setup: his place begins with the same words")
+        #expect(app.library.book(id)?.picked == nil, "a reopen would show what he picked before")
+    }
+
+    /// He swipes to the page beside what he picked and closes the book while that page's words are read: a reopen shows
+    /// that page.
+    @Test(.timeLimit(.minutes(1))) func aSwipeJustBeforeClosingLeavesWhatHePickedBehind() async throws {
+        let (model, page, app) = try await open()
+        try await goToWordsOnTheRightHandPage(model, page, fromSearch: false)
+        let id = ReaderSyncTests.frankenstein.fastHash
+        try await until { app.library.book(id)?.picked != nil }
+        try #require(app.library.book(id)?.picked != nil, "setup: what he picked was never saved")
+        let left = try #require(page.currentLocation).copy(locations: { $0.progression = 0.15 }, text: { $0 = Locator.Text() })
+        page.holdWords = true
+        model.noteInteraction()
+        page.currentLocation = left
+        let report = Task { await model.locationDidChange(left) }
+        try await until { !page.wordsHeld.isEmpty }
+        model.close()
+        let saved = app.library.book(id)
+        page.answerWords()
+        await report.value
+        #expect(savedPlace(app)?.locations.progression == 0.15)
+        #expect(saved?.picked == nil, "a reopen would show what he picked before")
     }
 
     nonisolated enum Arrival: String, CaseIterable { case fileStillLoading, notLaidOutYet }
@@ -1288,6 +1410,203 @@ private final class HeldJumpPage: ReaderPage {
         await second.value
     }
 
+    /// Another device's place, further on in the chapter of `here`, is offered to him.
+    private func offerAPlaceAhead(of here: Locator, exact: Bool, _ model: ReaderModel, _ sync: StubSync) async throws {
+        let publication = try await ReaderSyncTests.publication()
+        let mapping = await ReaderSyncTests.mapper(publication)
+        let mapper = try #require(mapping)
+        let aim = BookLocation(href: here.href.string, progression: (here.locations.progression ?? 0) + 0.4)
+        let mapped = await mapper.position(for: aim, at: Date())
+        let made = try #require(mapped)
+        await sync.setRemote(ReadingPosition(cfi: exact ? made.cfi : nil, pointer: exact ? made.cfi.map { "pbr:/external##" + $0 } : nil,
+                                             totalProgression: 0.92, updated: Date(), source: .pocketBookNative))
+        await model.checkRemote()
+        try #require(model.suggestion != nil, "setup: the other device's place is offered")
+    }
+
+    private func takeAnOfferThatHangs(_ model: ReaderModel, _ page: HeldJumpPage) async throws -> (Task<Void, Never>, Locator) {
+        let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        try #require(model.suggestion != nil, "setup: the offer still stands")
+        let taking = Task { await model.acceptSuggestion() }
+        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the landing is past its veil")
+        let target = try #require(page.sent.last)
+        try #require(target.href == old.href && target.locations.progression != old.locations.progression, "setup: the offer is in his chapter")
+        return (taking, target)
+    }
+
+    /// He turns the page and takes the offer before that page is kept, and the landing hangs: the page he turned to is kept.
+    @Test(.timeLimit(.minutes(1))) func aTurnNotYetKeptOutlivesAnOfferThatHangs() async throws {
+        let sync = StubSync()
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: true, model, sync)
+        let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
+        page.holdWords = true
+        page.currentLocation = next
+        model.userTurnedPage()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the turn is still reading its words")
+        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        func isKept() -> Bool { abs((savedPlace(app)?.locations.progression ?? -1) - (next.locations.progression ?? -2)) < 1e-9 }
+        try #require(!isKept(), "setup: the turn's page isn't kept yet")
+        page.answerWords()
+        try await until { isKept() }
+        #expect(isKept(), "the page he turned to wasn't kept")
+        page.refuse()
+        page.landsAtOnce = true
+        await taking.value
+    }
+
+    /// He takes the offer of where he was on another device, in the chapter he is in, and the landing hangs. A layout change
+    /// puts his words back, and the landing is his place if it comes after all. `exact`: the place has its words, or is only
+    /// a percent of the book.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOfferInHisChapterThatHangsKeepsHisWords(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation), words = try #require(model.keeper.anchor)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
+        beginReflow(model)
+        let putsBack = startRestore(model)
+        #expect(putsBack == words, "the layout change didn't put his words back")
+        if putsBack != nil {
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
+        page.landsAtOnce = true
+        page.land()
+        await taking.value
+        let to = target.locations.progression
+        try await until { model.keeper.anchor?.progression == to }
+        #expect(model.keeper.anchor?.progression == to, "the late landing's words weren't taken")
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == to, "the next layout change would undo the late landing")
+    }
+
+    /// The landing comes back after all, late, and is still reading its words as he turns the iPad: the layout change gives
+    /// way to it, and never puts back the words he took the offer from.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aLateOfferStillSettlingIsNotUndoneByALayoutChange(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
+        page.holdWords = true
+        page.landsAtOnce = true
+        page.land()
+        try await until { !page.wordsHeld.isEmpty }
+        try #require(!page.wordsHeld.isEmpty, "setup: the landing is still reading its words")
+        beginReflow(model)
+        let putsBack = startRestore(model)
+        #expect(putsBack == nil, "the layout change puts back \(putsBack?.progression ?? -1), and he went to \(target.locations.progression ?? -1)")
+        page.answerWords()
+        await taking.value
+        try await until { model.keeper.anchor?.progression == target.locations.progression }
+        #expect(model.keeper.anchor?.progression == target.locations.progression, "the late landing's words weren't taken")
+    }
+
+    /// The same offer, landing once the layout change's restore has begun with his old words: the restore gives way to it.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOfferLandingUnderARestoreIsNotUndone(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, target) = try await takeAnOfferThatHangs(model, page)
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        try #require(model.keeper.restoreMayMove(move: model.hisMoves), "setup: the restore is under way, for the page he is on")
+        page.holdWords = true
+        page.landsAtOnce = true
+        page.land()
+        try await until { !page.wordsHeld.isEmpty || !model.keeper.restoreMayMove(move: model.hisMoves) }
+        #expect(!model.keeper.restoreMayMove(move: model.hisMoves), "the restore would still put back the page he left")
+        model.keeper.restoreGaveWay()
+        model.reflowDidFinish(visible: nil)
+        page.answerWords()
+        await taking.value
+        try await until { model.keeper.anchor?.progression == target.locations.progression }
+        #expect(model.keeper.anchor?.progression == target.locations.progression, "the late landing's words weren't taken")
+    }
+
+    /// He turned the page while the offer hung: a restore under way is for the page he turned to, and the offer, landing late,
+    /// doesn't stop it.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOfferHeMovedOnFromStopsNoRestore(exact: Bool) async throws {
+        let sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { await Task.yield() }, at: 0.88, sync: sync)
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        try await offerAPlaceAhead(of: old, exact: exact, model, sync)
+        let (taking, _) = try await takeAnOfferThatHangs(model, page)
+        let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
+        page.currentLocation = next
+        model.userTurnedPage()
+        await model.locationDidChange(next)
+        try await until { model.keeper.anchor?.progression == next.locations.progression }
+        try #require(model.keeper.anchor?.progression == next.locations.progression, "setup: the page he turned to is his place")
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        try #require(model.keeper.restoreMayMove(move: model.hisMoves), "setup: the restore is under way, for that page")
+        page.landsAtOnce = true
+        page.land()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.keeper.restoreMayMove(move: model.hisMoves), "an offer he moved on from stopped the restore of his page")
+        model.keeper.restoreGaveWay()
+        model.reflowDidFinish(visible: nil)
+        await taking.value
+    }
+
+    /// He turns the page, and jumps twice, and both jumps hang. The words of the page he turned from and of the one he is on are
+    /// still being read, and come in either order: the page he is on is the one put back and kept.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func wordsReadLateNeverPutBackThePageBefore(newestFirst: Bool) async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let old = try #require(page.currentLocation)
+        let next = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.04; $0.position = nil })
+        page.readsAsAsked = true
+        page.holdWords = true
+        let reading = Task { await model.captureAnchor() }
+        try await until { page.wordsHeld.count == 1 }
+        try #require(page.wordsHeld.count == 1, "setup: the first page's words are still being read")
+        page.currentLocation = next
+        model.userTurnedPage()
+        try await until { page.wordsHeld.count == 2 }
+        try #require(page.wordsHeld.count == 2, "setup: so are the next page's")
+        for jumps in 1...2 {
+            let before = model.jumpsPastTheVeil
+            let target = next.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.3 * Double(jumps); $0.position = nil })
+            Task { await model.go(to: target, rememberBack: true) }
+            try await until { page.out == jumps && model.jumpsPastTheVeil == before + 1 }
+            try #require(page.out == jumps && model.jumpsPastTheVeil == before + 1, "setup: jump \(jumps) is past its veil")
+        }
+        page.holdWords = false
+        if newestFirst {
+            while page.wordsHeld.count > 1 { page.answer(1) }
+            try await until { model.keeper.anchor?.progression == next.locations.progression }
+            try #require(model.keeper.anchor?.progression == next.locations.progression, "setup: his page's words are taken first")
+        }
+        while !page.wordsHeld.isEmpty { page.answer(0) }
+        _ = await reading.value
+        // The saved place is read back from text, which can change its last digit.
+        func isKept() -> Bool { abs((savedPlace(app)?.locations.progression ?? -1) - (next.locations.progression ?? -2)) < 1e-9 }
+        try await until { isKept() }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(isKept(), "the page he is on wasn't kept")
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == next.locations.progression, "the layout change didn't put back the page he is on")
+        while page.out > 0 { page.refuse() }
+    }
+
     /// The same past its veil to another chapter is still on its way: a slow chapter's restore never puts back the page he left.
     @Test(.timeLimit(.minutes(1))) func aJumpToAnotherChapterPastItsVeilStillHasTheRestoreGiveWay() async throws {
         let (model, page, _) = try await open(jumpBeat: { await Task.yield() })
@@ -1544,38 +1863,84 @@ private final class HeldJumpPage: ReaderPage {
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
     }
 
-    /// anyhoo#1535: he picks the chapter on a spread, in Contents or by a link in the book, its heading on the right-hand page, and then goes to one page: that page
-    /// has the heading, and it is his place.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], [false, true])
-    func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, byLink: Bool) async throws {
-        let rig = try await LastResortHostTests.rig("jump-spread-\(Int(spread.width))-\(byLink)")
+    nonisolated enum Way: String, CaseIterable { case contents, link, search, highlight }
+    /// anyhoo#1535, anyhoo#1565: he picks the chapter on a spread, in Contents, by a link in the book or by its words, its heading on the right-hand page, and then goes to one page: that page
+    /// has the heading, and it is his place. So does the one page the book opens on if he closes it on the spread.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], Way.allCases)
+    func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, way: Way) async throws {
+        let name = "jump-spread-\(Int(spread.width))-\(way)"
+        let first = try await LastResortHostTests.rig(name)
+        try await pick(first, on: spread, way)
+        try await turn(first, to: Self.upright)
+        try #require(!first.host.showsTwoPages, "setup: one page")
+        try await expectHeadingOnPage(first.host)
+        let saved = try #require(first.model.keptPlace, "his place was kept"), range = await first.host.pageRange(), shown = try #require(range)
+        #expect(shown.contains(ReadingAnchor(href: shown.href, progression: saved.locations.progression ?? -1, text: nil)),
+                "the place kept, at \(saved.locations.progression ?? -1), is off the page he is on (\(shown.start)..\(shown.end))")
+        #expect(saved.text.highlight != nil)
+        first.model.close()
+        first.window.isHidden = true
+    }
+
+    /// anyhoo#1565: closed on that spread, the book opens on one page at the heading, and on two at the same spread.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [Way.contents, .highlight])
+    func aHeadingPickedOnASpreadIsOnTheOnePageTheBookOpensOn(way: Way) async throws {
+        let name = "reopen-spread-\(way)", spread = CGSize(width: 951, height: 607)
+        let first = try await LastResortHostTests.rig(name)
+        try await pick(first, on: spread, way)
+        let saved = try #require(first.app.library.book(name)?.locatorJSON)
+        first.model.close()
+        first.window.isHidden = true
+
+        let second = try await LastResortHostTests.rig(name, reopening: first.app)
+        defer { second.model.close(); second.window.isHidden = true }
+        try await Task.sleep(for: .seconds(3))
+        try #require(!second.host.showsTwoPages, "setup: one page")
+        try await expectHeadingOnPage(second.host)
+        try await turn(second, to: spread)
+        try await expectHeadingOnPage(second.host)
+        let left = await second.host.currentAnchor()?.0.text, place = try Locator(jsonString: saved)
+        #expect(left == place.text.highlight.map(ReaderJS.normalize), "the spread begins with other words")
+        #expect(second.app.library.book(name)?.locatorJSON == saved, "opening it moved his place")
+    }
+
+    private func turn(_ rig: LastResortHostTests.Rig, to size: CGSize) async throws {
         let model = rig.model, host = rig.host
-        defer { model.close(); rig.window.isHidden = true }
-        func turn(to size: CGSize) async throws {
-            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
-            rig.window.frame = CGRect(origin: .zero, size: size)
-            rig.window.rootViewController?.view.frame = rig.window.bounds
-            host.view.frame = rig.window.bounds
-            rig.window.layoutIfNeeded()
-            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
-            try await Task.sleep(for: .seconds(3))
-            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
-        }
-        try await turn(to: spread)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: size)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        try await Task.sleep(for: .seconds(3))
+        _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+    }
+
+    /// He picks the chapter on a spread, its heading on the right-hand page.
+    private func pick(_ rig: LastResortHostTests.Rig, on spread: CGSize, _ way: Way) async throws {
+        let model = rig.model, host = rig.host
+        try await turn(rig, to: spread)
         try #require(host.showsTwoPages, "setup: two pages")
         _ = await model.captureAnchor()
-        if byLink { await model.follow(rig.entry.link) } else { await model.go(to: rig.entry) }
+        switch way {
+        case .contents: await model.go(to: rig.entry)
+        case .link: await model.follow(rig.entry.link)
+        case .search, .highlight:
+            // Its words as the book has them, read on a first visit.
+            await model.go(to: rig.entry)
+            try await Task.sleep(for: .seconds(2))
+            let read = await host.place(of: .element("pgepubid00295"), near: 0), heading = try #require(read)
+            let words = try #require(heading.words, "setup: the heading's words are only there")
+            let file = try #require(host.navigator.currentLocation)
+            _ = await model.go(toProgression: 0.05, rememberBack: true)
+            try await Task.sleep(for: .seconds(2))
+            await model.go(to: Locator(href: file.href, mediaType: file.mediaType, locations: .init(progression: heading.p),
+                                       text: .init(highlight: words)), rememberBack: true, markingTheMatch: way == .search)
+        }
         try await Task.sleep(for: .seconds(3))
         try await expectHeadingOnPage(host)
         let found = await host.progression(ofFragment: "pgepubid00295"), heading = try #require(found)
         let screen = try #require(host.screenNow())
         try #require(heading >= (screen.scrollLeft + screen.viewportWidth / 2) / screen.scrollWidth, "setup: the heading is on the right-hand page")
-        try await turn(to: Self.upright)
-        try #require(!host.showsTwoPages, "setup: one page")
-        try await expectHeadingOnPage(host)
-        let saved = try #require(model.keptPlace, "his place was kept"), range = await host.pageRange(), shown = try #require(range)
-        #expect(shown.contains(ReadingAnchor(href: shown.href, progression: saved.locations.progression ?? -1, text: nil)),
-                "the place kept, at \(saved.locations.progression ?? -1), is off the page he is on (\(shown.start)..\(shown.end))")
-        #expect(saved.text.highlight != nil)
     }
 }
