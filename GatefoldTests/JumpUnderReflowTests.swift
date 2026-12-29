@@ -555,7 +555,7 @@ private final class HeldJumpPage: ReaderPage {
         #expect(app.library.book(book.id)?.picked == nil)
     }
 
-    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported, movedOn }
+    nonisolated enum Return: String, CaseIterable { case pageKept, spotReported, leftTwice, movedOn }
     /// The app goes inactive as a link's page, its heading on the right-hand side, waits to be kept: the target written then
     /// has no words, and drops the heading. Back on that page, a reopen on one page still has it; on another page, it doesn't
     /// (#1561).
@@ -569,6 +569,7 @@ private final class HeldJumpPage: ReaderPage {
         page.picked = PickedFound(p: 0.2, words: Self.pickedWords)
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
+        if how == .leftTwice { await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving as it loads owed no place")) }
         page.land(naming: start)
         await jump.value
         await model.chosenEntryRead?.value
@@ -582,7 +583,7 @@ private final class HeldJumpPage: ReaderPage {
         case .pageKept:
             page.screen = ScreenNow(path: file.href.string, scrollLeft: 1500, scrollWidth: 10_000, viewportWidth: 500)
             model.linksPlaceGraceLooks = 2
-        case .spotReported, .movedOn:
+        case .spotReported, .leftTwice, .movedOn:
             let at = how == .movedOn ? 0.5 : 0.15
             let spot = file.copy(locations: { $0.progression = at })
             (page.currentLocation, page.firstWords) = (spot, at)

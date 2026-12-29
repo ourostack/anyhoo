@@ -3096,8 +3096,10 @@ final class ReaderModel {
             savedPlaceProbe = Self.probeTag(place)
             savedWordsProbe = place.text.highlight.map(ReaderJS.normalize) ?? ""
         }
-        app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
-                                progression: place.locations.progression ?? 0, at: Date())
+        keepingPicked(with: place, json) {
+            app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
+                                    progression: place.locations.progression ?? 0, at: Date())
+        }
         app.library.flushPushes()
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(what, privacy: .public), at once, at \(Self.placeTag(place), privacy: .public)")
     }
@@ -3155,10 +3157,10 @@ final class ReaderModel {
             savedPlaceProbe = Self.probeTag(here)
             savedWordsProbe = ""
         }
-        let picked = app.library.book(bookID)?.picked
-        app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: here.locations.totalProgression ?? 0,
-                                progression: here.locations.progression ?? 0, at: Date())
-        if let picked, app.library.book(bookID)?.picked == nil { pickedUnderTarget = picked }
+        keepingPicked(with: here, json) {
+            app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: here.locations.totalProgression ?? 0,
+                                    progression: here.locations.progression ?? 0, at: Date())
+        }
         app.library.flushPushes()
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: the jump's target written on leaving, at once, at \(here.locations.totalProgression ?? -1, privacy: .public)")
     }
@@ -4950,9 +4952,10 @@ final class ReaderModel {
                 guard let self, !Task.isCancelled, self.newestWrittenMove == keeping, self.placeWrites == write,
                       self.placeRecords == recordsBefore else { return }
                 readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public) kept before its position is mapped: its chapter is slow to read")
-                self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
-                                             progression: reported.locations.progression ?? 0, at: now)
-                if here.text.highlight != nil { self.putBackPicked(beside: json) }
+                self.keepingPicked(with: here, json) {
+                    self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
+                                                 progression: reported.locations.progression ?? 0, at: now)
+                }
                 self.placeKeptUnmappedFor = max(self.placeKeptUnmappedFor, keeping)
             }
             await mappingWait()
@@ -4979,15 +4982,16 @@ final class ReaderModel {
             readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(writtenAs ?? "his move", privacy: .public) (\(here.text.highlight != nil ? "his first words" : "Readium's boundary", privacy: .public)) \(Self.placeTag(here), privacy: .public); reported \(Self.placeTag(locator), privacy: .public); move \(self.moves, privacy: .public), touched \(self.touchedSinceLocation, privacy: .public), layoutOnly \(self.layoutOnly, privacy: .public)")
             placeRecords += 1
             placeWrittenFor = max(placeWrittenFor, keeping)
-            app.library.recordPlace(
-                bookID: bookID,
-                locatorJSON: json,
-                totalProgression: reported.locations.totalProgression ?? 0,
-                progression: reported.locations.progression ?? 0,
-                position: exact.map { var p = $0; p.totalProgression = reported.locations.totalProgression ?? p.totalProgression; return p },
-                at: now
-            )
-            if here.text.highlight != nil { putBackPicked(beside: json) }
+            keepingPicked(with: here, json) {
+                app.library.recordPlace(
+                    bookID: bookID,
+                    locatorJSON: json,
+                    totalProgression: reported.locations.totalProgression ?? 0,
+                    progression: reported.locations.progression ?? 0,
+                    position: exact.map { var p = $0; p.totalProgression = reported.locations.totalProgression ?? p.totalProgression; return p },
+                    at: now
+                )
+            }
         }
         refreshBookmarkState(await page?.visibleRange())
         // Not while Back's trip lands on it: that one's way back replaces it when the jump is done.
@@ -5576,17 +5580,24 @@ final class ReaderModel {
     /// begin with the same ones.
     private func leavePicked() {
         guard !isClosed else { return }
-        pickedUnderTarget = nil
+        pickedWithoutWords = nil
         app.library.keepPicked(nil, bookID: bookID)
     }
-    /// What he picked, dropped by the jump's target: that is written with no words as he leaves, so it isn't known to be
-    /// beside it (`recordPlace`).
-    @ObservationIgnored private var pickedUnderTarget: PickedOnSpread?
-    /// His place has its words again: what he picked goes back with it, unless this is another page.
-    private func putBackPicked(beside json: String) {
-        guard let picked = pickedUnderTarget else { return }
-        pickedUnderTarget = nil
-        if picked.isBeside(json), app.library.book(bookID)?.picked == nil { app.library.keepPicked(picked, bookID: bookID) }
+    /// What he picked, dropped by a place written with no words, such as a jump's target as he leaves: that can't be told
+    /// to be beside it (`recordPlace`).
+    @ObservationIgnored private var pickedWithoutWords: PickedOnSpread?
+    /// `record` writes `place`. What he picked, dropped by a write with no words, goes back with the first that has them,
+    /// unless they are another page's.
+    private func keepingPicked(with place: Locator, _ json: String, _ record: () -> Void) {
+        let picked = app.library.book(bookID)?.picked
+        record()
+        guard app.library.book(bookID)?.picked == nil else { return }
+        if place.text.highlight == nil {
+            if let picked { pickedWithoutWords = picked }
+        } else if let dropped = pickedWithoutWords {
+            pickedWithoutWords = nil
+            if dropped.isBeside(json) { app.library.keepPicked(dropped, bookID: bookID) }
+        }
     }
     /// How many of his jumps have come back.
     @ObservationIgnored private(set) var hisJumpsBack = 0
