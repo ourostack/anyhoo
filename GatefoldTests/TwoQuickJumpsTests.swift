@@ -262,6 +262,55 @@ final class LateReportPage: ReaderPage {
         try await o.expectSaved(first, "the page he is on wasn't kept")
     }
 
+    /// The same with a link to a spot on its file's first page: only the start is named, and the second jump comes before
+    /// that page is kept, also when he turns the iPad with the second one out (#1561).
+    @Test(arguments: [false, true]) func aSecondJumpThatNeverGoesLeavesTheLinksFirstPage(rotated: Bool) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let first = try o.place(14, 0)
+        await o.model.follow(ReadiumShared.Link(href: first.href.string + "#spot", mediaType: .xhtml))
+        await o.reports(first)
+        try #require(!o.isSaved(first), "the file's start was kept at once, so nothing is tested")
+        o.page.holds = true
+        o.page.takes = false
+        let jump = Task { await o.model.go(to: try o.place(10, 0.8), rememberBack: true) }
+        try await o.untilHeld()
+        if rotated {
+            beginReflow(o)
+            await endReflow(o)
+        }
+        o.page.release()
+        try await jump.value
+        try await o.expectSaved(first, "the page the link opened wasn't kept")
+    }
+
+    /// The same with Back as the second move (#1561): one to a chapter's start is refused, and one to partway into a chapter
+    /// gives up after a touch, which leaves the page to be kept only once Back is over.
+    @Test(.timeLimit(.minutes(1)), arguments: [0.42, 0]) func aBackThatNeverGoesLeavesTheLinksFirstPage(from progression: Double) async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let left = try o.place(5, progression)
+        o.model.noteInteraction()
+        await o.reports(left)
+        try await o.expectSaved(left, "setup: the page he follows the link from is kept")
+        let first = try o.place(14, 0)
+        await o.model.follow(ReadiumShared.Link(href: first.href.string + "#spot", mediaType: .xhtml))
+        await o.reports(first)
+        o.page.holds = true
+        o.page.takes = false
+        let back = Task { await o.model.goBack() }
+        try await o.untilHeld()
+        if progression > 0 {
+            o.model.noteInteraction()
+            o.model.backBeat = { await Task.yield() }
+            while !o.model.backGaveUp { await Task.yield() }
+        }
+        try #require(!o.isSaved(first), "the file's start was kept before Back was over, so nothing is tested")
+        o.page.release()
+        await back.value
+        try await o.expectSaved(first, "the page the link opened wasn't kept")
+    }
+
     /// A turn, then a jump at once: Readium's report of the turned page comes with the jump on its way.
     @Test(arguments: [true, false]) func aJumpJustAfterATurnIsSaved(scrubbed: Bool) async throws {
         let o = try await open()
