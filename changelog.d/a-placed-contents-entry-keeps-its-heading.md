@@ -1,6 +1,6 @@
 ---
-title: Links and Contents Stay Where You Sent Them
+title: The Chapter That Slipped Its Heading
 kind: fix
-try: In Scroll, pick a chapter in Contents and turn your iPad as it opens.
+try: In Scroll, pick a chapter in Contents and turn your iPad just as it opens.
 ---
-In Scroll, turning your device just as a chapter from Contents opened could move the page off the chapter's heading. A slow jump you had already moved on from could also take you back to its page. Now you stay at the place you picked last.
+The chapter had barely opened when the reader dared to turn the iPad, and the page lurched off its heading. Elsewhere, a slow jump long since abandoned staggered in last and dragged the book back to its own page. No more. In Scroll, a chapter picked in Contents now holds its heading through a turn of the device, and links and Contents both stand by the last place you picked, however late the old jump arrives.
