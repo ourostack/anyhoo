@@ -16,8 +16,11 @@ pull request back by hand. This does it instead, once, when every merge-group ru
 - a run with no failed job but cancelled ones was stopped from outside, which counts as the runner too;
 - the queue itself must have dropped the entry (a person's removal is theirs), on this commit, and the pull request
   must be open and out of the queue;
+- the pull request must still be at the commit the queue tested: the merge-group commit's second parent, which the
+  enqueue also names, so commits pushed since are never queued for their author (#1630);
 - the pull request's last time in the queue must not have been a re-enqueue of ours (a marker comment, then the queue
-  entry within MINE seconds): a runner fault twice in a row is left for a person.
+  entry within MINE seconds): a runner fault twice in a row is left for a person. The merge keeper takes entries out
+  and puts them straight back, which is the same time in the queue and not a new one (#1631).
 
 Anything else (a failed test, a failure it doesn't recognise) leaves the pull request out, and it says why in a comment.
 
@@ -28,6 +31,7 @@ GITHUB_TOKEN caused), so the entry would sit until the queue's 120 min check tim
 minutes; queued by a person, its run 44253349327 started in 6 s). Without QUEUE_TOKEN it comments what it would have
 done, and leaves the enqueue to a person.
 """
+import contextlib
 import json
 import os
 import re
@@ -51,6 +55,7 @@ MARKED = re.compile(r"<!-- ci-requeue sha=(\w+) verdict=(\w+) -->")
 MINE = 300           # seconds between our marker comment and the queue entry it announced
 CONTEXT = 40         # log lines before an error line that may hold its cause (xcodebuild prints it above)
 QUEUE_BOT = "github-merge-queue"
+KEEPER = "ouro-merge-keeper"  # it moves entries by removing and re-adding them: #1560 five times on 2026-12-28
 WATCHED = ("App",)  # requeue.yml's workflow_run list: the last of them to end decides
 PR_OF_BRANCH = re.compile(r"^gh-readonly-queue/.+/pr-(\d+)-[0-9a-f]+$")
 
@@ -112,15 +117,33 @@ def stamp(t):
     return time.mktime(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S"))
 
 
+def by(event):
+    return (event.get("actor") or {}).get("login", "")
+
+
 def ours(timeline):
-    """Whether its last time in the queue was our re-enqueue: our requeue marker, then an add within MINE seconds."""
-    added = [e for e in timeline if e["__typename"] == "AddedToMergeQueueEvent"]
-    marks = [e for e in timeline if e["__typename"] == "IssueComment"
-             and (m := MARKED.search(e.get("body") or "")) and m.group(2) == "requeue"]
-    if not added or not marks:
+    """Whether its last time in the queue was our re-enqueue: our requeue marker, then an add within MINE seconds. The
+    merge keeper's re-add within MINE seconds of its own removal (it takes about 5) carries on the time before it, so the
+    add that counts is the one before."""
+    moves = [e for e in timeline if e["__typename"] in ("AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent")]
+    while moves and moves[-1]["__typename"] != "AddedToMergeQueueEvent":
+        moves.pop()
+    while (len(moves) > 2 and by(moves[-1]) == by(moves[-2]) == KEEPER
+           and [e["__typename"] for e in moves[-3:]] == ["AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent",
+                                                       "AddedToMergeQueueEvent"]
+           and stamp(moves[-1]["createdAt"]) - stamp(moves[-2]["createdAt"]) <= MINE):
+        del moves[-2:]
+    if not moves:
         return False
-    add = stamp(added[-1]["createdAt"])
-    return any(0 <= add - stamp(m["createdAt"]) <= MINE for m in marks)
+    add = stamp(moves[-1]["createdAt"])
+    return any(0 <= add - stamp(e["createdAt"]) <= MINE for e in timeline if e["__typename"] == "IssueComment"
+               and (m := MARKED.search(e.get("body") or "")) and m.group(2) == "requeue")
+
+
+def tested(removed):
+    """The pull request's commit that the dropped merge-group commit tested: its second parent, after the queue's base."""
+    parents = ((removed.get("beforeCommit") or {}).get("parents") or {}).get("nodes") or []
+    return parents[1]["oid"] if len(parents) == 2 else None
 
 
 def told(timeline, sha):
@@ -151,11 +174,11 @@ def api(path, *args):
 
 
 TIMELINE = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){
-  id state isInMergeQueue
-  timelineItems(last:60,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT,ISSUE_COMMENT]){nodes{
+  id state isInMergeQueue headRefOid
+  timelineItems(last:100,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT,ISSUE_COMMENT]){nodes{
     __typename
-    ... on AddedToMergeQueueEvent{createdAt}
-    ... on RemovedFromMergeQueueEvent{createdAt reason actor{login} beforeCommit{oid}}
+    ... on AddedToMergeQueueEvent{createdAt actor{login}}
+    ... on RemovedFromMergeQueueEvent{createdAt reason actor{login} beforeCommit{oid parents(first:2){nodes{oid}}}}
     ... on IssueComment{createdAt body}}}}}}"""
 
 
@@ -225,7 +248,6 @@ def main(run_id):
         print(f"Leaving #{number}: {why_not}")
         return 0
     verdict, why = classify(gather(runs))
-    verdict, why = classify(jobs)
     print(f"#{number} at {sha[:8]}: {verdict}: {why}")
     head = f"The merge queue dropped this pull request: merge-group runs {links} on {sha[:8]}."
     if verdict != "requeue":
@@ -236,6 +258,13 @@ def main(run_id):
         comment(number, f"{MARKER.format(sha=sha, verdict='again')}\n{head}\n\nThe runner again ({why}), but its last "
                         "time in the queue was already an automatic re-enqueue, so it stays out for a person.")
         return 0
+    was = tested(removed)
+    if not was or pr["headRefOid"] != was:
+        moved = (f"the pull request has moved from {was[:8]} to {pr['headRefOid'][:8]} since" if was else
+                 "which of its commits the queue tested can't be read")
+        comment(number, f"{MARKER.format(sha=sha, verdict='moved')}\n{head}\n\nOnly the runner failed ({why}), but "
+                        f"{moved}, so it isn't re-enqueued. Queue it again when it's ready.")
+        return 0
     token = os.environ.get("QUEUE_TOKEN")
     if not token:
         comment(number, f"{MARKER.format(sha=sha, verdict='notoken')}\n{head}\n\nOnly the runner failed ({why}), so "
@@ -245,8 +274,9 @@ def main(run_id):
     comment(number, f"{MARKER.format(sha=sha, verdict='requeue')}\n{head}\n\nOnly the runner failed ({why}), so it "
                     "goes back in the queue, once. If it fails on the runner again it stays out for a person.")
     try:
-        gh("api", "graphql", "-f", "query=mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id})"
-           "{mergeQueueEntry{position}}}", "-f", f"id={pr['id']}", token=token)
+        gh("api", "graphql", "-f", "query=mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{"
+           "pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{position}}}", "-f", f"id={pr['id']}",
+           "-f", f"head={was}", token=token)
     except subprocess.CalledProcessError as e:
         comment(number, f"Re-enqueueing failed: {(e.stderr or '').strip()[:300]}")
         return 1
@@ -329,12 +359,14 @@ def selftest():
             print(f"FAIL: {[j[0] for j in jobs]}: got {got} ({why}), want {want}")
     sha = "86cf4ae1e1b740fc45c15c7083a659237df17485"
 
-    def added(t):
-        return {"__typename": "AddedToMergeQueueEvent", "createdAt": t}
+    head = "2e411c99" + "0" * 32
+
+    def added(t, actor="arimendelow"):
+        return {"__typename": "AddedToMergeQueueEvent", "createdAt": t, "actor": {"login": actor}}
 
     def removed(t, actor, reason, oid=sha):
         return {"__typename": "RemovedFromMergeQueueEvent", "createdAt": t, "actor": {"login": actor},
-                "reason": reason, "beforeCommit": {"oid": oid}}
+                "reason": reason, "beforeCommit": {"oid": oid, "parents": {"nodes": [{"oid": "5" * 40}, {"oid": head}]}}}
 
     def said(t, verdict, oid="0" * 40):
         return {"__typename": "IssueComment", "createdAt": t, "body": MARKER.format(sha=oid, verdict=verdict) + "\nx"}
@@ -364,6 +396,18 @@ def selftest():
     retried = [said("2026-11-18T04:26:50Z", "requeue")] + queue
     human_after = [said("2026-11-18T03:00:00Z", "requeue"), added("2026-11-18T03:00:20Z"),
                    removed("2026-11-18T04:00:00Z", QUEUE_BOT, "failed_checks", "1" * 40)] + queue
+
+    def kept(t, back):
+        return [removed(t, KEEPER, "manual", "2" * 40), added(back, KEEPER)]
+    # The keeper moved our re-enqueue twice, as it moved #1560 on 2026-12-28, before the runner failed it again.
+    moves = kept("2026-11-18T04:37:15Z", "2026-11-18T04:37:20Z") + kept("2026-11-18T04:47:05Z", "2026-11-18T04:47:07Z")
+    moved_retry = retried[:2] + moves + queue[1:]
+    moved_person = queue[:1] + moves + queue[1:]
+    # A person took our re-enqueue out and queued it again, then the keeper moved that.
+    person_since = (retried[:2] + [removed("2026-11-18T04:35:00Z", "arimendelow", "manual", "3" * 40),
+                                   added("2026-11-18T04:36:58Z")] + moves + queue[1:])
+    # The keeper took our re-enqueue out for a conflict, and its author's fix went in hours later.
+    fixed_since = retried[:2] + kept("2026-11-18T04:30:00Z", "2026-11-18T12:30:00Z") + queue[1:]
     checks = [
         (removal(person, sha)[0] is None, True),        # #475 at 05:47: a person took it out
         (removal(queue, sha)[0] is not None, True),
@@ -372,6 +416,12 @@ def selftest():
         (ours(queue), False),
         (ours(retried), True),                           # our re-enqueue failed again: not twice in a row
         (ours(human_after), False),                      # a person queued it since our last re-enqueue
+        (ours(moved_retry), True),
+        (ours(moved_person), False),
+        (ours(person_since), False),
+        (ours(fixed_since), False),
+        (tested(queue[1]), head),
+        (tested({"beforeCommit": {"oid": sha, "parents": {"nodes": [{"oid": head}]}}}), None),
         (told([said("2026-11-18T05:50:00Z", "test", sha)], sha), True),
         (told([said("2026-11-18T05:50:00Z", "test")], sha), False),
         (bool(PR_OF_BRANCH.match("gh-readonly-queue/main/pr-475-49fdd977a12bce40e54d5257af563e779a35cf06")), True),
@@ -382,7 +432,63 @@ def selftest():
         if got != want:
             bad += 1
             print(f"FAIL: timeline check {i}: got {got}, want {want}")
-    total = len(cases) + len(checks)
+
+    def dropped(job, timeline=queue, token="app", refused=False, at=head):
+        """main() on an entry the queue dropped, with gh's answers faked: (exit code, comments, enqueues)."""
+        global gh
+        real_gh, real_log, real_env = gh, F.job_log, dict(os.environ)
+        comments, enqueued = [], []
+        run = {"id": 7, "run_attempt": 1, "name": "App", "event": "merge_group", "status": "completed",
+               "conclusion": "failure", "head_sha": sha, "head_branch": f"gh-readonly-queue/main/pr-5-{'0' * 40}",
+               "html_url": "https://example.invalid/7"}
+        pr = {"id": "PR_5", "state": "OPEN", "isInMergeQueue": False, "headRefOid": at, "timelineItems": {"nodes": timeline}}
+        jobs = [{"id": 1, "name": unfold, "conclusion": "failure"},
+                {"id": 2, "name": "Real unfold", "conclusion": "failure"}]
+
+        def fake(*args, token=None):
+            if args[:2] == ("pr", "comment"):
+                mark = MARKED.search(args[-1])
+                comments.append(mark.group(2) if mark else args[-1])
+                return ""
+            if args[:2] == ("api", "graphql"):
+                if not args[3].startswith("query=mutation"):
+                    return json.dumps({"data": {"repository": {"pullRequest": pr}}})
+                pinned = "expectedHeadOid:$head" in args[3]
+                enqueued.append((*args[-3::2], token) if pinned else "enqueued without its head")
+                if refused:
+                    raise subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 403")
+                return "{}"
+            if "/jobs?" in args[1]:
+                return json.dumps({"jobs": jobs})
+            return json.dumps({"workflow_runs": [run]} if "?head_sha=" in args[1] else run)
+
+        gh, F.job_log = fake, lambda i: subprocess.CompletedProcess([], 0, job if i == 1 else gate, "")
+        os.environ.update(GH_REPO="o/r", QUEUE_TOKEN=token)
+        try:
+            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+                return main("7"), comments, enqueued
+        finally:
+            gh, F.job_log = real_gh, real_log
+            os.environ.clear()
+            os.environ.update(real_env)
+
+    once = [("id=PR_5", f"head={head}", "app")]
+    ends = [
+        (dropped(press), (0, ["requeue"], once)),
+        (dropped(press, refused=True), (1, ["requeue", "Re-enqueueing failed: HTTP 403"], once)),
+        (dropped(press, token=""), (0, ["notoken"], [])),
+        (dropped(press, timeline=retried), (0, ["again"], [])),
+        (dropped(press, timeline=moved_retry), (0, ["again"], [])),
+        (dropped(press, timeline=moved_person), (0, ["requeue"], once)),
+        # Commits pushed since the queue tested it wait for their author.
+        (dropped(press, at="9" * 40), (0, ["moved"], [])),
+        (dropped(test), (0, ["test"], [])),
+    ]
+    for i, (got, want) in enumerate(ends):
+        if got != want:
+            bad += 1
+            print(f"FAIL: main() ending {i}: got {got}, want {want}")
+    total = len(cases) + len(checks) + len(ends)
     print(f"{total - bad} of {total} passed")
     return 1 if bad else 0
 

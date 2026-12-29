@@ -27,6 +27,13 @@ import Testing
         #expect(FragmentPlace.fraction(of: "ch1", in: html) == nil)
     }
 
+    @Test func onlyAnElementsOwnIDIsAnID() {
+        #expect(FragmentPlace.isID("ch8", in: html) && FragmentPlace.isID("ch9", in: html))
+        #expect(!FragmentPlace.isID("ch10", in: html), "an old-style name, which Readium can't go to")
+        #expect(!FragmentPlace.isID("a", in: Data("<p data-id=\"a\">".utf8)))
+        #expect(FragmentPlace.isID("a", in: Data("<p data-id=\"a\"><p id=\"a\">".utf8)))
+    }
+
     @Test func spreadsAcrossTheFilesShare() {
         #expect(abs(FragmentPlace.progression(fileStart: 0.2, fileEnd: 0.4, fraction: 0.5) - 0.3) < 1e-12)
         #expect(FragmentPlace.progression(fileStart: 0.2, fileEnd: 0.4, fraction: 2) == 0.4)
