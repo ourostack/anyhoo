@@ -231,6 +231,8 @@ import WebKit
         let at = try #require(host.rebuildingAt, "the page wasn't being built again once its process ended")
         print("ENDEDJUMP built again at \(at.href) \(at.locations.progression ?? -1); he left \(left.href)")
         #expect(at.href.string.contains(file), "built again at \(at.href), not the chapter he chose")
+        var elements: [String?] = []
+        rig.model.jumpBackForTest = { [weak model = rig.model] _ in elements.append(model?.jumpElementForTest) }
         BookOpener.releaseStylesheets()
         guardEnds = ContinuousClock.now + .seconds(60)
         while host.navigator === old || rig.model.keptPlace?.href.string.hasSuffix(file) != true, ContinuousClock.now < guardEnds {
@@ -240,6 +242,7 @@ import WebKit
         try await Task.sleep(for: .seconds(4))
         #expect(host.navigator !== old, "the page whose process ended is still in front")
         #expect(host.screenNow()?.path.hasSuffix(file) == true, "he ended on \(host.screenNow()?.path ?? "nothing"), not the chapter he chose")
+        #expect(elements.first == "pgepubid00295", "the page swapped in named \(elements), so a turn of the iPad then couldn't find the heading again")
         let kept = rig.model.keptPlace
         print("ENDEDJUMP ended on \(host.screenNow()?.path ?? "nothing"), kept \(kept?.href.string ?? "nothing") \(kept?.locations.progression ?? -1)")
         #expect(kept?.href.string.hasSuffix(file) == true, "the place kept is in \(kept?.href.string ?? "nothing")")
