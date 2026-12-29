@@ -28,6 +28,7 @@ GITHUB_TOKEN caused), so the entry would sit until the queue's 120 min check tim
 minutes; queued by a person, its run 44253349327 started in 6 s). Without QUEUE_TOKEN it comments what it would have
 done, and leaves the enqueue to a person.
 """
+import contextlib
 import json
 import os
 import re
@@ -225,7 +226,6 @@ def main(run_id):
         print(f"Leaving #{number}: {why_not}")
         return 0
     verdict, why = classify(gather(runs))
-    verdict, why = classify(jobs)
     print(f"#{number} at {sha[:8]}: {verdict}: {why}")
     head = f"The merge queue dropped this pull request: merge-group runs {links} on {sha[:8]}."
     if verdict != "requeue":
@@ -382,7 +382,58 @@ def selftest():
         if got != want:
             bad += 1
             print(f"FAIL: timeline check {i}: got {got}, want {want}")
-    total = len(cases) + len(checks)
+
+    def dropped(job, timeline=queue, token="app", refused=False):
+        """main() on an entry the queue dropped, with gh's answers faked: (exit code, comments, enqueues)."""
+        global gh
+        real_gh, real_log, real_env = gh, F.job_log, dict(os.environ)
+        comments, enqueued = [], []
+        run = {"id": 7, "run_attempt": 1, "name": "App", "event": "merge_group", "status": "completed",
+               "conclusion": "failure", "head_sha": sha, "head_branch": f"gh-readonly-queue/main/pr-5-{'0' * 40}",
+               "html_url": "https://example.invalid/7"}
+        pr = {"id": "PR_5", "state": "OPEN", "isInMergeQueue": False, "timelineItems": {"nodes": timeline}}
+        jobs = [{"id": 1, "name": unfold, "conclusion": "failure"},
+                {"id": 2, "name": "Real unfold", "conclusion": "failure"}]
+
+        def fake(*args, token=None):
+            if args[:2] == ("pr", "comment"):
+                mark = MARKED.search(args[-1])
+                comments.append(mark.group(2) if mark else args[-1])
+                return ""
+            if args[:2] == ("api", "graphql"):
+                if not args[3].startswith("query=mutation"):
+                    return json.dumps({"data": {"repository": {"pullRequest": pr}}})
+                enqueued.append((args[-1], token))
+                if refused:
+                    raise subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 403")
+                return "{}"
+            if "/jobs?" in args[1]:
+                return json.dumps({"jobs": jobs})
+            return json.dumps({"workflow_runs": [run]} if "?head_sha=" in args[1] else run)
+
+        gh, F.job_log = fake, lambda i: subprocess.CompletedProcess([], 0, job if i == 1 else gate, "")
+        os.environ.update(GH_REPO="o/r", QUEUE_TOKEN=token)
+        try:
+            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+                return main("7"), comments, enqueued
+        finally:
+            gh, F.job_log = real_gh, real_log
+            os.environ.clear()
+            os.environ.update(real_env)
+
+    once = [("id=PR_5", "app")]
+    ends = [
+        (dropped(press), (0, ["requeue"], once)),
+        (dropped(press, refused=True), (1, ["requeue", "Re-enqueueing failed: HTTP 403"], once)),
+        (dropped(press, token=""), (0, ["notoken"], [])),
+        (dropped(press, timeline=retried), (0, ["again"], [])),
+        (dropped(test), (0, ["test"], [])),
+    ]
+    for i, (got, want) in enumerate(ends):
+        if got != want:
+            bad += 1
+            print(f"FAIL: main() ending {i}: got {got}, want {want}")
+    total = len(cases) + len(checks) + len(ends)
     print(f"{total - bad} of {total} passed")
     return 1 if bad else 0
 
