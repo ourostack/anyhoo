@@ -5333,6 +5333,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private weak var silentPageForTest: EPUBNavigatorViewController?
     /// Tests only: a load that stands still is left alone, so its fresh page never takes the slot a page is built again in.
     var stalledLoadsStayForTest = false
+    /// Tests: the page's "didn't load" message is up; and a load has stood still long enough for its page to say so.
+    var loadMessageUpForTest: Bool { loadMessage?.superview != nil }
+    var aLoadSaysItDidntForTest: Bool { stalledLoads.anySaysItDidntLoad }
 
     /// UI tests (`LaunchOptions.endPageProcess`): the first tap that brings the controls up ends the page's web content
     /// process, as a crash does. WebKit tells the reader itself.
@@ -7156,6 +7159,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         lastResortRevealedAtForTest = web.scrollView.contentOffset
         web.scrollView.alpha = 1
         if let spread = web.superview { Self.stopSpinners(in: spread) }
+        showLoadMessageIfDue()
         signMayChange()
         lastResortPage = (watched, file, target)
         lastResortShown = (.now, how)
@@ -8915,11 +8919,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The page in view says it didn't load while its load's reload stood still past both waits, in place of Readium's
     /// spinner: a turn waiting on that spinner then lands. Any other page has no message. Its Try again loads the
-    /// chapter afresh in a new page (`tryAgain`).
+    /// chapter afresh in a new page (`tryAgain`). A page the last resort showed has none: its words are on the screen,
+    /// though its load never ended (gatefold#1620).
     private func showLoadMessageIfDue() {
         let web = navigator.viewIfLoaded.flatMap { Self.webViewOnScreen(in: $0) }
         guard !tryingAgain, let web,
-              let due = navigator.spreadLoads.first(where: { $0.webView === web && !$0.isLoaded && stalledLoads.saysItDidntLoad($0.id) }) else {
+              let due = navigator.spreadLoads.first(where: {
+                  $0.webView === web && !$0.isLoaded && stalledLoads.saysItDidntLoad($0.id) && !chapterLoads.wasShownAsItStands($0.id)
+              }) else {
             hideLoadMessage()
             return
         }

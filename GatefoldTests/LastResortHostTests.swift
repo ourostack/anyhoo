@@ -491,6 +491,36 @@ import WebKit
         try await Self.expectHisAnchor(host, "the reload never loaded")
     }
 
+    /// The page says it didn't load while the reload is still waited on, and then the last resort shows its words: the
+    /// message goes with the reveal, not left over what he reads (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func theLastResortTakesDownTheMessageThatThePageDidntLoad() async throws {
+        let rig = try await Self.rig("last-resort-message-first")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        host.chapterLoadsToLose = 2
+        let tapped = ContinuousClock.now
+        let said = try await Self.jump(rig, until: { host.loadMessageUpForTest }, seconds: 60, skipsBlankLimit: true)
+        try #require(said.done && host.lastResortShown == nil, "the page said it didn't load before the last resort showed it; screen \(host.screenForTest)")
+        let run = try await Self.watch(rig, from: tapped, until: { host.lastResortShown != nil }, seconds: 150, skipsReloadLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 150 s; screen \(host.screenForTest)")
+        #expect(!host.loadMessageUpForTest, "the page's words are shown with \"This page didn't load\" still over them")
+        try await Self.expectHisAnchor(host, "after the message")
+    }
+
+    /// The last resort shows the page first, and its load's wait for the message runs out after: no message comes up over
+    /// the words he reads (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func noMessageComesUpOverAPageTheLastResortShowed() async throws {
+        let rig = try await Self.rig("last-resort-message-after")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        host.chapterLoadsToLose = 2
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil }, seconds: 150, skipsBlankLimit: true, skipsReloadLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 150 s; screen \(host.screenForTest)")
+        try #require(!host.aLoadSaysItDidntForTest, "the wait for the message ran out before the last resort, so this shows nothing")
+        try #require(await Self.waitFor(40) { host.aLoadSaysItDidntForTest }, "the load's wait for the message ran out")
+        #expect(!host.loadMessageUpForTest, "\"This page didn't load\" came up over words he was reading")
+    }
+
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
     /// Contents jump to another chapter goes by a reload: that chapter's words show, and he is never stuck in the one.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func fromTheLastResortsPageAJumpToAnotherChapterShowsIt() async throws {
