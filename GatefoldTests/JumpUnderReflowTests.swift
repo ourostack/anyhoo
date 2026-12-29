@@ -1758,18 +1758,22 @@ private final class HeldJumpPage: ReaderPage {
 
     /// Where in the landing the page turns: once the chapter's place is measured, or once the jump has come back; or, for
     /// a link to the chapter's heading in place of the Contents entry, once it has come back (anyhoo#1503).
-    nonisolated enum Moment: String, CaseIterable { case measured, back, link }
+    nonisolated enum Moment: String { case measured, back, link }
     private nonisolated static let upright = CGSize(width: 466, height: 678)
-    private nonisolated static let turns = [
-        [upright, CGSize(width: 951, height: 607)], [upright, CGSize(width: 1180, height: 560)],
-        [CGSize(width: 951, height: 607), upright], [CGSize(width: 1180, height: 560), upright],
+    private nonisolated static let narrow = CGSize(width: 951, height: 607), wide = CGSize(width: 1180, height: 560)
+    /// Each moment turned both ways. `back` takes every size: three of its turns have each found a fault of their own. With
+    /// the fixes off, `measured` and `back` fail from `narrow` to `upright`; the rest pass, and are here for what they cover.
+    private nonisolated static let turns: [(Moment, [CGSize])] = [
+        (.measured, [upright, narrow]), (.measured, [narrow, upright]),
+        (.back, [upright, narrow]), (.back, [upright, wide]), (.back, [narrow, upright]), (.back, [wide, upright]),
+        (.link, [upright, narrow]), (.link, [narrow, upright]),
     ]
 
     /// The page turns with the chapter's place already measured, before or after the landing: the same number is another
     /// page in the other layout, so he ends on the chapter's heading, not on the number. One page to a spread: build 146's
     /// log had 0.77419 upright, 0.7778 on its side, and the number alone opened the spread before. A spread to one page:
     /// Readium still names the old page as the new one shows another, further on.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Moment.allCases, turns)
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: turns)
     func aPlaceMeasuredBeforeTheTurnIsMeasuredAgain(moment: Moment, sizes: [CGSize]) async throws {
         let rig = try await LastResortHostTests.rig("jump-measured-\(moment)-\(Int(sizes[0].width))-\(Int(sizes[1].width))")
         let model = rig.model, host = rig.host
@@ -1896,8 +1900,8 @@ private final class HeldJumpPage: ReaderPage {
         await model.go(to: rig.entry)
         try await settled()
         let sizes = [Self.upright, CGSize(width: 951, height: 607)]
-        let marks = try await ask(Self.marks(spread: 16, crossing: 4, repeated: 4), [Marked].self)
-        try #require(marks.filter { $0.kind == "even" }.count == 16 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" } && marks.contains { $0.kind == "bare" },
+        let marks = try await ask(Self.marks(spread: 8, crossing: 4, repeated: 4), [Marked].self)
+        try #require(marks.filter { $0.kind == "even" }.count == 8 && marks.contains { $0.kind == "crossing" } && marks.contains { $0.kind == "repeated" } && marks.contains { $0.kind == "bare" },
                      "setup: the chapter gave \(marks.map(\.kind))")
         // How many pages lie between a page and the place, 0 when it is on it.
         func off(_ start: Double, _ now: Now) -> Double {
@@ -1935,10 +1939,13 @@ private final class HeldJumpPage: ReaderPage {
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
     }
 
-    nonisolated enum Way: String, CaseIterable { case contents, link, search, highlight }
+    nonisolated enum Way: String { case contents, link, search, highlight }
     /// anyhoo#1535, anyhoo#1565: he picks the chapter on a spread, in Contents, by a link in the book or by its words, its heading on the right-hand page, and then goes to one page: that page
     /// has the heading, and it is his place. So does the one page the book opens on if he closes it on the spread.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [CGSize(width: 951, height: 607), CGSize(width: 1180, height: 560)], Way.allCases)
+    /// Each way once and both spreads: with the fixes off, each of these fails.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [
+        (narrow, Way.search), (narrow, .highlight), (wide, .contents), (wide, .link),
+    ])
     func aHeadingPickedOnASpreadIsOnTheOnePageAfterIt(spread: CGSize, way: Way) async throws {
         let name = "jump-spread-\(Int(spread.width))-\(way)"
         let first = try await LastResortHostTests.rig(name)

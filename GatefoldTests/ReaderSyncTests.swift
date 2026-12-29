@@ -834,7 +834,7 @@ final class ScriptedPage: ReaderPage {
         f.page.holdNextAnchor = true
         let reads = f.page.anchorReads
         let first = Task { await f.model.locationDidChange(jumped) }
-        for _ in 0..<10_000 where !f.page.isHoldingAnchor { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { !f.page.isHoldingAnchor }
         try #require(f.page.isHoldingAnchor && f.page.anchorReads == reads + 1, "the jump's report isn't the read held")
         await f.model.locationDidChange(boundary)
         f.page.releaseAnchor()
@@ -896,7 +896,7 @@ final class ScriptedPage: ReaderPage {
         f.page.reportsOnGo = false
         f.page.holdsJumps = true
         let jump = Task { await f.model.go(toProgression: 0.5, rememberBack: false) }
-        for _ in 0..<10_000 where f.page.heldJumps == 0 { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the jump never went out")
         let target = try #require(f.page.jumps.last)
         // While the chapter loads, Readium names its file's start, and only that.
@@ -926,7 +926,7 @@ final class ScriptedPage: ReaderPage {
         // The web view, still loading the file, opens its first page and drops the place in it.
         f.page.dropsPlaceInFile = 1
         let jump = Task { await f.model.go(toProgression: 0.5, rememberBack: false) }
-        for _ in 0..<10_000 where f.page.heldJumps == 0 { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { f.page.heldJumps == 0 }
         try #require(f.page.heldJumps == 1, "the jump never went out")
         let target = try #require(f.page.jumps.last)
         try #require((target.locations.progression ?? 0) > 0, "the jump's place is inside its file")

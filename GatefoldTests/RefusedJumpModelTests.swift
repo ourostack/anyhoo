@@ -774,7 +774,7 @@ final class RefusingPage: ReaderPage {
         o.model.noteInteraction()
         o.page.currentLocation = swiped
         let report = Task { await o.model.locationDidChange(swiped) }
-        for _ in 0..<200 where o.model.location?.locations.progression != 0.6 { await Task.yield() }
+        await PlaceInvariantTests.yieldWhile { o.model.location?.locations.progression != 0.6 }
         // As the app going inactive does (`GatefoldApp`).
         if o.model.owedPlaceOnLeaving() == nil { o.model.keepTurnNow() }
         #expect(o.saved?.locations.progression == 0.6, "the turn before his swipe was kept over it")
