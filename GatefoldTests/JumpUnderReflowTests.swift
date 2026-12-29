@@ -298,7 +298,7 @@ private final class HeldJumpPage: ReaderPage {
 
     /// Readium still names a page he has left as he follows a link, and the link goes to just before that page: the link's
     /// own page is saved, not taken for the page he left (anyhoo#1502).
-    @Test(.timeLimit(.minutes(1))) func aLinkFromAPageReadiumHasntNamedYetIsSavedOnItsOwnPage() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkFromAPageReadiumHasntNamedYetIsSavedOnItsOwnPage(overtakes: Bool) async throws {
         let (model, page, app) = try await open()
         defer { model.close() }
         let named = try #require(page.currentLocation)
@@ -307,10 +307,20 @@ private final class HeldJumpPage: ReaderPage {
         await model.captureAnchor()
         model.reflowReportWindow = 0
         func show(_ at: Double) { page.screen = ScreenNow(path: named.href.string, scrollLeft: at * 10_000, scrollWidth: 10_000, viewportWidth: 300) }
+        var first: Task<Void, Never>?
+        if overtakes {
+            // A jump to another chapter from that page, while it was still on screen, hasn't come back.
+            show(at)
+            let other = try #require(model.publication.readingOrder.last { !ContentsIndex.sameResource($0.url().string, named.href.string) })
+            first = Task { await model.follow(other) }
+            try await until { page.out == 1 }
+            await model.locationDidChange(named)
+        }
         show(at > 0.5 ? at - 0.4 : at + 0.4)
         let jump = Task { await model.follow(ReadiumShared.Link(href: "\(named.href.string)#partway", mediaType: .xhtml)) }
-        try await until { page.out == 1 }
-        try #require(page.out == 1, "setup: the link is out")
+        let out = overtakes ? 2 : 1
+        try await until { page.out == out }
+        try #require(page.out == out, "setup: the link is out")
         page.landsAtOnce = true
         beginReflow(model)
         _ = startRestore(model)
@@ -320,7 +330,9 @@ private final class HeldJumpPage: ReaderPage {
         await model.locationDidChange(its)
         try await until { savedPlace(app)?.locations.progression == at - 0.01 }
         #expect(savedPlace(app)?.locations.progression == at - 0.01, "the link's page was taken for the page he left")
+        if overtakes { page.refuse() }
         page.land(naming: its)
+        await first?.value
         await jump.value
     }
 

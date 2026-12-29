@@ -2134,11 +2134,10 @@ final class ReaderModel {
         let same = before.flatMap { $0.move == moves ? $0 : nil }
         // A jump he overtook before its page was kept: what was turned away for it is still kept nowhere.
         let open = before.flatMap { recordedMoves < $0.move || leaveWriteMove == $0.move ? $0 : nil }
-        let carried = same ?? (open?.turnedOneAway == true && open?.from != nil ? open : nil)
-        let from = carried?.from ?? lastReported ?? page?.currentLocation
+        let from = same?.from ?? (open?.turnedOneAway == true ? open?.from : nil) ?? lastReported ?? page?.currentLocation
         awaitedJump = AwaitedJump(move: moves, href: href, progression: progression, turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
-                                  from: from, fromWasShown: carried?.from != nil ? carried?.fromWasShown == true : from.map(screenShows) == true,
+                                  from: from, fromWasShown: same?.fromWasShown ?? (from.map(screenShows) == true),
                                   followsTurn: same?.followsTurn ?? (lastTurnMove == moves - 1 && recordedMoves < moves - 1),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
     }
