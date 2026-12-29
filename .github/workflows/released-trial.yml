@@ -1,10 +1,11 @@
 name: Released fixes trial (scratch, never merged)
-# Tries the fixes listed in anyhoo#1576 on the commit TestFlight build 149 came from, against 148, the last without most
-# of them, and 147, the last without #152's Scroll part. Second trial: only #1497 and #152, whose faults the first never reached.
+# Third trial for anyhoo#1576: only #1497 and #152, whose faults the first two never reached or misread. Build 149 against
+# 148 (the last without #1497's fix) and 147 (the last without #152's Scroll part). "1620" is the commit at the head of
+# #1620's branch, not a TestFlight build: 149's iPad job is its before.
 # Always ends green; the verdict is in each job's step summary and artifact.
 on:
   push:
-    branches: ["probe/released-trial-1576-b"]
+    branches: ["probe/released-trial-1576-c"]
 permissions:
   contents: read
   actions: read
@@ -14,7 +15,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.build }}
-    outputs: { b147: "${{ steps.built.outputs.b147 }}", b148: "${{ steps.built.outputs.b148 }}", b149: "${{ steps.built.outputs.b149 }}" }
+    outputs: { b147: "${{ steps.built.outputs.b147 }}", b148: "${{ steps.built.outputs.b148 }}", b149: "${{ steps.built.outputs.b149 }}", b1620: "${{ steps.built.outputs.b1620 }}" }
     runs-on: xcode-27
     timeout-minutes: 90
     continue-on-error: true
@@ -25,6 +26,7 @@ jobs:
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa }
           - { build: 148, sha: ce61468b34dac5014428ef353dc2a3d393939bcd }
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
+          - { build: 1620, sha: c1647e37db2cb39455e522d8be971cb2e3df3c0b }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -63,9 +65,9 @@ jobs:
   trial:
     name: Build ${{ matrix.build }}, ${{ matrix.group }}
     needs: build
-    if: always() && needs.build.outputs.b149 == 'yes'
+    if: always() && contains(toJSON(needs.build.outputs), 'yes')
     runs-on: xcode-27
-    timeout-minutes: 300
+    timeout-minutes: 180
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -77,6 +79,7 @@ jobs:
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Duo, ouro: v1.23.0, tests: "test1497Folded", device: "iPhone Duo", hinge: true }
           - { build: 147, sha: 87b8570da5d8abc134fd3800b3eb64e7985935aa, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
           - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: Scroll, tests: "test152", device: "iPad Pro 13-inch" }
+          - { build: 1620, sha: c1647e37db2cb39455e522d8be971cb2e3df3c0b, group: iPad, tests: "test1620", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -121,7 +124,7 @@ jobs:
           nohup "$HUB" serve "$dir" > "$RUNNER_TEMP/devicehub.log" 2>&1 &
           echo "TEST_RUNNER_OURO_DUO_POSTURE_DIR=$dir" >> "$GITHUB_ENV"
       - name: Try it
-        timeout-minutes: 235
+        timeout-minutes: 75
         env:
           TEST_RUNNER_TRIAL_BUILD: ${{ matrix.build }}
           TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
@@ -129,7 +132,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 45
           nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
           for t in ${{ matrix.tests }}; do
-            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + ${{ matrix.group == 'Scroll' && 95 || 60 }} * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 60 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
               "-only-testing:GatefoldUITests/TrialUITests/$t" -resultBundlePath "$RUNNER_TEMP/r-$t.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
               | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
           done
@@ -142,7 +145,7 @@ jobs:
           { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"
             echo '```'; cat "$RUNNER_TEMP/which.txt"; echo; grep -h " SUMMARY " "$UI"; echo '```'
             echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$UI" | grep -v " SUMMARY "; echo '```'
-            echo "In the reader's log: $(grep -c 'last resort' "$RUNNER_TEMP/logs/reader.log") lines name the last resort, $(grep -c 'restore: jumped' "$RUNNER_TEMP/logs/reader.log") say a layout's restore jumped."; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+            echo "In the reader's log: $(grep -c 'last resort' "$RUNNER_TEMP/logs/reader.log") lines name the last resort, $(grep -c "a page that isn't on the screen" "$RUNNER_TEMP/logs/reader.log") say Readium named a page that isn't on the screen (#152's fix at work)."; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

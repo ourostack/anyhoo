@@ -16,7 +16,7 @@ def page(title, inner, rtl):
 def book(path, title, rtl):
     files, nav = [], []
     for c in range(1, 11):
-        ps = [f"<p>{para(c, p, rtl)}</p>" for p in range(1, 61)]
+        ps = [f"<p{f' id={chr(34)}p{p}{chr(34)}' if OWN else ''}>{para(c, p, rtl)}</p>" for p in range(1, 61)]
         if c == 2 and not rtl:
             ps.insert(0, '<p><a href="c8.xhtml">Go to chapter eight</a></p><p><a href="c6.xhtml#s3">Go to the third part</a></p>')
         if c == 6 and not rtl:

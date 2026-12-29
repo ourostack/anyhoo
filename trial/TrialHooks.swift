@@ -8,11 +8,13 @@ import WebKit
 /// on screen, as iOS does; `all` ends every web process the app has, so a page being built again is lost too; `count` says
 /// how many web views are alive. `do <move>` makes one of the reader's own moves now; `arm size|settled <ms> <move>` makes it
 /// that long after the window next changes size, or after the next layout settles, and notes when it did in `<path>.armed`.
-/// `tops` and `where` measure a page of the Own English book. `<path>.touch` holds each touch's time since the last layout settled.
+/// `tops` and `where` measure a page of the Own English book. `stale` makes the page report its file's start. `<path>.touch` holds each touch's time since the last layout settled.
 @MainActor enum TrialCmd {
     private static let alive = NSHashTable<WKWebView>.weakObjects()
     private static var made = 0
     static weak var model: ReaderModel?
+    /// A jump to a place loses its chapter's load too (`patch.py`), from the first `do place` on.
+    static var losesPlaceLoads = false
     private static var file = ""
     private static var settledAt = Date.distantPast, sizedAt = Date.distantPast
     private static var settles = 0, sizes = 0
@@ -36,6 +38,7 @@ import WebKit
                     case let word where word.hasPrefix("arm "): answer = arm(word)
                     case "tops": answer = await tops()
                     case "seen": answer = await seen()
+                    case "stale": answer = await stale()
                     case let word where word.hasPrefix("where "): answer = await place(String(word.dropFirst(6)))
                     default: answer = "unknown"
                     }
@@ -130,6 +133,7 @@ import WebKit
             let ks = parts.count > 3 ? 35..<45 : 0..<10
             let text = ks.map { words[(p + $0) % 20] + String(c * 100000 + p * 100 + $0) }.joined(separator: " ")
             let to = Locator(href: at.url(), mediaType: at.mediaType ?? .xhtml, locations: .init(progression: parts.count > 3 ? 0.999 : Double(p - 1) / 60), text: .init(highlight: text))
+            losesPlaceLoads = true
             Task { await model.go(to: to, rememberBack: true) }
             return "place"
         default: return "unknown move"
@@ -152,6 +156,12 @@ import WebKit
         let h = Int(web.bounds.height)
         return await js(web, "(()=>{const h=\(h),out=[];for(const p of document.querySelectorAll('p')){const b=p.getBoundingClientRect();if(b.bottom<=0||b.top>=h)continue;const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let t;while(t=w.nextNode()){for(const m of t.data.matchAll(/\\d{6,7}/g)){const r=document.createRange();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);const q=r.getClientRects()[0];if(q&&q.top>=0&&q.bottom<=h)out.push(m[0])}}}return out.length?out[0]+' '+out[out.length-1]:'none'})()")
     }
+    /// The page tells Readium, by its script's own message, that it stands at its file's start, as a file just loaded again
+    /// does (#152). Nothing on the screen moves.
+    private static func stale() async -> String {
+        guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
+        return await js(web, "(()=>{window.webkit.messageHandlers.progressionChanged.postMessage({first:0,last:0.05});return 'told the start, page at '+Math.round(window.scrollY)})()")
+    }
     private static func tops() async -> String {
         guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
         let read = await js(web, "[...document.querySelectorAll('p')].map(p=>{const n=(p.textContent.match(/\\d{6,7}/)||[0])[0];return n?(Math.floor(n/100)%1000)+':'+Math.round(p.getBoundingClientRect().top+window.scrollY):''}).filter(s=>s).join(' ')")
@@ -170,7 +180,8 @@ import WebKit
         }
         let at = await js(web, script).split(separator: ",").compactMap { Double($0) }
         guard at.count == 2 else { return "none" }
-        let b = bars(web), top = b.y + at[0], bottom = b.y + at[1]
+        // Above its top the page says it is scrolled 0, though the scroll view shows it lower by its top inset.
+        let b = bars(web), lower = max(0, -web.scrollView.contentOffset.y), top = b.y + at[0] + lower, bottom = b.y + at[1] + lower
         let verdict = bottom < b.y || top > b.y + web.bounds.height ? "OFF THE SCREEN" : top < b.top - 2 ? "COVERED at the top" : bottom > b.bottom + 2 ? "COVERED at the bottom" : "CLEAR"
         return "\(verdict): line \(Int(top)) to \(Int(bottom)), clear part \(Int(b.top)) to \(Int(b.bottom)), page at \(Int(web.scrollView.contentOffset.y))"
     }
@@ -215,7 +226,8 @@ import WebKit
         return "freezing for \(Int(seconds)) s"
     }
     private static func onScreen(_ web: WKWebView) -> Bool {
-        guard let window = web.window, !window.isHidden, web.convert(web.bounds, to: window).insetBy(dx: 20, dy: 20).intersects(window.bounds) else { return false }
+        // A chapter still on its way is hidden by its scroll view alone.
+        guard web.scrollView.alpha > 0.01, let window = web.window, !window.isHidden, web.convert(web.bounds, to: window).insetBy(dx: 20, dy: 20).intersects(window.bounds) else { return false }
         var v: UIView? = web
         while let u = v { if u.isHidden || u.alpha <= 0.01 { return false }; v = u.superview }
         return true
