@@ -264,6 +264,37 @@ import WebKit
         #expect(loaded == wanted)
     }
 
+    /// In slide a turn waits for the page in front to load. Nothing watches a fixed page's load, so one that stands still
+    /// holds him 13 s and no longer (anyhoo#1663).
+    @Test(.timeLimit(.minutes(4))) func inSlideAPageThatNeverLoadsLetsHimGo() async throws {
+        let shown = try await shown(CGSize(width: 800, height: 1200))
+        defer { BookOpener.unansweredChapterForTest.withLock { $0 = nil }; shown.end() }
+        shown.model.setPreferences { $0.pageTurn = .slide }
+        let host = shown.host
+        func inFront() -> WKWebView? { ReaderHostController.webViewOnScreen(in: host.navigator.view) }
+        let first = inFront()
+        BookOpener.unansweredChapterForTest.withLock { $0 = "page6.xhtml" }
+        Task { try await go(shown, to: 6) }
+        let sent = HangGuard()
+        func loading() -> Bool {
+            host.showsLoadingSign && host.navigator.spreadLoads.contains { $0.webView === inFront() && !$0.isLoaded }
+        }
+        while inFront() === first || !loading(), !sent.hasPassed { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(inFront() !== first && loading(), "setup: the sixth page is in front, loading")
+        let page = inFront(), came = ContinuousClock.now
+
+        _ = host.turn(forward: true)
+        try await Task.sleep(for: .seconds(3))
+        #expect(inFront() === page, "a turn went past the page while it loaded")
+
+        try await Task.sleep(until: came + .seconds(14), clock: .continuous)
+        try #require(inFront() === page && loading(), "setup: the page is still in front, loading")
+        _ = host.turn(forward: true)
+        let left = HangGuard()
+        while inFront() === page, !left.hasPassed { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(inFront() !== page, "a turn never left the page that doesn't load")
+    }
+
     // MARK: Which page of a pair is his
 
     private static let side = CGSize(width: 1200, height: 800), upright = CGSize(width: 800, height: 1200)

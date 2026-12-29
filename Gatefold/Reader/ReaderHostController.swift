@@ -6229,11 +6229,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// In slide, the page is under the loading sign. It has one blank screen, so a turn would go past the whole chapter
     /// (anyhoo#1663). A page that says it didn't load holds nobody, nor does one whose load failed: Readium leaves its
-    /// spinner up with nothing more to come.
+    /// spinner up with nothing more to come. `StalledLoads` watches only a load whose request reached the server, never a
+    /// fixed layout's, so any other holds him no longer than that watch takes to say a page didn't load.
     private var slideWaitsForItsChapter: Bool {
         guard weakModel?.pageTurn == .slide, showsLoadingSign, fileThatDidntLoad == nil else { return false }
         let web = Self.webViewOnScreen(in: navigator.view)
-        return !navigator.spreadLoads.contains { $0.webView === web && failedSpreads.contains($0.id) }
+        guard let load = navigator.spreadLoads.first(where: { $0.webView === web }) else { return true }
+        if failedSpreads.contains(load.id) { return false }
+        let limit = StalledLoads<Int>.replaceAfter + StalledLoads<Int>.messageAfter
+        return load.requestReached == true || ReaderModel.ms(since: loadsClock) - (spreadsBegan[load.id] ?? 0) < Int(limit.components.seconds) * 1000
     }
 
     /// Nothing on screen can scroll any further forward: neither the chapter's pages nor Readium's row of chapters.
@@ -8930,6 +8934,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// are done. Kept by spread, as a spread is shown once.
     private var shownSpreads: Set<Int> = []
     private var failedSpreads: Set<Int> = []
+    /// When each spread laid out now began loading, in ms on `loadsClock`.
+    private var spreadsBegan: [Int: Int] = [:]
 
     /// The spread in view: the one whose web view most of the page shows, or, before one shows, the first laid out
     /// (Readium lays out the spread it goes to before its neighbours).
@@ -8985,6 +8991,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .began, .cleared, .terminated: shownSpreads.remove(load.id)
         default: break
         }
+        if event == .began { spreadsBegan[load.id] = ms }
+        if event == .cleared { spreadsBegan[load.id] = nil }
         if event == .failed { failedSpreads.insert(load.id) }
         if event == .began || event == .loaded || event == .cleared { failedSpreads.remove(load.id) }
         spreadWaiters.values.forEach { $0() }
