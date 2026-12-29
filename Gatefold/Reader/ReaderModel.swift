@@ -2230,11 +2230,11 @@ final class ReaderModel {
         if relaid, !isWhereAnEarlierMoveWent(here, before: jump) {
             guard placeOwed else { return }
             // Just after a layout change Readium can still name a page that isn't the one shown. One known only by the
-            // layout's debt is kept once the screen shows it; until then its own report keeps it. A fixed layout's is never read.
+            // layout's debt is kept once the screen shows it; until then its own report keeps it.
             await waitUntilReadiumNamesThePageShown()
-            let shown = isReflowable ? await page?.pageRange() : nil
+            let shown = await page?.pageRange()
             guard placeOwed, moves == move, newestMoveIsOpen, claimedMove != moves, !isClosed, let named = page?.currentLocation,
-                  !isReflowable || shown?.contains(ReadingAnchor(href: named.href.string, progression: named.locations.progression ?? 0, text: nil)) == true
+                  shown?.contains(ReadingAnchor(href: named.href.string, progression: named.locations.progression ?? 0, text: nil)) == true
             else { return }
             here = named
         }
