@@ -34,6 +34,8 @@ protocol ReaderPage: AnyObject {
     /// and sent again once it is idle, within `limit`. How it ended.
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome
+    /// A jump of his is held for Readium, which has refused it so far: the page hasn't moved for it.
+    var holdsHisJump: Bool { get }
     /// A move of his, or the book closing: a jump of his still held is dropped, never sent after it.
     func dropHeldJump(_ why: RefusedJumps.Drop)
     /// Calls `then` once the page shows words with no veil, no loading sign and no jump on its way: at once if it does
@@ -72,6 +74,8 @@ protocol ReaderPage: AnyObject {
     /// Where the element `id` starts in the resource on screen, as a progression, once the resource is
     /// laid out; nil when it isn't there or the layout isn't done.
     func progression(ofFragment id: String) async -> Double?
+    /// Where a place he picked is in the page as laid out now, of several the one nearest `near`; nil when it can't be read yet.
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound?
     /// Whether the page on screen is laid out in the reader's columns, at its width; nil when it doesn't answer.
     func inItsColumns() async -> Bool?
     /// The layout is two pages side by side.
@@ -141,6 +145,7 @@ extension ReaderPage {
         await go(to: link)
         return .taken
     }
+    var holdsHisJump: Bool { false }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}
@@ -173,6 +178,7 @@ extension ReaderPage {
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
+    func place(of picked: PickedWhat, near: Double) async -> PickedFound? { nil }
     func progressions(of quote: String) async -> [Double]? { nil }
     func inItsColumns() async -> Bool? { nil }
     var showsTwoPages: Bool { false }

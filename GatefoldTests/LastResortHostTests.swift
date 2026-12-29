@@ -20,11 +20,13 @@ import WebKit
         /// Chapter XXXVII: about a fifth of the way into its file, h-9, never on its first page.
         var entry: TOCEntry
         let publication: Publication
+        let app: AppModel
     }
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    static func rig(_ name: String, inScroll: Bool = false) async throws -> Rig {
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -33,9 +35,10 @@ import WebKit
         let root = UIViewController()
         window.rootViewController = root
         window.isHidden = false
-        let app = AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
-        let cloud = CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")
-        await app.library.merge([cloud])
+        let app = reopening ?? AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
+        if reopening == nil {
+            await app.library.merge([CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        }
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
@@ -76,7 +79,7 @@ import WebKit
             onTime = ContinuousClock.now - asked < .milliseconds(150) ? onTime + 1 : 0
         }
         print("LASTRESORT \(name): counting \(host.countingForTest), main on time for \(onTime) looks before the jump")
-        return Rig(model: model, host: host, window: window, entry: entry, publication: publication)
+        return Rig(model: model, host: host, window: window, entry: entry, publication: publication, app: app)
     }
 
     /// Jumps to Chapter XXXVII, its load messages lost, and samples the screen every 100 ms until `done` or `seconds`:
@@ -534,6 +537,43 @@ import WebKit
         }
         print("LASTRESORT a jump within its file: Chapter XXXIX's heading at \(left) of \(width), by reload \(host.jumpedByReloadForTest ?? "none"), \(host.screenForTest)")
         #expect(shown, "Chapter XXXIX's heading came into view within 60 s of the jump from the last resort's page")
+    }
+
+    /// He turns the iPad on the last resort's page, where Readium's own jump may never return (anyhoo#1504): the chapter he
+    /// chose is still on screen in the new layout, and upright again so is the place kept there: the first words of the
+    /// spread, with his heading in its right-hand column.
+    @Test(.timeLimit(.minutes(6)), .noPageCount) func turningTheIPadOnTheLastResortsPageKeepsHisChapter() async throws {
+        let rig = try await Self.rig("last-resort-turned")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, model = rig.model
+        host.reloadFailsForTest = true
+        let run = try await Self.jump(rig, until: { host.lastResortShown != nil && !host.screenForTest.veil }, skipsBlankLimit: true)
+        try #require(run.done, "the last resort showed the chapter within 90 s and the veil lifted; screen \(host.screenForTest)")
+        try await Self.expectHisAnchor(host, "before the turn")
+        host.reloadFailsForTest = false
+        for size in [CGSize(width: 951, height: 607), CGSize(width: 466, height: 678)] {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+            let turned = ContinuousClock.now
+            _ = await Self.waitFor(60) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            // Long enough for a restore, or a page built again, to have moved the page once more.
+            try await Task.sleep(for: .seconds(4))
+            _ = await Self.waitFor(60) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            let web = host.webOnScreenForTest, at = await Self.anchorNow("pgepubid00295", in: host)
+            print("LASTRESORT turned to \(Int(size.width)): over \(ContinuousClock.now - turned) after; \(web?.url?.lastPathComponent ?? "no page"), his anchor at \(at.map { "\($0.left) of \($0.width)" } ?? "unread"), \(host.screenForTest)")
+            #expect(web?.url?.lastPathComponent == Self.chapterFile, "turned to \(Int(size.width)) wide, the page is in \(web?.url?.lastPathComponent ?? "nothing")")
+            let left = at?.left ?? -1, width = at?.width ?? 0
+            if size.width > 466 {
+                #expect(left >= 0 && left < width, "turned to \(Int(size.width)) wide, his anchor is \(left) pt from the page in view, \(width) wide")
+            } else {
+                let kept = try #require(model.keeper.anchor), visible = await host.visibleRange(), shown = try #require(visible)
+                #expect(shown.verdict(for: kept) == .visible, "turned to \(Int(size.width)) wide, the words kept on the spread are off the page")
+            }
+            #expect(host.screenForTest.page == .words)
+        }
     }
 
     private static func expectHisAnchor(_ host: ReaderHostController, _ why: String, id: String = "pgepubid00295",
