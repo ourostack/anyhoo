@@ -5183,6 +5183,36 @@ final class ReaderModel {
         reflowTouches = 0
         dragsSinceLocation = 0
     }
+
+    /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
+    struct DragMark {
+        fileprivate let drags: Int, reflow: Int, move: Int
+        fileprivate let reported: Locator?
+        fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
+        fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
+    }
+    func markBeforeADrag() -> DragMark {
+        DragMark(drags: drags, reflow: reflowCount, move: moves, reported: lastReported, sinceReflow: draggedSinceReflow,
+                 owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage)
+    }
+
+    /// In slide, the page rests again where it did at `mark`: the drags since moved nothing, and their touches are taps.
+    /// Counted until a report that never comes, one had the next turn of the iPad saved as his move (anyhoo#1609). A drag
+    /// from before `mark` still counts. So do these if Readium has named another page meanwhile (he swiped on and back, and
+    /// the way back is still to be named), or if a layout or a move of his came between.
+    func dragsSprangBack(since mark: DragMark) {
+        let sprang = drags - mark.drags
+        guard !isClosed, pageTurn == .slide, sprang > 0, reflowCount == mark.reflow, moves == mark.move,
+              lastReported.map({ Self.pageMoved(mark.reported, $0) }) != true else { return }
+        dragsSinceLocation = max(0, dragsSinceLocation - sprang)
+        reflowTouches = max(0, reflowTouches - sprang)
+        draggedSinceReflow = draggedSinceReflow && mark.sinceReflow
+        dragOwesItsPage = dragOwesItsPage && mark.owesItsPage
+        draggedAt = mark.at
+        wordsAsHeDragged = mark.words
+        dragOffAFailedPage = mark.offAFailedPage
+        readerLog.notice("touch: a drag that sprang back moved no page")
+    }
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.
     @ObservationIgnored private var touchesSinceLocation = 0 {

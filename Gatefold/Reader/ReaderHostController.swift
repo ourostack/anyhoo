@@ -765,7 +765,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // off before this touch can drag the page sideways under the curl.
             self?.disablePanningIfNeeded()
             self?.weakModel?.noteInteraction()
-        }, onDrag: { [weak self] in self?.weakModel?.noteDrag() },
+            if alone { self?.noteWhereThePageRests() }
+        }, onDrag: { [weak self] in
+            self?.weakModel?.noteDrag()
+            self?.watchForTheDragToSpringBack()
+        },
         onFirstDown: { [weak self] point, time in
             self?.pageTaps.glassDown(at: point, time: time)
             self?.pressDown = (point, time, false)
@@ -2645,6 +2649,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if LaunchOptions.isUITest { watchTurnFrames() }
         holdTurnPicture()
         readScrollUnderTurn()
+        judgeTheDragAsHeTurns()
         // A turn that reflowed nothing (the same layout either way) leaves no picture behind.
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.turnPicture = nil }
     }
@@ -4237,6 +4242,98 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var view: UIView? = web?.scrollView
         while let now = view {
             if let scroll = now as? UIScrollView, scroll.isTracking || scroll.isDecelerating { return true }
+            view = now.superview
+        }
+        return false
+    }
+
+    /// Where the page on screen stands: which web view, where it is in the reader, and how far along its chapter.
+    struct PageStand {
+        let web: ObjectIdentifier, numbers: [CGFloat]
+        func isSame(as other: PageStand) -> Bool { distance(from: other) < 0.5 }
+        /// How far the page has moved from `other`; infinite when another page is on screen.
+        func distance(from other: PageStand) -> CGFloat {
+            guard web == other.web, numbers.count == other.numbers.count else { return .infinity }
+            return zip(numbers, other.numbers).map { abs($0 - $1) }.max() ?? 0
+        }
+        /// With his finger off the page: it is back at `rest`, or nearer to it than when last looked at (`last`).
+        func isGoingBack(to rest: PageStand, last: PageStand?) -> Bool {
+            if isSame(as: rest) { return true }
+            guard let last else { return false }
+            return distance(from: rest) < last.distance(from: rest) - 0.5
+        }
+    }
+    private func pageStand() -> PageStand? {
+        guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
+        let scroll = web.scrollView, frame = web.convert(web.bounds, to: page)
+        return PageStand(web: ObjectIdentifier(web), numbers: [
+            frame.minX, frame.minY, frame.width, frame.height, scroll.contentOffset.x, scroll.contentOffset.y,
+            scroll.contentSize.width, scroll.contentSize.height,
+        ])
+    }
+    /// In slide, where the page rested as his finger went down; nil while it was still moving.
+    private var restBeforeDrag: (stand: PageStand, mark: ReaderModel.DragMark)?
+    /// Runs from a drag in slide until the page rests. A finger put down meanwhile is judged with it.
+    private var springBackWatch: Task<Void, Never>?
+    /// What that watch waits for the page to come back to, where the page last was with his finger off it, and whether
+    /// another finger has gone down since.
+    private var watchedDrag: (rest: PageStand, mark: ReaderModel.DragMark, fingerOff: PageStand?, touchedAgain: Bool)?
+
+    private func noteWhereThePageRests() {
+        guard springBackWatch == nil else {
+            watchedDrag?.touchedAgain = true
+            return
+        }
+        restBeforeDrag = nil
+        guard let model = weakModel, model.pageTurn == .slide, !dragging, !isTurning, let stand = pageStand() else { return }
+        var view: UIView? = Self.webViewOnScreen(in: navigator.view)?.scrollView
+        while let now = view {
+            if let scroll = now as? UIScrollView, scroll.isDragging || scroll.isDecelerating { return }
+            view = now.superview
+        }
+        restBeforeDrag = (stand, model.markBeforeADrag())
+    }
+
+    /// A slide's drag that springs back turns no page, and Readium names none: the page resting where it did says so.
+    private func watchForTheDragToSpringBack() {
+        guard springBackWatch == nil, let rest = restBeforeDrag else { return }
+        restBeforeDrag = nil
+        watchedDrag = (rest.stand, rest.mark, nil, false)
+        // Only once his hand has been seen on the page is its going the end of the drag.
+        var handSeen = isUnderHisHand
+        springBackWatch = Task { [weak self] in
+            var last: PageStand?
+            while true {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, !Task.isCancelled else { return }
+                self.watchedDrag?.fingerOff = self.isFingerOnThePage ? nil : self.pageStand()
+                if self.isUnderHisHand { handSeen = true; last = nil; continue }
+                guard handSeen, let model = self.weakModel, let stand = self.pageStand() else { break }
+                guard let before = last, before.isSame(as: stand) else { last = stand; continue }
+                if stand.isSame(as: rest.stand) { model.dragsSprangBack(since: rest.mark) }
+                break
+            }
+            self?.springBackWatch = nil
+            self?.watchedDrag = nil
+        }
+    }
+
+    /// The iPad turns while a drag in slide is still springing back: judged now, in the layout he dragged in, for the turn's
+    /// reflow counts any drag left as a move of his. After a second drag only a page back at rest will do: one that swiped on
+    /// and sprang back there is also nearer to where the first began.
+    private func judgeTheDragAsHeTurns() {
+        guard let watched = watchedDrag, !isFingerOnThePage, let stand = pageStand(),
+              stand.isGoingBack(to: watched.rest, last: watched.touchedAgain ? nil : watched.fingerOff) else { return }
+        springBackWatch?.cancel()
+        springBackWatch = nil
+        watchedDrag = nil
+        weakModel?.dragsSprangBack(since: watched.mark)
+    }
+
+    private var isFingerOnThePage: Bool {
+        var view: UIView? = viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)?.scrollView
+        while let now = view {
+            if let scroll = now as? UIScrollView, scroll.isTracking { return true }
             view = now.superview
         }
         return false
