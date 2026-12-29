@@ -3924,13 +3924,16 @@ final class ReaderModel {
     /// Readium can still name a place just before the page a reflow's end shows, until its own report some 30 ms later. A
     /// jump there rounds down to the page before, so a page with no words, saved by that place alone, reopened a page back
     /// (anyhoo#1519). At most 10 looks, 100 ms apart, while he makes no other move; not for a jump that never landed, whose own target is the place.
+    /// While it still names the chapter before, the page shown gives no range, and is looked at again too, for a second at most.
     private func waitUntilReadiumNamesThePageShown() async {
-        let movesNow = moves
+        let movesNow = moves, started = ContinuousClock.now
         for _ in 0..<10 {
-            guard placeOwed, !isClosed, keeper.reflowing == nil, moves == movesNow, owedJumpTarget?.1 != moves,
-                  let shown = await page?.pageRange(), let named = page?.currentLocation, shown.href == named.href.string,
-                  !shown.contains(ReadingAnchor(href: shown.href, progression: named.locations.progression ?? 0, text: nil))
-            else { return }
+            guard placeOwed, !isClosed, keeper.reflowing == nil, moves == movesNow, owedJumpTarget?.1 != moves, let page else { return }
+            if let shown = await page.pageRange() {
+                guard let named = page.currentLocation, shown.href == named.href.string,
+                      !shown.contains(ReadingAnchor(href: shown.href, progression: named.locations.progression ?? 0, text: nil))
+                else { return }
+            } else if !isReflowable || started.duration(to: .now) > .seconds(1) { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
