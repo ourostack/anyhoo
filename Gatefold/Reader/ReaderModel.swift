@@ -2241,7 +2241,7 @@ final class ReaderModel {
             // The jump's page on the screen before its veil lifts (gatefold#793's path). A screen that stands off Readium's
             // stale place is the jump's page: that is where it landed, and the place kept below (App run 47455350788:
             // the page at h-11 @0.41855, Readium still at the file's start, and the file's start was written as his place).
-            if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump, resends: recheck == nil) {
+            if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump) {
                 here = shown
             }
             // Landed by a page swapped in at its place: that place stands. Readium's new navigator names its file's start
@@ -2343,12 +2343,10 @@ final class ReaderModel {
     /// The script on neither: it has the jump's page, and Readium's report, which comes 0.3 s after the page last moved, still
     /// names the page an earlier jump went to. The scroll view is put on the script's page, never on that one: two jumps in
     /// one chapter left him at the first one's place (anyhoo#1608). The scroll view can still be on that page too, so its
-    /// agreeing with Readium isn't taken unless it also holds the place he asked for, or, with that not known (a heading
-    /// picked in Contents), holds no place of a jump he overtook.
-    /// The script itself on the page of a jump he overtook, and not on his: that jump's move came last, and his is sent again,
-    /// once, under the same veil. Not a search's (`resends`), whose match can be a page off the place it was looked for at.
+    /// agreeing with Readium isn't taken unless it also holds the place he asked for, or, with that not known (a link to a
+    /// spot inside a file), he overtook no jump in this file.
     /// The jump's page when it isn't Readium's place; nil when Readium's place is the screen's, or the scroll view was put on it.
-    private func jumpOnScreen(_ here: Locator, jump: Int, resends: Bool) async -> Locator? {
+    private func jumpOnScreen(_ here: Locator, jump: Int) async -> Locator? {
         let move = moves, his = hisSteps
         // Read once the scroll view has the document's length: read off a size from the page before, the screen would
         // name the wrong place, and unread it would let a lagging screen stand (gatefold#1097).
@@ -2356,23 +2354,11 @@ final class ReaderModel {
         guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
         let target = jumpOnItsWay.flatMap { $0.move == move ? $0.target : nil }
         let shown = placeAsShown(naming: here) == nil
-        let overtaken = overtakenTargets.filter { ContentsIndex.sameResource($0.href, here.href.string) }.map(\.progression)
-        let isDoubted = target.map { !screenHolds($0) } ?? overtaken.contains { screenHolds(shownLocator(here, at: $0)) }
+        let isDoubted = target.map { !screenHolds($0) } ?? overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) }
         guard !shown || isDoubted, let page else { return nil }
         guard let range = await page.pageRange(), range.href == here.href.string, moves == move, hisSteps == his,
               steps == jump, !isClosed else { return nil }
-        func isOnThePage(_ progression: Double) -> Bool {
-            range.contains(ReadingAnchor(href: range.href, progression: progression, text: nil))
-        }
-        if resends, resentTargetForMove != move, let target, let asked = target.locations.progression,
-           ContentsIndex.sameResource(target.href.string, range.href), !isOnThePage(asked), overtaken.contains(where: isOnThePage) {
-            resentTargetForMove = move
-            readerLog.notice("jump \(jump, privacy: .public): the page is on an overtaken jump's place; \(Self.placeTag(target), privacy: .public) is sent again")
-            guard await send(target, forMove: move, "a jump an overtaken one landed over"), hisSteps == his, steps == jump,
-                  let now = page.currentLocation else { return nil }
-            return await jumpOnScreen(now, jump: jump, resends: false) ?? now
-        }
-        let onReadiums = isOnThePage(here.locations.progression ?? 0)
+        let onReadiums = range.contains(ReadingAnchor(href: range.href, progression: here.locations.progression ?? 0, text: nil))
         if shown, onReadiums { return nil }
         let scripts = shownLocator(here, at: pageEdge(of: range))
         guard placeAsShown(naming: scripts) != nil else {

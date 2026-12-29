@@ -62,8 +62,6 @@ final class ScriptedPage: ReaderPage {
     var dropsPlaceInFile = 0
     /// The scroll view goes to the file's first page a dropped jump opened, as CI's screen did (Screenshots run 47274657781).
     var screenShowsDrops = false
-    /// Where the next jump leaves the page, when an earlier jump's move lands after its own.
-    var landsInstead: Locator?
     /// Off: a jump comes back with the page left where it is.
     var jumpsMoveThePage = true
     /// Gos Readium refuses, answering false at once: its navigator takes no jump while its spreads load.
@@ -71,18 +69,16 @@ final class ScriptedPage: ReaderPage {
     private(set) var refusedJumps = 0
 
     @discardableResult
-    func go(to asked: Locator) async -> Bool {
+    func go(to locator: Locator) async -> Bool {
         if refusesJumps > 0 {
             refusesJumps -= 1
             refusedJumps += 1
             return false
         }
-        jumps.append(asked)
+        jumps.append(locator)
         onGo?()
         if holdsJumps { await withCheckedContinuation { held.append($0) } }
         guard jumpsMoveThePage else { return true }
-        let locator = landsInstead ?? asked
-        landsInstead = nil
         if dropsPlaceInFile > 0, let inFile = locator.locations.progression, inFile > 0 {
             dropsPlaceInFile -= 1
             currentLocation = locator.copy(
@@ -311,9 +307,6 @@ final class ScriptedPage: ReaderPage {
         screenPlacements.append(place)
         guard screenComesWhenPlacedAgain else { return false }
         screen = screenShowing(place)
-        // The spread the host picks (`ScreenPageGeometry.screenHolding`): the one the place is on, not the nearest.
-        screen?.scrollLeft = ScreenPageGeometry.screenHolding(progression: place.locations.progression ?? 0,
-                                                              scrollWidth: Self.chapterWidth, viewportWidth: Self.viewport)
         return true
     }
     /// Times the page was asked, as an open's cover lifted, to check Readium's place against the page shown.
@@ -736,10 +729,10 @@ final class ScriptedPage: ReaderPage {
     }
 
     /// Two jumps in one chapter, the second as the first lands (anyhoo#1608). As the second comes back Readium still names
-    /// the first's page, and the scroll view is on that page or on the one before both. The page itself is on the second's, or
-    /// the first's move landed last and it is on the first's. He ends on the second's page every time, and it is kept.
-    @Test(arguments: [true, false], [true, false])
-    func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(screenOnTheFirsts: Bool, firstLandsLast: Bool) async throws {
+    /// the first's page, and the scroll view is on that page or on the one before both, while the page's script is on the
+    /// second's. He ends on the second's page, and it is kept.
+    @Test(arguments: [true, false])
+    func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(screenOnTheFirsts: Bool) async throws {
         let f = try await Self.make(remote: { _, _ in nil })
         await f.model.load()
         let opened = try #require(f.page.currentLocation)
@@ -758,7 +751,6 @@ final class ScriptedPage: ReaderPage {
         f.page.screenStaysPut = true
         f.page.currentLocation = first
         if screenOnTheFirsts { f.page.screen = f.page.screenShowing(first) }
-        f.page.landsInstead = firstLandsLast ? first : nil
         await f.model.go(to: second, rememberBack: true)
         func expectTheSeconds(_ when: String) throws {
             let screen = try #require(f.page.screen)
@@ -766,11 +758,12 @@ final class ScriptedPage: ReaderPage {
             #expect(f.page.shownLocation?.locations.progression == 0.8, "\(when): the page is on \(f.page.shownLocation.map(ReaderModel.placeTag) ?? "nothing")")
         }
         try expectTheSeconds("as the second jump ends")
-        #expect(f.page.jumps.count == (firstLandsLast ? 3 : 2), "\(f.page.jumps.count) jumps were sent")
+        #expect(f.page.jumps.count == 2, "\(f.page.jumps.count) jumps were sent")
         // The first jump comes back at last, then Readium names each page, the first's one late.
         f.page.jumpsMoveThePage = false
         f.page.releaseJumps()
         await overtaken.value
+        f.page.anchorReadsAt = second
         await f.model.locationDidChange(first)
         f.page.currentLocation = second
         await f.model.locationDidChange(second)
