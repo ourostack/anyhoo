@@ -1005,7 +1005,10 @@ import Testing
 
         // Not awaited: with no read answered, the jump itself never gets to its end until the page answers.
         let jump = Task { await f.model.go(to: entry) }
-        await Self.yieldWhile { !left.done && beats.count < 2 + 200 }
+        // The leave's write, however long it takes. Then a while for anything to write over it, counted: the leave and
+        // the jump both stay parked on the page's reads, so nothing says when that is over.
+        await Self.yieldWhile { !left.done && saved(f) == before }
+        for _ in 0..<2000 where !left.done { await Task.yield() }
 
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "nothing kept while the page answered no reads")
         #expect(saved(f) != before, "the place from before the jump stands while the page answers no reads")
@@ -2432,7 +2435,8 @@ import Testing
         try #require(abs((f.page.currentLocation?.locations.totalProgression ?? -1) - 0.7) < 0.03 && f.page.heldJumps == 1, "the first jump's page wasn't the one Readium names")
         let half = await S.locate(f.publication, 0.5)
         let target = try #require(half)
-        let slow = Task { await Self.namesAnotherPage(of: target, f) }
+        let slowEnded = Ended()
+        let slow = Task { await Self.namesAnotherPage(of: target, f); slowEnded.yet = true }
         await Self.yieldWhile { gate.held == nil }
         try #require(gate.held != nil, "the slow report's write was never on its way")
         try #require(gate.calls == 1 && f.page.heldJumps == 1, "the held write isn't the slow report's (\(gate.calls) writes, \(f.page.heldJumps) jumps out)")
@@ -2440,15 +2444,15 @@ import Testing
         // Bounded, never awaited: if the held write were the newest jump's own, waiting on it would hang.
         await Self.settle { Self.keeps(target, f) }
         #expect(Self.keeps(target, f), "the newest jump's keep didn't land while the late write was held")
-        // A later report's write follows and keeps the second jump's page again, so the end state alone
-        // can't tell whether the late write landed: the next write waits at the gate while the late one runs.
+        // A later report's write, if one follows, would keep the second jump's page again, and the end state alone
+        // couldn't tell whether the late write landed: any next write waits at the gate while the late one runs.
         // Through the gate so far: the late write (held) and the second jump's own write (its keep above).
         // A third would be the later report's, gone by unheld: it could put 0.5 back before the look below.
         try #require(gate.calls == 2, "a later write passed the gate before it was re-armed (\(gate.calls) writes)")
         gate.armed = true
         gate.held?.resume()
         gate.held = nil
-        await Self.yieldWhile { gate.held == nil }
+        await Self.yieldWhile { !slowEnded.yet && gate.held == nil }
         await Self.settle { !Self.keeps(target, f) }
         let keptAfterLateWrite = Self.keeps(target, f)
         gate.armed = false
