@@ -34,6 +34,20 @@ struct CameraBandTests {
         #expect(CameraBand.room(pageFrame: page, camera: band) == nil)
     }
 
+    /// iOS reports an iPad's status bar down one side once the iPad is on its side, as measured on an iPad Pro 13-inch
+    /// turned each way (gatefold#1583). A Duo's wide status column and a camera in the side stay where they are.
+    @Test(arguments: [
+        (CGSize(width: 1376, height: 1032), CGRect(x: 0, y: 0, width: 32, height: 1032), CGRect(x: 0, y: 0, width: 1376, height: 32)),
+        (CGSize(width: 1376, height: 1032), CGRect(x: 1344, y: 0, width: 32, height: 1032), CGRect(x: 0, y: 0, width: 1376, height: 32)),
+        (CGSize(width: 1032, height: 1376), CGRect(x: 0, y: 0, width: 1032, height: 32), CGRect(x: 0, y: 0, width: 1032, height: 32)),
+        (CGSize(width: 1376, height: 1032), CGRect(x: 0, y: 0, width: 1376, height: 32), CGRect(x: 0, y: 0, width: 1376, height: 32)),
+        (CGSize(width: 1376, height: 1032), CGRect(x: 1232, y: 0, width: 144, height: 1032), CGRect(x: 1232, y: 0, width: 144, height: 1032)),
+        (CGSize(width: 1376, height: 1032), CGRect(x: 0, y: 400, width: 32, height: 120), CGRect(x: 0, y: 400, width: 32, height: 120)),
+    ])
+    func anIPadsStatusBarIsAlongItsTop(size: CGSize, reported: CGRect, real: CGRect) {
+        #expect(CameraBand.iPadBandOnTop([reported], size: size) == [real])
+    }
+
     /// A camera so wide that the wider side is under `leastRoom` leaves none either.
     @Test func lessThanTheLeastRoomIsNone() {
         let page = CGRect(x: 0, y: 0, width: 400, height: 800)
