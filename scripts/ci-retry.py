@@ -35,7 +35,8 @@ nothing ran it again, so TestFlight waited hours. So is a failed shard that gave
 Mac back to a build still queued for one (.github/actions/await-build; #1397), whose simulator never booted, or whose test
 runner never launched or never connected (`no_app_code`): its errors say "No app code ran" and are otherwise only
 exit codes, a step out of time, or the result bundle's record of that runner fault. Main's run 46413958149 failed duo-reviewer-numbers that way (its cache-key step timed out, then
-boot-sim.sh exited 97), nothing retried it, and main went red with no test run. So is a Real unfold place whose first
+boot-sim.sh exited 97), nothing retried it, and main went red with no test run. A Real unfold place whose simulator
+never got ready says the same and is retried for it (#1674). So is a place whose first
 launch found the simulator shut down, before any unfold began (`shut_down`): main's run 46371783539 failed 0.12 that
 way. One whose launch failed after app code ran (SpringBoard crashed after 5 of 6 unfolds) stays red. So is a place
 whose app log stream died twice, or wouldn't restart (`log_lost`, scripts/unfold-stream.sh): main's run 46657121020
@@ -549,7 +550,8 @@ def proof_job(text):
 
 
 # Unit tests' one retry (app.yml's `unit-retry`): only once the build has passed, and when the first try gave its Mac back
-# to that build while it was queued (await-build's BUILD_QUEUED; pull request run 52214982768), its tests never started, for a reason in the
+# to that build while it was queued (await-build's BUILD_QUEUED; pull request run 52214982768), its simulator never got
+# ready (step `booted` failed, so its tests were skipped; #1674), its tests never started, for a reason in the
 # machine (scripts/ci-bootstrap.py `why`), or our own stop ended them at the time limit with no test failed (`stopped`),
 # never after a test failed or crashed. Main's App run 46238422178 (job 141273691229) failed Unit tests on "Mach error
 # -308 - (ipc/mig) server died" as GatefoldTests launched, and 46689373993 (job 142809689532) when they ran out of time
@@ -576,11 +578,15 @@ def unit_retry_problems(text):
                      r'\s+echo "launch=true"', body):
         problems.append("unit's step `launch` must write launch=true when ci-bootstrap.py finds our own stop with no test "
                         "failed")
-    if "steps.tests.outcome == 'failure' || env.BUILD_QUEUED == 'true'" not in body or (
+    if "steps.tests.outcome == 'failure' || steps.booted.outcome == 'failure' || env.BUILD_QUEUED == 'true'" not in body or (
             'if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi' not in body):
         problems.append("unit's step `launch` must write launch=true when the job gave its Mac back to a queued build")
-    if body.count("launch=true") != 3:
-        problems.append("unit's step `launch` writes launch=true in those three places only")
+    if "          BOOTED: ${{ steps.booted.outcome }}\n" not in body or (
+            'if [ "$BOOTED" = failure ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi' not in body) or (
+            not re.search(r"^      - name: The iPhone Duo finished booting\n(?:        .*\n)*?        id: booted$", unit, re.M)):
+        problems.append("unit's step `launch` must write launch=true when the simulator never got ready")
+    if body.count("launch=true") != 4:
+        problems.append("unit's step `launch` writes launch=true in those four places only")
     if not re.search(r"uses: \./\.github/actions/await-build\n        with:\n          queued-limit: \"[1-9]\d*\"", unit):
         problems.append("unit must give its Mac back to a build still queued for one (await-build's `queued-limit`)")
     waits = re.search(r"^    needs: \[(.*)\]$", retry, re.M)
@@ -804,7 +810,8 @@ def gh_lines(path, jq):
 
 def gh_jobs(run_id):
     """The run's latest jobs; every failed job gets `lost_runner`, and a shard's first try that failed also gets
-    `starved`, `no_app_code`, `launch_hung`, `springboard_sick`, `ax_lost`, `log_empty`, `sim_lost` and `ax_crashed`, from its annotations (needs checks: read). A lost shard or place gets `failed_test`
+    `starved`, `no_app_code`, `launch_hung`, `springboard_sick`, `ax_lost`, `log_empty`, `sim_lost` and `ax_crashed`, from its annotations (needs checks: read). A place's first try that failed gets `no_app_code`, `shut_down`,
+    `log_lost`, `hub_lost` and `host_crashed`. A lost shard or place gets `failed_test`
     from its log."""
     jobs = gh_lines(f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?filter=latest", ".jobs[]|{id, name, conclusion}|tojson")
     for j in jobs:
@@ -826,6 +833,7 @@ def gh_jobs(run_id):
                 j["ax_crashed"] = ax_crashed(annotations)
                 j["test_failures"] = test_failures(annotations)
             if place:
+                j["no_app_code"] = no_app_code(annotations)
                 j["shut_down"] = shut_down(annotations)
                 j["log_lost"] = log_lost(annotations)
                 j["hub_lost"] = hub_lost(annotations)
@@ -1351,6 +1359,33 @@ def selftest():
     check(r == ({"unfold": "bad"}, []), "a failed place whose app ran is never retried or excused")
     r = classify([{**t("Duo", "a", "failure"), "shut_down": True}], prefixes, "duo")
     check(r[1] == [], "the rule is a place's: a shard's failure isn't read for it")
+    # A place whose simulator never booted (#1674): its step's own lines, as written, with a boot-sim.sh that fails.
+    with open(os.path.join(HERE, "..", ".github", "workflows", "real-unfold-place.yml")) as f:
+        boot = re.search(r'^ {10}udid="\$\(\.github/scripts/boot-sim\.sh .*?^ {10}echo "udid=[^\n]*\n', f.read(), re.M | re.S)
+    check(boot, "real-unfold-place.yml boots its iPhone Duo with boot-sim.sh")
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, ".github", "scripts"))
+        fake = os.path.join(d, ".github", "scripts", "boot-sim.sh")
+        with open(fake, "w") as f:
+            f.write("#!/bin/bash\necho 'the gatefold-duo simulator never booted' >&2\nexit 1\n")
+        os.chmod(fake, 0o755)
+        ran = subprocess.run(["bash", "-c", "set -euo pipefail\nruntime=r\n" + (boot.group(0) if boot else "")], cwd=d,
+                             capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": os.path.join(d, "out")})
+    unready = [exit1] + [err(m) for m in re.findall(r"^::error(?: title=[^:]*)?::(.+)$", ran.stdout, re.M)]
+    check(ran.returncode == 1, f"a place whose simulator never booted still fails its step: {ran}")
+    real, given = gh_lines, unready
+    globals()["gh_lines"] = lambda path, jq: ([{"id": 7, "name": "Unfold at 0.12 / Place", "conclusion": "failure"}]
+                                              if "/jobs?" in path else given)
+    try:
+        got = gh_jobs(1)
+        given = unready + [err("frozen at 0.12")]
+        mixed = gh_jobs(1)
+    finally:
+        globals()["gh_lines"] = real
+    r = classify(got, groups)
+    check(r == ({"unfold": "bad"}, ["0.12"]), f"a place whose simulator never booted is planned for its retry: {r}, {unready}")
+    r = classify(mixed, groups)
+    check(r == ({"unfold": "bad"}, []), f"...but not with another error beside it: {r}")
     # A place whose simulator fell over under it after unfolds began: the simulator's own launch host crashed and it
     # shut down, with no Gatefold or SpringBoard crash report. Main's run 46847953337 at 0c8349bf, "Unfold at 0.12" (job
     # 143377265258): 4 of 6 begun at a 5-minute load of 244 and 103 MB free, SimLaunchHost.arm64 crashed at 10:16:27,
@@ -1716,6 +1751,8 @@ def selftest():
         "a stop with a failed test retried": text.replace('elif stopped=$(python3 -I scripts/ci-bootstrap.py stopped "$RUNNER_TEMP/unit.log"); then',
                                                            'elif grep -q "Still running" "$RUNNER_TEMP/unit.log"; then'),
         "a queued build never retried": text.replace('if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi', "true"),
+        "a simulator that never got ready, never judged": text.replace("steps.booted.outcome == 'failure' || env", "env"),
+        "a simulator that never got ready, never retried": text.replace('if [ "$BOOTED" = failure ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi', "true"),
         "a retry that waits beside the build": text.replace("    needs: [changes, build, unit]\n", "    needs: [changes, unit]\n"),
         "a retry with steps of its own": text.replace("    steps: *unit-steps", "    steps:\n      - run: true"),
         "no retry at all": re.sub(r"^  unit-retry:\n(?:(?:    .*|\s*)\n)+?(?=^  \S)", "", text, flags=re.M),

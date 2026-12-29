@@ -109,7 +109,11 @@ jobs:
           runtime="$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"] and any(d["name"].startswith("iPhone Duo") for d in x.get("supportedDeviceTypes",[]))]; print(max(r, key=lambda x: [int(p) for p in x["version"].split(".")])["identifier"])')"
           # A runtime mid-swap loses its booted device (scripts/ci-simulator.py, "settle").
           python3 -I scripts/ci-simulator.py settle "$runtime"
-          udid="$(.github/scripts/boot-sim.sh gatefold-duo com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$runtime")"
+          udid="$(.github/scripts/boot-sim.sh gatefold-duo com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$runtime")" || {
+            # The words scripts/ci-retry.py retries a place on; boot-sim.sh's own are only in the log (#1674).
+            echo "::error title=The runner, not the app::The iPhone Duo's simulator never booted (boot-sim.sh, in this step's log). No app code ran."
+            exit 1
+          }
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           # The boot only disables the first-boot jobs, which doesn't keep them off; removing them does (gatefold#209).
           # Bounded, and never fails the job: a device it couldn't quiet is tested as before.
