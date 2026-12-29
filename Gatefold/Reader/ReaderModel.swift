@@ -2228,7 +2228,8 @@ final class ReaderModel {
         // named anew: only one an earlier move of his went to is his place. One the layout still owes him is such a page.
         let relaid = !went && isRelaid(since: jump)
         if relaid, !isWhereAnEarlierMoveWent(here, before: jump) {
-            guard placeOwed else { return }
+            // A fixed layout's range is made from the page Readium names, so it can't tell.
+            guard placeOwed, isReflowable else { return }
             // Just after a layout change Readium can still name a page that isn't the one shown. One known only by the
             // layout's debt is kept once the screen shows it; until then its own report keeps it.
             await waitUntilReadiumNamesThePageShown()
