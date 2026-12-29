@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
       - name: An agent's run watcher makes one status call per poll, 3 min apart, and sleeps out a rate limit
         run: bash scripts/test-gh-watch-run.sh
       - name: A Real unfold place says why it ended, and names the device's state (a fake xcrun; no simulator)
@@ -38,6 +39,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -71,6 +73,7 @@ jobs:
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
       - uses: ./.github/actions/select-xcode
       - name: Install the Metal toolchain (the page curl is a Metal shader)
         run: xcodebuild -downloadComponent MetalToolchain
@@ -94,6 +97,7 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           repository: ourostack/ouro-ui-apple
           ref: ${{ steps.pin.outputs.revision }}
