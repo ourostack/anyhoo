@@ -172,4 +172,86 @@ final class ControlsOverPageUITests: XCTestCase {
 
     /// Pages turned: the page holds still under the controls.
     func testShowingTheControlsLeavesEveryLineTurningPages() { check(["-GatefoldPageTurn", "slide"], name: "pages") }
+
+    /// The scrubber's frame is its track, which its drag is read against, not the pill around it: tests that drag it to
+    /// a chapter aim by that frame, and VoiceOver's outline and touch take it too (#1586).
+    func testTheScrubberIsAsWideAsItsTrack() {
+        for turn in ["slide", "scroll"] {
+            app.launchArguments = [
+                "-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
+                "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31", "-GatefoldPageTurn", turn,
+            ]
+            app.launch()
+            let ready = readsUntil(reads: 600) { el("reader.pageReady").exists && (el("reader.pageReady").value as? String) == "1" }
+            XCTAssertTrue(ready.ok, "\(turn): the book opened (\(ready.reads) reads)")
+            let scrubber = el("reader.scrubber")
+            for _ in 0..<3 where !scrubber.exists {
+                page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = readsUntil(reads: 25) { scrubber.exists && scrubber.isHittable }
+            }
+            let up = readsUntil(reads: 50) { scrubber.exists && scrubber.isHittable }
+            guard up.ok else { XCTFail("\(turn): the controls never came up (\(up.reads) reads)"); return }
+            var frame = CGRect.null
+            let still = readsUntil(reads: 50) {
+                let last = frame
+                frame = scrubber.frame
+                return frame == last && !frame.isEmpty
+            }
+            guard still.ok else { XCTFail("\(turn): the scrubber never stood still, last at \(frame)"); return }
+            // The pill is 14 pt wider at each end, at most 420, and at least 44 tall.
+            XCTAssertEqual(frame.height, 24, accuracy: 1, "\(turn): the scrubber's frame \(frame) is its track's height")
+            XCTAssertGreaterThan(frame.width, 200, "\(turn): the scrubber's frame \(frame) is its whole track")
+            XCTAssertLessThanOrEqual(frame.width, 392.5, "\(turn): the scrubber's frame \(frame) is no wider than its track")
+            app.terminate()
+        }
+    }
+
+    /// On its side an iPad's status bar ran over Close and the ribbon, and took the taps in their middle (#1583). Turned the
+    /// other way, the time went from the screen and stayed away. Both buttons stand below the bar and answer the first tap.
+    func testAnIPadOnItsSideKeepsTheTopButtonsBelowTheStatusBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "an iPad's status bar")
+        for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+            let name = side == .landscapeLeft ? "left" : "right"
+            XCUIDevice.shared.orientation = side
+            app.launchArguments = [
+                "-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
+                "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31", "-GatefoldPageTurn", "slide",
+            ]
+            app.launch()
+            let ready = readsUntil(reads: 600) { el("reader.pageReady").exists && (el("reader.pageReady").value as? String) == "1" }
+            guard ready.ok else { XCTFail("\(name): the book never opened (\(ready.reads) reads)"); return }
+            XCTAssertGreaterThan(page.frame.width, page.frame.height, "\(name): the iPad is on its side")
+            let close = el("reader.close"), ribbon = el("reader.bookmark")
+            for _ in 0..<3 where !close.exists {
+                page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = readsUntil(reads: 25) { close.exists && ribbon.exists }
+            }
+            var frames = [CGRect.null, .null]
+            let still = readsUntil(reads: 50) {
+                let last = frames
+                frames = [close.frame, ribbon.frame]
+                return frames == last && !frames.contains { $0.isEmpty }
+            }
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "ipad-side-\(name)"; shot.lifetime = .keepAlways; add(shot)
+            guard still.ok else { XCTFail("\(name): the top buttons never stood still, last at \(frames)"); return }
+            for (button, frame) in zip(["Close", "the ribbon"], frames) {
+                XCTAssertGreaterThanOrEqual(frame.minY, 32, "\(name): \(button) at \(frame) is below the status bar")
+            }
+            XCTAssertEqual(el("reader.statusBar").label, "shown", "\(name): the time is there with the controls")
+            // The same gap from each side: no strip is kept clear down the side.
+            XCTAssertEqual(frames[0].minX, app.frame.maxX - frames[1].maxX, accuracy: 1, "\(name): Close and the ribbon stand as far in")
+            let before = ribbon.label
+            ribbon.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let marked = readsUntil(reads: 50) { ribbon.exists && ribbon.label != before }
+            XCTAssertTrue(marked.ok, "\(name): one tap in the ribbon's middle marks the page")
+            guard readsUntil(reads: 25, { close.exists }).ok else { XCTFail("\(name): the ribbon's tap put the controls away"); return }
+            close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let closed = readsUntil(reads: 100) { !page.exists }
+            XCTAssertTrue(closed.ok, "\(name): one tap in Close's middle closes the book")
+            app.terminate()
+        }
+    }
 }
