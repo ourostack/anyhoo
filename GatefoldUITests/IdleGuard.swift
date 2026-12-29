@@ -24,6 +24,9 @@ final class IdleGuard: NSObject, XCTestObservation, @unchecked Sendable {
         path = nil
     }
 
+    /// Has the test running now end at its next failure (`AppGone`).
+    func endTestAtNextFailure() { test?.continueAfterFailure = false }
+
     /// Called as a test launches the app: names the file, once a test, and has the test judge it as it ends.
     func prepare(_ app: XCUIApplication) {
         guard let test, app.launchArguments.contains("-GatefoldUITest") else { return }

@@ -233,7 +233,7 @@ final class MetalCurlUITests: XCTestCase {
 
     func testASpreadsPixelsMatchSwiftUIs() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         checkPixels("spread", extra: ["-GatefoldForcePosture", "spread"], back: true)
     }
 }

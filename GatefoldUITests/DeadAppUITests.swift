@@ -13,7 +13,21 @@ final class DeadAppUITests: XCTestCase {
         app = XCUIApplication()
     }
 
-    override func tearDown() { app.quit() }
+    override func tearDown() {
+        AppGone.endsTheTest = true
+        app.quit()
+    }
+
+    /// A test ends at the read that finds its app gone, whatever its `continueAfterFailure`: the checks after it would
+    /// only fail on a dead app's missing elements (gatefold#1574). The app is never launched, so the first read finds it
+    /// gone.
+    func testATestEndsAtTheReadThatFindsItsAppGone() {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("the app died") }
+        XCTExpectFailure("the app isn't running", options: options)
+        _ = AppGone.ended(app, "a read")
+        XCTFail("the test went on past an app that was gone")
+    }
 
     /// The app ends itself 5 s after it comes to the front (`-GatefoldEndAfterSeconds`), on the shelf, while a
     /// settle waits for words the shelf never shows. Before the dead-app check the settle read on for all of its 1200
@@ -22,6 +36,7 @@ final class DeadAppUITests: XCTestCase {
         app.launchArguments = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
                                "-GatefoldSignedIn", "YES", "-GatefoldNoLatency", "YES", "-GatefoldReset", "YES",
                                "-GatefoldEndAfterSeconds", "5"]
+        AppGone.endsTheTest = false
         app.launch()
         let started = Date()
         let options = XCTExpectedFailure.Options()
