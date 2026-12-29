@@ -55,7 +55,7 @@ final class LateReportPage: ReaderPage {
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator.href.string)
         if holds { await withCheckedContinuation { held.append($0) } }
-        if landsWhereSent { currentLocation = locator.copy(locations: { if namesTheStartFirst { ($0.progression, $0.fragments) = (0, []) } }, text: { $0 = Locator.Text() }) }
+        if landsWhereSent { currentLocation = locator.copy(locations: { if self.namesTheStartFirst { ($0.progression, $0.fragments) = (0, []) } }, text: { $0 = Locator.Text() }) }
         return takes
     }
     func go(to link: ReadiumShared.Link) async {
