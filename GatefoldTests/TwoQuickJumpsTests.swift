@@ -43,6 +43,7 @@ final class LateReportPage: ReaderPage {
     var screen: ScreenNow?
     func screenNow() -> ScreenNow? { screen }
     var isUnderHisHand = false
+    var isTurning = false
 
     init(at location: Locator) { currentLocation = location }
 
@@ -325,6 +326,30 @@ final class LateReportPage: ReaderPage {
         shows(at + 0.02)
         o.model.linksPlaceGraceLooks = 4
         try await o.expectSaved(try o.place(file, at + 0.02), "the page wasn't kept once it stood", looks: 400)
+    }
+
+    /// The jump after a link is back, its page not reported yet, and his tap has moved Readium to the next page, the leaf not
+    /// yet falling. He leaves: the page he turned to is saved, not the one the jump went to (anyhoo#1573).
+    @Test func leavingAsATapTurnsTheJumpsPageSavesTheNextOne() async throws {
+        let o = try await open()
+        defer { o.model.close() }
+        let (link, file, at) = try await link(to: .found, in: o)
+        let away = at > 0.5 ? at - 0.35 : at + 0.35
+        await o.model.follow(link)
+        await o.model.chosenEntryRead?.value
+        o.page.holds = true
+        let jump = Task { await o.model.go(to: try o.place(file, away), rememberBack: true) }
+        try await o.untilHeld()
+        await o.reports(try o.place(file, at - 0.01))
+        o.page.release()
+        try await jump.value
+        let turned = try o.place(file, away + 0.05)
+        o.model.noteInteraction()
+        o.page.isTurning = true
+        o.page.currentLocation = turned
+        o.model.turnMovedBeneath()
+        o.model.close()
+        try await o.expectSaved(turned, "leaving didn't keep the page his tap turned to")
     }
 
     /// The two go to neighbouring pages. A page is named by its start and a jump by a place on it, so the first one's page
