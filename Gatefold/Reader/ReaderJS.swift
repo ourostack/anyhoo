@@ -333,12 +333,14 @@ enum ReaderJS {
           }
           return JSON.stringify({ s: s, e: e, doc: location.pathname });
         },
-        // The start of the page it is partly on, as Readium's `snapCurrentPosition` rounds it; null when it stands on one.
+        // The start of the page Readium's script moves it to, null when it stands on one: the page it is partly on, or the
+        // last one once that is partly in view (`isInsideTheLastScreen`, left to right only).
         pageStartBehind: function () {
           const se = document.scrollingElement, v = se.clientWidth, x = Math.abs(se.scrollLeft);
           if (document.readyState !== "complete" || !v || se.scrollWidth <= v + 1) { return null; }
-          const page = Math.floor((x + 2) / v) * v;
-          return Math.abs(x - page) <= 2 ? null : page;
+          const page = Math.floor((x + 2) / v) * v, last = se.scrollWidth - v;
+          if (Math.abs(x - page) <= 2) { return null; }
+          return !rightToLeft() && x > last - v ? Math.floor((last + 2) / v) * v : page;
         },
         pageItBeganIn: function () {
           const se = document.scrollingElement, page = this.pageStartBehind();
