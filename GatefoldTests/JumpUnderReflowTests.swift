@@ -872,8 +872,11 @@ private final class HeldJumpPage: ReaderPage {
         #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
         #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
         #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
-        let kept = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
-        #expect(kept.totalProgression > 0, "the book was saved as at its start")
+        if found == .onAPageWithNoWords {
+            // With words, its place in the book is the page's own, and this page's places have none.
+            let kept = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+            #expect(kept.totalProgression > 0, "the book was saved as at its start")
+        }
     }
 
     nonisolated enum NeverShown: String, CaseIterable { case sentButStayed, foundTooLateOnTwoPages, foundUnderTheNextLayout }
