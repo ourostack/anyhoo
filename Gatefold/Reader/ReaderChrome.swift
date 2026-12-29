@@ -65,11 +65,13 @@ struct ReaderChrome: View {
                     // Half open, the bottom half lies on the table: its controls are one deck, floating over the
                     // page as glass and going with the rest, never an opaque panel cutting the page off (Ari,
                     // 2026-11-27).
-                    if layout.posture == .tabletop {
-                        TabletopDeck(model: model, showAppearance: $showAppearance, showContents: $showContents)
-                            .opacity(panelCoversBar ? 0 : 1)
-                    } else {
-                        bottomBar.opacity(panelCoversBar ? 0 : 1)
+                    // Under Your Page they are taken away, not made clear: glass still draws at no opacity.
+                    if !panelCoversBar {
+                        if layout.posture == .tabletop {
+                            TabletopDeck(model: model, showAppearance: $showAppearance, showContents: $showContents)
+                        } else {
+                            bottomBar
+                        }
                     }
                 }
         }
