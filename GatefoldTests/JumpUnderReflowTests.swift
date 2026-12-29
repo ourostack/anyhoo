@@ -569,7 +569,10 @@ private final class HeldJumpPage: ReaderPage {
         page.picked = PickedFound(p: 0.2, words: Self.pickedWords)
         let jump = Task { await model.follow(entry.link) }
         try await until { page.out == 1 }
-        if how == .leftTwice { await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving as it loads owed no place")) }
+        if how == .leftTwice {
+            await model.chosenEntryRead?.value
+            await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving as it loads owed no place"))
+        }
         page.land(naming: start)
         await jump.value
         await model.chosenEntryRead?.value
@@ -579,11 +582,7 @@ private final class HeldJumpPage: ReaderPage {
 
         await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving owed no place"))
         try #require(app.library.book(id)?.picked == nil, "setup: leaving kept the heading, so nothing is tested")
-        switch how {
-        case .pageKept:
-            page.screen = ScreenNow(path: file.href.string, scrollLeft: 1500, scrollWidth: 10_000, viewportWidth: 500)
-            model.linksPlaceGraceLooks = 2
-        case .spotReported, .leftTwice, .movedOn:
+        if how == .spotReported || how == .movedOn {
             let at = how == .movedOn ? 0.5 : 0.15
             let spot = file.copy(locations: { $0.progression = at })
             (page.currentLocation, page.firstWords) = (spot, at)
@@ -595,6 +594,9 @@ private final class HeldJumpPage: ReaderPage {
             #expect(app.library.book(id)?.picked == nil, "a reopen on one page would go back to a heading he has left")
             return
         }
+        // The page shows the heading, so the link's page is kept, as it is about two seconds after the link.
+        page.screen = ScreenNow(path: file.href.string, scrollLeft: 1500, scrollWidth: 10_000, viewportWidth: 500)
+        model.linksPlaceGraceLooks = 2
         try await until { app.library.book(id)?.picked != nil }
         let picked = try #require(app.library.book(id)?.picked, "a reopen on one page would show the page before the heading")
         #expect(picked.isBeside(app.library.book(id)?.locatorJSON))
