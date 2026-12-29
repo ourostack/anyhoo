@@ -88,7 +88,10 @@ struct ReaderChrome: View {
     static let panelWidth: CGFloat = 560
     /// Your Page is open over the foot's controls, whose lower edges alone would show under it. On a wide iPad they stand
     /// beside it, and stay.
-    private var panelCoversBar: Bool { showAppearance && screen.width < Self.panelWidth + 2 * (Self.barToolsWidth + 16) }
+    private var panelCoversBar: Bool {
+        let widest = model.hasPill && backInBar ? max(Self.barToolsWidth, backSize.width) : Self.barToolsWidth
+        return showAppearance && screen.width < Self.panelWidth + 2 * (widest + 16)
+    }
 
     /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
     /// reader ignores the safe area, so its layout can't read the camera's side: a phone over twice as wide as it is tall
