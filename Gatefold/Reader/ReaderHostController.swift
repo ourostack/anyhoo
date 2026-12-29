@@ -4933,6 +4933,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         await Self.onSpread { try await self.readAnchor(publish: false) }?.1
     }
 
+    /// True once the page's own script sees itself at the screen's place, `left` points from the chapter's start; false if
+    /// it doesn't within half a second.
+    private func pageSeesItself(at left: Double) async -> Bool {
+        guard let web = Self.webViewOnScreen(in: navigator.view) else { return false }
+        let x = navigator.settings.readingProgression == .rtl ? -left : left
+        return await pageCalls.ask("page sees itself on screen", web, ReaderJS.scrollComesBack,
+                                   arguments: ["x": x, "ms": 500], within: .milliseconds(1500)) { $0 as? Bool } ?? false
+    }
+
+    /// His page's words (`publish`) read a page away from the one the scroll view shows are read again once the page's
+    /// script hears of its move: WebKit can tell it late, and as a fold met a landing jump the next page's words were kept
+    /// as his place (anyhoo#1584). A script that never comes to the screen's place is not the one behind: a Cloud landing's
+    /// scroll view can stay on the page before until it is moved (gatefold#793), and its words stand. Not judged while a
+    /// page turns, or when the screen can't be read.
     /// `publish`: the page's heading and Contents entry become the running head's (not for a page still
     /// under a falling leaf, which isn't his page yet).
     private func readAnchor(publish: Bool = true) async throws -> (ReadingAnchor, Locator)? {
@@ -4946,6 +4960,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         struct Read: Decodable { var a: Found?; var g: Geometry? }
         let read = json.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(Read.self, from: $0) }
         let found = read?.a
+        if publish, let g = read?.g, let doc = g.doc, !isTurning, let screen = screenNow(), screen.down == nil,
+           (doc.removingPercentEncoding ?? doc) == screen.path, abs(g.w - screen.scrollWidth) < 1,
+           abs(abs(g.l) - screen.scrollLeft) > screen.viewportWidth / 2 {
+            let caughtUp = await pageSeesItself(at: screen.scrollLeft)
+            // A page he turned or moved as it waited has words of its own to read: these are the ones before.
+            let moved = screenNow().map { $0.path != screen.path || abs($0.scrollLeft - screen.scrollLeft) > 1 } ?? false
+            let outcome = isTurning ? "a turn began, no words taken" : caughtUp ? "the page sees itself there now, read again"
+                : moved ? "the screen moved, read again" : "the page never saw itself there, its words stand"
+            readerLog.notice("anchor: words read at \(abs(g.l), privacy: .public) pt as the screen showed \(screen.scrollLeft, privacy: .public) of \(screen.scrollWidth, privacy: .public) pt; \(outcome, privacy: .public)")
+            if isTurning { return nil }
+            if caughtUp || moved { throw SpreadChanged() }
+        }
         if publish {
             weakModel?.heading = found?.heading.map(ReaderJS.tidyHeading)
             weakModel?.contentsFragment = found?.contents
