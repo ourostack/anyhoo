@@ -12,7 +12,16 @@ final class FeelShelfUITests: XCTestCase {
     private var hinge: OuroDuoHinge?
     private var turned = false
 
-    private enum Posture: String { case closed, openPortrait = "open, portrait", openLandscape = "open, on its side" }
+    private enum Posture: String { case closed, openPortrait = "open, portrait", openLandscape = "open, on its side"
+        /// The hinge answers once it has asked, whether or not the Duo then opened or turned, so the window tells.
+        func isShown(in window: CGRect) -> Bool {
+            switch self {
+            case .closed: window.width < 600
+            case .openPortrait: window.width > window.height && window.height > 600
+            case .openLandscape: window.height > window.width && window.width > 600
+            }
+        }
+    }
 
     override func setUp() { continueAfterFailure = true }
 
@@ -57,17 +66,22 @@ final class FeelShelfUITests: XCTestCase {
         // The check means something only while a cover lies past the side, so look at that at the moment of the check, with
         // the row at rest: a row whose books all fit still bounces. The open Duo upright is just as wide as four covers and
         // their gaps, and the row rests only on whole covers, so there the fifth lies past the side entirely.
-        let window = app.windows.firstMatch.frame
+        var window = CGRect.zero
         let covers = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
         var frames: [CGRect] = [], still = 0
-        let pastTheSide = readsUntil {
+        let readyToCheck = readsUntil {
+            window = app.windows.firstMatch.frame
             let now = covers.allElementsBoundByIndex.filter(\.exists).map(\.frame)
             still = now == frames ? still + 1 : 0
             frames = now
-            return still >= 3 && now.contains { $0.maxX > window.maxX + 1 }
+            return still >= 3 && posture.isShown(in: window) && now.contains { $0.maxX > window.maxX + 1 }
         }
         print("FEEL: \(name) window \(window), Reading Now's covers \(frames) (\(posture.rawValue))")
-        guard pastTheSide else {
+        guard posture.isShown(in: window) else {
+            XCTFail("the Duo isn't \(posture.rawValue), so the shelf was not checked: window \(window)")
+            return
+        }
+        guard readyToCheck else {
             XCTFail("no Reading Now cover came to rest past the side (\(posture.rawValue)), so the shelf was not checked: window \(window), covers \(frames)")
             return
         }
