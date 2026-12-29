@@ -530,9 +530,13 @@ final class TrialUITests: XCTestCase {
     private func painted() -> [Int] {
         let image = XCUIScreen.main.screenshot().image, w = 80, h = 80
         var px = [UInt8](repeating: 0, count: w * h * 4)
-        guard let small = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image(actions: { _ in image.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }).cgImage,
-              let context = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
-        context.draw(small, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let small = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image(actions: { _ in image.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }).cgImage else { return [] }
+        let drawn = px.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(small, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return [] }
         var found: [Int: (n: Int, x: Int)] = [:]
         for y in 0..<h { for x in 0..<w {
             let i = (y * w + x) * 4, r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
