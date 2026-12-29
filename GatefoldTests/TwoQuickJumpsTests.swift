@@ -765,8 +765,9 @@ final class LateReportPage: ReaderPage {
 
     /// A layout change holds the first jump's place, he jumps again as it settles, and that jump is refused with its veil still
     /// up as the held place comes due. He is on the first one's page, and it is saved. `namedLate`: Readium names the page
-    /// before it a moment longer.
-    @Test(arguments: [false, true]) func aRefusedJumpStillVeiledAsTheHeldPlaceComesDueLeavesTheFirstsPlace(namedLate: Bool) async throws {
+    /// before it a moment longer, and the screen can be read to tell or not (`readable`).
+    @Test(arguments: [(false, true), (true, true), (true, false)])
+    func aRefusedJumpStillVeiledAsTheHeldPlaceComesDueLeavesTheFirstsPlace(namedLate: Bool, readable: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         beginReflow(o)
@@ -791,6 +792,7 @@ final class LateReportPage: ReaderPage {
         if namedLate {
             o.page.onScreen = first
             o.page.currentLocation = try o.place(14, 0.16)
+            o.page.answersPageRange = readable
         }
         o.page.releaseRange()
         if namedLate {
@@ -798,6 +800,7 @@ final class LateReportPage: ReaderPage {
             o.page.currentLocation = first
         }
         try await jump.value
+        if !readable { await o.reports(first) }
         try await o.expectSaved(first, "the page he is on wasn't kept")
     }
 
