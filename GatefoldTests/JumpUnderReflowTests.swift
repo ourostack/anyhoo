@@ -712,8 +712,10 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     nonisolated enum Found: String, CaseIterable {
-        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff, swipedOffBeforeItsSave, onAPageWithNoWords, whileThePageLeftAnswers
+        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff
+        case swipedOffBeforeItsSave, swipedIntoALoadingChapter, swipedToTheNextTwoPages, onAPageWithNoWords, whileThePageLeftAnswers
         case onThePageShown, afterHisTurn, afterATap, tooLate
+        var isSwipedOffFirst: Bool { [.swipedOffBeforeItsSave, .swipedIntoALoadingChapter, .swipedToTheNextTwoPages].contains(self) }
         var isGoneTo: Bool { ![.onThePageShown, .afterHisTurn, .afterATap, .tooLate].contains(self) }
     }
     /// He folds before the link's chapter can say where its heading is, and it can only once the restore has given way: the
@@ -723,7 +725,7 @@ private final class HeldJumpPage: ReaderPage {
         let (model, page, app) = try await open()
         defer { model.close() }
         model.lateHeadingLimit = found == .tooLate ? .zero : .seconds(30)
-        if [.thenSwipedOff, .swipedOffBeforeItsSave].contains(found) {
+        if found == .thenSwipedOff || found.isSwipedOffFirst {
             model.setPreferences { $0.pageTurn = .slide }
             model.reflowReportWindow = 0
         }
@@ -804,6 +806,7 @@ private final class HeldJumpPage: ReaderPage {
                 writing = true
                 while holds { try? await Task.sleep(for: .milliseconds(10)) }
             }
+            page.screen = ScreenNow(path: file.href.string, scrollLeft: 200, scrollWidth: 1000, viewportWidth: 100)
             model.noteInteraction()
             model.noteDrag()
             page.answerWords()
@@ -819,14 +822,19 @@ private final class HeldJumpPage: ReaderPage {
             #expect(savedPlace(app)?.locations.progression == 0.25, "the page he swiped to wasn't saved")
             return
         }
-        if found == .swipedOffBeforeItsSave {
+        if found.isSwipedOffFirst {
             page.holdWords = true
             try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
             try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
-            // The screen is on the next page, and Readium hasn't said so yet.
-            page.screen = ScreenNow(path: file.href.string, scrollLeft: 300, scrollWidth: 1000, viewportWidth: 100)
+            // The screen is on the next page, or can't be read as a chapter loads, and Readium hasn't said so yet.
+            page.screen = found == .swipedIntoALoadingChapter ? nil : ScreenNow(path: file.href.string, scrollLeft: 300, scrollWidth: 1000, viewportWidth: 100)
             model.noteInteraction()
             model.noteDrag()
+            if found == .swipedToTheNextTwoPages {
+                // Its words are the ones read.
+                page.showsTwoPages = true
+                page.currentLocation = file.copy(locations: { $0.progression = 0.3 })
+            }
             page.answerWords()
             try await Task.sleep(for: .milliseconds(300))
             #expect(savedPlace(app)?.locations.progression != 0.2, "the page he had swiped off was saved")
@@ -834,6 +842,11 @@ private final class HeldJumpPage: ReaderPage {
             await model.locationDidChange(file.copy(locations: { $0.progression = 0.3 }))
             try await Task.sleep(for: .milliseconds(300))
             #expect(savedPlace(app)?.locations.progression == 0.3, "the page he swiped to wasn't saved")
+            // Past the wait for a swipe that springs back.
+            try await Task.sleep(for: .seconds(2))
+            page.showsTwoPages = false
+            beginReflow(model)
+            #expect(startRestore(model)?.progression == 0.3, "the fold took him back to the heading he had swiped off")
             return
         }
         if found == .namedLate {

@@ -6805,7 +6805,7 @@ final class ReaderModel {
                     }
                     let shown = await page?.pageRange()
                     var isThere = shown?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
-                    guard shown != nil, pickedJump?.asked == wanted.asked, keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
+                    guard let shown, ContentsIndex.sameResource(shown.href, wanted.href), pickedJump?.asked == wanted.asked, keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
                     guard current() else { return pickedJump = nil }
                     if !isThere, isOwed {
                         isThere = await goToHeadingFoundLate(heading, fragment: fragment, wanted)
@@ -6868,14 +6868,24 @@ final class ReaderModel {
         guard current() else { return true }
         // With no words read, the heading's place needs its place in the book: saved without, the book is at its start.
         var here = landingRead(since: takenBefore, readium: shownLocator(heading, at: inFile))
-        // Swiped off it already, the page he goes to is the one to save, by its own report; one that springs back has none.
+        // Once he touches it, it is kept only while the screen shows the heading: swiped off, the page he goes to is saved by
+        // its own report, and no fold brings the heading back. One that springs back has no report, so it is waited for.
         let ends = ContinuousClock.now + .seconds(2)
-        while !isUntouched(since: picked), placeAsShown(naming: here) != nil {
-            guard ContinuousClock.now < ends else { return true }
+        while !isUntouched(since: picked), !screenShows(heading) {
+            guard ContinuousClock.now < ends else {
+                if hisJump?.count == picked.asked { hisJump = nil }
+                if jumpOnSpread?.count == picked.asked { jumpOnSpread = nil }
+                return false
+            }
             try? await Task.sleep(for: .milliseconds(50))
             guard current() else { return true }
         }
-        if isUntouched(since: picked), let shown = placeAsShown(naming: here) {
+        if !isUntouched(since: picked), !screenShows(here) {
+            // Its words were read on the page beside it, before the swipe sprang back.
+            here = shownLocator(heading, at: inFile)
+            keeper.userSettled(on: target)
+            anchorLocator = heading
+        } else if isUntouched(since: picked), let shown = placeAsShown(naming: here) {
             here = shown
             keeper.userSettled(on: ReadingAnchor(href: shown.href.string, progression: shown.locations.progression ?? 0, text: nil))
             anchorLocator = nil
