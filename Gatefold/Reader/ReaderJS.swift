@@ -373,7 +373,7 @@ enum ReaderJS {
         // Every place `quote` starts at in this resource, as `progressionOf`'s first one; null until the page has loaded.
         progressionsOf: function (quote) {
           if (document.readyState !== "complete") { return null; }
-          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+          const words = norm(quote).split(" ").slice(0, 8).map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); });
           if (!words.length || !words[0]) { return null; }
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           const nodes = []; let text = "";
@@ -437,7 +437,7 @@ enum ReaderJS {
             return null;
           };
           const pattern = function (words) {
-            return new RegExp(words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("\\s+"));
+            return new RegExp(words.map(function (w) { return w.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); }).join("\\s+"));
           };
           if (spec.id) {
             const p = window.gatefold.progressionOfId(spec.id);
