@@ -46,7 +46,7 @@ MARKS = [
     ("the hosted runner lost contact with GitHub", re.compile(r"The hosted runner lost communication with the server")),
     ("the runner's disk failed", re.compile(r"The runner's disk failed")),
     ("the simulator's runtime disk disappeared", re.compile(r"The simulator's runtime disk disappeared")),
-    # gatefold#695: ci-crashes.sh's line for a crash in Apple's AXBinaryMonitor on its own queue, with no app frame.
+    # gatefold#695: ci-crashes.sh's line for a crash in Apple's accessibility code on its own queue, with no app frame.
     ("Apple's accessibility code crashed", re.compile(r"Apple's accessibility code crashed, not the app")),
     # ci-within.py's line for a shard whose SpringBoard never went idle (main's run 47641022752, ipad-taps-rest).
     ("SpringBoard never went idle", re.compile(r"SpringBoard never went idle: \d+ of XCUITest's")),

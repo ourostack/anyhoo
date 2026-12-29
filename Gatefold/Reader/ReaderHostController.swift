@@ -6714,10 +6714,29 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return false
         }
         nonisolated(unsafe) let publication = publication
-        if let target = await publication.locate(link), jumpStarts(toward: target, losesLoadForTest: true) {
+        let target = await publication.locate(link), step = weakModel?.hisSteps
+        let atBreak = await placeAtBreak(target)
+        // He moved on or closed the book while the page was asked: sent now, this jump would land over that.
+        guard !closed, weakModel?.hisSteps == step else { return true }
+        if let target, jumpStarts(toward: target, losesLoadForTest: true) {
             return await reloadJump?.value ?? false
         }
+        if let atBreak { return await navigator.go(to: atBreak, options: .init(animated: false)) }
         return await navigator.go(to: link, options: .init(animated: false))
+    }
+
+    /// Where the words of `target`'s element are when a column break of ours parts them from its start, in the chapter on
+    /// screen (anyhoo#1601); nil otherwise. Readium goes to where the element starts, which is then the page before.
+    private func placeAtBreak(_ target: Locator?) async -> Locator? {
+        guard let target, let id = Self.anchorID(of: target), !closed,
+              navigator.currentLocation.map({ Self.fileName($0.href.string) }) == Self.fileName(target.href.string),
+              let web = navigator.viewIfLoaded.flatMap({ Self.webViewOnScreen(in: $0) }) else { return nil }
+        let place = await pageCalls.ask("break in a heading", web, ReaderJS.placeAtBreak, arguments: ["id": id], within: .seconds(1)) { answer -> Double? in
+            guard let found = answer as? [String: Any], let doc = found["doc"] as? String, let place = found["p"] as? Double,
+                  ScreenPageGeometry.document(doc, isChapter: target.href.string) else { return nil }
+            return place
+        }
+        return place.map { p in target.copy(locations: { $0 = .init(progression: p) }, text: { $0 = Locator.Text() }) }
     }
 
     // MARK: His jumps Readium refuses

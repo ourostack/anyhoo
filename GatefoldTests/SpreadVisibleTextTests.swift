@@ -100,6 +100,33 @@ struct SpreadVisibleTextTests {
         #expect(hidden == -1)
     }
 
+    /// anyhoo#1601: his words start the left page by a column break put in front of them. A heading is then where its title
+    /// is, past its picture and caption, not on the page before, where its box or its anchor still starts. What has words
+    /// before the break, or a picture outside a heading, keeps its start, and so does a picture that is itself asked for.
+    @Test(arguments: [
+        ("<h2 id=\"ch\">Chapter Seven.</h2>", true), ("<h2><a id=\"ch\"></a>Chapter Seven.</h2>", true),
+        ("<h2 id=\"ch\"><svg width=\"20\" height=\"30\"></svg><br><span class=\"caption\">His bow.</span><br>Chapter Seven.</h2>", true),
+        ("<h2><a id=\"ch\"></a><svg width=\"20\" height=\"30\"></svg><br><span class=\"caption\">His bow.</span><br>Chapter Seven.</h2>", true),
+        ("<h2><span id=\"ch\"><svg width=\"20\" height=\"30\"></svg></span><br>Chapter Seven.</h2>", false), ("<div id=\"ch\"><svg width=\"20\" height=\"30\"></svg><p>Chapter Seven.</p></div>", false),
+        ("<div id=\"ch\"><svg width=\"20\" height=\"30\"></svg></div><h2>Chapter Seven.</h2>", false), ("<div id=\"ch\"><p>before it</p><h2>Chapter Seven.</h2></div>", false),
+    ])
+    func aHeadingIsWhereItsTitleIsPastAColumnBreak(heading: String, atItsTitle: Bool) async throws {
+        let html = Self.html(columns: 2, picture: false, words: 200)
+            .replacingOccurrences(of: "<h2>Heading Nineteen.</h2>", with: "<p>\((0..<12).map { "lead\($0)" }.joined(separator: " "))</p>\(heading)")
+        let (window, web) = try await load(html, columns: 2)
+        defer { window.isHidden = true }
+        func place(_ script: String) async throws -> Double {
+            let answer = await eval(web, script)
+            return try #require(answer as? Double)
+        }
+        let start = try await place(ReaderJS.progressionOfId("ch"))
+        let broken = await eval(web, ReaderJS.pinToTop("Chapter Seven.")) as? Int
+        try #require(broken == 1, "setup: a break went in front of the title")
+        let found = try await place(ReaderJS.progressionOfId("ch")), title = try await place(ReaderJS.progressionOf("Chapter Seven."))
+        try #require(title > start + 0.01, "setup: the break moved the title to the next page")
+        #expect(abs(found - (atItsTitle ? title : start)) < 0.001, "it is at \(found); it began at \(start), its title is at \(title)")
+    }
+
     /// anyhoo#1565: where a place he picked is, and words that find it again. Of the same words in several places, the ones
     /// nearest; a heading whose words come earlier in the file is found by the paragraph after it.
     @Test func aPlaceHePickedIsFoundByItsElementOrItsWords() async throws {

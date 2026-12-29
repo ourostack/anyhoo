@@ -11,8 +11,6 @@ struct ReaderChrome: View {
     let model: ReaderModel
     let layout: ReaderLayout
     let screen: CGSize
-    /// The screen's own safe area: the reader ignores it, so nothing inside it can read it.
-    var screenSafeArea = EdgeInsets()
     /// What the system covers (the folded Duo's camera and status column), in the reader's points.
     var occlusions: [CGRect] = []
     var onClose: () -> Void
@@ -39,14 +37,14 @@ struct ReaderChrome: View {
             // band every page keeps clear of words at its foot (`pillBand`), so it never covers a line (gatefold#1225).
             Color.clear
                 .allowsHitTesting(false)
-                .ouroImmersiveControls(isPresented: !model.chromeVisible && model.pillUp && pillHasRoom, safeArea: screenSafeArea, occlusions: occlusions) {
+                .ouroImmersiveControls(isPresented: !model.chromeVisible && model.pillUp && pillHasRoom, safeArea: EdgeInsets(), occlusions: occlusions) {
                     EmptyView()
                 } bottom: {
                     backButton
                 }
             Color.clear
                 .allowsHitTesting(false)
-                .ouroImmersiveControls(isPresented: model.chromeVisible, safeArea: screenSafeArea, occlusions: occlusions) {
+                .ouroImmersiveControls(isPresented: model.chromeVisible, safeArea: EdgeInsets(), occlusions: occlusions) {
                     HStack(spacing: Self.topGap) {
                         GlassIconButton(systemName: "xmark", label: "Close Book", id: "reader.close", action: onClose)
                         Spacer(minLength: 0)
