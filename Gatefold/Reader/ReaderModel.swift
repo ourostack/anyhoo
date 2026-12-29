@@ -6803,9 +6803,10 @@ final class ReaderModel {
                         try? await Task.sleep(for: .milliseconds(160))
                         continue
                     }
-                    let shown = await page?.pageRange()
-                    var isThere = shown?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
-                    guard let shown, ContentsIndex.sameResource(shown.href, wanted.href), pickedJump?.asked == wanted.asked, keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
+                    let onScreen = await page?.pageRange()
+                    var isThere = onScreen?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
+                    guard let onScreen, ContentsIndex.sameResource(onScreen.href, wanted.href), pickedJump?.asked == wanted.asked,
+                          keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
                     guard current() else { return pickedJump = nil }
                     if !isThere, isOwed {
                         isThere = await goToHeadingFoundLate(heading, fragment: fragment, wanted)
