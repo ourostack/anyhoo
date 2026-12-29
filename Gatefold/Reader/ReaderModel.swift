@@ -6805,7 +6805,7 @@ final class ReaderModel {
                     }
                     let onScreen = await page?.pageRange()
                     var isThere = onScreen?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
-                    guard let onScreen, ContentsIndex.sameResource(onScreen.href, wanted.href), pickedJump?.asked == wanted.asked,
+                    guard onScreen.map({ ContentsIndex.sameResource($0.href, wanted.href) }) == true, pickedJump?.asked == wanted.asked,
                           keeper.reflowing == nil, reflowCount == layout else { last = nil; continue }
                     guard current() else { return pickedJump = nil }
                     if !isThere, isOwed {
