@@ -709,9 +709,9 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     nonisolated enum Found: String, CaseIterable {
-        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, thenSwipedOff
+        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff
         case onThePageShown, afterHisTurn, afterATap, tooLate
-        var isGoneTo: Bool { [.onAnotherPage, .namedLate, .beforeItsWordsAreTaken, .asTheLinkEnds, .thenSwipedOff].contains(self) }
+        var isGoneTo: Bool { [.onAnotherPage, .namedLate, .beforeItsWordsAreTaken, .asTheLinkEnds, .oldWordsReadLast, .thenSwipedOff].contains(self) }
     }
     /// He folds before the link's chapter can say where its heading is, and it can only once the restore has given way: the
     /// page goes on to the heading and is saved there, but not if it shows it already, once he has turned the page or tapped
@@ -720,6 +720,10 @@ private final class HeldJumpPage: ReaderPage {
         let (model, page, app) = try await open()
         defer { model.close() }
         model.lateHeadingLimit = found == .tooLate ? .zero : .seconds(30)
+        if found == .thenSwipedOff {
+            model.setPreferences { $0.pageTurn = .slide }
+            model.reflowReportWindow = 0
+        }
         let (entry, file) = try await entry(model, page)
         page.showsTwoPages = true
         let jump = Task { await model.follow(entry.link) }
@@ -736,14 +740,20 @@ private final class HeldJumpPage: ReaderPage {
         (page.landsAtOnce, page.namesLate) = (true, found == .namedLate)
         let sent = page.sent.count
         switch found {
-        case .asTheLinkEnds:
+        case .asTheLinkEnds, .oldWordsReadLast:
             // The link itself is still looking, and then its page's words are slow to be read.
             let reads = page.elementReads
             try await until { page.elementReads > reads + 1 }
-            page.holdWords = true
+            (page.holdWords, page.readsAsAsked) = (true, true)
             page.element = 0.2
+            try await until { !page.wordsHeld.isEmpty }
+            if found == .oldWordsReadLast { page.holdWords = false }
             try await until { page.sent.count > sent }
             #expect(page.sent.count > sent, "the page waited for its words before it went")
+            if found == .oldWordsReadLast {
+                try await until { savedPlace(app)?.locations.progression == 0.2 }
+                try #require(!page.wordsHeld.isEmpty, "setup: no read of the page before was still out")
+            }
             page.answerWords()
             await jump.value
         case .beforeItsWordsAreTaken:
@@ -777,11 +787,22 @@ private final class HeldJumpPage: ReaderPage {
             page.holdWords = true
             try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
             try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
+            var writing = false, holds = true
+            model.placeWriteWait = {
+                writing = true
+                while holds { try? await Task.sleep(for: .milliseconds(10)) }
+            }
             model.noteInteraction()
+            model.noteDrag()
             page.answerWords()
-            try await until { savedPlace(app)?.locations.progression == 0.2 }
+            try await until { writing }
+            try #require(writing, "setup: the heading's page wasn't being saved")
+            // Readium reports his swipe during that save.
             page.currentLocation = file.copy(locations: { $0.progression = 0.25 })
-            await model.locationDidChange(try #require(page.currentLocation))
+            let swipe = Task { await model.locationDidChange(file.copy(locations: { $0.progression = 0.25 })) }
+            try await Task.sleep(for: .milliseconds(100))
+            holds = false
+            await swipe.value
             try await until { savedPlace(app)?.locations.progression == 0.25 }
             #expect(savedPlace(app)?.locations.progression == 0.25, "the page he swiped to wasn't saved")
             return
@@ -797,12 +818,12 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
     }
 
-    nonisolated enum NeverShown: String, CaseIterable { case sentButStayed, foundTooLateOnTwoPages }
+    nonisolated enum NeverShown: String, CaseIterable { case sentButStayed, foundTooLateOnTwoPages, foundUnderTheNextLayout }
     /// The page never showed the heading, so no later layout change takes him there (anyhoo#1543).
     @Test(.timeLimit(.minutes(1)), arguments: NeverShown.allCases) func aHeadingThePageNeverShowedIsNotWhereTheNextFoldGoes(_ how: NeverShown) async throws {
         let (model, page, _) = try await open()
         defer { model.close() }
-        let tooLate = how == .foundTooLateOnTwoPages
+        let tooLate = how == .foundTooLateOnTwoPages, underTheNext = how == .foundUnderTheNextLayout
         model.lateHeadingLimit = tooLate ? .zero : .seconds(30)
         let (entry, file) = try await entry(model, page)
         page.showsTwoPages = tooLate
@@ -812,6 +833,21 @@ private final class HeldJumpPage: ReaderPage {
         try await until { model.hisJumpsBack == 1 }
         beginReflow(model)
         try #require(startRestore(model) == nil, "setup: the restore knew the heading's place")
+        if underTheNext {
+            // The words of the page it left him on are still being read as the next layout change begins.
+            page.holdWords = true
+            for _ in 0..<3 where page.wordsHeld.isEmpty { try await until { !page.wordsHeld.isEmpty } }
+            try #require(!page.wordsHeld.isEmpty, "setup: the page's words weren't being read")
+            beginReflow(model)
+            let reads = page.elementReads
+            page.element = 0.2
+            try await until { page.elementReads > reads + 1 }
+            try #require(page.elementReads > reads + 1, "setup: the heading wasn't looked for")
+            model.noteInteraction()
+            #expect(startRestore(model)?.progression != 0.2, "the restore took him to a heading he never saw")
+            page.answerWords()
+            return await jump.value
+        }
         await jump.value
         await model.captureAnchor()
         try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the layout left him on weren't taken")
