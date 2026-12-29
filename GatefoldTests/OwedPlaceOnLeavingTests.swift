@@ -801,6 +801,23 @@ final class UnreportedJumpPage: ReaderPage {
         #expect(isKept(file, app), "leaving after a touch kept the page before the link")
     }
 
+    /// A Contents entry whose heading isn't in its file opens at the file's start: leaving right away keeps that page, named
+    /// before the file was read for the heading or after (#1604).
+    @Test(arguments: [false, true]) func leavingAScrollModeContentsEntryWithNoHeadingKeepsItsFile(readFirst: Bool) async throws {
+        let (app, model, page) = try await open("no-heading-leave")
+        let (file, link) = try linkIntoAFile(model, "no-such-heading")
+        model.linksPlaceGraceLooks = .max
+        await follow(link, from: .contents, model)
+        if readFirst { await model.chosenEntryRead?.value }
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        await model.chosenEntryRead?.value
+        model.close()
+        for _ in 0..<80 where !isKept(file, app) { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(isKept(file, app), "leaving kept the page before the jump")
+    }
+
     /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own
     /// page is kept, not the link's. A leaf only held up is no turn yet: he is still on the link's page (#1561).
     @Test(arguments: ["turned", "inactive then turned", "swiped", "leaf held"]) func leavingAsHeMovesOffALinksPageKeepsHisPage(_ how: String) async throws {
