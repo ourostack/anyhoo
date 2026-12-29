@@ -665,15 +665,18 @@ final class LateReportPage: ReaderPage {
         }
     }
 
-    /// A Contents entry picked in Scroll before the open had placed it is back, and he turns the iPad before its page's words
-    /// are read: the page stays where the jump put it. The file's text puts the heading a little off (anyhoo#1604).
-    @Test func aRotationAsAContentsEntryLandsNeverMovesItToWhereTheTextPutsIt() async throws {
+    /// A Contents entry picked in Scroll, placed by the open already or not, is back, and he turns the iPad before its page's words
+    /// are read: the page stays where the jump put it. The file's text puts the heading a little off (anyhoo#1604, #1653).
+    @Test(arguments: [false, true]) func aRotationAsAContentsEntryLandsNeverMovesItToWhereTheTextPutsIt(placed: Bool) async throws {
         let o = try await open()
         defer { o.model.close() }
         o.model.setPreferences { $0.pageTurn = .scroll }
-        let (link, _, _) = try await link(to: .found, in: o)
+        let (link, file, _) = try await link(to: .found, in: o)
+        nonisolated(unsafe) let publication = o.publication
+        let positions = try await publication.positionsByReadingOrder().get()
+        let at = try #require(positions[file].first?.locations.totalProgression) + 0.002
         o.page.holds = true
-        let jump = Task { await o.model.go(to: TOCEntry(id: 905, title: "Partway", level: 0, link: link, progression: 0.4)) }
+        let jump = Task { await o.model.go(to: TOCEntry(id: 905, title: "Partway", level: 0, link: link, progression: placed ? at : 0.4, placedInFile: placed)) }
         try await o.untilHeld()
         await o.model.chosenEntryRead?.value
         o.page.holdsWords = true
