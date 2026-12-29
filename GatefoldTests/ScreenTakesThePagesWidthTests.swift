@@ -135,6 +135,32 @@ import WebKit
         }
     }
 
+    /// anyhoo#1608: a jump's landing brings the screen to the place the page's own script gives. That is the page the script
+    /// read, never the one before it.
+    @Test func theScreenIsBroughtToThePageTheScriptRead() async throws {
+        try await onALongChapter { host, scroll, pageWidth, place in
+            let viewport = Double(scroll.bounds.width)
+            try #require(await host.bringScreen(to: place), "setup: the screen came to the 7th screen")
+            let seventh = Double(scroll.contentOffset.x)
+            try #require(abs(seventh - 6 * viewport) < 1, "setup: the scroll view is on the 7th screen, at \(seventh) pt")
+            let model = try #require(host.weakModel)
+            var read: VisibleRange?
+            let deadline = ContinuousClock.now + .seconds(60)
+            while ContinuousClock.now < deadline {
+                read = await host.pageRange()
+                if let read, abs(read.start * pageWidth - seventh) < 5 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let range = try #require(read, "the script read the page")
+            try #require(abs(range.start * pageWidth - seventh) < 5, "setup: the script is on the 7th screen")
+            let edge = model.pageEdge(of: range)
+            scroll.contentOffset.x = 0
+            let came = await host.bringScreen(to: place.copy(locations: { $0.progression = edge }))
+            #expect(came, "the screen came")
+            #expect(abs(Double(scroll.contentOffset.x) - seventh) < 1, "the scroll view was put at \(scroll.contentOffset.x) pt, not on the script's page at \(seventh) pt")
+        }
+    }
+
     /// anyhoo#1608: he moves on while an earlier jump's landing waits for the page's width. The scroll view is his newest
     /// move's, and the landing leaves it alone.
     @Test func aLandingHeHasMovedOnFromNeverMovesTheScrollView() async throws {

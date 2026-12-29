@@ -1010,6 +1010,8 @@ enum ReaderJS {
     }
 
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
+    /// How far before the page's edge `pageRange` starts, in points.
+    static let pageRangeLead = 2.0
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
 
