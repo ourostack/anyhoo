@@ -5616,7 +5616,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     private weak var silentPageForTest: EPUBNavigatorViewController?
     /// Tests only: a load that stands still is left alone, so its fresh page never takes the slot a page is built again in.
-    var stalledLoadsStayForTest = false
+    var stalledLoadsStayForTest = LaunchOptions.stalledLoadsStay
     /// Tests: the page's "didn't load" message is up; and a load has stood still long enough for its page to say so.
     var loadMessageUpForTest: Bool { loadMessage?.superview != nil }
     var aLoadSaysItDidntForTest: Bool { stalledLoads.anySaysItDidntLoad }
@@ -5693,6 +5693,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .scroll:
             return false
         case .slide:
+            if slideWaitsForItsChapter {
+                readerLog.notice("turn: none in slide while the chapter loads")
+                return true
+            }
             turnInput = .tap
             isTurning = true
             Task {
@@ -6175,6 +6179,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         guard let model = weakModel else { return }
+        if model.pageTurn == .slide { return slidePanned(pan) }
         guard model.pageTurn == .curl || model.pageTurn == .fade else { return }
         let point = pan.location(in: view)
         switch pan.state {
@@ -6198,6 +6203,52 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         default:
             break
         }
+    }
+
+    /// In slide the swipe is Readium's own scrolling, and the reader takes only the two that scroll nothing: one under the
+    /// loading sign, which does nothing, and one on past the book's last page, which asks for the turn a tap asks for.
+    private func slidePanned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            slidePansPastTheEnd = !slideWaitsForItsChapter
+            if !slidePansPastTheEnd { readerLog.notice("swipe: none in slide while the chapter loads") }
+        case .ended:
+            // A long press that dragged out a selection: it had none when the drag began.
+            guard slidePansPastTheEnd, navigator.currentSelection == nil else { return }
+            let leftward = navigator.settings.readingProgression != .rtl
+            if PageSwipe.turns(forward: leftward, travel: pan.location(in: view).x - panTouchDown.x, velocity: pan.velocity(in: view).x,
+                               width: view.bounds.width, stillFor: (pan as? PagePan)?.stillBeforeLift ?? 0) {
+                readerLog.notice("swipe: past the last page in slide")
+                turn(forward: true)
+            }
+        default:
+            break
+        }
+    }
+    private var slidePansPastTheEnd = false
+
+    /// In slide, the page is under the loading sign. It has one blank screen, so a turn would go past the whole chapter
+    /// (anyhoo#1663). A page that says it didn't load holds nobody, nor does one whose load failed: Readium leaves its
+    /// spinner up with nothing more to come.
+    private var slideWaitsForItsChapter: Bool {
+        guard weakModel?.pageTurn == .slide, showsLoadingSign, fileThatDidntLoad == nil else { return false }
+        let web = Self.webViewOnScreen(in: navigator.view)
+        return !navigator.spreadLoads.contains { $0.webView === web && failedSpreads.contains($0.id) }
+    }
+
+    /// Nothing on screen can scroll any further forward: neither the chapter's pages nor Readium's row of chapters.
+    private var isAtTheBooksLastPage: Bool {
+        guard let web = Self.webViewOnScreen(in: navigator.view) else { return false }
+        let rtl = navigator.settings.readingProgression == .rtl
+        var view: UIView? = web.scrollView
+        while let now = view, now !== navigator.view {
+            if let scroll = now as? UIScrollView {
+                let left = rtl ? scroll.contentOffset.x : scroll.contentSize.width - scroll.bounds.width - scroll.contentOffset.x
+                if left > 1 { return false }
+            }
+            view = now.superview
+        }
+        return true
     }
 
     /// His drag of the page (curl or fade) begins at `point`; `finger`: where his finger is now.
@@ -6279,6 +6330,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is TouchNoticer { return true }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        if gestureRecognizer === pagePan, model.pageTurn == .slide {
+            // Any way he drags: once it fails, a drag begun up the page could still pull the next chapter in.
+            if slideWaitsForItsChapter { return true }
+            let v = pan.velocity(in: view)
+            let forward = (v.x < 0) == (navigator.settings.readingProgression != .rtl)
+            return forward && abs(v.x) > abs(v.y) * 1.2 && !isTurning && !pageEnded && !isZoomedIn
+                && navigator.currentSelection == nil && isAtTheBooksLastPage
+        }
         // Nor on a dead page (`turn(forward:dragBegunWaiting:)`): the touch has asked for its replacement.
         guard model.pageTurn == .curl || model.pageTurn == .fade, !isTurning, !pageEnded,
               TurnGate.dragBegins(holdingHisJump: refusedJumps.isHolding, veiled: veil != nil, jumpStarting: jumpStarting) else { return false }
@@ -6295,6 +6354,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return false
         }
         return true
+    }
+
+    /// In slide under the loading sign, Readium's scrolling waits for the reader's own pan, which takes the drag. Asked as
+    /// each finger goes down, so no swipe after the load is lost, as one would be to a pan switched off.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === pagePan && other is UIPanGestureRecognizer && other.view is UIScrollView
+            && other.view?.isDescendant(of: navigator.view) == true && slideWaitsForItsChapter
     }
 
     /// The glass's first finger lifted at `time`: if it was a long press, the page is asked whether it holds a selection,
@@ -8863,6 +8929,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The page's spreads Readium has shown (`SpreadLoadEvent.shown`): each one's load and its own move to the place
     /// are done. Kept by spread, as a spread is shown once.
     private var shownSpreads: Set<Int> = []
+    private var failedSpreads: Set<Int> = []
 
     /// The spread in view: the one whose web view most of the page shows, or, before one shows, the first laid out
     /// (Readium lays out the spread it goes to before its neighbours).
@@ -8918,6 +8985,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .began, .cleared, .terminated: shownSpreads.remove(load.id)
         default: break
         }
+        if event == .failed { failedSpreads.insert(load.id) }
+        if event == .began || event == .loaded || event == .cleared { failedSpreads.remove(load.id) }
         spreadWaiters.values.forEach { $0() }
         switch event {
         case .began, .shown, .spinnerStopped: break

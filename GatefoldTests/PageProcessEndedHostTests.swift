@@ -320,6 +320,36 @@ import WebKit
         #expect(rig.model.keptPlace?.href.string.hasSuffix(file) == true, "the place kept is in \(rig.model.keptPlace?.href.string ?? "nothing")")
     }
 
+    /// In slide a turn waits for the chapter in front to load. One whose load fails never will, and Readium leaves its
+    /// spinner up: his next turn leaves it (anyhoo#1663).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func inSlideATurnWaitsForAChapterUntilItsLoadFails() async throws {
+        let rig = try await LastResortHostTests.rig("slide-failed-load")
+        defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, page = host.navigator, file = "909196632077550380_1342-h-9.htm.html"
+        rig.model.setPreferences { $0.pageTurn = .slide }
+        host.stalledLoadsStayForTest = true
+        func inFront() -> WKWebView? { ReaderHostController.webViewOnScreen(in: page.view) }
+        BookOpener.holdStylesheets()
+        Task { await rig.model.go(to: rig.entry) }
+        var guardEnds = ContinuousClock.now + .seconds(60)
+        while rig.model.jumpsPastTheVeil == 0 || host.jumpUnderWay || inFront()?.url?.lastPathComponent != file || !host.showsLoadingSign,
+              ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        let web = try #require(inFront(), "setup: a chapter is in front")
+        try #require(web.url?.lastPathComponent == file && host.showsLoadingSign, "setup: his chapter is in front, still loading")
+
+        _ = host.turn(forward: true)
+        try await Task.sleep(for: .seconds(3))
+        #expect(inFront() === web, "a turn went past the chapter while it loaded, to \(inFront()?.url?.lastPathComponent ?? "nothing")")
+
+        web.stopLoading()
+        try await Task.sleep(for: .seconds(1))
+        try #require(inFront() === web && host.showsLoadingSign, "setup: the failed chapter is in front, its spinner still up")
+        _ = host.turn(forward: true)
+        guardEnds = ContinuousClock.now + .seconds(20)
+        while inFront() === web, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(inFront() !== web, "a turn never left the chapter whose load failed")
+    }
+
     /// The page goes silent in a layout change; his jump lands on it, and he turns a page. The words there can't be taken
     /// until the layout is done, so his anchor is still the place he jumped from: the page built again isn't there.
     @Test(.timeLimit(.minutes(5)), .noPageCount) func aSilentPageIsBuiltAgainWhereHeTurnedToAfterAJump() async throws {
