@@ -6704,13 +6704,19 @@ final class ReaderModel {
         back = nil
         await awaitedJumpEnded(move)
         let placed = await placeLink(link, jump: asked)
+        func lookForHeading() {
+            // A newer link's heading is the one to find.
+            guard hisSteps == asked, moves == move else { return }
+            guard let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return pickedJump = nil }
+            pickedJump = PickedJump(what: .element(fragment), href: link.url().removingFragment().string, asked: asked, move: move, turns: turns, inputs: inputs)
+            Task { [weak self] in await self?.findPicked() }
+        }
+        // A restore gave way to it: the page may have to go on to the heading, before words that can be slow to be read.
+        let gaveWay = restoreGaveWayToJump?.count == asked
+        if gaveWay { lookForHeading() }
         // He can go Back meanwhile, before this read or during it: the page is Back's by then.
         if moves == move { await captureAnchor(ifStill: { self.moves == move }) }
-        // A newer link's heading is the one to find. Placed only after a restore gave way to it, the page isn't there yet.
-        guard !placed || restoreGaveWayToJump?.count == asked, hisSteps == asked, moves == move else { return }
-        guard let fragment = link.url().fragment?.removingPercentEncoding, !fragment.isEmpty else { return pickedJump = nil }
-        pickedJump = PickedJump(what: .element(fragment), href: link.url().removingFragment().string, asked: asked, move: move, turns: turns, inputs: inputs)
-        Task { [weak self] in await self?.findPicked() }
+        if !gaveWay, !placed || restoreGaveWayToJump?.count == asked { lookForHeading() }
     }
 
     /// A link's heading, a search result or a highlight, still to be found in its file (`findPicked`).
@@ -6771,7 +6777,13 @@ final class ReaderModel {
             // Under a layout change with his words already taken, it is read again once that is over.
             if let found, keeper.reflowing == nil || hisNewestJump != nil {
                 let heading = Locator(href: here.href, mediaType: here.mediaType, locations: .init(progression: found))
-                if case let .element(fragment) = wanted.what, isOwed, keeper.reflowing == nil {
+                if case let .element(fragment) = wanted.what, restoreGaveWayToJump?.count == wanted.asked {
+                    guard keeper.reflowing == nil else {
+                        // Touched or late, a layout change doesn't take him there either.
+                        guard isOwed else { return pickedJump = nil }
+                        pickedJump = nil
+                        return hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
+                    }
                     // Just laid out again, the page can still be settling: two reads agree before it moves.
                     let laidOut = await page?.inItsColumns() != false, agrees = last.map { abs($0 - found) < 0.001 } == true
                     last = laidOut ? found : nil
@@ -6779,16 +6791,16 @@ final class ReaderModel {
                         try? await Task.sleep(for: .milliseconds(160))
                         continue
                     }
-                    let shown = await page?.pageRange()
+                    var isThere = await page?.pageRange()?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) == true
                     guard pickedJump?.asked == wanted.asked, keeper.reflowing == nil else { continue }
                     guard current() else { return pickedJump = nil }
-                    // Its words not taken yet, a restore starting meanwhile puts back the heading.
-                    hisJumpIsBack(wanted.asked, went: true, at: heading, fragment: fragment)
-                    if isOwed, shown?.contains(ReadingAnchor(href: here.href.string, progression: found, text: nil)) != true {
-                        pickedJump = nil
-                        await goToHeadingFoundLate(heading, wanted)
+                    if !isThere, isOwed {
+                        isThere = await goToHeadingFoundLate(heading, fragment: fragment, wanted)
+                        // A layout change that began meanwhile looks for it again.
+                        guard pickedJump?.asked == wanted.asked, keeper.reflowing == nil else { continue }
                     }
-                    guard current(), page?.showsTwoPages == true else { return pickedJump = nil }
+                    // Off his screen, it is kept neither for one page nor for the next layout change.
+                    guard isThere, current(), page?.showsTwoPages == true || hisNewestJump != nil else { return pickedJump = nil }
                 }
                 if hisNewestJump != nil, case let .element(fragment) = wanted.what {
                     pickedJump = nil
@@ -6814,42 +6826,51 @@ final class ReaderModel {
     }
 
     /// The same jump, sent on to its heading, and its page kept with its words. Readium can name the page he left a moment
-    /// longer, so the place is the page's own.
-    private func goToHeadingFoundLate(_ heading: Locator, _ picked: PickedJump) async {
-        guard let until = restoreGaveWayToJump?.until, let inFile = heading.locations.progression else { return }
+    /// longer, so the place is the page's own. The screen is read, never moved, once it is there: a swipe of his can come
+    /// before any report of it. True once the page has shown it.
+    private func goToHeadingFoundLate(_ heading: Locator, fragment: String, _ picked: PickedJump) async -> Bool {
+        guard let until = restoreGaveWayToJump?.until, let inFile = heading.locations.progression else { return false }
         func current() -> Bool { moves == picked.move && hisSteps == picked.asked && !isClosed && keeper.reflowing == nil }
         readerLog.notice("reflow: the heading his link named is found once the layout is over; gone to at \(Self.placeTag(heading), privacy: .public)")
         let target = ReadingAnchor(href: heading.href.string, progression: inFile, text: nil)
         let landed = await JumpLanding.land(
             target: target,
-            go: { [weak self] in
-                guard let self, await self.page?.go(correcting: heading) == true else { return false }
-                // Until its words are read, a layout change puts back this page, not the one he was sent on from.
-                if current() {
-                    self.keeper.userSettled(on: target)
-                    self.anchorLocator = heading
-                }
-                return true
-            },
+            go: { [weak self] in await self?.page?.go(correcting: heading) == true },
             visible: { [weak self] in await self?.page?.pageRange() },
             reported: { [weak self] in self?.reportOrScreen(heading) },
             stillWanted: { [weak self] in current() && self?.isUntouched(since: picked) == true && ContinuousClock.now < until },
             loading: { [weak self] in self?.page?.isLoadingChapter == true },
             beat: jumpBeat)
         // Touched or late since, the page may have gone all the same: then it is where he is.
-        if !landed, await page?.pageRange()?.contains(target) != true { return }
-        guard current() else { return }
+        if !landed, await page?.pageRange()?.contains(target) != true { return false }
+        guard current() else { return false }
+        // Until its words are read, a layout change puts back this page, not the one he was sent on from.
+        keeper.userSettled(on: target)
+        anchorLocator = heading
+        hisJumpIsBack(picked.asked, went: true, at: heading, fragment: fragment)
         let takenBefore = anchorsTaken
         await captureAnchor(ifStill: current)
-        guard current() else { return }
-        let read = landingRead(since: takenBefore, readium: heading)
-        let onScreen = await landingOnScreen(read, move: picked.move, his: picked.asked)
-        guard current() else { return }
+        guard current() else { return true }
+        var here = landingRead(since: takenBefore, readium: heading)
+        if isUntouched(since: picked), let shown = placeAsShown(naming: here) {
+            here = shown
+            keeper.userSettled(on: ReadingAnchor(href: shown.href.string, progression: shown.locations.progression ?? 0, text: nil))
+            anchorLocator = nil
+        }
+        // A touch since is his next page's, whose report is still to come: this page's save doesn't use it up.
+        let touches = touchesSinceLocation, drags = dragsSinceLocation
         layoutOnly = false
         recordingOwedMove = picked.move
-        await locationDidChange(onScreen ?? read, hisMove: true)
+        await locationDidChange(here, hisMove: true)
         recordingOwedMove = nil
-        if current(), !touchedSinceLocation { layoutOnly = true }
+        guard current() else { return true }
+        if touches > 0 {
+            touchesSinceLocation += touches
+            dragsSinceLocation += drags
+        } else if !touchedSinceLocation {
+            layoutOnly = true
+        }
+        return true
     }
 
     private func isInFile(of picked: PickedJump, _ l: Locator) -> Bool {
@@ -6902,6 +6923,9 @@ final class ReaderModel {
             // A chapter only just loaded can still be settling: two reads agree.
             if let found, !waited || last.map({ abs($0 - found) < 0.001 }) == true {
                 let place = Locator(href: file, mediaType: link.mediaType ?? .xhtml, locations: .init(progression: found))
+                // After a restore gave way to it the page can be another than its heading's (`findPicked` goes on to it).
+                if restoreGaveWayToJump?.count == count,
+                   await page?.pageRange()?.contains(ReadingAnchor(href: file.string, progression: found, text: nil)) != true { return true }
                 hisJumpIsBack(count, went: true, at: place, fragment: fragment)
                 return true
             }
