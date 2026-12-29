@@ -3736,8 +3736,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             while current(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
             return
         }
-        await standOnAPage()
-        guard current() else { return }
+        let wasBetween = await pageItBeganIn() != nil
         var visible = await laidOutRange(within: .seconds(3), stillWanted: current)
         reflowStage(visible?.text == nil ? "laid out (no text)" : "laid out", generation: generation)
         await notePageAgainstReport("restore laid out", read: visible)
@@ -3748,7 +3747,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if placingGeneration == generation { placingGeneration = -1 }
         guard current() else { return }
         await beforeRestoreJudgesForTest?()
-        if await standOnAPage(), let now = await visibleRange() { visible = now }
+        // Between two pages, he is judged by the whole one Readium's script will put him on. Moved there only when it holds
+        // his place: WebKit can put a page scrolled twice in a row back at the first place for a moment, long enough for
+        // that page's words to be taken as his.
+        let whole = await pageItBeganIn()
+        var offHisPlace: ReadingAnchor?
+        if let whole, let anchor = model.keeper.anchor {
+            var at: Double? = anchor.progression
+            if let text = anchor.text, anchor.href == whole.href { at = await progression(of: text) }
+            if let at, !whole.contains(ReadingAnchor(href: anchor.href, progression: at, text: nil)) { offHisPlace = anchor }
+        }
+        guard current() else { return }
+        if offHisPlace != nil {
+            readerLog.notice("restore: the page is between two pages of the new layout, and the one it began in is off his place")
+        } else if whole != nil ? await standOnAPage() : wasBetween, let now = await visibleRange() {
+            visible = now
+        }
         guard current() else { return }
         // A place with no words is judged by the page's own columns, both ends, as a bare one is below: Readium can still
         // name the page from before the turn, and a range from there to this page's end held a heading pages back.
@@ -3757,8 +3771,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         var after = visible
         var action = visible.map { model.keeper.reflowDidSettle(visible: $0) } ?? RestoreAction.none
-        if let visible, let anchor = model.keeper.anchor, anchor.text == nil {
-            let own = await ownRange(visible.text)
+        if let offHisPlace {
+            action = .jump(offHisPlace)
+        } else if let visible, let anchor = model.keeper.anchor, anchor.text == nil {
+            var own = whole
+            if own == nil { own = await ownRange(visible.text) }
             guard current() else { return }
             action = own.map { model.keeper.reflowDidSettle(visible: $0) } ?? .jump(anchor)
             if let own { after = own }
@@ -4015,14 +4032,27 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// A layout change leaves the page at its old offset, between two pages of the new layout, until Readium's script
     /// moves it back to the start of the page it is partly on. Judged in between, a page can hold his place and then lose
-    /// it (anyhoo#1636: his chapter's heading, a spread on), so Readium's move is made first. True when the page moved.
-    @discardableResult
+    /// it (anyhoo#1636: his chapter's heading, a spread on). The page it is partly on, without moving; nil when it stands
+    /// on a page, and while he turns or drags it.
+    private func pageItBeganIn() async -> VisibleRange? {
+        guard !isFixedLayout, pagesRunAcross else { return nil }
+        return await Self.onSpread { () async throws -> VisibleRange? in
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            guard !self.isUnderHisHand, let location = self.currentLocation,
+                  let json = try await navigator.answer(ReaderJS.pageItBeganIn) as? String else { return nil }
+            struct Found: Decodable { var s: Double; var e: Double; var doc: String }
+            guard let found = try? JSONDecoder().decode(Found.self, from: Data(json.utf8)),
+                  ScreenPageGeometry.document(found.doc, isChapter: location.href.string) else { return nil }
+            return VisibleRange(href: location.href.string, start: found.s, end: max(found.s, found.e))
+        }
+    }
+
+    /// Makes Readium's move to that page first. True when the page moved.
     private func standOnAPage() async -> Bool {
-        guard !isFixedLayout, pagesRunAcross else { return false }
         let moved = await Self.onSpread { () async throws -> Int? in
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
-            // A page he is turning or dragging is between two pages on its way.
             guard !self.isUnderHisHand else { return nil }
             return (try await navigator.answer(ReaderJS.standOnAPage) as? NSNumber)?.intValue
         }

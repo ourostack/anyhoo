@@ -333,11 +333,22 @@ enum ReaderJS {
           }
           return JSON.stringify({ s: s, e: e, doc: location.pathname });
         },
-        standOnAPage: function () {
+        // The start of the page it is partly on, as Readium's `snapCurrentPosition` rounds it; null when it stands on one.
+        pageStartBehind: function () {
           const se = document.scrollingElement, v = se.clientWidth, x = Math.abs(se.scrollLeft);
-          if (document.readyState !== "complete" || !v || se.scrollWidth <= v + 1) { return 0; }
+          if (document.readyState !== "complete" || !v || se.scrollWidth <= v + 1) { return null; }
           const page = Math.floor((x + 2) / v) * v;
-          if (Math.abs(x - page) <= 2) { return 0; }
+          return Math.abs(x - page) <= 2 ? null : page;
+        },
+        pageItBeganIn: function () {
+          const se = document.scrollingElement, page = this.pageStartBehind();
+          if (page === null) { return null; }
+          return JSON.stringify({ s: Math.max(0, (page - 2) / se.scrollWidth),
+                                  e: Math.min(1, (page + se.clientWidth) / se.scrollWidth), doc: location.pathname });
+        },
+        standOnAPage: function () {
+          const se = document.scrollingElement, page = this.pageStartBehind();
+          if (page === null) { return 0; }
           se.scrollLeft = se.scrollLeft < 0 ? -page : page;
           return 1;
         },
@@ -1025,7 +1036,9 @@ enum ReaderJS {
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
-    /// 1 when the page was between two pages and is now on the one it began in, as Readium's `snapCurrentPosition` puts it.
+    /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
+    static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"
+    /// 1 when the page was between two pages and is now on the one it began in.
     static let standOnAPage = "window.gatefold ? window.gatefold.standOnAPage() : null"
 
     /// Readium's script reports where the page is on each scroll (`progressionChanged`); a scroll event with no scroll

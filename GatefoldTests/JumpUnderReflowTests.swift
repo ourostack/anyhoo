@@ -1815,11 +1815,13 @@ private final class HeldJumpPage: ReaderPage {
 
     /// anyhoo#1636: the old layout's offset, carried over, left the page between two spreads with the heading on it. The
     /// restore took that for his place, and Readium then moved the page to the spread before. The page is put there each
-    /// time a restore judges it, so he must still end on a whole page with the heading on it.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [[upright, narrow], [narrow, upright]])
-    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize]) async throws {
+    /// time a restore judges it, so he must still end on a whole page with the heading on it. Put `ahead` of the heading's
+    /// page, its first move off there is put back for 300 ms, as WebKit does with a page scrolled twice in a row: seen
+    /// still between the pages, the heading was taken for his page's, and he ended on the page before (run 52515230044).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [[upright, narrow], [narrow, upright]], [true, false])
+    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize], ahead: Bool) async throws {
         struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
-        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))")
+        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))-\(ahead)")
         let model = rig.model, host = rig.host
         defer { host.beforeRestoreJudgesForTest = nil; model.close(); rig.window.isHidden = true }
         func turn(to size: CGSize) {
@@ -1842,7 +1844,24 @@ private final class HeldJumpPage: ReaderPage {
               const h = document.getElementById("pgepubid00295"), se = document.scrollingElement, v = se.clientWidth;
               if (!h || !v) { return null; }
               const heading = h.getBoundingClientRect().left + se.scrollLeft;
-              se.scrollLeft = Math.floor((heading + 1) / v) * v - v / 10;
+              delete se.scrollLeft;
+              se.scrollLeft = Math.floor((heading + 1) / v) * v + v * \(ahead ? -0.1 : 0.04);
+              if (\(ahead)) {
+                const at = se.scrollLeft, own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft");
+                let putBack = false;
+                Object.defineProperty(se, "scrollLeft", {
+                  configurable: true,
+                  get: function () { return own.get.call(this); },
+                  set: function (x) {
+                    const between = own.get.call(this) === at;
+                    own.set.call(this, x);
+                    if (putBack || !between) { return; }
+                    putBack = true;
+                    own.set.call(this, at);
+                    setTimeout(() => { if (own.get.call(this) === at) { own.set.call(this, x); } }, 300);
+                  },
+                });
+              }
               return JSON.stringify({ x: se.scrollLeft, heading: heading, v: v });
             })()
             """
