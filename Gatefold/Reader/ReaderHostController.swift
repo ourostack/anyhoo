@@ -8919,13 +8919,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The page in view says it didn't load while its load's reload stood still past both waits, in place of Readium's
     /// spinner: a turn waiting on that spinner then lands. Any other page has no message. Its Try again loads the
-    /// chapter afresh in a new page (`tryAgain`). A page the last resort showed has none: its words are on the screen,
-    /// though its load never ended (gatefold#1620).
+    /// chapter afresh in a new page (`tryAgain`). A page the last resort showed has none once its document is in it: its
+    /// words are on the screen, though its load never ended (gatefold#1620). One whose document never came is blank, and
+    /// keeps the message.
     private func showLoadMessageIfDue() {
         let web = navigator.viewIfLoaded.flatMap { Self.webViewOnScreen(in: $0) }
         guard !tryingAgain, let web,
               let due = navigator.spreadLoads.first(where: {
-                  $0.webView === web && !$0.isLoaded && stalledLoads.saysItDidntLoad($0.id) && !chapterLoads.wasShownAsItStands($0.id)
+                  $0.webView === web && !$0.isLoaded && stalledLoads.saysItDidntLoad($0.id)
+                      && !($0.committed == true && chapterLoads.wasShownAsItStands($0.id))
               }) else {
             hideLoadMessage()
             return

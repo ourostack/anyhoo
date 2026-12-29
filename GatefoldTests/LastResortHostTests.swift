@@ -522,6 +522,29 @@ import WebKit
         #expect(!host.loadMessageUpForTest, "\"This page didn't load\" came up over words he was reading")
     }
 
+    /// The chapter's document never comes, so the page the last resort shows is blank: it keeps the message and its Try
+    /// again (gatefold#1620).
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func aBlankPageTheLastResortShowedKeepsTheMessage() async throws {
+        let rig = try await Self.rig("last-resort-blank")
+        BookOpener.unansweredChapterForTest.withLock { $0 = Self.chapterFile }
+        defer {
+            BookOpener.unansweredChapterForTest.withLock { $0 = nil }
+            rig.model.close()
+            rig.window.isHidden = true
+        }
+        let host = rig.host
+        host.reloadFailsForTest = true
+        Task { await rig.model.go(to: rig.entry) }
+        let shown = await Self.waitFor(150) { host.lastResortShown != nil }
+        try #require(shown, "the last resort showed the page within 150 s; screen \(host.screenForTest)")
+        let web = try #require(host.webOnScreenForTest, "a page is on screen")
+        let load = try #require(host.navigator.spreadLoads.first { $0.webView === web }, "the page has a load")
+        try #require(load.committed == false, "the chapter's document came after all, so this shows nothing")
+        let said = await Self.waitFor(40) { host.aLoadSaysItDidntForTest }
+        try #require(said, "the load's wait for the message ran out within 40 s")
+        #expect(host.loadMessageUpForTest, "a blank page says nothing, with no Try again")
+    }
+
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
     /// Contents jump to another chapter goes by a reload: that chapter's words show, and he is never stuck in the one.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func fromTheLastResortsPageAJumpToAnotherChapterShowsIt() async throws {
