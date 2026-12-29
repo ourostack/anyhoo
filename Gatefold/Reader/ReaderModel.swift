@@ -2176,17 +2176,18 @@ final class ReaderModel {
         return earlier.contains { ContentsIndex.sameResource($0.href, href) && abs(($0.progression ?? -1) - at) < abs(target - at) }
     }
 
-    /// `l` is the page he followed a link from, laid out anew at another boundary (anyhoo#1502). It starts at or before the
-    /// place he left, and either that place is nearer it than the link's spot, or, with the spot not read, is on its screen.
-    /// The link's own page never fits, unless it is that same page: ahead it starts past the place, behind it is nearer the spot.
+    /// `l` is the page he followed a link from, laid out anew at another boundary (anyhoo#1502): the place he left is on the
+    /// screen that starts there. The link's spot, when read from the file's text, can only say it isn't: that can be far off.
+    /// The link's own page fits only within a screen before the place he left, and is looked at again once the link is back.
     private func holds(_ l: Locator, thePlaceHeLeft from: Locator) -> Bool {
         guard ContentsIndex.sameResource(l.href.string, from.href.string), let at = l.locations.progression,
-              let left = from.locations.progression, at <= left else { return false }
-        if let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression { return left - at < abs(spot - at) }
-        guard let screen = page?.screenNow() ?? page?.screenAsItIs(),
+              let left = from.locations.progression, at <= left,
+              let screen = page?.screenNow() ?? page?.screenAsItIs(),
               ScreenPageGeometry.document(screen.path, isChapter: l.href.string) else { return false }
         let (shown, length) = screen.down.map { ($0.viewport, $0.length) } ?? (screen.viewportWidth, screen.scrollWidth)
-        return length > 0 && left < at + shown / length
+        guard length > 0, left < at + shown / length else { return false }
+        guard let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression else { return true }
+        return left - at < abs(spot - at)
     }
 
     /// Readium names two facing pages of a fixed layout by the first one's file: `l` names those, and `href` is the other.
