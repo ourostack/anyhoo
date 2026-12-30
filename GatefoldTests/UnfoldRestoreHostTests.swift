@@ -953,17 +953,17 @@ import WebKit
     }
 
     enum AfterTheReport: CaseIterable {
-        case rests, restsAfterOverlappingReads, restsOnASecondPage, dragsOn, finishesTheSwipe, finishesFromLess, springsBack
+        case rests, restsAfterOverlappingReads, restsAfterAnEarlierRead, restsOnASecondPage, dragsOn, finishesTheSwipe, finishesFromLess, springsBack
         var first: CGFloat {
             switch self {
-            case .rests, .restsAfterOverlappingReads, .restsOnASecondPage, .dragsOn: 1
+            case .rests, .restsAfterOverlappingReads, .restsAfterAnEarlierRead, .restsOnASecondPage, .dragsOn: 1
             case .finishesTheSwipe, .springsBack: 0.6
             case .finishesFromLess: 0.4
             }
         }
         var then: CGFloat {
             switch self {
-            case .rests, .restsAfterOverlappingReads, .restsOnASecondPage: 0
+            case .rests, .restsAfterOverlappingReads, .restsAfterAnEarlierRead, .restsOnASecondPage: 0
             case .dragsOn: 1
             case .finishesTheSwipe: 0.4
             case .finishesFromLess: 0.6
@@ -1000,18 +1000,21 @@ import WebKit
         var his = try #require(model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines))
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false }
-        if after == .restsOnASecondPage || after == .restsAfterOverlappingReads {
+        if [.restsOnASecondPage, .restsAfterOverlappingReads, .restsAfterAnEarlierRead].contains(after) {
             let first = his
             host.fingerDragsForTest(across: width)
             try await Task.sleep(for: .milliseconds(300))
+            let earlier = after == .restsAfterAnEarlierRead ? host.hisPlaceIsBeingRead() : nil
             async let one: ReadingAnchor? = model.captureAnchor()
             async let other: ReadingAnchor? = after == .restsAfterOverlappingReads ? model.captureAnchor() : nil
             let taken = await (one, other)
-            try #require(taken.0 != nil && (after == .restsOnASecondPage || taken.1 != nil), "setup: the second page's words were taken")
+            try #require(taken.0 != nil && (after != .restsAfterOverlappingReads || taken.1 != nil), "setup: the second page's words were taken")
             his = try #require(model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines))
             try #require(!his.contains(first), "setup: they are the second page's")
+            // Its answer came last, and found those words on the screen.
+            earlier?(false)
         }
-        let rests = after == .rests || after == .restsOnASecondPage || after == .restsAfterOverlappingReads
+        let rests = after.then == 0
         if rests { try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back") }
         if after == .dragsOn { host.fingerDragsForTest(across: width) }
         try await Task.sleep(for: .milliseconds(200))
@@ -1146,6 +1149,10 @@ import WebKit
         if springsBack {
             let holds = await Self.waitFor(20) { await Self.screenShows(words, host) == true }
             #expect(holds, "his words are back on the screen")
+            try await Task.sleep(for: .seconds(2))
+            #expect(model.keeper.anchor?.text?.contains(words) == true, "and are still his place")
+            let stay = await Self.screenShows(words, host)
+            #expect(stay == true, "and stay there")
         } else {
             try await Task.sleep(for: .seconds(4))
             #expect(abs(scroll.contentOffset.x - (start - width)) < 2, "the page he went to stays")

@@ -2947,6 +2947,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             for drag in hisDrags {
                 measure(drag)
                 drag.place = drag.way
+                drag.found = drag.way
                 drag.reflows += 1
                 drag.finger = fingerWatch.at
                 drag.spent = 0
@@ -4311,6 +4312,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var way = Way()
         /// `way` where his place was last read. Set, never subtracted: reads of one page can overlap.
         var place = Way()
+        /// `way` as the drag began, or as the last reflow did.
+        var found = Way()
         var went: Double { way.along - place.along }
         var elsewhere: Bool { way.leaps != place.leaps }
         /// The reflows that began during it.
@@ -4349,20 +4352,31 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// (`newWords` false), still on such a screen, are on the page he is counted from, and all of the swipe still counts.
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? {
         let rightToLeft = navigator.settings.readingProgression == .rtl
-        let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, held: HisDrag.Way, reflows: Int) in
+        let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, turnsPages: Bool, reflows: Int) in
             measure(drag)
-            var place = drag.way, held = drag.way
+            var place = drag.way, turnsPages = false
             if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
                 let pages = drag.went / page.screen
                 place.along = drag.place.along + (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen
-                held = drag.place
+                turnsPages = true
             }
-            return (drag, place, held, drag.reflows)
+            return (drag, place, turnsPages, drag.reflows)
         }
         // A reflow begun since has put the count at nothing already.
         return { newWords in
-            for read in reached where read.drag.reflows == read.reflows { read.drag.place = newWords ? read.place : read.held }
+            for read in reached where read.drag.reflows == read.reflows && (newWords || !read.turnsPages) { read.drag.place = read.place }
         }
+    }
+
+    /// His drags since the last reflow, and the last of them alone, left the page where his hand found it: a page elsewhere
+    /// on the screen is a layout's. False when nothing was measured.
+    var hisDragsSprangBack: Bool {
+        guard let page = pageAlong(), let last = hisDrags.last else { return false }
+        for drag in hisDrags { measure(drag) }
+        func small(_ drags: [HisDrag]) -> Bool {
+            drags.allSatisfy { $0.way.leaps == $0.found.leaps } && abs(drags.reduce(0) { $0 + $1.way.along - $1.found.along }) < page.leastMove
+        }
+        return small([last]) && small(hisDrags)
     }
 
     /// Counts how far the page went since it was last looked at, if his hand moved it. While his finger is down the page

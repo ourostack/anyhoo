@@ -39,6 +39,8 @@ protocol ReaderPage: AnyObject {
     /// The page's words are about to be read as his place: called once they are, it counts his drags from there.
     /// `newWords`: false when the words he already had are still on it.
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)?
+    /// His drags left the page where his hand found it: a page elsewhere on the screen is a layout's.
+    var hisDragsSprangBack: Bool { get }
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -182,6 +184,7 @@ extension ReaderPage {
     var dragMark: Int { 0 }
     var dragMarkForALook: Int { dragMark }
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? { nil }
+    var hisDragsSprangBack: Bool { false }
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }

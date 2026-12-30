@@ -4755,12 +4755,13 @@ final class ReaderModel {
         }
     }
 
-    /// Whether the screen shows he swiped to `locator`: his words (`kept`) off it, and the page on it holds that place.
+    /// Whether the screen shows he swiped to `locator`: his words (`kept`) off it, the page on it holds that place, and his
+    /// hand brought it: a layout can put a page there that he let spring back from.
     private func showsHeSwiped(to locator: Locator, from before: Locator, kept: ReadingAnchor?) async -> Bool {
         // Measured before and after its text is read: a page the layout moves between the two reads would answer for two pages.
         let place = ReadingAnchor(href: locator.href.string, progression: locator.locations.progression ?? 0, text: nil)
         guard await page?.pageRange()?.contains(place) == true, let shown = await page?.visibleRange(),
-              await page?.pageRange()?.contains(place) == true else { return false }
+              await page?.pageRange()?.contains(place) == true, page?.hisDragsSprangBack != true else { return false }
         // Looked for in the text itself: Readium can name the next chapter with his words still on screen. With no words
         // to look for (a cover, a picture), only another file tells: the layout moves a page within its own.
         switch kept.map({ shown.verdict(for: ReadingAnchor(href: shown.href, progression: $0.progression, text: $0.text)) }) ?? .wordless {
