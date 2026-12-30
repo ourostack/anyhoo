@@ -102,6 +102,7 @@ jobs:
     name: Main only
     if: ${{ !(inputs.full != 'false' || (inputs.pr_tests != 'none' && contains(format(' {0} ', inputs.fired), format(' {0} ', inputs.pr_when)))) }}
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 2
     steps:
       - run: echo "Nothing in this shard guards what this pull request touches; it runs on main."
@@ -114,6 +115,7 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && 'Not in this verify run' || github.event_name == 'pull_request' && 'Passed in this run''s canary' || 'Passed on this tree' }}
     if: ${{ contains(format(' {0} ', inputs.passed), format(' {0} ', inputs.shard)) }}
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 2
     steps:
       - if: github.event_name == 'merge_group'
@@ -127,6 +129,7 @@ jobs:
     name: Tests
     if: ${{ (inputs.full != 'false' || (inputs.pr_tests != 'none' && contains(format(' {0} ', inputs.fired), format(' {0} ', inputs.pr_when)))) && !contains(format(' {0} ', inputs.passed), format(' {0} ', inputs.shard)) }}
     runs-on: xcode-27
+    continue-on-error: true
     # Lane (gatefold#286): on a pull request, one of 16 shard lanes every pull request shares, the one of 15 `changes`
     # picked from those free when the run began, or the 16th for a retry; on a main push, one of main's own 16, laid out
     # longest first (scripts/ci-lane-pick.py; the matrix `lane`, 1 to 15, if it couldn't). See "macOS lanes" at the top

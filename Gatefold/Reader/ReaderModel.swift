@@ -4900,9 +4900,6 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(linkInsideFile?.move == moves ? linkInsideFile?.from : jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore) && !leavesTouches
-        let onArrival = Arrival(touches: touchesMade, drags: dragsMade)
-        let spendsOnArrival = touchSpends
-        if touchesBefore == nil, !leavesTouches { newestArrival = onArrival }
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
         if swipeReported { swipesReported += 1 }
@@ -4997,19 +4994,17 @@ final class ReaderModel {
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.
             guard moves == judgedMove else { return noteOvertaken(locator) }
-            // His touch, though a report before this one, slower to read its words, has spent it meanwhile.
-            let touched = touchedSinceLocation || (touchedAtReport && touchSpends != spendsOnArrival)
             // No turn, no jump and no swipe since the last report, and his words are still the first on
             // screen: the layout moved Readium's page boundary (page numbers coming on, a number taking
             // the "Counting pages…" slot), not the reader. His page, its words and its place stay.
-            if !hisMove, !touched, noMoveOfOursOnArrival, let held, held.text != nil,
+            if !hisMove, !touchedSinceLocation, noMoveOfOursOnArrival, let held, held.text != nil,
                keeper.anchor?.text == held.text {
                 keeper.userSettled(on: held)
                 anchorLocator = heldLocator
                 layoutReport = true
                 readerLog.notice("location from the layout; his words still on screen, anchor and place kept")
             }
-            if touched, !hasMoved {
+            if touchedSinceLocation, !hasMoved {
                 if let opened = openedLocation {
                     if opened.href != locator.href || opened.locations.progression != locator.locations.progression { hasMoved = true }
                 } else {
@@ -5028,11 +5023,7 @@ final class ReaderModel {
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
         // A page of ours saved with his next swipe already begun: that swipe's own report, perhaps during this save, needs it.
-        if touchesBefore != nil, !leavesTouches {
-            touchesSinceLocation = laterTouches(than: touchesBefore)
-        } else if !leavesTouches {
-            spendTouches(madeBefore: onArrival)
-        }
+        if !leavesTouches { touchesSinceLocation = laterTouches(than: touchesBefore) }
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
@@ -5076,9 +5067,7 @@ final class ReaderModel {
         // its words found the move not yet kept, and both wrote (build 20's loop saved two places for one
         // jump, 0.3 s apart, from one reader).
         // So did a page named under his hand, once the page his hand left has been named: that one is his place.
-        // Nor is a page he has since swiped on from, once the next one is saved (anyhoo#1686).
         let keptMeanwhile = (moves == recordedMoves && !hisMove && !touchedAtReport && !leaveWriting) || pagesHisHandLeft != self.pagesHisHandLeft
-            || (!hisMove && !leaving && report < newestSwipeSaved)
         // Not a later swipe's, whose own words are still being read.
         if let swipe = swipeUnkept, swipe.report == report || (swipe.report < report && hasMoved && readerMoved) { swipeUnkept = nil }
         guard hasMoved, readerMoved, !keptMeanwhile, !fromLayout, !isWarming else {
@@ -5095,7 +5084,6 @@ final class ReaderModel {
         let asGiven = asGiven ?? hisMove
         // Kept as of now, before any further wait.
         recordedMoves = moves
-        if swipeReported { newestSwipeSaved = max(newestSwipeSaved, report) }
         // The page a hung jump was asked from: that jump's move is still to be kept, and it can land before this is written.
         if let pageMove {
             recordedMoves = pageMove
@@ -5376,46 +5364,8 @@ final class ReaderModel {
     @ObservationIgnored private var touchesMade = 0
     /// Those not reported yet that he made once `touchesMade` was `count`; none without one.
     private func laterTouches(than count: Int?) -> Int { count.map { min(touchesSinceLocation, touchesMade - $0) } ?? 0 }
-    /// His touches and drags so far, as a report arrived.
-    private struct Arrival { let touches: Int, drags: Int }
-    /// Of the newest report to take his touches in: one still reading its words has them, though an older report ends first.
-    @ObservationIgnored private var newestArrival: Arrival?
-    /// How many reports have spent his touches.
-    @ObservationIgnored private var touchSpends = 0
-    /// A report has taken in the touches made before it arrived. A swipe begun while its words were read is the next
-    /// report's (anyhoo#1686). A touch that hasn't dragged the page moves nothing, so it goes; its drag, if one comes,
-    /// counts it again (`countDrag`).
-    private func spendTouches(madeBefore arrival: Arrival) {
-        guard touchedSinceLocation else { return }
-        touchSpends += 1
-        let newest = newestArrival ?? arrival
-        let laterDrags = dragsWaiting.filter { $0 > max(arrival.drags, newest.drags) }
-        guard dragMovesThePage, !laterDrags.isEmpty else {
-            touchesSinceLocation = 0
-            touchLetGo = true
-            return
-        }
-        // A finger already resting on the page as the report arrived can begin its drag after it.
-        touchesSinceLocation = max(laterTouches(than: max(arrival.touches, newest.touches)), 1)
-        dragsWaiting = laterDrags
-    }
-    /// The newest report of a swipe or a scroll of his whose page has been saved: an older one, slower to read its words, saves none.
-    @ObservationIgnored private var newestSwipeSaved = 0
     /// Drags on the page since the last location report: a touch without one is a tap.
-    private var dragsSinceLocation: Int {
-        get { dragsWaiting.count }
-        set {
-            dragsWaiting = Array(dragsWaiting.prefix(max(0, newValue)))
-            while dragsWaiting.count < newValue {
-                dragsMade += 1
-                dragsWaiting.append(dragsMade)
-            }
-        }
-    }
-    /// Each of those by its number, oldest first: a drag that sprang back is taken off the end.
-    @ObservationIgnored private var dragsWaiting: [Int] = []
-    /// Every drag counted there, never cleared.
-    @ObservationIgnored private var dragsMade = 0
+    @ObservationIgnored private var dragsSinceLocation = 0
     /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).
     @ObservationIgnored private var touchLetGo = false
     /// His last touch came just after a reflow settled, while its reports still come: judged by when he touched, for the
