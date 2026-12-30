@@ -1,10 +1,9 @@
 name: Released fixes trial (scratch, never merged)
-# For anyhoo#1668: the fixes in TestFlight build 150, tried on the commit it was made from (e03d97de) and on build 149's
-# (dcd97dbd), the last without them. Each job says which commit its app is. Always ends green; the verdict is in each
-# job's step summary and artifact.
+# For anyhoo#1678: the fixes in TestFlight build 151 (de1a2a0e), tried beside build 150 (e03d97de), the last without them.
+# Always ends green; the verdict is in each job's step summary and artifact.
 on:
   push:
-    branches: ["probe/released-150-1668"]
+    branches: ["probe/released-151-1678"]
 permissions:
   contents: read
   actions: read
@@ -14,7 +13,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.build }}
-    outputs: { b149: "${{ steps.built.outputs.b149 }}", b150: "${{ steps.built.outputs.b150 }}" }
+    outputs: { b150: "${{ steps.built.outputs.b150 }}", b151: "${{ steps.built.outputs.b151 }}" }
     runs-on: xcode-27
     timeout-minutes: 90
     continue-on-error: true
@@ -22,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
           - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56 }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -71,18 +70,14 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: quick, tests: "testQuick test345 testBar", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: quick, tests: "testQuick test345 testBar", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: closing, tests: "testClosing testPictures", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: closing, tests: "testClosing testPictures", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: turning, tests: "testTurning", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: turning, tests: "testTurning", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: folding, tests: "testFolding testBarDuo", device: "iPhone Duo", ouro: v1.23.0, hinge: true }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: folding, tests: "testFolding testBarDuo", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: given-up, tests: "testGivenUp testRightHand testUnsaved", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: given-up, tests: "testGivenUp testRightHand testUnsaved", device: "iPad Pro 13-inch" }
-          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: duo-right, tests: "testRightHandFolded testUnsavedFolded", device: "iPhone Duo", ouro: v1.23.0, hinge: true }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: duo-right, tests: "testRightHandFolded testUnsavedFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: launch, tests: "test1615 test1502", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: launch, tests: "test1615 test1502", device: "iPad Pro 13-inch" }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: slide, tests: "test1609 test1620", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: slide, tests: "test1609 test1620", device: "iPad Pro 13-inch" }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: landing, tests: "test1584", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: landing, tests: "test1584", device: "iPad Pro 13-inch" }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: duo, tests: "test1584Folded test1609Folded test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: duo, tests: "test1584Folded test1609Folded test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -148,7 +143,7 @@ jobs:
           { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"
             echo '```'; cat "$RUNNER_TEMP/which.txt"; echo; grep -h " SUMMARY " "$UI"; echo '```'
             echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$UI" | grep -v " SUMMARY "; echo '```'
-            echo "In the reader's log, swipes taken for a scroll while the page lays out (#345):"; echo '```'; grep -h "a scroll of his while it lays out" "$RUNNER_TEMP/logs/reader.log" | cut -c1-220 | head -80; echo '```'; } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+          } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

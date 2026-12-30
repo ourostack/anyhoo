@@ -17,6 +17,17 @@ import WebKit
     static weak var model: ReaderModel?
     /// A jump to a place loses its chapter's load too (`patch.py`), from the first `do place` on.
     static var losesPlaceLoads = false
+    private static var rise: TrialRise?
+    /// Main is held this long between a reopen asking for its reader and UIKit getting it (`patch.py`), as a busy launch does.
+    static var reopenStall: Double? {
+        let s = UserDefaults.standard.double(forKey: "TrialReopenStall")
+        return s > 0 ? s : nil
+    }
+    static func hold(_ seconds: Double) async {
+        block(seconds)
+        try? await Task.sleep(for: .milliseconds(500))
+    }
+    private static func block(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
     private static var file = ""
     private static var settledAt = Date.distantPast, sizedAt = Date.distantPast
     private static var settles = 0, sizes = 0, lifts = 0
@@ -24,7 +35,7 @@ import WebKit
     static func start() {
         guard let path = UserDefaults.standard.string(forKey: "TrialCmd") else { return }
         file = path
-        watch(); watchTouches(); watchLayout()
+        watch(); watchTouches(); watchLayout(); rise = TrialRise(file + ".moved")
         Task { @MainActor in
             while true {
                 if let said = try? String(contentsOfFile: path, encoding: .utf8), !said.isEmpty {
@@ -140,7 +151,7 @@ import WebKit
         Task { @MainActor in
             for step in steps {
                 if let wait = Int(step) { try? await Task.sleep(for: .milliseconds(wait)); continue }
-                let did = act(step)
+                let did = step == "window" ? turnWindow() : act(step)
                 readerLog.notice("TRIAL: \(step, privacy: .public): \(did, privacy: .public)")
             }
             try? "done".write(toFile: file + ".armed", atomically: true, encoding: .utf8)
@@ -325,5 +336,31 @@ import WebKit
             if seen { pids.insert(p) }
         }
         return "ended \(pids.filter { kill($0, SIGKILL) == 0 }.count) of \(pids.count)"
+    }
+}
+
+/// How far from its place the reader is drawn as it comes up: every frame from launch, by what is on the screen
+/// (the presentation layer), not by where it is going.
+@MainActor final class TrialRise: NSObject {
+    private let path: String
+    private var link: CADisplayLink?
+    private var most = 0.0, frames = 0, moving = 0
+    init(_ path: String) {
+        self.path = path
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(frame))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+    @objc private func frame() {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window, let view = window.rootViewController?.presentedViewController?.viewIfLoaded, view.window != nil,
+              let drawn = view.layer.presentation(), let place = window.layer.presentation() else { return }
+        let off = abs(Double(drawn.convert(drawn.bounds, to: place).minY))
+        frames += 1
+        if off > 1 { moving += 1 }
+        most = max(most, off)
+        if frames % 20 == 0 { try? "\(Int(most)) points at most, \(moving) of \(frames) frames away from its place".write(toFile: path, atomically: true, encoding: .utf8) }
+        if frames >= 300 { link?.invalidate(); link = nil }
     }
 }

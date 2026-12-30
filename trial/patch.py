@@ -29,5 +29,16 @@ sub("Gatefold/Reader/ReaderHostController.swift", r"^        if losesLoadForTest
     "        if losesLoadForTest || TrialCmd.losesPlaceLoads, loseNextChapterLoad || (LaunchOptions.isUITest && LaunchOptions.loseChapterLoad), !chapterLoadLost {")
 # A whole iPad page of the made-up book's long words is read, not its first 2400 letters.
 sub(M, r"String\(text\.prefix\(2400\)\)", "String(text.prefix(12000))")
+# A reopen's reader can be held back as a busy launch does, the same way in both builds: asked for, main held, then given to UIKit.
+G = "Gatefold/App/GatefoldApp.swift"
+sub(G, r"^    @State private var reader: ReaderModel\?$", "@@\n    @State private var trialHeld = false")
+g = open(G).read()
+olds = [".fullScreenCover(item: $reader) { model in", ".fullScreenCover(item: readerHeldBack ? .constant(nil) : $reader) { model in"]
+assert sum(g.count(o) for o in olds) == 1, "the reader's cover"
+for o in olds: g = g.replace(o, ".fullScreenCover(item: trialHeld ? .constant(nil) : $reader) { model in")
+open(G, "w").write(g)
+sub(G, r"^                    withTransaction\(still\) \{ reader = model \}$", """                    trialHeld = TrialCmd.reopenStall != nil
+@@
+                    if let stall = TrialCmd.reopenStall { Task { await TrialCmd.hold(stall); trialHeld = false } }""")
 open("Gatefold/App/TrialHooks.swift", "w").write(open(os.path.join(here, "TrialHooks.swift")).read())
 subprocess.run([sys.executable, "-I", os.path.join(here, "books.py"), "Gatefold/Resources/SampleBooks"], check=True)
