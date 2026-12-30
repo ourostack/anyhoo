@@ -2378,9 +2378,10 @@ jobs:
         run: |
           set -o pipefail
           # One worker, so no simulator clone: the tests run side by side inside the one test process.
+          ( while :; do echo "$(date -u +%H:%M:%S) $(top -l 2 -n 6 -s 5 -o cpu -stats command,cpu | tail -r | awk '/^COMMAND/{exit} NF{printf "%s ",$0";"}') | $(top -l 2 -n 0 -s 1 | grep 'CPU usage' | tail -1) | $(uptime | sed 's/.*averages*: //') | $(memory_pressure | tail -1)"; sleep 4; done > "$RUNNER_TEMP/launch-check-cpu.txt" 2>&1 ) &
           python3 -I scripts/ci-within.py --until "$STEP_UNTIL" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
             -destination "$DESTINATION" \
-            -only-testing:GatefoldTests -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
+            -only-testing:GatefoldTests -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
             -resultBundlePath "$RUNNER_TEMP/unit.xcresult" 2>&1 | tee "$RUNNER_TEMP/unit.log" | tail -200
       - name: The app launches with no XCTest, opens a book and doesn't crash
         # A pull request runs no UI shard, so this is its one launch of the app: the way Real unfold launches it
@@ -2434,6 +2435,7 @@ jobs:
           retention-days: ${{ job.status != 'failure' && 3 || 0 }} # 0: the repository's default
           path: |
             ${{ runner.temp }}/unit.log
+            ${{ runner.temp }}/launch-check-cpu.txt
             ${{ runner.temp }}/launch-check
       - uses: actions/upload-artifact@v4
         # The result bundle only when the job did not pass: it is large (gatefold#127).
