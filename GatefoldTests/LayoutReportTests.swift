@@ -71,7 +71,7 @@ final class DriftingPage: ReaderPage {
     /// Whether each of those looks may place his words as a restore does.
     var placingLooks: [Bool] = []
     /// Runs during such a look, with what the page asks before each move of its own.
-    var duringLook: ((@MainActor () -> Bool) -> Void)?
+    var duringLook: ((@escaping @MainActor () -> Bool) -> Void)?
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         lookedForWords.append(anchor)
         placingLooks.append(placing)
@@ -1358,6 +1358,7 @@ final class DriftingPage: ReaderPage {
         #expect(turned([(1300, .moving, 1), (1800, .off, 1), (1700, .moving, 2), (900, .off, 2), (900, .off, 2)]), "he turned on and back")
         #expect(turned([(1400, .resting, 0), (1600, .moving, 1), (1800, .off, 1), (1800, .off, 1)]), "he turned from between two pages, where the layout had left him")
         #expect(!turned([(910, .resting, 0), (1100, .moving, 1), (900, .off, 1), (900, .off, 1)]), "nudged by the layout, and back")
+        #expect(!turned([(910, .resting, 0), (1300, .moving, 1), (1010, .off, 1), (1010, .off, 1)]), "nudged twice, and back")
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(900), hand: .resting, drags: 0)
         #expect(crossed.turned(endingAt: at(900, in: next)), "into the next chapter")
@@ -1379,6 +1380,7 @@ final class DriftingPage: ReaderPage {
         let rest = ReaderHostController.PageStand(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, 900, 0, 10800, 900])
         let landed = ReaderHostController.PageStand(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, 1800, 0, 10800, 900])
         #expect(!landed.isGoingBack(to: rest, last: at(1800)), "its chapter grew, and the page he turned to stayed")
+        #expect(landed.shift(from: at(900)) == at(1800).shift(from: at(900)), "a longer chapter is no nearer and no further")
     }
 
     /// The layout moves his page away and he swipes back to it: a page turned, though it is where the first look found it (anyhoo#1688).
@@ -1483,7 +1485,9 @@ final class DriftingPage: ReaderPage {
 
         var mark = f.model.markBeforeADrag()
         var asked: [Bool] = []
+        var look: (@MainActor () -> Bool)?
         f.page.duringLook = { stillWanted in
+            look = stillWanted
             asked.append(stillWanted())
             // His finger is down before it moves anything.
             f.model.noteInteraction()
@@ -1503,6 +1507,7 @@ final class DriftingPage: ReaderPage {
             f.page.beforeAnchor = { for _ in 0..<200 where !wordsRead { try? await Task.sleep(for: .milliseconds(25)) } }
             await layoutNames(0.6)
             try #require(f.model.keeper.anchor == anchor && !f.model.touchedSinceLocation, "setup: his swipe isn't waiting for its words")
+            #expect(look?() == false, "the look for his words from before his swipe goes on over its page")
             mark = f.model.markBeforeADrag()
             f.model.noteInteraction()
             f.model.noteDrag()

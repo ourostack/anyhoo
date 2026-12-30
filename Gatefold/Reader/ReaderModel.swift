@@ -3725,13 +3725,13 @@ final class ReaderModel {
     func lookAgainInNewColumns() async {
         guard let anchor = keeper.anchor, anchor.text != nil, !isClosed, keeper.reflowing == nil else { return }
         if let jump = hisNewestJump, !jump.isBack, leftAPageUnread(jump) { return }
-        let movesNow = moves
+        let movesNow = moves, swipes = swipesReported
         let reflow = reflowCount
         wordsOwed = nil
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return !self.isClosed && self.moves == movesNow && self.keeper.reflowing == nil && self.reflowCount == reflow
-                && !self.givesWayToHisHand(anchor, afterRestore: true) && !self.touchedSinceLocation
+            return !self.isClosed && self.moves == movesNow && self.swipesReported == swipes && self.keeper.reflowing == nil
+                && self.reflowCount == reflow && !self.givesWayToHisHand(anchor, afterRestore: true) && !self.touchedSinceLocation
         }
         let moved = await page?.keepWordsOnPage(anchor, placing: true, stillWanted: stillWanted)
         guard stillWanted() else { return }
@@ -3749,11 +3749,12 @@ final class ReaderModel {
         wordsOwed = nil
         guard !givesWayToHisHand(anchor, afterRestore: afterRestore) else { return }
         if counts { landingChecks += 1 }
-        let movesNow = moves
+        let movesNow = moves, swipes = swipesReported
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            // Words no longer his anchor (the landing guard set his place in their stead) are not put back.
-            return !self.isClosed && self.moves == movesNow && (afterRestore || !self.hasMoved)
+            // Words no longer his anchor (the landing guard set his place in their stead) are not put back, nor are those
+            // from before a swipe whose own words are still being read.
+            return !self.isClosed && self.moves == movesNow && self.swipesReported == swipes && (afterRestore || !self.hasMoved)
                 && self.keeper.reflowing == nil && self.keeper.anchor == anchor
                 && !self.givesWayToHisHand(anchor, afterRestore: afterRestore) && !self.touchedSinceLocation
         }

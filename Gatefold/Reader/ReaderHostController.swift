@@ -4324,12 +4324,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func grown(as other: PageStand) -> PageStand { PageStand(web: web, numbers: Array(numbers.prefix(6) + other.numbers.dropFirst(6))) }
         /// Half a page or more from `other`, or in another chapter: a page turned, where less is a page on its way or nudged by the layout.
         func isAnotherPage(than other: PageStand) -> Bool {
-            web != other.web || abs((numbers[4] - numbers[0]) - (other.numbers[4] - other.numbers[0])) >= other.numbers[2] / 2 - 1
+            shift(from: other) >= other.numbers[2] / 2 - 1
+        }
+        /// How far along the page is from `other`, whatever the chapter's length; infinite in another chapter.
+        func shift(from other: PageStand) -> CGFloat {
+            web == other.web ? abs((numbers[4] - numbers[0]) - (other.numbers[4] - other.numbers[0])) : .infinity
         }
         /// Turned to from `start`. The layout can leave a page between two, and a swipe from there lands less than half a page on.
         func isTurned(from start: PageStand) -> Bool {
             if isAnotherPage(than: start) { return true }
-            return !start.isWholePage(asAt: start) && abs(numbers[4] - start.numbers[4]) >= start.numbers[2] / 10
+            let x = start.numbers[4], width = start.numbers[2]
+            return abs(x - (x / width).rounded() * width) >= width / 10 && shift(from: start) >= width / 10
         }
         /// How far the page has moved from `other`; infinite when another page is on screen.
         func distance(from other: PageStand) -> CGFloat {
@@ -4577,7 +4582,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 } else if let stand = self.pageStand() {
                     // Let go of past half a page, it can still be on its way back.
                     if let start, !self.isFingerOnThePage {
-                        let goesOn = lastOff.map { stand.distance(from: start) > $0.distance(from: start) } == true
+                        let goesOn = lastOff.map { stand.shift(from: start) > $0.shift(from: start) } == true
                         if stand.isAnotherPage(than: start), goesOn || !underHisHand { return model.countADragHeldThroughATurn() }
                         lastOff = stand
                     }
