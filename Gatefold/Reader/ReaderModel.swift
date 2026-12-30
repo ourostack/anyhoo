@@ -4890,7 +4890,9 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(linkInsideFile?.move == moves ? linkInsideFile?.from : jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore) && !leavesTouches
-        let touchesOnArrival = touchesMade, dragsOnArrival = dragsMade
+        let onArrival = Arrival(touches: touchesMade, drags: dragsMade, screen: page?.screenNow())
+        let spendsOnArrival = touchSpends
+        if touchesBefore == nil, !leavesTouches { newestArrival = onArrival }
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
         if swipeReported { swipesReported += 1 }
@@ -4985,17 +4987,19 @@ final class ReaderModel {
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.
             guard moves == judgedMove else { return noteOvertaken(locator) }
+            // His touch, though a report before this one, slower to read its words, has spent it meanwhile.
+            let touched = touchedSinceLocation || (touchedAtReport && touchSpends != spendsOnArrival)
             // No turn, no jump and no swipe since the last report, and his words are still the first on
             // screen: the layout moved Readium's page boundary (page numbers coming on, a number taking
             // the "Counting pages…" slot), not the reader. His page, its words and its place stay.
-            if !hisMove, !touchedSinceLocation, noMoveOfOursOnArrival, let held, held.text != nil,
+            if !hisMove, !touched, noMoveOfOursOnArrival, let held, held.text != nil,
                keeper.anchor?.text == held.text {
                 keeper.userSettled(on: held)
                 anchorLocator = heldLocator
                 layoutReport = true
                 readerLog.notice("location from the layout; his words still on screen, anchor and place kept")
             }
-            if touchedSinceLocation, !hasMoved {
+            if touched, !hasMoved {
                 if let opened = openedLocation {
                     if opened.href != locator.href || opened.locations.progression != locator.locations.progression { hasMoved = true }
                 } else {
@@ -5017,7 +5021,7 @@ final class ReaderModel {
         if touchesBefore != nil, !leavesTouches {
             touchesSinceLocation = laterTouches(than: touchesBefore)
         } else if !leavesTouches {
-            spendTouches(madeBefore: touchesOnArrival, drags: dragsOnArrival)
+            spendTouches(madeBefore: onArrival)
         }
         touchedBeforeJump = nil
         movesAtLastReport = moves
@@ -5359,17 +5363,46 @@ final class ReaderModel {
     @ObservationIgnored private var touchesMade = 0
     /// Those not reported yet that he made once `touchesMade` was `count`; none without one.
     private func laterTouches(than count: Int?) -> Int { count.map { min(touchesSinceLocation, touchesMade - $0) } ?? 0 }
+    /// His touches and drags so far, and the screen, as a report arrived.
+    private struct Arrival { let touches: Int, drags: Int, screen: ScreenNow? }
+    /// Of the newest report to take his touches in: one still reading its words has them, though an older report ends first.
+    @ObservationIgnored private var newestArrival: Arrival?
+    /// How many reports have ended with his touches spent.
+    @ObservationIgnored private var touchSpends = 0
     /// A report has taken in the touches made before it arrived. A swipe begun while its words were read is the next
-    /// report's (anyhoo#1686): one that has dragged the page, or whose finger is still on it. A tap moves no page, so it goes.
-    private func spendTouches(madeBefore touches: Int, drags: Int) {
-        let laterTouches = laterTouches(than: touches), laterDrags = dragsWaiting.filter { $0 > drags }
-        guard dragMovesThePage, !laterDrags.isEmpty || (laterTouches > 0 && page?.isUnderHisHand == true) else {
-            touchesSinceLocation = 0
-            return
-        }
+    /// report's (anyhoo#1686). A touch that hasn't dragged the page moves nothing, so it goes; its drag, if one comes,
+    /// counts it again (`countDrag`).
+    private func spendTouches(madeBefore arrival: Arrival) {
+        touchSpends += 1
+        let newest = newestArrival ?? arrival
+        let laterDrags = dragsWaiting.filter { $0 > max(arrival.drags, newest.drags) }
+        guard dragMovesThePage, !laterDrags.isEmpty else { return letGoOfTouches() }
         // A finger already resting on the page as the report arrived can begin its drag after it.
-        touchesSinceLocation = max(laterTouches, 1)
+        touchesSinceLocation = max(laterTouches(than: max(arrival.touches, newest.touches)), 1)
         dragsWaiting = laterDrags
+        if let screen = newest.screen { letGoOfADragThatMovesNothing(from: screen) }
+    }
+    private func letGoOfTouches() {
+        guard touchedSinceLocation else { return }
+        touchesSinceLocation = 0
+        touchLetGo = true
+    }
+    /// The drag kept above can move nothing: once his hand is off the page and the screen is where the last report found
+    /// it, the drag is let go of, or the next page the layout brings would be saved as his.
+    private func letGoOfADragThatMovesNothing(from screen: ScreenNow) {
+        let touches = touchesMade, drags = dragsMade, report = locationReports, reflow = reflowCount, move = moves
+        Task { [weak self] in
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, !self.isClosed, self.touchedSinceLocation, self.touchesMade == touches, self.dragsMade == drags,
+                      self.locationReports == report, self.reflowCount == reflow, self.moves == move,
+                      self.keeper.reflowing == nil, let page = self.page else { return }
+                // Another screen may be the drag still springing back.
+                guard !page.isUnderHisHand, page.screenNow() == screen else { continue }
+                readerLog.notice("touch: a drag made as his page was saved moved no page")
+                return self.letGoOfTouches()
+            }
+        }
     }
     /// Drags on the page since the last location report: a touch without one is a tap.
     private var dragsSinceLocation: Int {
