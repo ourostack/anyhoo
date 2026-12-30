@@ -346,7 +346,7 @@ private final class HeldJumpPage: ReaderPage {
     /// He taps a link to a heading in his chapter as the layout changes. The new layout has the page he left `movedBy` from its
     /// old place.
     private func tapALinkAsTheLayoutChanges(headingAt: Double? = nil, movedBy: Double = -0.07, reportedFirst: Bool = false, wordless: Bool = false, inScroll: Bool = false,
-                                            jumpBeat: (() async -> Void)? = nil, beforeTheTap: () -> Void = {})
+                                            fragment: String = "chap05", jumpBeat: (() async -> Void)? = nil, beforeTheTap: () -> Void = {})
         async throws -> (model: ReaderModel, page: HeldJumpPage, app: AppModel, jump: Task<Void, Never>, left: Locator, heading: Locator) {
         let (model, page, app) = try await open(jumpBeat: jumpBeat, at: 0.21)
         let here = try #require(page.currentLocation)
@@ -366,7 +366,7 @@ private final class HeldJumpPage: ReaderPage {
             await model.locationDidChange(left)
         }
         beforeTheTap()
-        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(here.href.string)#chap05", mediaType: .xhtml)) }
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(here.href.string)#\(fragment)", mediaType: .xhtml)) }
         try await until { page.out == 1 }
         try #require(page.out == 1, "setup: the link is out")
         await model.chosenEntryRead?.value
@@ -491,13 +491,14 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(there, app), "saved \(savedPlace(app)?.locations.progression ?? -1), the link's spread is at \(spread)")
     }
 
-    nonisolated enum SlowPage: String, CaseIterable { case screenRefuses, spotUnread, screenNeverRead }
+    nonisolated enum SlowPage: String, CaseIterable { case screenRefuses, changesWhileItRefuses, spotUnread, screenNeverRead }
     /// The screen can't be put on the link's spot, or the spot can't be read, for as long as is waited: the page he left is
-    /// never saved as the link's. With a screen that can never be read (vertical text), he is sent to the spot all the same.
+    /// never saved as the link's, and he is taken to the spot once the screen can be put there, across another layout change
+    /// too. With a screen that can never be read (vertical text), he is sent to the spot all the same.
     @Test(.timeLimit(.minutes(1)), arguments: SlowPage.allCases) func aSlowPageNeverSavesThePageHeLeftAsTheLinks(_ how: SlowPage) async throws {
         let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges()
         defer { model.close() }
-        page.screenRefuses = how == .screenRefuses
+        page.screenRefuses = how == .screenRefuses || how == .changesWhileItRefuses
         page.failedLooks = how == .spotUnread ? .max : 0
         if how == .screenNeverRead { page.screen = nil }
         _ = startRestore(model)
@@ -505,13 +506,33 @@ private final class HeldJumpPage: ReaderPage {
         await model.locationDidChange(left)
         await jump.value
         if how == .spotUnread {
-            try await Task.sleep(for: .seconds(4))
+            // Past the looks it is given before a place is saved without it.
+            for _ in 0..<600 where page.spotReads < 100 { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(page.spotReads >= 100, "setup: looked for long enough")
         } else {
             try await until { isSaved(heading, app) }
             #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
         }
         #expect(!isSaved(left, app), "the page he left was saved as the link's")
-        if how == .screenNeverRead { #expect(page.sent.contains { $0.locations.progression == heading.locations.progression }, "he was left on the page he tapped the link on") }
+        if how == .screenNeverRead {
+            #expect(page.sent.contains { $0.locations.progression == heading.locations.progression }, "he was left on the page he tapped the link on")
+            #expect(savedPlace(app)?.locations.fragments == ["chap05"], "saved with nothing to find it by in another layout")
+        }
+        guard page.screenRefuses else { return }
+        try #require(!isShown(heading, on: page), "setup: the screen is still on the page he left")
+        if how == .changesWhileItRefuses {
+            beginReflow(model)
+            if let putsBack = startRestore(model) {
+                #expect(abs(putsBack.progression - 0.05) < 0.0001, "the next layout change puts back the page he left")
+                model.keeper.restoreDidComplete()
+                model.reflowDidFinish(visible: await page.visibleRange())
+            }
+        }
+        page.screenRefuses = false
+        try await until { isShown(heading, on: page) }
+        #expect(isShown(heading, on: page), "he was left on the page he tapped the link on")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
     /// The link is back during the layout change, and he leaves before the screen is put on its page: the book reopens on the
@@ -528,6 +549,24 @@ private final class HeldJumpPage: ReaderPage {
         try await until { page.spotReads > 0 }
         await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "leaving owed no place"))
         #expect(isSaved(heading, app), "leaving saved \(savedPlace(app)?.locations.progression ?? -1)")
+    }
+
+    /// He leaves with the link back and nothing yet to say where it goes: the place saved before stands, and the page he left,
+    /// at its place in the new layout, isn't saved as the link's.
+    @Test(.timeLimit(.minutes(1))) func leavingWithTheLinksSpotUnknownKeepsThePlaceSavedBefore() async throws {
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(fragment: "nowhere-in-the-text")
+        defer { model.close() }
+        let before = savedPlace(app)?.locations.progression
+        page.failedLooks = .max
+        page.landUnnamed()
+        _ = startRestore(model)
+        await model.locationDidChange(left)
+        await jump.value
+        try await until { page.spotReads > 0 }
+        let owed = model.owedPlaceOnLeaving()
+        #expect(owed == nil, "leaving owed \(owed?.locations.progression ?? -1)")
+        if let owed { await model.keepOwedPlace(owed) } else { model.keepTurnNow() }
+        #expect(savedPlace(app)?.locations.progression == before, "the page he left was saved as the link's")
     }
 
     /// He turned into the chapter, and Readium has yet to name it as he taps a link there and the layout changes.
@@ -582,7 +621,7 @@ private final class HeldJumpPage: ReaderPage {
         }
         if how == .longAfter {
             held = false
-            try await Task.sleep(for: .seconds(6))
+            try await Task.sleep(for: .seconds(9))
         }
         show(how == .rightHandPage ? heading.copy(locations: { $0.progression = 0.03 }) : heading, on: page)
         if how != .noReport, how != .longAfter {
