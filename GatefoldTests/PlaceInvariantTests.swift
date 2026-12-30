@@ -1778,7 +1778,8 @@ import Testing
         await f.model.go(toProgression: 0.7, rememberBack: true)
         let wayBack = try #require(f.model.backLocator)
         // Found before the trip: a wait between the veil's limit and his turn would spend the trip's last beats.
-        let next = try #require(await S.locate(f.publication, 0.72))
+        let found = await S.locate(f.publication, 0.72)
+        let next = try #require(found)
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         f.page.loadingChapter = true
