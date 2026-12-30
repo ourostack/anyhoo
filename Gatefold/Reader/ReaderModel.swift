@@ -2162,7 +2162,7 @@ final class ReaderModel {
     /// no place in the file tells that page from the link's: the link's own spot, found in the layout as it is now, does
     /// (`putScreenOnLinksSpot`, anyhoo#1502).
     private var linkMetALayoutChange: Bool {
-        guard isReflowable, let jump = awaitedJump, jump.move == moves, let link = linkInsideFile, link.move == moves, !link.isEntry,
+        guard isReflowable, let jump = awaitedJump, jump.move == moves, let link = linkInsideFile, link.move == moves, !link.isEntry, !link.isInVerticalText,
               !jump.namesItsPage, isRelaid(since: jump) || jump.afterReflow, placeInItsFile(of: jump) == nil else { return false }
         // Just turned into the chapter, he can tap the link before Readium has named it.
         return (jump.from ?? link.from).map { ContentsIndex.sameResource($0.href.string, link.href) } == true
@@ -2189,6 +2189,10 @@ final class ReaderModel {
         }
         guard isUp(), let at = await page.spot(ofFragment: fragment), isUp(), !isClosed, linkInsideFile?.move == link.move,
               reflowSerial == reflow, keeper.reflowing == nil else { return nil }
+        if at == -2 {
+            linkInsideFile?.isInVerticalText = true
+            return nil
+        }
         let file = Locator(href: entry.url().removingFragment(), mediaType: entry.mediaType ?? .xhtml)
         linkInsideFile?.found = (at < 0 ? nil : shownLocator(file, at: at), reflow)
         return linksFoundSpot
@@ -2210,18 +2214,12 @@ final class ReaderModel {
 
     /// Puts the screen on the spot of the link he followed, if it is on another page. True once it is there, or is to stay
     /// where it is: he has moved it, or the chapter has no such spot. False while the spot or the screen can't be read.
-    /// `unseen`: a screen that has stayed unread, as in vertical text, is sent to the spot and taken to be there.
-    private func putScreenOnLinksSpot(move: Int, his: Int, unseen: Bool) async -> Bool {
+    private func putScreenOnLinksSpot(move: Int, his: Int) async -> Bool {
         func current() -> Bool { moves == move && hisSteps == his && !isClosed && keeper.reflowing == nil }
         let found = await findLinksSpot()
         guard current(), let found else { return false }
         guard let spot = found.spot, !hasMovedThePageByHand else { return true }
-        guard let screen = page?.screenNow() else {
-            guard unseen else { return false }
-            readerLog.notice("link: the screen can't be read; sent to its spot (\(Self.placeTag(spot), privacy: .public))")
-            let went = await page?.go(correcting: spot) == true
-            return went && current()
-        }
+        guard let screen = page?.screenNow() else { return false }
         guard !screenHolds(spot) else { return true }
         readerLog.notice("link: the screen isn't on its spot (\(Self.placeTag(spot), privacy: .public)), with Readium at \(self.page?.currentLocation.map(Self.placeTag) ?? "-", privacy: .public)")
         guard screen.down != nil else {
@@ -2275,7 +2273,8 @@ final class ReaderModel {
     private func lookForAHungLinksPage() {
         func hung() -> HisJump? {
             guard let jump = hisNewestJump, jump.hangs, !jump.isBack, linkInsideFile?.move == moves, linkInsideFile?.fragment != nil,
-                  awaitedJump?.move == moves, linkMetALayoutChange || awaitedJump?.turnedOneAway == true, !isClosed else { return nil }
+                  awaitedJump?.move == moves, linkInsideFile?.isInVerticalText == false,
+                  linkMetALayoutChange || awaitedJump?.turnedOneAway == true, !isClosed else { return nil }
             return jump
         }
         guard hung() != nil else { return }
@@ -2586,7 +2585,12 @@ final class ReaderModel {
         _ = await page?.screenWhenSized(within: nil)
         guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
         // Put on Readium's place, the screen could go from the link's page back to the page he left.
-        if linkCrossedALayoutChange { return await putScreenOnLinksSpot(move: move, his: his, unseen: false) && steps == jump ? linksPage : nil }
+        if linkCrossedALayoutChange {
+            let isThere = await putScreenOnLinksSpot(move: move, his: his)
+            guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
+            // Not once its text is found to be vertical.
+            if linkCrossedALayoutChange { return isThere ? linksPage : nil }
+        }
         guard placeAsShown(naming: here) != nil, let page else { return nil }
         guard let range = await page.pageRange(), range.href == here.href.string, moves == move, hisSteps == his,
               steps == jump, !isClosed else { return nil }
@@ -4503,6 +4507,8 @@ final class ReaderModel {
         let from: Locator?
         /// The spot's name in the file.
         var fragment: String?
+        /// No spot is ever measured there, so the page Readium names is taken for the link's (`linkMetALayoutChange`).
+        var isInVerticalText = false
         /// Where the page itself has it (`findLinksSpot`), and the layout it was found in.
         var found: (spot: Locator?, reflow: Int)?
         /// Where in the file it goes, once read.
@@ -4640,12 +4646,11 @@ final class ReaderModel {
             guard looks >= linksPlaceGraceLooks else { continue }
             let crossed = linkCrossedALayoutChange
             if crossed {
-                let waitedLong = looks >= linksPlaceGraceLooks + Self.linksSpotLooks
-                let isThere = await putScreenOnLinksSpot(move: move, his: hisSteps, unseen: waitedLong)
+                let isThere = await putScreenOnLinksSpot(move: move, his: hisSteps)
                 if over() { return }
                 if !isThere {
                     // Nothing yet tells the link's page from the one he left. It can still come: looked for until he moves on.
-                    if waitedLong {
+                    if looks >= linksPlaceGraceLooks + Self.linksSpotLooks {
                         saveWhereTheLinkGoes()
                         try? await Task.sleep(for: .milliseconds(950))
                     }

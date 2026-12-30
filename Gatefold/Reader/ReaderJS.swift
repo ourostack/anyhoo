@@ -459,17 +459,14 @@ enum ReaderJS {
           return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
         },
         // `progressionOfId` in Scroll: how far down the chapter the element is. Null while it is still laid out in columns.
-        // Vertical text runs from right to left instead, and Readium counts a place from its right edge; any other vertical
-        // layout is never measured, as Readium's own places there aren't known.
+        // -2 in vertical text, which runs across.
         placeDownOfId: function (id) {
           const se = document.scrollingElement, cs = getComputedStyle(document.documentElement);
+          if (document.body && [cs, getComputedStyle(document.body)].some(function (s) { return s.writingMode !== "horizontal-tb"; })) { return -2; }
           if (document.readyState !== "complete" || cs.columnWidth !== "auto" || cs.columnCount !== "auto" || !se.scrollHeight) { return null; }
           const el = document.getElementById(id) || document.getElementsByName(id)[0];
           if (!el || !el.getClientRects().length) { return -1; }
-          const box = el.getBoundingClientRect();
-          if (cs.writingMode === "vertical-rl") { return Math.max(0, Math.min(1, (window.innerWidth - box.right - window.scrollX) / se.scrollWidth)); }
-          if (cs.writingMode !== "horizontal-tb" || getComputedStyle(document.body).writingMode !== "horizontal-tb") { return null; }
-          return Math.max(0, Math.min(1, (box.top + se.scrollTop) / se.scrollHeight));
+          return Math.max(0, Math.min(1, (el.getBoundingClientRect().top + se.scrollTop) / se.scrollHeight));
         },
         // `progressionOfId`, only when a column break parts the element from its first words, and the file it is in.
         placeAtBreak: function (id) {

@@ -259,17 +259,16 @@ struct LayoutSettledScriptTests {
         let text = "</style></head><body><div style='height: 1000px'></div><p id='spot' style='height: 100px'>Here</p><i id='gone' style='display: none'>x</i><div style='height: 900px'></div></body></html>"
         server.files = ["/down.html": head + text, "/columns.html": head + "html { height: 200px; column-width: 300px }" + text,
                         "/wide.html": head + "div { width: 3000px }" + text,
-                        "/tategaki.html": head + "html { writing-mode: vertical-rl } div, #spot { width: 1000px; height: 100px !important } #spot { width: 100px !important }" + text,
-                        "/sideways.html": head + "html { writing-mode: vertical-lr } div { width: 1000px }" + text,
+                        "/tategaki.html": head + "html { writing-mode: vertical-rl } div { width: 1000px }" + text,
                         "/bodyOnly.html": head + "body { writing-mode: vertical-rl } div { width: 1000px }" + text]
-        func place(_ path: String, _ id: String, scrolledTo top: Int = 0, across: Int = 0) async throws -> Double? {
+        func place(_ path: String, _ id: String, scrolledTo top: Int = 0) async throws -> Double? {
             let (web, window) = try await show(path, server: server)
             defer { window?.isHidden = true }
             for _ in 0..<200 where (try? await web.evaluateJavaScript("document.readyState")) as? String != "complete" {
                 try await Task.sleep(for: .milliseconds(20))
             }
             _ = try await web.evaluateJavaScript(ReaderJS.install)
-            _ = try await web.evaluateJavaScript("window.scrollTo(\(across), \(top)); 0")
+            _ = try await web.evaluateJavaScript("window.scrollTo(0, \(top)); 0")
             return (try await web.evaluateJavaScript(ReaderJS.placeDownOfId(id)) as? NSNumber)?.doubleValue
         }
         for top in [0, 700] {
@@ -281,13 +280,6 @@ struct LayoutSettledScriptTests {
         #expect(try await place("/down.html", "missing") == -1)
         #expect(try await place("/down.html", "gone") == -1)
         #expect(try await place("/columns.html", "spot") == nil)
-        // Vertical text starts at the right: 1000 of 2100 are before the spot, read from the start or scrolled to it.
-        for across in [0, -700] {
-            let at = try #require(try await place("/tategaki.html", "spot", across: across))
-            #expect(abs(at - 1000.0 / 2100) < 0.002, "found at \(at), scrolled to \(across)")
-        }
-        #expect(try await place("/tategaki.html", "missing") == -1)
-        #expect(try await place("/sideways.html", "spot") == nil)
-        #expect(try await place("/bodyOnly.html", "spot") == nil)
+        for vertical in ["/tategaki.html", "/bodyOnly.html"] { #expect(try await place(vertical, "spot") == -2) }
     }
 }

@@ -74,7 +74,8 @@ protocol ReaderPage: AnyObject {
     /// Where the element `id` starts in the resource on screen, as a progression, once the resource is
     /// laid out; nil when it isn't there or the layout isn't done.
     func progression(ofFragment id: String) async -> Double?
-    /// As above, and in Scroll too, whose chapter runs down: how far down it the element is. -1 when there is no such element.
+    /// As above, and in Scroll too, whose chapter runs down: how far down it the element is. -1 when there is no such element,
+    /// -2 in vertical text, where a spot is never measured.
     func spot(ofFragment id: String) async -> Double?
     /// Where a place he picked is in the page as laid out now, of several the one nearest `near`; nil when it can't be read yet.
     func place(of picked: PickedWhat, near: Double) async -> PickedFound?
