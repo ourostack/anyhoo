@@ -4254,7 +4254,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let started = ContinuousClock.now
         defer { lateLooksEndedForTest += 1 }
         let from = Self.webViewOnScreen(in: navigator.view)?.scrollView.contentOffset.x
-        var came = false, holds = false, moves = 0
+        // Whether the screen holds his words' spread: nil while its length isn't known.
+        var holds: Bool? = first == nil ? nil : false
+        var came = false, moves = 0
         var read: VisibleRange?
         while moves < Self.screenMoves {
             // Never against him: once his drag or turn has the page, the place is his to move, and the scroll view is
@@ -4277,27 +4279,25 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard stillWanted() else { return visible }
             let look = await screenHolds(text, at: at)
             guard stillWanted() else { return visible }
-            if let now = look.holds {
-                holds = now
-                if !holds { readerLog.notice("late look: the scroll view left his words' spread once the page agreed where it is, \(self.screenForLog, privacy: .public)") }
-            }
+            holds = look.holds
+            if holds == false { readerLog.notice("late look: the scroll view left his words' spread once the page agreed where it is, \(self.screenForLog, privacy: .public)") }
             at = look.at
-            if holds {
-                (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, stillWanted: stillWanted)
+            if holds == true {
+                (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, held: true, stillWanted: stillWanted)
                 guard stillWanted() else { return visible }
             }
-            if holds { break }
+            if holds == true { break }
             place = saved.copy(locations: { $0.progression = at })
         }
-        let how = holds ? "brought there" : came ? "it wouldn't stay there" : "it never came"
+        let how = holds == true ? "brought there" : came ? "it wouldn't stay there" : "it never came"
         readerLog.notice("late look: the scroll view was off his words' spread; \(how, privacy: .public) after \(moves, privacy: .public) moves in \(ReaderModel.ms(since: started), privacy: .public) ms")
         guard stillWanted() else { return visible }
-        if !holds {
-            (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, stillWanted: stillWanted)
+        if holds != true {
+            (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, held: holds, stillWanted: stillWanted)
             guard stillWanted() else { return visible }
         }
         guard let last = read ?? visible else { return nil }
-        guard !holds, last.contains(anchor), let now = screenNow() else { return last }
+        guard holds == false, last.contains(anchor), let now = screenNow() else { return last }
         // The page's script still reads his words, but the scroll view shows another spread: what he sees is judged, and
         // his words aren't on it.
         readerLog.notice("late look: his words are read on the page, but not on the screen, \(self.screenForLog, privacy: .public)")
@@ -4325,11 +4325,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// unfold at 0.31 (App run 52635158329) the scroll view ended on his words' spread, and the one read made then, 3 ms
     /// later, was of the spread before, so the restore called his words lost with them on the screen (#1682). So a read
     /// without his words is made again while the scroll view holds them, for 1 s; words still missing then are missing.
-    /// His hand on the page ends it with no read: the page is his to move, and a read from before it says nothing of it.
-    private func readOnceThePageHears(_ anchor: ReadingAnchor, text: String, at last: Double,
-                                      stillWanted: @MainActor () -> Bool) async -> (visible: VisibleRange?, holds: Bool, at: Double) {
+    /// His hand on the page ends it, for the page is his to move. What the screen held as his hand came down stands
+    /// (`held`, nil when not known): on his words' spread, with no read, for one from before the move says nothing of it;
+    /// off it, still off it.
+    private func readOnceThePageHears(_ anchor: ReadingAnchor, text: String, at last: Double, held: Bool?,
+                                      stillWanted: @MainActor () -> Bool) async -> (visible: VisibleRange?, holds: Bool?, at: Double) {
         let started = ContinuousClock.now
-        var reads = 0, at = last
+        var reads = 0, at = last, held = held
         while true {
             var read = await liveVisibleRange()
             reads += 1
@@ -4341,8 +4343,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard stillWanted() else { return (read, true, at) }
             if hisHandOnThePage(Self.webViewOnScreen(in: navigator.view)) {
                 readerLog.notice("late look: his drag or turn has the page as it was read; the late look leaves his place to it")
-                return (nil, true, at)
+                return (held == true ? nil : read, held, at)
             }
+            held = look.holds ?? held
             if look.holds == false {
                 readerLog.notice("late look: the scroll view left his words' spread as the page was read, \(self.screenForLog, privacy: .public)")
                 return (read, false, at)
@@ -4352,7 +4355,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 if reads > 1 {
                     readerLog.notice("late look: the page read \(reads, privacy: .public) times in \(ReaderModel.ms(since: started), privacy: .public) ms until it heard the scroll view, his words \(found, privacy: .public)")
                 }
-                return (read, true, at)
+                return (read, look.holds, at)
             }
             try? await Task.sleep(for: .milliseconds(50))
         }

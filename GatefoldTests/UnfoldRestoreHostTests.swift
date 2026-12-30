@@ -53,9 +53,14 @@ import WebKit
 
     /// Whether the scroll view shows the spread `words` are on, as the page is laid out now.
     private static func screenHolds(_ words: String, _ host: ReaderHostController) async throws -> Bool {
-        let progression = await host.progression(of: words)
-        let at = try #require(progression, "his words are in the page on screen")
-        let screen = try #require(await host.screenWhenSized(within: .seconds(5)))
+        let shows = await screenShows(words, host)
+        return try #require(shows, "his words are in the page on screen, and the scroll view has its length")
+    }
+
+    /// As `screenHolds`; nil while the page or its scroll view can't say.
+    private static func screenShows(_ words: String, _ host: ReaderHostController) async -> Bool? {
+        guard let at = await host.progression(of: words),
+              let screen = await host.screenWhenSized(within: .seconds(5)) else { return nil }
         print("UNFOLD: his words at \(at) of \(screen.scrollWidth) pt, the scroll view at \(screen.scrollLeft), \(screen.viewportWidth) wide")
         return ScreenPageGeometry.holds(progression: at, scrollWidth: screen.scrollWidth, scrollLeft: screen.scrollLeft,
                                         viewportWidth: screen.viewportWidth)
@@ -234,9 +239,47 @@ import WebKit
         let settled = await Self.waitFor(30) { !host.isTurningForTest && model.keeper.reflowing == nil }
         try #require(settled, "his drag let go and the reflow ended")
         // The page is laid back after the turn is over, up to 650 ms later on CI's iPad (`remeasureLaidBack`).
-        let holds = await Self.waitFor(10) { (try? await Self.screenHolds(words, host)) == true }
+        let holds = await Self.waitFor(10) { await Self.screenShows(words, host) == true }
         #expect(holds, "his words are back on the scroll view's spread")
         #expect(!model.anchorCheck.hasPrefix("anchor-lost"), "his words are on the screen: \(model.anchorCheck)")
+    }
+
+    /// His drag comes down in the late look's last read, on a screen that left his words after every move: they are off
+    /// the screen, and his hand on the page doesn't make them visible.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aDragOnAScreenWithoutHisWordsIsNotCalledHisPlace() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-drag-off")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try #require(model.pageTurn == .curl || model.pageTurn == .fade, "his drag lifts a leaf: \(model.pageTurn)")
+        _ = try await Self.halfWayIn(rig)
+
+        var left = 0, dragging = false, movesAtDrag = 0
+        host.afterLateLookMoveForTest = { _ in if Self.scrollBackASpread(host) { left += 1 } }
+        host.lateLookReadForTest = { read, _ in
+            if !dragging {
+                movesAtDrag = host.lateLookMovesForTest
+                host.beginDragForTest(forward: true)
+                dragging = await Self.waitFor(10) { host.isTurningForTest }
+            }
+            return read
+        }
+        defer { host.afterLateLookMoveForTest = nil; host.lateLookReadForTest = nil }
+        let ended = host.lateLooksEndedForTest, before = host.lateLookMovesForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false)
+
+        let looked = await Self.waitFor(90) { host.lateLooksEndedForTest > ended }
+        try #require(looked, "the unfold's late look ended within 90 s")
+        try #require(dragging, "his drag lifted a leaf")
+        try #require(left >= 3 && movesAtDrag - before == 3, "setup: the screen left his words \(left) times, his drag begun after \(movesAtDrag - before) moves")
+        #expect(host.lateLookMovesForTest == movesAtDrag, "the late look moved the scroll view under his drag")
+        // Judged under his drag, or once he lets go if the restore waits for that.
+        var judged = await Self.waitFor(15) { model.anchorCheck.hasPrefix("anchor-") }
+        let underHisDrag = model.anchorCheck
+        host.liftDragForTest()
+        if !judged { judged = await Self.waitFor(30) { model.anchorCheck.hasPrefix("anchor-") } }
+        let verdict = underHisDrag.hasPrefix("anchor-") ? underHisDrag : model.anchorCheck
+        try #require(judged, "the reflow was judged: \(verdict)")
+        #expect(!verdict.hasPrefix("anchor-visible"), "the check says \(verdict) of a screen without his words")
     }
 
     /// The late look never fights him: once his drag has the page, it moves the scroll view no more, though the page
