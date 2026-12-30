@@ -3698,9 +3698,9 @@ final class ReaderModel {
             return stillWanted() ? await page.visibleRange() : nil
         }
         var asks = 1
-        while stillWanted(), shown?.text != nil, shown?.contains(anchor) != true, ContinuousClock.now - began < wordsOnScreenCap {
+        while stillWanted(), !page.leftToHisSwipe, shown?.text != nil, shown?.contains(anchor) != true, ContinuousClock.now - began < wordsOnScreenCap {
             try? await Task.sleep(for: .milliseconds(250))
-            guard stillWanted() else { return shown }
+            guard await hisDragMovedNothing(stillWanted: stillWanted) else { return shown }
             shown = await page.wordsOnScreen(anchor, stillWanted: stillWanted)
             asks += 1
         }
@@ -3714,18 +3714,39 @@ final class ReaderModel {
         return shown ?? moved
     }
 
+    /// A drag in slide or Scroll that no report has named the page of yet.
+    private var dragIsUnreported: Bool { touchedSinceLocation && dragsSinceLocation > 0 && dragMovesThePage }
+
+    /// Waits for a drag of his to be let go of and judged. False when it isn't taken back (`dragsSprangBack`): it moved the
+    /// page, and Readium's report of it is still to come.
+    private func hisDragMovedNothing(stillWanted: @MainActor () -> Bool) async -> Bool {
+        var off = ContinuousClock.now
+        while stillWanted(), dragIsUnreported {
+            if page?.isUnderHisHand == true { off = .now }
+            guard ContinuousClock.now - off < .milliseconds(500), !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return stillWanted()
+    }
+
     func lookAgainInNewColumns() async {
         guard let anchor = keeper.anchor, anchor.text != nil, !isClosed, keeper.reflowing == nil else { return }
         if let jump = hisNewestJump, !jump.isBack, leftAPageUnread(jump) { return }
         let movesNow = moves
-        let reflow = reflowCount
+        let reflow = reflowCount, swipes = swipesReported
+        // A touch that moves no page doesn't end it (#1690): the look waits for his hand, and a swipe of his is told by its
+        // report, or by where it left the page before that.
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return !self.isClosed && self.moves == movesNow && !self.touchedSinceLocation && self.keeper.reflowing == nil
+            return !self.isClosed && self.moves == movesNow && self.swipesReported == swipes && self.keeper.reflowing == nil
                 && self.reflowCount == reflow
         }
-        let moved = await page?.keepWordsOnPage(anchor, placing: true, stillWanted: stillWanted)
-        guard stillWanted() else { return }
+        let handsOff: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return stillWanted() && !self.dragIsUnreported && self.page?.isUnderHisHand != true
+        }
+        let moved = await page?.keepWordsOnPage(anchor, placing: true, stillWanted: handsOff)
+        guard await hisDragMovedNothing(stillWanted: stillWanted) else { return }
         let shown = await wordsOnScreen(anchor, after: moved, stillWanted: stillWanted)
         guard stillWanted() else { return }
         rejudgeReflow(shown, reflow: reflow)
@@ -3738,19 +3759,26 @@ final class ReaderModel {
         guard !hasMoved || afterRestore, !touchedSinceLocation, !isClosed, !isWarming, keeper.reflowing == nil,
               let anchor = keeper.anchor, anchor.text != nil, landingChecks < 3 else { return }
         if counts { landingChecks += 1 }
-        let movesNow = moves
+        let movesNow = moves, swipes = swipesReported
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             // Words no longer his anchor (the landing guard set his place in their stead) are not put back.
             return !self.isClosed && self.moves == movesNow && (afterRestore || !self.hasMoved)
-                && !self.touchedSinceLocation && self.keeper.reflowing == nil && self.keeper.anchor == anchor
+                && self.swipesReported == swipes && self.keeper.reflowing == nil && self.keeper.anchor == anchor
         }
+        // As in `lookAgainInNewColumns`: his hand stops the put-back, and once it is off a page it didn't move, his words
+        // are looked for again.
+        let touches = touchesMade
+        let handCame: @MainActor () -> Bool = { [weak self] in
+            self.map { $0.touchesMade != touches || $0.page?.isUnderHisHand == true } ?? false
+        }
+        let handsOff: @MainActor () -> Bool = { stillWanted() && !handCame() }
         Task { [weak self] in
-            guard let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted),
-                  let self, stillWanted() else { return }
+            let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: handsOff)
+            guard moved != nil || handCame(), let self, await self.hisDragMovedNothing(stillWanted: stillWanted) else { return }
             // A put-back that moved the page ends on the screen too (gatefold#793's path), once: no cover waits here.
             let after = await self.page?.wordsOnScreen(anchor, stillWanted: stillWanted) ?? moved
-            guard stillWanted() else { return }
+            guard stillWanted(), self.page?.leftToHisSwipe != true else { return }
             self.wordsSeenInThisLayout(after)
             // The page as the look left it: its last move (a verso put in or taken out) may bring no report, and the
             // bookmark and what's on screen stayed the page from before it (gatefold#482, probe 44389433156).
