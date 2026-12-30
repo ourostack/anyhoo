@@ -45,6 +45,17 @@ struct GatefoldTelemetryTests {
         #expect(sent.count == 0)
     }
 
+    /// A Release build made for a test counted as people's launches (#1703).
+    @Test func onlyABuildCINumberedReportsAndNeverFromASimulator() {
+        #expect(GatefoldTelemetry.isPublished(build: "21", inSimulator: false))
+        #expect(!GatefoldTelemetry.isPublished(build: "21", inSimulator: true))
+        #expect(!GatefoldTelemetry.isPublished(build: nil, inSimulator: false))
+        // This test's own app has project.yml's number, so raising it there without `unnumberedBuild` fails here.
+        let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        #expect(own == String(GatefoldTelemetry.unnumberedBuild))
+        #expect(!GatefoldTelemetry.isPublished(build: own, inSimulator: false))
+    }
+
     /// Every copy sends the same client ID, so no report can be told apart by phone, and App Privacy has no Device ID.
     @Test func everyCopySendsTheSameClientIDAndKeepsNoneOfItsOwn() throws {
         var ids: [String] = []
