@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, sha: 32e44bfd79aa4259cc0338567f364d5956958260 }
-          - { build: after, sha: 32e44bfd79aa4259cc0338567f364d5956958260 }
+          - { build: before, sha: c0d9afb915288c959e09732dae5d74e4771e2604 }
+          - { build: after, sha: c0d9afb915288c959e09732dae5d74e4771e2604 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -72,10 +72,10 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: before, sha: 32e44bfd79aa4259cc0338567f364d5956958260, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/LayoutSettledScriptTests", device: "iPhone Duo" }
-          - { build: after, sha: 32e44bfd79aa4259cc0338567f364d5956958260, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/LayoutSettledScriptTests", device: "iPhone Duo" }
-          - { build: after, sha: 32e44bfd79aa4259cc0338567f364d5956958260, group: ipad, tests: "GatefoldUITests/TrialUITests/test1502", device: "iPad Pro 13-inch" }
-          - { build: after, sha: 32e44bfd79aa4259cc0338567f364d5956958260, group: duo, tests: "GatefoldUITests/TrialUITests/test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: before, sha: c0d9afb915288c959e09732dae5d74e4771e2604, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/LayoutSettledScriptTests", device: "iPhone Duo" }
+          - { build: after, sha: c0d9afb915288c959e09732dae5d74e4771e2604, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/LayoutSettledScriptTests", device: "iPhone Duo" }
+          - { build: after, sha: c0d9afb915288c959e09732dae5d74e4771e2604, group: ipad, tests: "GatefoldUITests/TrialUITests/test1502", device: "iPad Pro 13-inch" }
+          - { build: after, sha: c0d9afb915288c959e09732dae5d74e4771e2604, group: duo, tests: "GatefoldUITests/TrialUITests/test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
