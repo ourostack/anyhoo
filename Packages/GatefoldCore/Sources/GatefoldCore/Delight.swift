@@ -307,6 +307,9 @@ public enum FinishLine {
 /// The end leaf's line about the read itself, the two-device story when there is one:
 /// "Started on your e-reader, finished here on your phone" over "Read over 12 days".
 public enum ReadStory {
+    /// The other device, when nothing says which it was.
+    public static let unnamed = ""
+
     /// - Parameters:
     ///   - otherDevice: the other device's word ("e-reader") when the book was already being read there
     ///     before it was first opened here; nil when it began here. A word saved by an older build ("InkPad") is reworded the same way, never shown.
@@ -317,6 +320,9 @@ public enum ReadStory {
     ///   - counted: false when reading here began before it was counted, so `started` and `sessions` say too much to tell.
     public static func text(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
                             here: String, counted: Bool = true, calendar: Calendar = .current) -> String {
+        if otherDevice == unnamed, let since = otherSince, since <= (started ?? finished) {
+            return "Started on another device, finished here on your \(here)"
+        }
         if let device = otherDevice.map(JumpSuggestion.deviceKind), let since = otherSince, since <= (started ?? finished) {
             // The same span, in the same words, as the Finished shelf's line.
             let days = FinishLine.dayCount(from: since, to: finished, calendar: calendar)
@@ -333,6 +339,7 @@ public enum ReadStory {
     /// Sittings are counted only here, so a read begun or carried on elsewhere doesn't claim them. Nil when too little is known.
     public static func shelfLine(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
                                  here: String, counted: Bool = true, calendar: Calendar = .current) -> String? {
+        if otherDevice == unnamed, let since = otherSince, since <= (started ?? finished), since <= finished { return "Started on another device" }
         if let device = otherDevice.map(JumpSuggestion.deviceKind), let since = otherSince, since <= (started ?? finished), since <= finished {
             let days = FinishLine.dayCount(from: since, to: finished, calendar: calendar)
             return days <= 1 ? "Read in a single day, \(device) to \(here)" : "Read over \(days) days, \(device) to \(here)"

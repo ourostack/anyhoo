@@ -1516,6 +1516,21 @@ final class ReaderModel {
             let progression = FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
             placed[i] = TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: progression, placedInFile: true)
         }
+        // The licence starts at its own first words, a paragraph above the heading the contents point to.
+        let measured = chapterMarks.entries
+        var marks = measured
+        if storyEnd != nil, let end = marks.indices.last, let heading = marks[end].fragment,
+           let file = publication.readingOrder.first(where: { ContentsIndex.sameResource($0.url().string, marks[end].href) })?.url().removingFragment() {
+            if files[file.string] == nil {
+                files[file.string] = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() })
+            }
+            guard !isClosed else { return }
+            if heading != FragmentPlace.licence, let data = files[file.string],
+               await Task.detached(operation: { FragmentPlace.isID(FragmentPlace.licence, in: data) }).value {
+                marks[end].fragment = FragmentPlace.licence
+                chapterMarks = ContentsIndex(entries: marks, readingOrder: readingOrderHrefs)
+            }
+        }
         var openers: Set<Int> = []
         let byFile = Dictionary(grouping: chapterMarks.entries.indices.filter { chapterMarks.entries[$0].fragment != nil }) { chapterMarks.entries[$0].href }
         for (href, marks) in byFile {
@@ -1531,6 +1546,8 @@ final class ReaderModel {
         }
         guard !isClosed else { return }
         fileOpeners = openers
+        if marks != measured { await refreshScreenNumbers() }
+        guard !isClosed else { return }
         guard placed != toc else { return }
         toc = placed
         chapterMap = ChapterMap(chapters: toc.filter { $0.level == 0 }.map { .init(title: $0.title, start: $0.progression) }, positionCount: positionCount)

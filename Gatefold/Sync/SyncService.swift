@@ -18,4 +18,14 @@ extension ReadingPosition {
         case .gatefold, .unknown: ""
         }
     }
+
+    /// Whether no Anyhoo can have written it. This app writes `pbr:/external##epubcfi(…)`, as PocketBook's own apps can, and
+    /// a bare percent says nothing of who wrote it (`WireEncoder.positionBody`).
+    var isSurelyNotOurs: Bool {
+        guard source != .pocketBookWeb else { return true }
+        switch pointer.map(PocketBookAnchor.init) {
+        case .cfi(_, .device)?, .page?, .word?, .pdf?: return true
+        default: return false
+        }
+    }
 }

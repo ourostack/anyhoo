@@ -129,10 +129,13 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         public var column: Int
         /// Words of what comes before it stand on the same page.
         public var isPartway: Bool
+        /// The words above it in the file can be the end of the chapter before it, or its own first ones.
+        public var isUnsure: Bool
 
-        public init(column: Int, isPartway: Bool) {
+        public init(column: Int, isPartway: Bool, isUnsure: Bool = false) {
             self.column = column
             self.isPartway = isPartway
+            self.isUnsure = isUnsure
         }
     }
 
@@ -141,10 +144,19 @@ public struct ScreenPageGeometry: Equatable, Sendable {
     public struct MeasuredStart: Equatable, Sendable {
         public var at: Double
         public var after: Double?
+        /// `ChapterStart.isUnsure`.
+        public var unsure: Bool
 
-        public init(at: Double, after: Double?) {
+        public init(at: Double, after: Double?, unsure: Bool = false) {
             self.at = at
             self.after = after
+            self.unsure = unsure
+        }
+
+        /// The script's answer for one anchor: `[at, after, unsure]`.
+        public init?(_ found: [Double?]) {
+            guard found.count == 3, let at = found[0] else { return nil }
+            self.init(at: at, after: found[1], unsure: found[2] == 1)
         }
     }
 
@@ -157,7 +169,7 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         // A point short of a column's edge by rounding is on the column that starts there.
         let columnAt = { (x: Double) in max(0, Int(((x + 1) / width).rounded(.down))) }
         self.starts = starts.mapValues { start in
-            ChapterStart(column: columnAt(start.at), isPartway: start.after.map { columnAt($0) == columnAt(start.at) } ?? false)
+            ChapterStart(column: columnAt(start.at), isPartway: start.after.map { columnAt($0) == columnAt(start.at) } ?? false, isUnsure: start.unsure)
         }
         columns = max(0, Int((scrollWidth / width).rounded()))
         self.column = max(0, Int((scrollLeft / width).rounded()))

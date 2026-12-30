@@ -59,12 +59,13 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     /// Whether `readingBegan` and `sittings` tell the whole read. Nil until the book is first opened; false for one already
     /// being read before they were kept, or read in Anyhoo on another device of his, whose days and sittings aren't known.
     var countsReading: Bool?
-    /// The furthest place kept here, on the Cloud's scale: this app's own place further on than that was kept elsewhere.
-    var furthest: Double?
     /// The earliest sign that another device (the InkPad) was reading this book, and which, for the
     /// end leaf's "Started on your e-reader, finished here…" line.
     var otherSince: Date?
     var otherDevice: String?
+    /// Whether that place was surely `otherDevice`'s. An InkPad's place and one this app sent from another device of his can
+    /// come back from the Cloud alike, and a place kept by an earlier version says nothing about it (nil).
+    var otherIsKnown: Bool?
     /// Set when the reader landed on a Cloud place the Cloud counts further on than Readium does.
     var cloudScale: CloudScale?
 
@@ -110,14 +111,12 @@ struct LibraryBook: Identifiable, Codable, Equatable {
 
     /// Remembers the earliest place another device left, so the end leaf can tell where the read began.
     mutating func noteOtherDevice(_ position: ReadingPosition?) {
-        guard let position, position.totalProgression > 0.005 else { return }
-        guard position.source != .gatefold else {
-            if isFromAnotherOfOurs(position) { noteReadElsewhere(at: position.updated) }
-            return
-        }
-        if otherSince.map({ position.updated < $0 }) ?? true {
+        guard let position, position.source != .gatefold, position.totalProgression > 0.005 else { return }
+        let isEarlier = otherSince.map { position.updated < $0 } ?? true
+        if isEarlier || (position.updated == otherSince && position.isSurelyNotOurs) {
             otherSince = position.updated
             otherDevice = position.source == .pocketBookWeb ? "web reader" : "e-reader"
+            otherIsKnown = position.isSurelyNotOurs
         }
     }
 
@@ -135,14 +134,6 @@ struct LibraryBook: Identifiable, Codable, Equatable {
         countsReading = false
     }
 
-    /// This app's own place from the Cloud that isn't one this device sent.
-    private func isFromAnotherOfOurs(_ position: ReadingPosition) -> Bool {
-        guard let lastOpened else { return true }
-        let own = cloudScale?.onCloudScale(totalProgression) ?? totalProgression
-        let there = ReadingPercent.whole(position.totalProgression)
-        if there > ReadingPercent.whole(max(own, furthest ?? 0)) + 1 { return true }
-        return position.updated > lastOpened.addingTimeInterval(Self.clockSlack) && abs(there - ReadingPercent.whole(own)) > 1
-    }
     /// How far apart the Cloud's time for a place and the time it was kept here can be.
     private static let clockSlack: TimeInterval = 120
 
@@ -151,21 +142,34 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     private var beganHere: Date? { countsReading == true ? readingBegan : started }
     @MainActor private static var here: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
 
+    /// What the lines about the read are told from.
+    private func whatWasRead(by end: Date) -> (device: String?, since: Date?, counted: Bool) {
+        let isNamed = otherIsKnown == true || otherDevice == "web reader"
+        var counted = countsReading == true
+        // Nothing says when a place with no time was left.
+        if otherSince == .distantPast { counted = false }
+        guard otherSince != .distantPast else { return (nil, nil, counted) }
+        return (otherDevice.map { isNamed ? $0 : ReadStory.unnamed }, otherSince, counted)
+    }
+
     /// The end leaf's line about the read, without the other device.
     func finishLine(at now: Date) -> String {
-        FinishLine.text(started: countsReading == true ? readingBegan : nil, finished: finished ?? now,
-                        sessions: ReadStory.wasReadElsewhere(since: otherSince, by: finished ?? now) ? nil : sittings ?? 0)
+        let end = finished ?? now, read = whatWasRead(by: end)
+        return FinishLine.text(started: read.counted ? readingBegan : nil, finished: end,
+                               sessions: ReadStory.wasReadElsewhere(since: read.since, by: end) ? nil : sittings ?? 0)
     }
 
     /// The end leaf's line about the read, and the Finished shelf's: one story, from one count.
     @MainActor func endLeafStory(at now: Date) -> String {
-        ReadStory.text(otherDevice: otherDevice, otherSince: otherSince, started: beganHere, finished: finished ?? now,
-                       sessions: sittings ?? 0, here: Self.here, counted: countsReading == true)
+        let end = finished ?? now, read = whatWasRead(by: end)
+        return ReadStory.text(otherDevice: read.device, otherSince: read.since, started: beganHere, finished: end,
+                              sessions: sittings ?? 0, here: Self.here, counted: read.counted)
     }
     @MainActor var shelfStory: String? {
         guard let finished else { return nil }
-        return ReadStory.shelfLine(otherDevice: otherDevice, otherSince: otherSince, started: beganHere, finished: finished,
-                                   sessions: sittings ?? 0, here: Self.here, counted: countsReading == true)
+        let read = whatWasRead(by: finished)
+        return ReadStory.shelfLine(otherDevice: read.device, otherSince: read.since, started: beganHere, finished: finished,
+                                   sessions: sittings ?? 0, here: Self.here, counted: read.counted)
     }
 
     var localSnapshot: ProgressSnapshot? {

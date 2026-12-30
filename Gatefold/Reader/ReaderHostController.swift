@@ -1712,7 +1712,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if isFixedLayout {
             return navigator.currentLocation.map { ($0.href.string, ScreenPageGeometry(scrollWidth: 1, scrollLeft: 0, viewportWidth: 1, columnsPerScreen: 1)) }
         }
-        return await Self.geometry(of: navigator, columns: columns) { [weakModel] in weakModel?.chapterMarks.fragments(in: $0) ?? [] }
+        return await Self.geometry(of: navigator, columns: columns) { [weakModel] in
+            guard let marks = weakModel?.chapterMarks else { return ([], false) }
+            return (marks.fragments(in: $0), marks.lists($0))
+        }
     }
 
     func layoutSettled(within limit: Duration) async -> Bool {
@@ -1724,18 +1727,19 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return settle?.settled ?? false
     }
 
-    /// `anchors`: the contents' anchors in a file, to measure where each starts.
+    /// `anchors`: the contents' anchors in a file, to measure where each starts, and whether they list the file itself too.
     private static func geometry(of navigator: EPUBNavigatorViewController, columns: Int,
-                                 anchors: @escaping @MainActor (String) -> [String] = { _ in [] }) async -> (href: String, geometry: ScreenPageGeometry)? {
+                                 anchors: @escaping @MainActor (String) -> ([String], Bool) = { _ in ([], false) }) async -> (href: String, geometry: ScreenPageGeometry)? {
         await onSpread { try await measure(navigator, columns: columns, anchors: anchors) }
     }
 
     private static func measure(_ navigator: EPUBNavigatorViewController, columns: Int,
-                                anchors: @MainActor (String) -> [String]) async throws -> (href: String, geometry: ScreenPageGeometry)? {
+                                anchors: @MainActor (String) -> ([String], Bool)) async throws -> (href: String, geometry: ScreenPageGeometry)? {
         // The place read once the spread has answered: read first, it could name the spread this one replaced.
         _ = try await navigator.answer(ReaderJS.install)
         guard let location = navigator.currentLocation else { return nil }
-        guard let json = try await navigator.answer(ReaderJS.geometry(startsOf: anchors(location.href.string))) as? String,
+        let (fragments, isListed) = anchors(location.href.string)
+        guard let json = try await navigator.answer(ReaderJS.geometry(startsOf: fragments, fileIsListed: isListed)) as? String,
               let data = json.data(using: .utf8) else { return nil }
         struct Found: Decodable {
             var w: Double; var l: Double; var v: Double; var verso: Bool; var pinned: Bool; var doc: String?
@@ -1751,9 +1755,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         return (href, ScreenPageGeometry(scrollWidth: found.w, scrollLeft: found.l, viewportWidth: found.v,
                                          columnsPerScreen: columns, verso: found.verso, pinned: found.pinned,
-                                         starts: (found.starts ?? [:]).compactMapValues { at in
-                                             at.first.flatMap { $0 }.map { .init(at: $0, after: at.last.flatMap { $0 }) }
-                                         }))
+                                         starts: (found.starts ?? [:]).compactMapValues { .init($0) }))
     }
 
     /// One book counts at a time, and only a book he has opened (gatefold#113): three books opened ahead of a tap

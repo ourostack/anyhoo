@@ -128,7 +128,15 @@ struct ChapterPagesTests {
         #expect(opener(#"<span class="pagenum">[Pg 41]</span><!-- end --><h2 id="c2">Chapter 2</h2>"#) == "c2")
         #expect(opener(#"<span class="pagenum">p. 41</span><h2 id="c2">Chapter 2</h2>"#) == "c2")
         #expect(opener(#"<p>CHAPTER II</p><h2 id="c2">The Storm</h2>"#) == "c2")
-        #expect(opener(#"<p>&ldquo;All the world&rsquo;s a stage.&rdquo;</p><h2 id="c2">The Storm</h2>"#) == "c2")
+        #expect(opener(#"<p>chapter two</p><h2 id="c2">The Storm</h2>"#) == "c2")
+        #expect(opener("<blockquote><p>\(String(repeating: "all the world&rsquo;s a stage. ", count: 30))</p></blockquote><h2 id=\"c2\">The Storm</h2>") == "c2")
+        #expect(opener(#"<p class="epigraph">all the world&rsquo;s a stage.</p><h2 id="c2">The Storm</h2>"#) == "c2")
+        #expect(opener(#"<div class="chapter"><p>all the world&rsquo;s a stage.</p><h2 id="c2">The Storm</h2></div>"#) == "c2")
+        #expect(opener(#"<div class="chapter"><p>and so he died.</p></div><h2 id="c2">The Storm</h2>"#) == nil, "that box is Chapter 1's")
+        #expect(opener(#"<p>&ldquo;All the world&rsquo;s a stage.&rdquo;</p><h2 id="c2">The Storm</h2>"#) == nil, "an epigraph, or Chapter 1's last words")
+        #expect(opener("<p>AND SO HE DIED</p><h2 id=\"c2\">Chapter 2</h2>") == nil)
+        #expect(opener(#"<footer id="pg-footer"><div>*** END OF THE PROJECT GUTENBERG EBOOK EMMA ***</div>"#, ["pg-footer"]) == "pg-footer")
+        #expect(opener(#"<p>End of Project Gutenberg's Emma, by Jane Austen</p><h2 id="pg">LICENSE</h2>"#, ["pg"]) == "pg")
         #expect(opener(#"<img src="plate.jpg" alt=""/><h2 id="c2">Chapter 2</h2>"#) == "c2")
         #expect(opener(#"<p>and so he died.</p><h2 id="c2">Chapter 2</h2>"#) == nil, "the end of Chapter 1's last sentence")
         #expect(opener("<p>\(String(repeating: "The last of Chapter 1. ", count: 30))</p><h2 id=\"c2\">Chapter 2</h2>") == nil)
@@ -136,13 +144,35 @@ struct ChapterPagesTests {
         #expect(opener(#"<h2 id="c2">2</h2><p>Words.</p><h2 id="c3">3</h2>"#, ["c3", "c2"]) == "c2", "only the first of them opens it")
     }
 
-    /// The chapter's label can stand above its anchor: the file's first page is the chapter's all the same.
-    @Test func aChapterThatOpensTheFileInViewStartsOnItsFirstPage() {
+    /// "AND SO HE DIED" above the first anchor of a file: Chapter 1's last page, or an epigraph of Chapter 2's.
+    @Test func wordsThatCanBeEitherChaptersSayNothing() {
         let book = map([("1.xhtml", 5), ("2.xhtml", 9)])
         let entries = [Entry(title: "Chapter 1", href: "1.xhtml", fragment: "c1", level: 0),
                        Entry(title: "Chapter 2", href: "2.xhtml", fragment: "c2", level: 0),
                        Entry(title: "Chapter 3", href: "2.xhtml", fragment: "c3", level: 0)]
-        #expect(left(book, "2.xhtml", page(0, of: 9, ["c2": (1, false), "c3": (6, false)]), entries, opens: [0, 1]) == 5)
+        func at(_ column: Int, unsure: Bool) -> Int? {
+            var geometry = page(column, of: 9, ["c2": (1, false), "c3": (6, false)])
+            geometry.starts["c2"]?.unsure = unsure
+            return left(book, "2.xhtml", geometry, entries, opens: [0, 2])
+        }
+        #expect(at(0, unsure: true) == nil)
+        #expect(at(0, unsure: false) == 0, "a page of prose: Chapter 1's last")
+        #expect(at(1, unsure: true) == 4)
+    }
+
+    /// The contents point at a file, then at an anchor in it.
+    @Test func aShortChapterThatOpensAFileIsCountedToTheNextOneInIt() {
+        let book = map([("1.xhtml", 9)])
+        let short = [Entry(title: "Chapter 1", href: "1.xhtml", fragment: nil, level: 0),
+                     Entry(title: "Chapter 2", href: "1.xhtml", fragment: "c2", level: 0)]
+        #expect(left(book, "1.xhtml", page(0, of: 9, ["c2": (0, true)]), short) == 0, "Chapter 1 ends on the page it starts on")
+        #expect(left(book, "1.xhtml", page(0, of: 9, ["c2": (2, false)]), short) == 1)
+        #expect(left(book, "1.xhtml", page(3, of: 9, ["c2": (2, false)]), short) == 5)
+        // A part's title right above its first chapter is that chapter's page.
+        let part = [Entry(title: "VOLUME I", href: "1.xhtml", fragment: nil, level: 0),
+                    Entry(title: "CHAPTER I", href: "1.xhtml", fragment: "c1", level: 0),
+                    Entry(title: "CHAPTER II", href: "1.xhtml", fragment: "c2", level: 0)]
+        #expect(left(book, "1.xhtml", page(0, of: 9, ["c1": (0, true), "c2": (5, false)]), part) == 4)
     }
 
     @Test func nothingIsSaidUntilTheFilesHaveBeenRead() {
@@ -162,17 +192,37 @@ struct ChapterPagesTests {
         return entries.indices.map { left(book, "all.xhtml", page($0 * 10, of: entries.count * 10, starts), entries) }
     }
 
-    @Test func aChapterWithAPlainTitleKeepsItsSections() {
-        #expect(leftAtEach([("The Storm", 0), ("Morning", 1), ("Evening", 1), ("The Calm", 0), ("Noon", 1), ("Home", 0)])
-            == [29, 19, 9, 19, 9, 9])
+    @Test func aPartOrTheBookIsNoChapter() {
+        #expect(leftAtEach([("The Sea", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("The Land", 0), ("Chapter 3", 1)]) == [nil, 9, 9, nil, 9])
+        #expect(leftAtEach([("I", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("II", 0), ("Chapter 3", 1)]) == [nil, 9, 9, nil, 9])
+        // One entry over all the others is the book.
+        #expect(leftAtEach([("1984", 0), ("The Storm", 1), ("The Calm", 1), ("Home", 1)]) == [nil, 9, 9, 9])
     }
 
-    @Test func aPartOrTheBookIsNoChapter() {
-        #expect(leftAtEach([("The Sea", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("The Land", 0), ("Chapter 3", 1)]) == [9, 9, 9, 9, 9])
-        #expect(leftAtEach([("I", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("II", 0), ("Chapter 3", 1)]) == [9, 9, 9, 9, 9])
-        #expect(leftAtEach([("PART ONE", 0), ("The Storm", 1), ("Morning", 2), ("The Calm", 1), ("PART TWO", 0), ("Home", 1)])
-            == [9, 19, 9, 9, 9, 9])
-        // One entry over all the others is the book.
-        #expect(leftAtEach([("1984", 0), ("The Storm", 1), ("The Calm", 1), ("Home", 1)]) == [9, 9, 9, 9])
+    /// Plain titles in one file: Morning can be a chapter of a part called The Storm, or its first section.
+    @Test func titlesThatCanBeEitherSayOnlyWhatIsTrueOfBoth() {
+        #expect(leftAtEach([("The Storm", 0), ("Morning", 1), ("Evening", 1), ("The Calm", 0), ("Noon", 1), ("Home", 0)])
+            == [nil, nil, 9, nil, 9, 9])
+    }
+
+    /// How many sections a chapter has says nothing about what it is.
+    @Test(arguments: [2, 9, 20]) func theNumberOfEntriesUnderATitleNeverMatters(count: Int) {
+        let under = (1...count).map { ("Scene \($0)", 1) }
+        let one = leftAtEach([("Chapter 1", 0)] + under + [("Chapter 2", 0)])
+        #expect(one.first == count * 10 + 9)
+        #expect(one[1] == count * 10 - 1, "a section is a page of its chapter")
+        let part = leftAtEach([("PART ONE", 0)] + under + [("PART TWO", 0), ("Home", 1)])
+        #expect(Array(part.dropLast(2)) == [Int?.none] + [Int?](repeating: 9, count: count))
+        let either = leftAtEach([("The Storm", 0)] + under + [("The Calm", 0)])
+        #expect(Array(either.dropLast()) == [Int?](repeating: nil, count: count) + [9])
+
+        // A file to a chapter shows which it is: The Storm's scenes are inside its own.
+        let book = map([("storm.xhtml", count * 10 + 10), ("calm.xhtml", 10)])
+        let entries = [Entry(title: "The Storm", href: "storm.xhtml", fragment: nil, level: 0)]
+            + (1...count).map { Entry(title: "Scene \($0)", href: "storm.xhtml", fragment: "s\($0)", level: 1) }
+            + [Entry(title: "The Calm", href: "calm.xhtml", fragment: nil, level: 0)]
+        let starts = Dictionary(uniqueKeysWithValues: (1...count).map { ("s\($0)", ($0 * 10, false)) })
+        #expect(left(book, "storm.xhtml", page(0, of: count * 10 + 10, starts), entries) == count * 10 + 9)
+        #expect(left(book, "storm.xhtml", page(10, of: count * 10 + 10, starts), entries) == count * 10 - 1)
     }
 }

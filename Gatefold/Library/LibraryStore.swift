@@ -781,7 +781,6 @@ final class LibraryStore {
             $0.locatorJSON = locatorJSON
             if let picked = $0.picked, !picked.isBeside(locatorJSON) { $0.picked = nil }
             $0.totalProgression = readium
-            $0.furthest = max($0.furthest ?? 0, totalProgression)
             $0.lastOpened = now
         }
         onPlaceRecorded?(bookID)

@@ -383,22 +383,26 @@ enum ReaderJS {
           return 1;
         },
         // The chapter's columns and the screen's place in them, for page numbers (`ScreenPageGeometry`).
-        // `ids`: the contents' anchors in this chapter, to say where each starts (`chapterStarts`).
-        geometry: function (ids) {
+        // `ids`: the contents' anchors in this chapter, to say where each starts (`chapterStarts`). `owned`: the contents
+        // also list the file itself, so its first words are that entry's.
+        geometry: function (ids, owned) {
           const se = document.scrollingElement;
           return JSON.stringify({ w: se.scrollWidth, l: Math.abs(se.scrollLeft), v: window.innerWidth,
             verso: !!document.getElementById("gatefold-verso"), pinned: !!document.getElementById("gatefold-pin"),
             // Which chapter these columns are: the navigator's location can move on before its web view does.
-            doc: location.pathname, starts: ids ? this.chapterStarts(ids) : undefined });
+            doc: location.pathname, starts: ids ? this.chapterStarts(ids, owned) : undefined });
         },
         // How far along the columns each of `ids` starts, and how far the last words before it are (null when none are):
-        // `{id: [at, after]}`. A chapter starts at the first of its opening (a label, a number, an epigraph, a picture),
-        // wherever its own anchor is: that can be an empty one at the foot of the page before, or stand on the title under
-        // the label. An id that isn't here is left out.
-        chapterStarts: function (ids) {
+        // `{id: [at, after, unsure]}`. A chapter starts at the first of its opening (a label, a number, an epigraph, a
+        // picture), wherever its own anchor is: that can be an empty one at the foot of the page before, or stand on the
+        // title under the label. `unsure`: a few plain words open the file above it, and nothing says whether they end the
+        // chapter before or begin this one. An id that isn't here is left out.
+        chapterStarts: function (ids, owned) {
           const apart = "figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum";
           const pictures = "img, svg, video, canvas, object, math";
-          const openingLength = 400, labelLength = 80, labels = 3;
+          const openings = "blockquote, header, hgroup, [class*=epigraph i], [*|type~=epigraph]";
+          const chapterBox = "[class~=chapter i], [*|type~=chapter], [role=doc-chapter]";
+          const labelLength = 80, labels = 3, leadLength = 2000;
           const range = document.createRange(), found = {};
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
           const drawn = function (what) {
@@ -425,7 +429,9 @@ enum ReaderJS {
           };
           const isLabel = function (block) {
             const words = norm(block.textContent);
-            if (block === document.body || words.length > labelLength) { return false; }
+            if (block === document.body) { return false; }
+            if (/^\W*(this is the )?(end of|start: full license).{0,40}gutenberg/i.test(words)) { return true; }
+            if (words.length > labelLength) { return false; }
             if (block.closest("h1, h2, h3, h4, h5, h6")) { return true; }
             if (/^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$/i.test(words) || /^chapter\b.{0,30}$/i.test(words)) { return true; }
             // "Part of him knew it." is a sentence: prose ends its sentences, and a label in small letters doesn't.
@@ -443,7 +449,7 @@ enum ReaderJS {
             let node = el, at = null;
             do { at = place(node, false); } while (!at && (node = walker.nextNode()));
             if (!at) {
-              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null]; }
+              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null, 0]; }
               return;
             }
             // Two anchors with nothing between them start together.
@@ -451,20 +457,11 @@ enum ReaderJS {
             const own = node;
             let first = node;
 
-            // All of the box the chapter is in, when no other chapter is in it and it has no more than an opening above the
-            // anchor. One that starts in lower case is the end of a sentence of the chapter before.
-            for (let box = el; box && box !== document.body; box = box.parentElement) {
-              if (last && (box.contains(last.el) || box.contains(last.node))) { break; }
-              let length = 0, words = "", start = null;
+            // All of the box the book marks as this chapter, when no other chapter is in it.
+            const box = el.closest(chapterBox) || (own.nodeType === Node.TEXT_NODE ? own.parentElement : own).closest(chapterBox);
+            if (box && box !== document.body && !(last && (box.contains(last.el) || box.contains(last.node)))) {
               walker.currentNode = own;
-              for (let n = walker.previousNode(); n && box.contains(n) && length <= openingLength; n = walker.previousNode()) {
-                if (!place(n, false)) { continue; }
-                start = n;
-                if (isText(n)) { length += norm(n.data).length; words = n.data + words; }
-              }
-              if (length > openingLength) { break; }
-              const opening = /\p{L}/u.exec(words);
-              if (start && !(opening && /\p{Ll}/u.test(opening[0]))) { first = start; }
+              for (let n = walker.previousNode(); n && box.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
             }
 
             // Then the labels and pictures right above that, up to the running text before.
@@ -473,7 +470,7 @@ enum ReaderJS {
             while (!before && (node = walker.previousNode())) {
               if (!place(node, true)) { continue; }
               const passed = last && !follows(node, last.node);
-              if (!isText(node) || node.parentElement.closest(apart)) {
+              if (!isText(node) || node.parentElement.closest(apart) || node.parentElement.closest(openings)) {
                 if (!passed) { first = node; }
                 continue;
               }
@@ -487,7 +484,18 @@ enum ReaderJS {
               for (let n = walker.previousNode(); n && block.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
               walker.currentNode = first;
             }
-            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null];
+            // The words at the top of a file the contents list by itself are that entry's, label or not.
+            if (owned && !last && !before && first !== own) {
+              walker.currentNode = own;
+              while (!before && (node = walker.previousNode())) { before = place(node, true); }
+              first = own;
+            }
+            let lead = 0;
+            if (before && !last && !owned) {
+              walker.currentNode = first;
+              while (lead <= leadLength && (node = walker.previousNode())) { if (isText(node) && place(node, false)) { lead += norm(node.data).length; } }
+            }
+            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null, lead > 0 && lead <= leadLength ? 1 : 0];
             last = { id: p.id, el: el, node: own };
           });
           return found;
@@ -1170,10 +1178,10 @@ enum ReaderJS {
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
     /// `geometry`, with where each of the chapter's contents anchors starts.
-    static func geometry(startsOf anchors: [String]) -> String {
+    static func geometry(startsOf anchors: [String], fileIsListed: Bool) -> String {
         guard !anchors.isEmpty else { return geometry }
         let ids = (try? JSONEncoder().encode(anchors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        return "window.gatefold ? window.gatefold.geometry(\(ids)) : null"
+        return "window.gatefold ? window.gatefold.geometry(\(ids), \(fileIsListed)) : null"
     }
     /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
     static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"

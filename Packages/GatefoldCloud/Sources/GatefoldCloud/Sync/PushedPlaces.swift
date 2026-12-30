@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// The pointers this app last wrote, per account and book, so its own place is recognised when the
+/// The places this app last sent (`PocketBookCloud.pushed`), per account and book, so its own place is recognised when the
 /// Cloud hands it back. The Cloud's position record has no device or client id, and a reinstall
 /// wipes the outbox, so these are kept where a reinstall can't reach them.
 public protocol PushedPlaces: Sendable {
@@ -57,4 +57,14 @@ public struct KeychainPushedPlaces: PushedPlaces {
 
 extension PocketBookCloud {
     static func placeKey(account: String?, fastHash: String) -> String { "\((account ?? "").lowercased())|\(fastHash)" }
+
+    /// A place sent as a percent alone comes back with no pointer to know it by.
+    static func percentMark(_ position: ReadingPosition) -> String { "percent \(position.wholePercent)" }
+
+    /// The last places sent for a book, one a line, newest last: an answer asked for before the newest was sent still names
+    /// the one before it.
+    static func pushed(_ kept: String?) -> [String] { (kept ?? "").split(separator: "\n").map(String.init) }
+    static func adding(_ mark: String, to kept: String?) -> String {
+        (pushed(kept).filter { $0 != mark } + [mark]).suffix(8).joined(separator: "\n")
+    }
 }
