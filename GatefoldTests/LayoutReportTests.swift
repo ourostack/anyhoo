@@ -1318,7 +1318,7 @@ final class DriftingPage: ReaderPage {
         let screen = f.page.screen
         if ends == .landsUnreadable { f.page.screen = nil }
         if ends == .landsNamed { await f.model.locationDidChange(his) }
-        f.model.dragRested(ends == .springsBack && named == .betweenPages ? .sprangBack : .turned, since: mark)
+        f.model.dragRested(ends == .springsBack && named == .betweenPages ? .sprangBack : .turned, since: mark, length: 9000)
         if ends == .landsUnreadable {
             try await Task.sleep(for: .milliseconds(200))
             f.page.screen = screen
@@ -1389,22 +1389,22 @@ final class DriftingPage: ReaderPage {
         case .aDragSpringsBack:
             f.model.noteDrag()
             f.page.underHisHand = false
-            f.model.dragRested(.sprangBack, since: mark)
+            f.model.dragRested(.sprangBack, since: mark, length: 9000)
         case .thenHeSwipes:
             f.model.noteDrag()
             shows(0.7, "words on the page he swiped to")
             f.page.underHisHand = false
             await f.model.locationDidChange(at(0.7))
-            f.model.dragRested(.turned, since: mark)
+            f.model.dragRested(.turned, since: mark, length: 9000)
         }
         try await Task.sleep(for: .milliseconds(1500))
         #expect(saved() == expected, "\(then): saved at \(saved() ?? -1)")
     }
 
-    /// A chapter still loading can grow while his finger rests on the page he swiped to: the same screen is then another
-    /// progression, and no swipe of his (anyhoo#1677).
-    @Test(arguments: [4300.0, 4500], [false, true])
-    func aChapterThatGrowsUnderHisFingerKeepsHisPage(namedAt left: Double, thenHeTurns: Bool) async throws {
+    /// A chapter can grow once his page has come to rest, before the screen can be read: the same screen then has other words,
+    /// and the place already saved stands. A page he turned to in the longer chapter is saved (anyhoo#1677).
+    @Test(arguments: [3672.0, 4300], [false, true])
+    func aChapterThatGrowsAsHisPageRestsKeepsHisPlace(namedAt left: Double, beforeItRests: Bool) async throws {
         let f = try await Self.open()
         defer { f.model.close() }
         f.model.setPreferences { $0.pageTurn = .slide }
@@ -1430,13 +1430,16 @@ final class DriftingPage: ReaderPage {
         let kept = try #require(saved(), "setup: his swipe kept no place")
         try #require(abs(kept - left / 9000) < 0.06, "setup: saved at \(kept)")
 
-        _ = shows(4500, of: 9900, "words the longer chapter brought")
-        f.model.noteDrag()
-        if thenHeTurns { _ = shows(5400, of: 9900, "words on the page he turned to") }
+        _ = shows(4500, of: beforeItRests ? 9900 : 9000, "words on the page he swiped to")
         f.page.underHisHand = false
-        f.model.dragRested(.turned, since: mark)
+        let screen = f.page.screen
+        f.page.screen = nil
+        f.model.dragRested(.turned, since: mark, length: beforeItRests ? 9900 : 9000)
+        try await Task.sleep(for: .milliseconds(200))
+        f.page.screen = screen
+        if !beforeItRests { _ = shows(4500, of: 9900, "words the longer chapter brought") }
         try await Task.sleep(for: .milliseconds(1500))
-        let expected = thenHeTurns ? 5400.0 / 9900 : kept
+        let expected = beforeItRests ? 4500.0 / 9900 : kept
         #expect(abs((saved() ?? -1) - expected) < 0.000_1, "saved at \(saved() ?? -1)")
     }
 
@@ -1468,10 +1471,22 @@ final class DriftingPage: ReaderPage {
         #expect(end([(900, .resting, 1), (1800, .resting, 2), (1800, .off, 2)]) == .turned, "a swipe between two resting looks")
         #expect(end([(900, .resting, 0), (850, .resting, 0), (900, .moving, 1), (850, .off, 1), (850, .off, 1)]) == nil,
                 "the layout moved it before his drag, which sprang back")
-        var grew = Judge(rest: at(900))
-        grew.look(at: at(1000, length: 9900), hand: .moving, drags: 1)
-        grew.look(at: at(900, length: 9900), hand: .off, drags: 1)
-        #expect(grew.end(at: at(900, length: 9900)) == .sprangBack, "the chapter only grew")
+        func grown(from rest: CGFloat = 900, _ looks: [(CGFloat, CGFloat, Judge.Hand, Int)]) -> ReaderModel.DragEnd? {
+            var judge = Judge(rest: at(rest))
+            for look in looks { judge.look(at: at(look.0, length: look.1), hand: look.2, drags: look.3) }
+            return looks.last.flatMap { judge.end(at: at($0.0, length: $0.1)) }
+        }
+        #expect(grown([(1000, 9900, .moving, 1), (900, 9900, .off, 1)]) == nil, "it grew, and his drag sprang back to other words")
+        #expect(grown([(900, 9450, .resting, 0), (900, 9900, .resting, 0), (950, 9900, .moving, 1), (900, 9900, .off, 1)]) == nil,
+                "it grew twice under his finger before that")
+        #expect(grown([(1300, 9900, .moving, 1), (1800, 9900, .off, 1), (1800, 9900, .off, 1)]) == .turned, "it grew as he turned")
+        #expect(grown([(1300, 9000, .moving, 1), (1300, 9900, .moving, 1), (1800, 9900, .off, 1)]) == .turned, "it grew as he held it midway")
+        #expect(grown([(1300, 9000, .moving, 1), (1800, 9000, .resting, 1), (1800, 11700, .resting, 1), (1800, 11700, .off, 1)]) == nil,
+                "it grew once he had turned, under his next finger")
+        #expect(grown([(1800, 9000, .resting, 1), (1750, 9000, .moving, 2), (1750, 9900, .moving, 2), (1800, 9900, .off, 2)]) == nil,
+                "and as his next drag began, which sprang back")
+        #expect(grown([(1800, 9000, .resting, 1), (1800, 9900, .resting, 1), (2300, 9900, .moving, 2), (2700, 9900, .off, 2)]) == .turned,
+                "and then he turned again")
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(1300), hand: .moving, drags: 1)
         crossed.look(at: at(0, in: next), hand: .off, drags: 1)

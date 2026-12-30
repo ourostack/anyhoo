@@ -247,8 +247,8 @@ final class RotationRepro: XCTestCase {
         }
         func swipeOn(_ when: String) -> String {
             let page = vtext, words = savedWords()
-            // The page misses the start of a drag: 16 to 30 pt of it, and more when a busy Mac brings the touch late. At 0.55
-            // of the page that left 15 pt past halfway, and once it sprang back (#1677).
+            // The page misses the first 16 to 30 pt of a drag. At 0.55 of the page that left 15 to 29 pt past halfway, and
+            // once it sprang back (#1677).
             swipe(by: el("reader.page").frame.width * 0.75, from: 0.9)
             let saved = readsUntil(reads: 120, hangGuard: 40) { let now = savedWords(); return !now.isEmpty && now != words && vtext != page }
             if !saved.ok, vtext == page {

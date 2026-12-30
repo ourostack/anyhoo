@@ -4635,14 +4635,14 @@ final class ReaderModel {
     /// In slide, that a page was named while his hand still had it, as a chapter loading beside it has Readium do, and the last
     /// such page taken as his. That report spends his swipe's touch, so the page his hand then leaves was the layout's, and was
     /// never saved (anyhoo#1677): `dragRested` counts it.
-    @ObservationIgnored private var namedUnderHisHand: (report: Int, move: Int, reflow: Int, his: (place: Locator, report: Int, screen: ScreenNow?)?)?
+    @ObservationIgnored private var namedUnderHisHand: (report: Int, move: Int, reflow: Int, his: (place: Locator, report: Int)?)?
     /// How many pages `dragRested` has saved.
     @ObservationIgnored private var pagesHisHandLeft = 0
 
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
-    /// that sprang back is saved only over a place taken on the way, between two pages. Once the chapter has grown, the
-    /// same screen is another progression: only a page well away from the one taken is a turn.
-    func dragRested(_ end: DragEnd, since mark: DragMark) {
+    /// that sprang back is saved only over a place taken on the way, between two pages. `length` is the chapter's as the page
+    /// came to rest: one that grows before the screen can be read has other words there, and the place taken stands.
+    func dragRested(_ end: DragEnd, since mark: DragMark, length: Double) {
         guard let named = namedUnderHisHand else { return }
         namedUnderHisHand = nil
         let taken = named.his.flatMap { $0.report > mark.report ? $0 : nil }
@@ -4656,9 +4656,7 @@ final class ReaderModel {
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
                 guard let now = self.wholePageOnScreen() else { continue }
                 if let taken, Self.samePage(taken.place, now) { return }
-                if let then = taken?.screen, taken?.place.href == now.href, let screen = self.page?.screenNow(),
-                   abs(then.scrollWidth - screen.scrollWidth) >= 1,
-                   end == .sprangBack || abs(then.scrollLeft - screen.scrollLeft) < screen.viewportWidth / 2 { return }
+                if taken != nil, let screen = self.page?.screenNow(), abs(screen.scrollWidth - length) >= 1 { return }
                 self.pagesHisHandLeft += 1
                 self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
@@ -4904,7 +4902,7 @@ final class ReaderModel {
         if pageTurn == .slide, !hisMove, !leaving, !placeOnly, !isWarming, page?.isUnderHisHand == true, page?.isTurning != true {
             let earlier = namedUnderHisHand.flatMap { $0.move == moves && $0.reflow == reflowCount ? $0.his : nil }
             let shown = swipeUnkept.flatMap { $0.report == report ? $0.place : nil } ?? locator
-            namedUnderHisHand = (report, moves, reflowCount, touchedAtReport && dragsSinceLocation > 0 ? (shown, report, page?.screenNow()) : earlier)
+            namedUnderHisHand = (report, moves, reflowCount, touchedAtReport && dragsSinceLocation > 0 ? (shown, report) : earlier)
         }
         // A claim that ends without a write leaves the move to the next report.
         defer { if let claim, claimedMove == claim, recordedMoves != claim { claimedMove = nil } }

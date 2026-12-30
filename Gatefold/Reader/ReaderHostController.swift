@@ -4309,6 +4309,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isSamePlace(as other: PageStand) -> Bool {
             web == other.web && zip(numbers.prefix(6), other.numbers.prefix(6)).allSatisfy { abs($0 - $1) < 0.5 }
         }
+        /// The chapter's length.
+        var length: CGFloat { numbers[6] }
         /// How far the page has moved from `other`; infinite when another page is on screen.
         func distance(from other: PageStand) -> CGFloat {
             guard web == other.web, numbers.count == other.numbers.count else { return .infinity }
@@ -4328,10 +4330,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         private var from: PageStand
         private var last: (stand: PageStand, hand: Hand, drags: Int)?
         private var layoutMovedIt = false, restMoved = false
-        init(rest: PageStand) { from = rest }
+        /// Where the page last rested, and where it last stood as its chapter grew. A chapter that grows brings other words to
+        /// the same place, so a drag that ends there again turned to none of them.
+        private var rested: PageStand, grew: PageStand?
+        init(rest: PageStand) { (from, rested) = (rest, rest) }
 
         /// `drags`: his drags so far, for one begun and ended between two looks.
         mutating func look(at stand: PageStand, hand: Hand, drags: Int) {
+            if let last, last.stand.isSamePlace(as: stand), abs(last.stand.length - stand.length) >= 1 { grew = stand }
+            if hand != .moving, !rested.isSamePlace(as: stand) { rested = stand }
             defer { last = (stand, hand, drags) }
             guard hand != .moving, let last, last.drags == drags else {
                 layoutMovedIt = false
@@ -4346,9 +4353,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 layoutMovedIt = true
             }
         }
-        /// How the drag ended, with the page at rest at `stand`; nil when that page is the layout's.
+        /// How the drag ended, with the page at rest at `stand`; nil when that page, or the words on it, are the layout's.
         func end(at stand: PageStand) -> ReaderModel.DragEnd? {
-            if layoutMovedIt { return nil }
+            if layoutMovedIt || grew?.isSamePlace(as: stand) == true { return nil }
+            if rested.isSamePlace(as: stand), abs(rested.length - stand.length) >= 1 { return nil }
             if !stand.isSamePlace(as: from) { return .turned }
             return restMoved ? nil : .sprangBack
         }
@@ -4438,7 +4446,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 let end = judge.end(at: stand)
                 readerLog.notice("touch: a drag last seen \(Int(dragged), privacy: .public) pt from where the page had rested \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
                 if stand.isSame(as: rest.stand) { model.dragsSprangBack(since: rest.mark) }
-                if let end { model.dragRested(end, since: rest.mark) }
+                if let end { model.dragRested(end, since: rest.mark, length: stand.length) }
                 break
             }
             self?.springBackWatch = nil
