@@ -109,7 +109,6 @@ jobs:
     needs: [which, feel]
     if: ${{ !cancelled() && needs.which.outputs.walk == 'true' }}
     permissions: { contents: read, issues: write, actions: read }
-    concurrency: pages # one at a time, so two builds never read and report the same words twice
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       name: Anyhoo pages
@@ -124,7 +123,7 @@ jobs:
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
       # All that the reader of the pages' words is told, a model that has never seen the app (ouro-ui-apple#744).
-      purpose: an app for reading your own books, which keeps your place in each on your iPhone and iPad
-      reader: somebody who reads books on their iPhone
+      purpose: an app for reading your own books, which keeps your place in each on your iPhone, your iPad and your e-reader
+      reader: somebody who reads books on their iPhone and on a PocketBook e-reader
     secrets:
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
