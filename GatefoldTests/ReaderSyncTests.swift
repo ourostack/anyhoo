@@ -814,6 +814,12 @@ final class ScriptedPage: ReaderPage {
         let stopped = 0.2 * ScriptedPage.chapterWidth + 2 * ScriptedPage.viewport
         #expect(f.page.screen?.down?.top == stopped, "the page was put at \(f.page.screen?.down?.top ?? -1) pt, not left at \(stopped)")
         #expect(f.page.screenPlacements.isEmpty)
+        // Readium then names the page he scrolled to.
+        let scrolledTo = place(stopped / ScriptedPage.chapterWidth)
+        f.page.shownLocation = scrolledTo
+        f.page.currentLocation = scrolledTo
+        f.page.anchorReadsAt = scrolledTo
+        await f.model.locationDidChange(scrolledTo)
         let kept = f.model.keptPlace?.locations.progression ?? -1
         #expect(abs(kept - stopped / ScriptedPage.chapterWidth) < 0.001, "the place kept is \(kept)")
         f.model.close()
