@@ -944,11 +944,13 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
             o.model.reflowDidFinish(visible: await o.page.visibleRange())
         }
         let (going, held) = try await goBackSlowly(o)
-        if turned == .onTheWay { turn() }
+        if turned == .onTheWay {
+            turn()
+            await turnEnds()
+        }
         let first = place(o, 0, total: 0.27)
         o.page.currentLocation = first
         await o.model.locationDidChange(first)
-        if turned == .onTheWay { await turnEnds() }
         if turned == .asItLands { turn() }
         await held.open()
         await going.value
