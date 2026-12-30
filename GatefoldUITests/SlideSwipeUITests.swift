@@ -117,7 +117,7 @@ final class SlideSwipeUITests: XCTestCase {
         launch(["-GatefoldGoTo", "0.993"])
         _ = ReaderReads.settle(app, "near the end") { print("SLIDESWIPE \($0)") }
         var shown = value("reader.shownPlace"), scrolls = 0, turned = 0
-        while scrolls < 40, !endPageIsUp {
+        while scrolls < 15, !endPageIsUp {
             trackpadForward()
             scrolls += 1
             _ = readsUntil(reads: 8) { endPageIsUp }
@@ -130,7 +130,8 @@ final class SlideSwipeUITests: XCTestCase {
         shoot("the end page, by trackpad")
     }
 
-    private func trackpadForward() { page.scroll(byDeltaX: -page.frame.width * 0.7, deltaY: 0) }
+    /// A positive delta goes forward, a negative one back.
+    private func trackpadForward() { page.scroll(byDeltaX: page.frame.width * 0.7, deltaY: 0) }
 
     private func shoot(_ name: String) {
         let picture = app.screenshot()
