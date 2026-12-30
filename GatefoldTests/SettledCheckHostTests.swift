@@ -86,11 +86,17 @@ import WebKit
 
         // Now they come before his words, and push them on: the chapter is as long as it was, so only the page itself can
         // say that anything moved.
-        let before = try #require(await host.progression(of: words))
+        let length = host.screenNow().map { $0.down?.length ?? $0.scrollWidth } ?? 0
         _ = try await web.evaluateJavaScript("document.querySelectorAll('div.late').forEach((late) => document.body.prepend(late)); 1")
-        let after = try #require(await host.progression(of: words)), screen = try #require(host.screenNow())
-        let pushed = (after - before) * (screen.down?.length ?? screen.scrollWidth)
-        try #require(pushed > (screen.down?.viewport ?? screen.viewportWidth), "setup: his words moved \(pushed) points, less than a screen")
+        var left = await Self.onScreen(words, host)
+        let soon = ContinuousClock.now + .seconds(2)
+        while left != false, ContinuousClock.now < soon {
+            try await Task.sleep(for: .milliseconds(20))
+            left = await Self.onScreen(words, host)
+        }
+        let grew = (host.screenNow().map { $0.down?.length ?? $0.scrollWidth } ?? 0) - length
+        print("SETTLED CHECK: his words left the screen \(left == false), the chapter \(grew) points longer")
+        try #require(left == false, "setup: the content never pushed his words off the screen")
 
         // The check and the screen agree, and go on agreeing for a second.
         var agreed = 0, last = ""

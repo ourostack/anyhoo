@@ -948,17 +948,9 @@ enum ReaderJS {
         return PageReady.Answer(href: href, frames: frames, settled: settled)
     }
 
-    /// What a tap on the page must reach (`TurnZoneTaps`): each box on screen of a link or anything Readium counts as
-    /// interactive (its `findNearestInteractiveElement`), and of each highlight (Readium's decoration groups), as
-    /// [left, top, right, bottom, inBook] in the web view's own coordinates, where inBook is 1 for a link to a place in
-    /// the book. A function body for `callAsyncJavaScript`. It reads after the page's next two frames, as Readium draws
-    /// a highlight's change in a frame of its own, and gives null for a page in a frame (a fixed-layout page is an
-    /// iframe in Readium's wrapper page, and its links are out of this script's reach). With `watch`, it first leaves
-    /// observers behind, once a page, that tell `PageMoveWatch` when the page's content moves.
-    static let hitMap = """
-    await Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-                        new Promise((done) => setTimeout(done, 100))]);
-    if (document.querySelector('iframe, frame, object, embed')) return null;
+    /// With `watch`, leaves observers behind, once a page, that tell `PageMoveWatch` when the page's content moves. Part of
+    /// `hitMap`, and by itself for a page whose links are never read (`TurnZoneTaps.watchMoves`).
+    static let watchMoves = """
     if (watch && !window.__gatefoldMoveWatch && window.webkit && webkit.messageHandlers && webkit.messageHandlers.gatefoldMoved) {
       window.__gatefoldMoveWatch = true;
       let queued = false;
@@ -980,6 +972,19 @@ enum ReaderJS {
         if (t instanceof HTMLImageElement && t.decode) t.decode().then(() => requestAnimationFrame(moved), moved); else moved(); }, true);
       if (document.fonts) document.fonts.addEventListener('loadingdone', moved);
     }
+    """
+
+    /// What a tap on the page must reach (`TurnZoneTaps`): each box on screen of a link or anything Readium counts as
+    /// interactive (its `findNearestInteractiveElement`), and of each highlight (Readium's decoration groups), as
+    /// [left, top, right, bottom, inBook] in the web view's own coordinates, where inBook is 1 for a link to a place in
+    /// the book. A function body for `callAsyncJavaScript`. It reads after the page's next two frames, as Readium draws
+    /// a highlight's change in a frame of its own, and gives null for a page in a frame (a fixed-layout page is an
+    /// iframe in Readium's wrapper page, and its links are out of this script's reach). It first runs `watchMoves`.
+    static let hitMap = """
+    await Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+                        new Promise((done) => setTimeout(done, 100))]);
+    if (document.querySelector('iframe, frame, object, embed')) return null;
+    \(watchMoves)
     const vw = window.innerWidth, vh = window.innerHeight, out = [];
     const take = (el) => { const a = el.closest('a[href]'), h = a ? a.getAttribute('href') : '';
       const inBook = a && !/^[a-z][a-z0-9+.-]*:/i.test(h) ? 1 : 0;

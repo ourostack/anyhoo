@@ -146,6 +146,15 @@ extension TurnZoneTaps {
         }
         return rects
     }
+
+    /// Has the pages on screen tell `watch` when their content moves, with no map read.
+    static func watchMoves(in host: UIView, watch: PageMoveWatch, calls: PageCalls) async {
+        for web in ReaderHostController.webViewsOnScreen(in: host) {
+            watch.watch(web)
+            _ = await calls.ask("move watch", web, ReaderJS.watchMoves + "\nreturn true;", arguments: ["watch": true],
+                                within: .seconds(1), { $0 as? Bool })
+        }
+    }
 }
 
 /// Hears a page say its content moved after its hit map was read: a picture or a font that loads late, or a script

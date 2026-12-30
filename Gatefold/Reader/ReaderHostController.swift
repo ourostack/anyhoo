@@ -5075,9 +5075,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !isFixedLayout, let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return await visibleRange()?.verdict(for: anchor) ?? .unread
         }
-        // Pages that turn have their changes watched since their links were read; a scrolled page's links never are, and
-        // content that moves his words without changing the chapter's length would go unseen.
-        if !pagesRunAcross { _ = await TurnZoneTaps.readHitMap(in: navigator.view, watch: pageMoveWatch, calls: pageCalls) }
+        // Content that moves his words without changing the chapter's length is told by the page alone. A page is watched
+        // once its links are read, which a scrolled one's, or one with a frame in it, never are.
+        await TurnZoneTaps.watchMoves(in: navigator.view, watch: pageMoveWatch, calls: pageCalls)
         let deadline = ContinuousClock.now + .seconds(1)
         while true {
             if let found = await verdictByPageAndScreen(anchor, text: text) { return found }
