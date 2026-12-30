@@ -1401,6 +1401,44 @@ final class DriftingPage: ReaderPage {
         #expect(saved() == expected, "\(then): saved at \(saved() ?? -1)")
     }
 
+    /// A chapter still loading can grow while his finger rests on the page he swiped to: the same screen is then another
+    /// progression, and no swipe of his (anyhoo#1677).
+    @Test(arguments: [false, true])
+    func aChapterThatGrowsUnderHisFingerKeepsHisPage(thenHeTurns: Bool) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Double? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        let chapter = try Self.nextChapter(f)
+        func shows(_ left: Double, of length: Double, _ words: String) -> Locator {
+            let place = Locator(href: chapter.href, mediaType: .xhtml,
+                                locations: .init(progression: left / length, totalProgression: 0.33 + left / length / 100))
+            f.page.words = words
+            f.page.currentLocation = place
+            f.page.screen = ScreenNow(path: "/" + chapter.href.string, scrollLeft: left, scrollWidth: length, viewportWidth: 900)
+            return place
+        }
+        let mark = f.model.markBeforeADrag()
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.underHisHand = true
+        await f.model.locationDidChange(shows(4500, of: 9000, Self.nextWords))
+        for _ in 0..<200 where saved() != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(saved() == 0.5, "setup: his swipe kept no place")
+
+        _ = shows(4500, of: 9900, "words the longer chapter brought")
+        f.model.noteDrag()
+        if thenHeTurns { _ = shows(5400, of: 9900, "words on the page he turned to") }
+        f.page.underHisHand = false
+        f.model.dragRested(.turned, since: mark)
+        try await Task.sleep(for: .milliseconds(1500))
+        let expected = thenHeTurns ? 5400.0 / 9900 : 0.5
+        #expect(abs((saved() ?? -1) - expected) < 0.000_1, "saved at \(saved() ?? -1)")
+    }
+
     /// Whose page a drag in slide ended on: his only when his hand moved it there (anyhoo#1677).
     @Test func aDragIsJudgedByWhatMovedThePage() {
         final class Web {}
