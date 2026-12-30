@@ -2,6 +2,7 @@ import Foundation
 import GatefoldCore
 import Observation
 import SwiftUI
+import notify
 
 /// App-wide state: the sync service, the shelf, reading preferences and where the user is.
 @MainActor @Observable
@@ -330,13 +331,19 @@ final class AppModel {
     /// PocketBook Cloud, unless a launch argument asks for the fake (previews, UI tests, screenshots).
     nonisolated static func makeSyncService() -> any SyncService {
         if LaunchOptions.fakeCloud {
-            return FakeSyncService(
+            let fake = FakeSyncService(
                 signedIn: LaunchOptions.signedIn,
                 scenario: LaunchOptions.fakeScenario,
                 latency: LaunchOptions.noLatency || LaunchOptions.isUITest ? .zero : .milliseconds(450),
                 downloadTime: LaunchOptions.downloadSeconds.map { .seconds($0) },
-                latePlace: LaunchOptions.latePlace
+                latePlace: LaunchOptions.latePlace,
+                holdingAnswers: LaunchOptions.holdAnswers
             )
+            if LaunchOptions.holdAnswers {
+                var token: Int32 = 0
+                notify_register_dispatch(LaunchOptions.letAnswersGoNotification, &token, .main) { _ in Task { await fake.letAnswersGo() } }
+            }
+            return fake
         }
         let storage = URL.applicationSupportDirectory.appending(path: "GatefoldCloud", directoryHint: .isDirectory)
         return PocketBookCloud(configuration: .init(storageDirectory: storage))

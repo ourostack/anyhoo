@@ -745,6 +745,10 @@ enum LaunchOptions {
         let seconds = defaults.double(forKey: "GatefoldLatePlaceSeconds")
         return .init(cfi: cfi, after: .seconds(seconds > 0 ? seconds : 25))
     }
+    /// UI tests: the fake Cloud answers nothing until `letAnswersGoNotification` is posted, so a test can read what the app
+    /// says before it has heard.
+    static var holdAnswers: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldAnswers") }
+    static let letAnswersGoNotification = "com.ourostack.gatefold.letAnswersGo"
     static var noLatency: Bool { defaults.bool(forKey: "GatefoldNoLatency") }
     static var downloadAll: Bool { defaults.bool(forKey: "GatefoldDownloadAll") }
     /// UI tests: sample books (resource names, comma-separated) arrive once the app has started, as if chosen in
