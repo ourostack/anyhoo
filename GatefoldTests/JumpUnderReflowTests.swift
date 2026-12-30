@@ -530,17 +530,35 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
-    /// In vertical text a link's spot is never measured: the page Readium names is kept, with its words, once the link is back.
-    @Test(.timeLimit(.minutes(1))) func aLinksPageInVerticalTextIsKeptAsReadiumNamesIt() async throws {
-        let (model, page, app, jump, _, heading) = try await tapALinkAsTheLayoutChanges(inScroll: true)
+    nonisolated enum VerticalReport: String, CaseIterable { case none, beforeItsGoReturns, itsGoNeverReturns }
+    /// In vertical text a link's spot is never measured: the page Readium names is kept, with its words, whether it is named
+    /// with the link's go still out, or only once that is back. The page he left, laid out anew, is not.
+    @Test(.timeLimit(.minutes(1)), arguments: VerticalReport.allCases) func aLinksPageInVerticalTextIsKeptAsReadiumNamesIt(_ report: VerticalReport) async throws {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(inScroll: true, fragment: "chap04")
         defer { model.close() }
         page.element = -2
+        let before = savedPlace(app)?.locations.progression
         _ = startRestore(model)
-        show(heading, on: page)
         page.screen = nil
-        page.land(naming: heading)
-        await jump.value
-        try await until { isSaved(heading, app) && model.keeper.anchor?.text != nil }
+        if report == .beforeItsGoReturns {
+            await model.locationDidChange(left)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(savedPlace(app)?.locations.progression == before, "the page he left was saved as the link's")
+        }
+        if report != .none {
+            page.currentLocation = heading
+            await model.locationDidChange(heading)
+        }
+        if report != .itsGoNeverReturns {
+            page.land(naming: heading)
+            await jump.value
+        }
+        // Its go is given up on only at the veil's limit.
+        for _ in 0..<600 where !(isSaved(heading, app) && model.keeper.anchor?.text != nil) { try await Task.sleep(for: .milliseconds(20)) }
+        if report == .itsGoNeverReturns {
+            defer { page.land(naming: heading) }
+            try #require(page.out == 1, "setup: the link's go is still out")
+        }
         #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
         #expect(model.keeper.anchor.map { $0.text != nil && abs($0.progression - 0.05) < 0.0001 } == true, "the next layout change puts back an estimate, not the words he reads")
     }
@@ -1809,14 +1827,18 @@ private final class HeldJumpPage: ReaderPage {
         let here = try #require(page.currentLocation)
         let boundary = here.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.01) })
         page.currentLocation = boundary
+        // Across a layout change, only the screen tells a link's page from the one he left.
+        if linkLandsAt != nil { show(boundary, on: page) }
         await model.locationDidChange(boundary)
         try await Task.sleep(for: .milliseconds(300))
         #expect(savedPlace(app)?.locations.progression == savedBefore, "the layout's page boundary was kept as his place")
         #expect(model.keeper.anchor == words, "the layout's page boundary took his words")
         let to = target.locations.progression
+        if linkLandsAt != nil { show(target, on: page) }
         if report == .beforeItsGoReturns {
             page.currentLocation = target
             await model.locationDidChange(target)
+            if linkLandsAt != nil { try await until { model.keeper.anchor?.progression == to } }
             #expect(model.keeper.anchor?.progression == to, "the jump's own report was taken for the layout's")
         }
         page.land(naming: target)

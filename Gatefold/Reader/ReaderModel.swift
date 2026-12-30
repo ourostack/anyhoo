@@ -2161,8 +2161,9 @@ final class ReaderModel {
     /// changed since. Readium can then name the page he left, at its place in either layout, even once the link is back, and
     /// no place in the file tells that page from the link's: the link's own spot, found in the layout as it is now, does
     /// (`putScreenOnLinksSpot`, anyhoo#1502).
-    private var linkMetALayoutChange: Bool {
-        guard isReflowable, let jump = awaitedJump, jump.move == moves, let link = linkInsideFile, link.move == moves, !link.isEntry, !link.isInVerticalText,
+    private var linkMetALayoutChange: Bool { linkInsideFile?.isInVerticalText == false && linkInAnyTextMetALayoutChange }
+    private var linkInAnyTextMetALayoutChange: Bool {
+        guard isReflowable, let jump = awaitedJump, jump.move == moves, let link = linkInsideFile, link.move == moves, !link.isEntry,
               !jump.namesItsPage, isRelaid(since: jump) || jump.afterReflow, placeInItsFile(of: jump) == nil else { return false }
         // Just turned into the chapter, he can tap the link before Readium has named it.
         return (jump.from ?? link.from).map { ContentsIndex.sameResource($0.href.string, link.href) } == true
@@ -2268,11 +2269,18 @@ final class ReaderModel {
     @ObservationIgnored private var hungLinkLooks: Int?
     private static let linksSpotLooks = 40
 
-    /// A link that hangs can have moved the page all the same, its go never returning: with its spot on the screen, it is back.
-    /// Looked for as it is found to hang, and again after each layout change and each page named.
+    /// A link can have moved the page with its go still out, and that go may never return: with its spot on the screen, it is
+    /// back. Looked for once a page named meanwhile was turned away, or the link is found to hang, and again after each
+    /// layout change and each page named.
     private func lookForAHungLinksPage() {
+        // No spot is found in vertical text: the page named before the link was found to hang is judged as one named since.
+        if linkInsideFile?.isInVerticalText == true, awaitedJump?.turnedOneAway == true, !touchedSinceLocation, !isClosed,
+           let here = page?.currentLocation, isAHungJumpLanding(here) {
+            Task { await locationDidChange(here) }
+            return
+        }
         func hung() -> HisJump? {
-            guard let jump = hisNewestJump, jump.hangs, !jump.isBack, linkInsideFile?.move == moves, linkInsideFile?.fragment != nil,
+            guard let jump = hisNewestJump, jump.hangs || awaitedJump?.turnedOneAway == true, !jump.isBack, linkInsideFile?.move == moves, linkInsideFile?.fragment != nil,
                   awaitedJump?.move == moves, linkInsideFile?.isInVerticalText == false,
                   linkMetALayoutChange || awaitedJump?.turnedOneAway == true, !isClosed else { return nil }
             return jump
@@ -2289,6 +2297,7 @@ final class ReaderModel {
                     guard let spot = found.spot else { return }
                     if screenHolds(spot), !hasMovedThePageByHand { return takeAHungLinkAsBack(jump.count, on: spot) }
                 }
+                if linkInsideFile?.isInVerticalText == true { return lookForAHungLinksPage() }
                 try? await Task.sleep(for: .milliseconds(looks < Self.linksSpotLooks ? 100 : 1000))
                 // A layout change has its own end, which looks again.
             }
@@ -2297,7 +2306,7 @@ final class ReaderModel {
 
     private func takeAHungLinkAsBack(_ count: Int, on spot: Locator) {
         guard let link = linkInsideFile else { return }
-        readerLog.notice("link: its go never returned, but its spot is on the screen (\(Self.placeTag(spot), privacy: .public)); it is back")
+        readerLog.notice("link: its go hasn't returned, but its spot is on the screen (\(Self.placeTag(spot), privacy: .public)); it is back")
         layoutOnly = false
         hisJumpIsBack(count, went: true, at: spot, fragment: link.fragment)
         linkInsideFile?.isBack = true
@@ -2392,6 +2401,10 @@ final class ReaderModel {
         if went, linkCrossedALayoutChange || ((jump.turnedOneAway || jump.turnedSwipeAway) && sharesItsFileUnplaced), let href = jump.href {
             Task { await keepPageOnceShown(move: move, href: href) }
             return
+        }
+        // Found to be in vertical text before it was back, its page may have no report to come.
+        if went, linkInsideFile?.isInVerticalText == true, linkInAnyTextMetALayoutChange, let href = jump.href {
+            Task { await keepPageOnceShown(move: move, href: href) }
         }
         guard jump.turnedOneAway || (went ? jump.turnedSwipeAway : jump.overtookAReport), newestMoveIsOpen, claimedMove != moves, var here = page?.currentLocation,
               !went || jump.href.map({ ContentsIndex.sameResource(here.href.string, $0) || isSpread(here, with: $0) }) == true else { return }
@@ -4560,7 +4573,7 @@ final class ReaderModel {
         // With no such spot in the file's text, its start once Readium has named it: the page before the link was kept (#1655).
         // Not a start already named as he tapped, the page he is on: his own place there stands.
         let start = lastReported.flatMap { start in isLinksFileStart(start) && link.from.map { Self.samePage($0, start) } != true ? start : nil }
-        return (link.target ?? start).map { ($0, link.move, link.from) }
+        return (whereTheLinkGoes ?? link.target ?? start).map { ($0, link.move, link.from) }
     }
 
     /// His link is back across a layout change, its page not kept yet, and neither the page nor the file's text says where it goes.
@@ -4910,6 +4923,9 @@ final class ReaderModel {
             } else if let jump = awaitedJump, jump.isBack, linkCrossedALayoutChange, let href = jump.href {
                 let move = moves
                 Task { await keepPageOnceShown(move: move, href: href) }
+            } else if linkMetALayoutChange {
+                // It can be the link's own page, and the link's go may never return.
+                lookForAHungLinksPage()
             }
             return
         }
