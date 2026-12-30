@@ -1654,7 +1654,9 @@ import Testing
         await Self.yieldWhile { f.model.isGoingBack }
         #expect(!f.model.isGoingBack, "a hung Back left Back dead")
         f.page.holdsJumps = false
+        f.model.backBeat = Self.landingBeat
         await f.model.goBack()
+        #expect(!f.model.backGaveUp, "the next Back gave up")
         #expect(f.page.jumps.count == before + 2, "the next Back made no jump")
         #expect(f.model.showJumpBack && f.model.backLocator != nil)
         let wayBack = f.model.backLocator
@@ -1752,6 +1754,7 @@ import Testing
         #expect(f.model.isGoingBack, "Back gave up while its chapter was still loading")
         #expect(f.model.tripsPastTheVeil == 1, "the veil held the screen past its limit")
         // The load comes in.
+        f.model.backBeat = Self.landingBeat
         f.page.loadingChapter = false
         f.page.holdsJumps = false
         f.page.releaseJumps()
@@ -1774,6 +1777,8 @@ import Testing
         await f.model.locationDidChange(try #require(f.page.currentLocation))
         await f.model.go(toProgression: 0.7, rememberBack: true)
         let wayBack = try #require(f.model.backLocator)
+        // Found before the trip: a wait between the veil's limit and his turn would spend the trip's last beats.
+        let next = try #require(await S.locate(f.publication, 0.72))
         f.model.backBeat = { await Task.yield() }
         f.page.holdsJumps = true
         f.page.loadingChapter = true
@@ -1784,7 +1789,6 @@ import Testing
         try #require(f.model.tripsPastTheVeil >= 1, "the trip never got past its veil's limit")
         #expect(f.model.isGoingBack && f.model.tripsPastTheVeil == 1, "the trip wasn't still on its way past the veil's limit")
         // He turns to the next page meanwhile: Readium moves itself and tells the reader.
-        let next = try #require(await S.locate(f.publication, 0.72))
         f.page.currentLocation = next
         f.model.userTurnedPage()
         await Self.settle { abs((Self.kept(f) ?? -1) - (next.locations.totalProgression ?? 0)) < 0.001 }
@@ -2061,6 +2065,7 @@ import Testing
         try #require(f.model.tripsPastTheVeil == 1, "Back's veil never let go")
         #expect(clock.beats - tapped < 20, "Back's veil held the screen \(clock.beats - tapped) beats after his tap")
         #expect(f.model.isGoingBack, "his tap on the veil ended the trip")
+        f.model.backBeat = Self.landingBeat
         f.page.loadingChapter = false
         f.page.holdsJumps = false
         f.page.releaseJumps()
@@ -3014,7 +3019,8 @@ import Testing
     }
 
     /// Back's beat in a test where Back must land. Back gives up after a count of beats, and a bare yield spends them all
-    /// before the landing's turn on a busy runner (anyhoo#1683). A test where Back must give up yields instead.
+    /// before the landing's turn on a busy runner (anyhoo#1683). A test where Back must give up,
+    /// or first reach its veil's limit, yields until then.
     private static let landingBeat: () async -> Void = { try? await Task.sleep(for: .milliseconds(30)) }
 
     /// Yields while `waiting`: a move finds its place off the main actor, in real time, so a count of yields ran out
