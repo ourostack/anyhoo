@@ -3629,7 +3629,7 @@ final class ReaderModel {
         dragsAtReflow = drags
         draggedSinceReflow = false
         dragOwesItsPage = false
-        letGoOfATap("before it")
+        letGoOfATap("before a reflow")
         shownUnsettled = nil
         shownNotes += 1
         reflowCount += 1
@@ -3817,14 +3817,15 @@ final class ReaderModel {
         return true
     }
 
-    /// A touch that moved no page is let go of as a reflow begins, as it ends, and, made just after it, at the next
-    /// report (he taps, or takes hold of the iPad again, as it turns): that report is the layout's own, and would have
-    /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
-    /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
+    /// A touch that moved no page is let go of as a jump's file names its start on the way (anyhoo#1503), as a reflow
+    /// begins, as it ends, and, made just after it, at the next report (he taps, or takes hold of the iPad again, as it
+    /// turns): that report is the layout's own, and would have been taken for a swipe of his, his place saved as the
+    /// page's start (anyhoo#1376). A tap moves no page, and in curl and fade no drag does either: a turn there counts
+    /// itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
         if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
-        readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
+        readerLog.notice("touch: one \(when, privacy: .public) that moved no page is no move of his")
         touchesSinceLocation = 0
         touchLetGo = true
     }
@@ -3833,7 +3834,7 @@ final class ReaderModel {
     private var dragMovesThePage: Bool { pageTurn == .scroll || pageTurn == .slide }
 
     func reflowDidFinish(visible: VisibleRange?) {
-        letGoOfATap("during it")
+        letGoOfATap("during a reflow")
         // A restore landed: the open's bare place is never put back after it.
         openedOnBarePlace = nil
         shownUnsettled = nil
@@ -4730,7 +4731,10 @@ final class ReaderModel {
         // and the reopen showed the file's start (gatefold#450: on CI's starved iPad the start came 7 s
         // after the jump and the place 1.4 s after that, the start's write long done). Left unkept, the
         // place's report keeps the move, and a leave before it keeps the jump's target.
-        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isJumpsFileStart(locator) {
+        let namesAJumpsFileStart = !hisMove && !duringTurn && !leaving && isJumpsFileStart(locator)
+        // Nor did a tap, or a finger resting on the page as it loads, take him there.
+        if namesAJumpsFileStart { letGoOfATap("as a jump's file loads") }
+        if namesAJumpsFileStart, !touchedSinceLocation {
             readerLog.notice("place: the file's start on a jump's way to \(Self.placeTag(self.jumpOnItsWay!.target), privacy: .public); not his move, nothing kept")
             // Named only after the jump is back, its check for a place never reported long since run and passed (the
             // veil let go mid-load, 5 s on CI's starved Duo, and the start came 0.3 s later): checked again once the
@@ -4978,7 +4982,9 @@ final class ReaderModel {
         // never call `userTurnedPage`). A jump's own landing brings no touch, nor does a tap that only
         // shows the controls.
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
-        if swiped && noMoveOfOurs { readOnAfterJump() }
+        // With Back still out, nothing need have been reported since its move: a drag that moved the page is a swipe all the same.
+        let swipedDuringBack = swipeReported && goingBack != nil && moves == backMove
+        if swiped && (noMoveOfOurs || swipedDuringBack) { readOnAfterJump() }
         // A stale tap can make the start of Back's own chapter look swiped to. A drag there from further in that chapter is his.
         let draggedInItsFile = swipeReported && reportedBefore.map { ContentsIndex.sameResource($0.href.string, locator.href.string) } == true
         let isBacksOwnStart = moves == backMove && !draggedInItsFile && (locator.locations.progression ?? 0) == 0
@@ -4989,7 +4995,8 @@ final class ReaderModel {
         // but not one on that trip's own page, which may be it landing (Readium reports before the jump
         // returns). Whatever such a report kept, the trip's return writes his place again (`goBack`),
         // unless a newer move still on its way does.
-        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && !mayBeStrayLanding(locator, after: reportedBefore) {
+        if swiped && (noMoveOfOurs || (swipedDuringBack && !isBacksOwnStart) || strayBack != nil || strayJump != nil),
+           !mayBeStrayLanding(locator, after: reportedBefore) {
             hisSteps += 1
             landed(takeStep(), at: locator)
         }
