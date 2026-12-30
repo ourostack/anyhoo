@@ -2378,10 +2378,21 @@ jobs:
         run: |
           set -o pipefail
           # One worker, so no simulator clone: the tests run side by side inside the one test process.
-          python3 -I scripts/ci-within.py --until "$STEP_UNTIL" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
-            -destination "$DESTINATION" \
-            -only-testing:GatefoldTests -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
-            -resultBundlePath "$RUNNER_TEMP/unit.xcresult" 2>&1 | tee "$RUNNER_TEMP/unit.log" | tail -200
+          sudo -n mdutil -a -i off || true
+          two="GatefoldTests/FixedLayoutTests GatefoldTests/JumpUnderReflowHostTests"
+          bad=0
+          for part in one two; do
+            set --
+            if [ $part = one ]; then for t in $two; do set -- "$@" "-only-testing:$t"; done
+            else set -- -only-testing:GatefoldTests; for t in $two; do set -- "$@" "-skip-testing:$t"; done; fi
+            date -u "+PART $part starts %FT%TZ"
+            python3 -I scripts/ci-within.py --until "$STEP_UNTIL" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
+              -destination "$DESTINATION" "$@" -parallel-testing-enabled YES -parallel-testing-worker-count 1 \
+              -resultBundlePath "$RUNNER_TEMP/unit-$part.xcresult" 2>&1 | tee "$RUNNER_TEMP/unit-$part.log" | tail -100 || bad=1
+            date -u "+PART $part ends %FT%TZ bad=$bad"
+          done
+          cat "$RUNNER_TEMP"/unit-one.log "$RUNNER_TEMP"/unit-two.log > "$RUNNER_TEMP/unit.log"
+          exit $bad
       - name: The app launches with no XCTest, opens a book and doesn't crash
         # A pull request runs no UI shard, so this is its one launch of the app: the way Real unfold launches it
         # (`simctl launch -GatefoldUITest YES`, -GatefoldReset YES), into a book. It fails on a crash report since the
@@ -2434,6 +2445,8 @@ jobs:
           retention-days: ${{ job.status != 'failure' && 3 || 0 }} # 0: the repository's default
           path: |
             ${{ runner.temp }}/unit.log
+            ${{ runner.temp }}/unit-one.log
+            ${{ runner.temp }}/unit-two.log
             ${{ runner.temp }}/launch-check
       - uses: actions/upload-artifact@v4
         # The result bundle only when the job did not pass: it is large (gatefold#127).
