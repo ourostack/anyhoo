@@ -11,7 +11,7 @@ import XCTest
 /// what the next test needs put back goes in a teardown block.
 @MainActor
 enum AppGone {
-    /// When the app was last launched (`LogMirrorOff`'s launch swap): a crash report written before it is an earlier
+    /// When the app was last launched (`LaunchHook`'s launch swap): a crash report written before it is an earlier
     /// launch's.
     static var launched: Date?
 
