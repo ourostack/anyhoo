@@ -1295,6 +1295,7 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(at(0.4))
         let first = try await saves(at(0.4))
         try #require(first, "setup: his first swipe kept no place")
+        let mark = f.model.markBeforeADrag()
         let crosses = named == .theNextChapterBetweenPages
         var his = at(0.4)
         if crosses || named == .thePageOfHisSwipeBefore {
@@ -1315,9 +1316,10 @@ final class DriftingPage: ReaderPage {
         shows(his, "words on the page his hand left")
         f.page.underHisHand = false
         if ends == .landsNamed { await f.model.locationDidChange(his) }
+        f.model.dragRested(ends == .springsBack && named == .betweenPages ? .sprangBack : .turned, since: mark)
         let kept = try await saves(his)
         #expect(kept, "the page his hand left was never saved")
-        // The look at the resting page is over before the iPad turns.
+        // A slower save of the page named midway has had its time.
         try await Task.sleep(for: .milliseconds(400))
         #expect(isSaved(his), "the page named under his finger was saved over the one his hand left")
 
@@ -1332,7 +1334,7 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(his), "the page the layout brought was saved as his")
     }
 
-    enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, thePageMovesUnnamed, thenHeSwipes }
+    enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, aDragSpringsBack, thenHeSwipes }
 
     /// A finger that only rests on the page as the iPad's turn settles moves nothing: the pages the layout brings under it are
     /// not his. One that then swipes is.
@@ -1366,6 +1368,7 @@ final class DriftingPage: ReaderPage {
         f.model.reflowDidBegin()
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        let mark = f.model.markBeforeADrag()
         f.model.noteInteraction()
         f.page.underHisHand = true
         shows(0.4, "words the turned layout brought")
@@ -1377,17 +1380,51 @@ final class DriftingPage: ReaderPage {
             shows(0.3, "words the late layout brought")
             await f.model.locationDidChange(at(0.3))
             f.page.underHisHand = false
-        case .thePageMovesUnnamed:
-            shows(0.3, "words the late layout brought")
+        case .aDragSpringsBack:
+            f.model.noteDrag()
             f.page.underHisHand = false
+            f.model.dragRested(.sprangBack, since: mark)
         case .thenHeSwipes:
             f.model.noteDrag()
             shows(0.7, "words on the page he swiped to")
             f.page.underHisHand = false
             await f.model.locationDidChange(at(0.7))
+            f.model.dragRested(.turned, since: mark)
         }
         try await Task.sleep(for: .milliseconds(1500))
         #expect(saved() == expected, "\(then): saved at \(saved() ?? -1)")
+    }
+
+    /// Whose page a drag in slide ended on: his only when his hand moved it there (anyhoo#1677).
+    @Test func aDragIsJudgedByWhatMovedThePage() {
+        final class Web {}
+        let web = Web(), next = Web()
+        typealias Judge = ReaderHostController.DragJudge
+        func at(_ x: CGFloat, in page: Web? = nil) -> ReaderHostController.PageStand {
+            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 900, 900, x, 0, 9000, 900])
+        }
+        func end(_ looks: [(CGFloat, Judge.Hand, Int)]) -> ReaderModel.DragEnd? {
+            var judge = Judge(rest: at(900))
+            for look in looks { judge.look(at: at(look.0), hand: look.1, drags: look.2) }
+            return judge.end(at: at(looks.last?.0 ?? 900))
+        }
+        #expect(end([(1300, .moving, 1), (1700, .moving, 1), (1800, .off, 1), (1800, .off, 1)]) == .turned)
+        #expect(end([(1000, .moving, 1), (900, .off, 1), (900, .off, 1)]) == .sprangBack)
+        #expect(end([(1800, .off, 1), (1800, .off, 1)]) == .turned, "a swipe seen only once it had landed")
+        #expect(end([(1700, .moving, 1), (1800, .resting, 1), (1800, .off, 1)]) == .turned, "a finger put down as it lands")
+        #expect(end([(1700, .moving, 1), (1800, .resting, 1), (1750, .resting, 1), (1750, .off, 1), (1750, .off, 1)]) == nil,
+                "the layout moved it under a resting finger")
+        #expect(end([(1800, .resting, 1), (1750, .resting, 1), (1900, .moving, 2), (1750, .off, 2), (1750, .off, 2)]) == nil,
+                "and his next drag sprang back to there")
+        #expect(end([(1800, .resting, 1), (1750, .resting, 1), (2000, .moving, 2), (2700, .off, 2), (2700, .off, 2)]) == .turned,
+                "and his next drag turned the page")
+        #expect(end([(1000, .moving, 1), (900, .off, 1), (0, .off, 1), (0, .off, 1)]) == nil, "the layout moved it once it had sprung back")
+        #expect(end([(1000, .moving, 1), (900, .off, 1), (1800, .off, 2), (1800, .off, 2)]) == .turned, "a second swipe between two looks")
+        #expect(end([(900, .resting, 1), (1800, .resting, 2), (1800, .off, 2)]) == .turned, "a swipe between two resting looks")
+        var crossed = Judge(rest: at(900))
+        crossed.look(at: at(1300), hand: .moving, drags: 1)
+        crossed.look(at: at(0, in: next), hand: .off, drags: 1)
+        #expect(crossed.end(at: at(0, in: next)) == .turned)
     }
 
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While

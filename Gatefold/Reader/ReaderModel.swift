@@ -4632,56 +4632,29 @@ final class ReaderModel {
         }
     }
 
-    /// In slide, the page last named while his hand still had it, as a chapter loading beside it has Readium do: the place
-    /// taken from that report, and the move, the reflow and the report it came in. That report spends his swipe's touch, so
-    /// the page his hand then leaves was the layout's, and was never saved (anyhoo#1677). Nil once that page is known.
-    /// `dragged`: he had dragged the page by then; `drags`: their count, for a drag begun since.
-    @ObservationIgnored private var namedUnderHisHand: (place: Locator, move: Int, reflow: Int, report: Int, dragged: Bool, drags: Int)?
-    /// A finger that only rests on the page moves nothing: what is named under it is the layout's or a jump's.
-    private var hisHandDragsTheNamedPage: Bool { namedUnderHisHand.map { $0.dragged || drags > $0.drags } == true }
-    /// How many pages his hand has left after another was named under it.
+    /// In slide, that a page was named while his hand still had it, as a chapter loading beside it has Readium do, and the last
+    /// such page taken as his. That report spends his swipe's touch, so the page his hand then leaves was the layout's, and was
+    /// never saved (anyhoo#1677): `dragRested` counts it.
+    @ObservationIgnored private var namedUnderHisHand: (report: Int, move: Int, reflow: Int, his: (place: Locator, report: Int)?)?
+    /// How many pages `dragRested` has saved.
     @ObservationIgnored private var pagesHisHandLeft = 0
 
-    /// A page named after `namedUnderHisHand`, once he has dragged and with no turn, jump or reflow between, is taken as where
-    /// his swipe went.
-    private func countAsWhereHisHandLeftThePage(_ locator: Locator) {
+    /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
+    /// that sprang back changes his place only if a page passed on the way was taken.
+    func dragRested(_ end: DragEnd, since mark: DragMark) {
         guard let named = namedUnderHisHand else { return }
-        guard named.move == moves, named.reflow == reflowCount, keeper.reflowing == nil, pageTurn == .slide, !isClosed else {
-            namedUnderHisHand = nil
-            return
-        }
-        guard hisHandDragsTheNamedPage, !Self.samePage(named.place, locator) else { return }
+        namedUnderHisHand = nil
+        guard !isClosed, pageTurn == .slide, named.report > mark.report, keeper.reflowing == nil,
+              named.move == moves, mark.move == moves, named.reflow == reflowCount, mark.reflow == reflowCount,
+              let now = wholePageOnScreen() else { return }
+        let taken = named.his.flatMap { $0.report > mark.report ? $0.place : nil }
+        if let taken, Self.samePage(taken, now) { return }
+        guard end == .turned || taken != nil else { return }
         pagesHisHandLeft += 1
-        if page?.isUnderHisHand != true { namedUnderHisHand = nil }
-        guard !touchedSinceLocation else { return }
-        touchesSinceLocation += 1
-        dragsSinceLocation += 1
-    }
-
-    /// Readium names no page when a swipe ends on the one it last reported at rest, so the page is looked at as it rests.
-    private func lookForWhereHisHandLeavesThePage() {
-        guard let report = namedUnderHisHand?.report else { return }
-        Task { [weak self] in
-            var last: Locator?, looks = 0
-            while true {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard let self, let named = self.namedUnderHisHand, named.report == report else { return }
-                guard named.move == self.moves, named.reflow == self.reflowCount, self.keeper.reflowing == nil, !self.isClosed, looks < 50 else {
-                    self.namedUnderHisHand = nil
-                    return
-                }
-                guard self.page?.isUnderHisHand != true else { last = nil; continue }
-                looks += 1
-                let now = self.wholePageOnScreen()
-                guard let now, let before = last, Self.samePage(before, now) else { last = now; continue }
-                if self.hisHandDragsTheNamedPage, !Self.samePage(named.place, now), self.lastReported.map({ Self.samePage($0, now) }) != true {
-                    readerLog.notice("place: the page his hand left, not named since it was under his hand (\(Self.placeTag(now), privacy: .public))")
-                    await self.locationDidChange(now)
-                }
-                if self.namedUnderHisHand?.report == report { self.namedUnderHisHand = nil }
-                return
-            }
-        }
+        touchesSinceLocation = max(touchesSinceLocation, 1)
+        dragsSinceLocation = max(dragsSinceLocation, 1)
+        readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
+        Task { await locationDidChange(now) }
     }
 
     /// The whole page nearest the screen, in the file on screen; nil down a chapter, and when the screen can't be read.
@@ -4697,7 +4670,6 @@ final class ReaderModel {
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
                            leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false) async {
-        if !hisMove, !duringTurn, !leaving, !placeOnly { countAsWhereHisHandLeftThePage(locator) }
         let pagesHisHandLeft = self.pagesHisHandLeft
         locationReports += 1
         let report = locationReports
@@ -4919,9 +4891,9 @@ final class ReaderModel {
             swipeUnkept = (shown ?? locator, moves, report)
         }
         if pageTurn == .slide, !hisMove, !leaving, !placeOnly, !isWarming, page?.isUnderHisHand == true, page?.isTurning != true {
-            let dragged = (touchedAtReport && dragsSinceLocation > 0) || hisHandDragsTheNamedPage
-            namedUnderHisHand = (swipeUnkept.flatMap { $0.report == report ? $0.place : nil } ?? locator, moves, reflowCount, report, dragged, drags)
-            lookForWhereHisHandLeavesThePage()
+            let earlier = namedUnderHisHand.flatMap { $0.move == moves && $0.reflow == reflowCount ? $0.his : nil }
+            let shown = swipeUnkept.flatMap { $0.report == report ? $0.place : nil } ?? locator
+            namedUnderHisHand = (report, moves, reflowCount, touchedAtReport && dragsSinceLocation > 0 ? (shown, report) : earlier)
         }
         // A claim that ends without a write leaves the move to the next report.
         defer { if let claim, claimedMove == claim, recordedMoves != claim { claimedMove = nil } }
@@ -5267,7 +5239,7 @@ final class ReaderModel {
         pageTurn == .scroll && touchedSinceLocation && drags > dragsAtReflow && keeper.reflowing == nil && !isClosed
     }
     /// Every drag on the page, and their count when the last reflow began (`scrollUnreported`).
-    @ObservationIgnored private var drags = 0
+    @ObservationIgnored private(set) var drags = 0
     @ObservationIgnored private var dragsAtReflow = 0
     /// A drag since the last reflow began and his last move could have moved the page, and the words of the page it brought
     /// aren't taken yet (`takeWordsOfThePageHeMovedTo`).
@@ -5323,13 +5295,14 @@ final class ReaderModel {
 
     /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
     struct DragMark {
-        fileprivate let drags: Int, reflow: Int, move: Int
+        fileprivate let drags: Int, reflow: Int, move: Int, report: Int
         fileprivate let reported: Locator?
         fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
         fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
     }
+    enum DragEnd { case turned, sprangBack }
     func markBeforeADrag() -> DragMark {
-        DragMark(drags: drags, reflow: reflowCount, move: moves, reported: lastReported, sinceReflow: draggedSinceReflow,
+        DragMark(drags: drags, reflow: reflowCount, move: moves, report: locationReports, reported: lastReported, sinceReflow: draggedSinceReflow,
                  owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage)
     }
 

@@ -4317,6 +4317,39 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return distance(from: rest) < last.distance(from: rest) - 0.5
         }
     }
+    /// Tells, from looks at the page while a drag in slide is under way, whether he turned it or the layout moved it.
+    struct DragJudge {
+        enum Hand { case moving, resting, off }
+        private let rest: PageStand
+        /// Where the page stood before his hand last moved it.
+        private var from: PageStand
+        private var last: (stand: PageStand, hand: Hand, drags: Int)?
+        private var layoutMovedIt = false, restMoved = false
+        init(rest: PageStand) { self.rest = rest; from = rest }
+
+        /// `drags`: his drags so far, for one begun and ended between two looks.
+        mutating func look(at stand: PageStand, hand: Hand, drags: Int) {
+            defer { last = (stand, hand, drags) }
+            guard hand != .moving, let last, last.drags == drags else {
+                layoutMovedIt = false
+                return
+            }
+            guard last.hand == hand, !last.stand.isSame(as: stand) else { return }
+            if hand == .resting {
+                from = stand
+                restMoved = true
+                layoutMovedIt = true
+            } else if last.stand.isSame(as: from) {
+                layoutMovedIt = true
+            }
+        }
+        /// How the drag ended, with the page at rest at `stand`; nil when that page is the layout's.
+        func end(at stand: PageStand) -> ReaderModel.DragEnd? {
+            if layoutMovedIt { return nil }
+            if !stand.isSame(as: from) { return .turned }
+            return restMoved ? nil : .sprangBack
+        }
+    }
     private func pageStand() -> PageStand? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
         let scroll = web.scrollView, frame = web.convert(web.bounds, to: page)
@@ -4358,16 +4391,30 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         springBackWatch = Task { [weak self] in
             var last: PageStand?
             var dragged: CGFloat = 0
+            var judge = DragJudge(rest: rest.stand)
+            var looksAtALoad = 0
             while true {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard let self, !Task.isCancelled else { return }
                 self.watchedDrag?.fingerOff = self.isFingerOnThePage ? nil : self.pageStand()
                 if self.isFingerOnThePage, let now = self.pageStand(), now.web == rest.stand.web { dragged = now.distance(from: rest.stand) }
-                if self.isUnderHisHand { handSeen = true; last = nil; continue }
-                guard handSeen, let model = self.weakModel, let stand = self.pageStand() else { break }
+                let underHisHand = self.isUnderHisHand
+                if underHisHand { handSeen = true }
+                guard handSeen, let model = self.weakModel else { break }
+                guard let stand = self.pageStand() else {
+                    // The chapter he swiped into is still loading.
+                    last = nil
+                    looksAtALoad += 1
+                    if underHisHand || looksAtALoad < 100 { continue }
+                    break
+                }
+                judge.look(at: stand, hand: self.isMovingUnderHisHand ? .moving : underHisHand ? .resting : .off, drags: model.drags)
+                if underHisHand { last = nil; continue }
                 guard let before = last, before.isSame(as: stand) else { last = stand; continue }
-                readerLog.notice("touch: a drag last seen \(Int(dragged), privacy: .public) pt from where the page had rested \(stand.isSame(as: rest.stand) ? "sprang back" : "moved the page", privacy: .public)")
+                let end = judge.end(at: stand)
+                readerLog.notice("touch: a drag last seen \(Int(dragged), privacy: .public) pt from where the page had rested \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
                 if stand.isSame(as: rest.stand) { model.dragsSprangBack(since: rest.mark) }
+                if let end { model.dragRested(end, since: rest.mark) }
                 break
             }
             self?.springBackWatch = nil
