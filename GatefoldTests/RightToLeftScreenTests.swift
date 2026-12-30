@@ -89,7 +89,7 @@ import WebKit
     }
 }
 
-/// A one-chapter Arabic book, synthetic, written as an EPUB with nothing compressed.
+/// A one-chapter right-to-left book, synthetic, written as an EPUB with nothing compressed.
 enum RightToLeftBook {
     /// `numbered`: a number after every other word, so each page's words are found on that page alone.
     static func write(numbered: Bool = false) throws -> URL {
@@ -104,6 +104,20 @@ enum RightToLeftBook {
             }.joined()
         }
         let chapter = (1...120).map { "<p>\($0). \((1...4).map { _ in sentence() }.joined())</p>" }.joined()
+        return try write(chapter, language: "ar", title: "Right to left")
+    }
+
+    /// The same in Japanese, which Readium sets in vertical text: columns from the right, scrolled sideways. Every word is
+    /// numbered and spaced, so each is found in one place.
+    static func writeVertical() throws -> URL {
+        var count = 1000
+        let chapter = (1...120).map { paragraph in
+            "<p>\(paragraph). " + (1...40).map { _ in count += 1; return "窓辺の本\(count) " }.joined() + "</p>"
+        }.joined()
+        return try write(chapter, language: "ja", title: "Vertical")
+    }
+
+    private static func write(_ chapter: String, language: String, title: String) throws -> URL {
         let files: [(String, String)] = [
             ("mimetype", "application/epub+zip"),
             ("META-INF/container.xml", """
@@ -113,23 +127,23 @@ enum RightToLeftBook {
             ("book.opf", """
             <?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">\
             <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">anyhoo-rtl</dc:identifier>\
-            <dc:title>Right to left</dc:title><dc:language>ar</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>\
+            <dc:title>\(title)</dc:title><dc:language>\(language)</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>\
             <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\
             <item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/></manifest>\
             <spine page-progression-direction="rtl"><itemref idref="c1"/></spine></package>
             """),
-            ("nav.xhtml", page("<nav epub:type=\"toc\"><ol><li><a href=\"one.xhtml\">One</a></li></ol></nav>")),
-            ("one.xhtml", page(chapter)),
+            ("nav.xhtml", page(language, "<nav epub:type=\"toc\"><ol><li><a href=\"one.xhtml\">One</a></li></ol></nav>")),
+            ("one.xhtml", page(language, chapter)),
         ]
         let url = URL.temporaryDirectory.appending(path: "rtl-\(UUID().uuidString).epub")
         try stored(files.map { ($0.0, Data($0.1.utf8)) }).write(to: url)
         return url
     }
 
-    private static func page(_ body: String) -> String {
+    private static func page(_ language: String, _ body: String) -> String {
         """
         <?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" \
-        xml:lang="ar" lang="ar"><head><title>One</title></head><body>\(body)</body></html>
+        xml:lang="\(language)" lang="\(language)"><head><title>One</title></head><body>\(body)</body></html>
         """
     }
 

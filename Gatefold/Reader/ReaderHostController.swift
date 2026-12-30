@@ -4263,7 +4263,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Where the page on the screen is in its chapter.
     private struct PageAlong {
-        let web: ObjectIdentifier, across: Double, down: Double, length: Double, screen: Double, runsAcross: Bool
+        let web: ObjectIdentifier, across: Double, down: Double, length: Double, screen: Double, runsAcross: Bool, turnsPages: Bool
         private func moved(from other: PageAlong) -> Double {
             guard web == other.web, runsAcross == other.runsAcross else { return .infinity }
             let offset = hypot(across - other.across, down - other.down)
@@ -4274,7 +4274,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         /// The least his hand moves the page to bring another place: in Scroll, less than a line of text, and more than a
         /// finger rolls as it rests or lifts.
-        var leastMove: Double { runsAcross ? screen / 2 : 16 }
+        var leastMove: Double { turnsPages ? screen / 2 : 16 }
         func isStill(since other: PageAlong) -> Bool { moved(from: other) < 0.5 && abs(length - other.length) < 1 }
         /// How far the page went from `other`, back being less than nothing; nil on another page. Laid out again meanwhile,
         /// a page put where its place now is went nowhere, and one put most of a screen or more away went only as far as
@@ -4292,11 +4292,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     private func pageAlong() -> PageAlong? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
-        let scroll = web.scrollView, across = pagesRunAcross
+        // Vertical text scrolls freely, as Scroll does, but sideways.
+        let scroll = web.scrollView, across = pagesRunAcross || navigator.settings.verticalText
         return PageAlong(web: ObjectIdentifier(web), across: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
                          down: Double(scroll.contentOffset.y),
                          length: Double(across ? scroll.contentSize.width : scroll.contentSize.height),
-                         screen: Double(across ? scroll.bounds.width : scroll.bounds.height), runsAcross: across)
+                         screen: Double(across ? scroll.bounds.width : scroll.bounds.height), runsAcross: across, turnsPages: pagesRunAcross)
     }
     /// The page as his finger last came down on it at rest.
     private var pageAsHeTouched: PageAlong?
@@ -4355,7 +4356,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, turnsPages: Bool, reflows: Int) in
             measure(drag)
             var place = drag.way, turnsPages = false
-            if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
+            if let page = drag.seen, page.turnsPages, page.screen > 0, !drag.elsewhere {
                 let pages = drag.went / page.screen
                 place.along = drag.place.along + (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen
                 turnsPages = true
@@ -4521,13 +4522,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if !pagesRunAcross, let web = Self.webViewOnScreen(in: navigator.view) { _ = await scrollsAgree(web, after: .scrollView) }
         var visible = await liveVisibleRange()
         let asked = ContinuousClock.now
-        while visible == nil || (visible?.text == nil && !pagesRunAcross), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
+        while visible == nil || (visible?.text == nil && !pagesRunAcross && !navigator.settings.verticalText), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
             try? await Task.sleep(for: .milliseconds(50))
             visible = await liveVisibleRange()
         }
         guard stillWanted() else { return (visible, false) }
-        // Down the chapter, a page still read without words shows none of his: a picture fills it.
-        let wordless = !pagesRunAcross && !isFixedLayout && visible?.text == nil
+        // Down the chapter, a page still read without words shows none of his: a picture fills it. Vertical text can be read
+        // without words with his on the screen (#1709), and is left where it is.
+        let wordless = !pagesRunAcross && !navigator.settings.verticalText && !isFixedLayout && visible?.text == nil
         if let shown = visible, wordless || (shown.text != nil && !shown.contains(anchor)) {
             if hisHandCame(since: mark) { return (visible, true) }
             let words = await progression(of: text) ?? saved.locations.progression
