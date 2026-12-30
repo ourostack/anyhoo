@@ -2,6 +2,15 @@ import CoreGraphics
 import GatefoldCore
 import ReadiumShared
 
+/// How a late look for his words ended.
+enum LateLookEnd: Equatable {
+    case judged
+    /// His hand had the page before his words were known to be on the screen; his drags after `since` say whose page it is.
+    case leftToHisHand(since: Int)
+    /// The page never answered.
+    case unanswered
+}
+
 /// What the reader model asks of the page on screen. `ReaderHostController` is the real one;
 /// unit tests drive the model's landing, settling and sync bookkeeping through a scripted one.
 @MainActor
@@ -19,8 +28,12 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
-    /// The last `wordsOnScreen` ended on a page his swipe had moved, which is his.
-    var leftToHisSwipe: Bool { get }
+    /// How the last `wordsOnScreen` ended.
+    var lookEnd: LateLookEnd { get }
+    /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
+    var dragMark: Int { get }
+    /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
+    func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
     /// web view then shows the page beneath, which is not his until the turn lands.
     var leafUp: LeafUp? { get }
@@ -157,7 +170,9 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
-    var leftToHisSwipe: Bool { false }
+    var lookEnd: LateLookEnd { .judged }
+    var dragMark: Int { 0 }
+    func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
     var fileThatDidntLoad: String? { nil }
