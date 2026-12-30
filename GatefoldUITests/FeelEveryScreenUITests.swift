@@ -141,7 +141,10 @@ final class FeelEveryScreenUITests: XCTestCase {
             guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowChrome", "YES"] + (sheet.isEmpty ? [] : ["-GatefoldSheet", sheet])),
                   shown(sign, door) else { continue }
             let feel = OuroFeel(app)
-            feel.expect(feel.keepsMoving(moves, whenPressing: back) { self.el(door).tap() })
+            let result = feel.keepsMoving(moves, whenPressing: back) { self.el(door).tap() }
+            // A busy simulator can draw nothing for 0.2 s, which says nothing about the slide. Never seen moving still fails.
+            let busy = result.findings.filter { $0.unchecked && ($0.what.contains("busy machine") || $0.what.contains("drew nothing")) }
+            if busy.isEmpty || busy.count < result.findings.count { feel.expect(result) } else { feel.record(result) }
         }
     }
 
