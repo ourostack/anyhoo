@@ -202,7 +202,7 @@ def defined(text):
     return {n for n in names if n not in COMMON and len(n) >= 3}
 
 
-# A helper that acts on every test without any test naming it: IdleGuard (an XCTestObservation) and LogMirrorOff (the
+# A helper that acts on every test without any test naming it: IdleGuard (an XCTestObservation) and LaunchHook (the
 # bundle's principal class, which swaps a method).
 EVERY_TEST = re.compile(r"\bXCTestObservation\b|\bmethod_exchangeImplementations\b|\bNSPrincipalClass\b")
 
