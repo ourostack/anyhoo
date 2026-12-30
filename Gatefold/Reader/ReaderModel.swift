@@ -3768,7 +3768,7 @@ final class ReaderModel {
         guard !ended() else { return }
         if case let .leftToHisHand(since) = page?.lookEnd { lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: since) }
         // A page read without words (a picture fills it) doesn't show his, whatever the columns before these did.
-        let wordless = shown != nil && shown?.text == nil && isReflowable
+        let wordless = shown != nil && shown?.text == nil && isReflowable && page?.canReadItsWords != false
         if wordless || page.map({ $0.lookEnd != .judged }) == true { wordsNotKnownOnScreen(reflow: reflow) } else { rejudgeReflow(shown, reflow: reflow) }
         refreshBookmarkState(shown)
     }
@@ -3827,6 +3827,7 @@ final class ReaderModel {
         let movesNow = moves, reflow = reflowCount, swipes = swipesReported
         // The one already waiting knows of his earlier drags.
         if waitsForHisHand { return }
+        guard page?.canReadItsWords != false else { return }
         handWatch?.task.cancel()
         let wanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
@@ -3907,7 +3908,7 @@ final class ReaderModel {
     /// A late look in columns that landed late ended before it knew: what the restore read was the page before them.
     private func wordsNotKnownOnScreen(reflow: Int) {
         guard keeper.anchor != nil, keeper.reflowing == nil, reflow == reflowCount else { return }
-        if !holdsWordsThatMayNotBeHis { reflowLostHisWords = moves }
+        if !holdsWordsThatMayNotBeHis, page?.canReadItsWords != false { reflowLostHisWords = moves }
         let stale = [AnchorVerdict.visible, .lost].map { "\($0.rawValue) \(reflow)" }
         if stale.contains(anchorCheck) { anchorCheck = "\(AnchorVerdict.unread.rawValue) \(reflow)" }
     }

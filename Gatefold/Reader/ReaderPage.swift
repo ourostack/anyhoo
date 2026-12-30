@@ -32,6 +32,9 @@ protocol ReaderPage: AnyObject {
     var hisHandHoldsThePage: Bool { get }
     /// How the last `wordsOnScreen` ended.
     var lookEnd: LateLookEnd { get }
+    /// False in vertical text, whose words can be on the screen and not be read there (#1709): such a page is neither his
+    /// words lost nor a picture.
+    var canReadItsWords: Bool { get }
     /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
     var dragMark: Int { get }
     /// `dragMark` for a look that starts now: a drag still under way counts as one after it.
@@ -170,6 +173,7 @@ extension ReaderPage {
         return .taken
     }
     var holdsHisJump: Bool { false }
+    var canReadItsWords: Bool { true }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}

@@ -1265,44 +1265,29 @@ import WebKit
         let shows = await Self.screenShows(his, host)
         #expect(shows == true, "the page he swiped to is on the screen")
     }
-    /// A page of vertical text scrolls freely sideways, whatever turns his pages. He scrolls it as he unfolds, or lets it
-    /// be: it stays where he left it, or where the unfold put it (#1690).
+
+    /// A page of vertical text scrolls freely sideways, whatever turns his pages. A drag of less than half a screen takes
+    /// it to another place, and a finger that only rests there doesn't (#1690).
     @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])
-    func aPageOfVerticalTextStaysWhereHeLeavesIt(_ scrolls: Bool) async throws {
+    func aDragAcrossVerticalTextIsAMoveOfHis(_ drags: Bool) async throws {
         let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical())
-        let rig = try await LastResortHostTests.rig("unfold-vertical-\(scrolls)", of: book, inScroll: true)
+        let rig = try await LastResortHostTests.rig("vertical-drag-\(drags)", of: book, inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
         let chapter = try #require(host.navigator.currentLocation)
         await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
-        /// How far into the chapter the page is, from its right edge.
-        func into() -> CGFloat? {
-            (try? Self.scrollView(host)).map { $0.contentSize.width - $0.bounds.width - $0.contentOffset.x }
+        let along = await Self.waitFor(30) {
+            (try? Self.scrollView(host)).map { $0.contentSize.width - $0.bounds.width - $0.contentOffset.x > 2 * 466 } == true
         }
-        let along = await Self.waitFor(30) { (into() ?? 0) > 2 * 466 }
-        try #require(along, "setup: the page went half way into the chapter: \(String(describing: into()))")
+        try #require(along, "setup: the page went half way into the chapter")
         try await Task.sleep(for: .seconds(1))
-        let captured = await model.captureAnchor()
-        try #require(captured?.text != nil, "setup: his place has words")
 
-        var at: CGFloat?, looked = false
-        host.lateLookStartsForTest = {
-            guard !looked, let scroll = try? Self.scrollView(host) else { return }
-            looked = true
-            if scrolls {
-                host.fingerDownForTest(tellsTheModel: true)
-                host.fingerDragsForTest(across: -0.4 * scroll.bounds.width)
-                host.fingerLiftsForTest()
-            }
-            at = into()
-        }
-        defer { host.lateLookStartsForTest = nil }
-        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
-        let done = await Self.waitFor(90) { at != nil && model.keeper.reflowing == nil }
-        try #require(done, "the late look began, and the reflow ended")
-        try await Task.sleep(for: .seconds(4))
-        let left = try #require(at), now = try #require(into())
-        #expect(abs(now - left) < 1, "the page was left \(left) pt into the chapter, and is \(now) pt into it")
+        let mark = host.dragMarkForALook
+        host.fingerDownForTest()
+        if drags { host.fingerDragsForTest(across: -0.4 * (try Self.scrollView(host).bounds.width)) }
+        host.fingerLiftsForTest()
+        let moved = await host.hisHandMovedThePage(since: mark, stillWanted: { true })
+        #expect(moved == drags, "a finger that \(drags ? "scrolled 0.4 of a screen" : "only rested") was \(moved ? "" : "not ")taken for a move of his")
     }
 }

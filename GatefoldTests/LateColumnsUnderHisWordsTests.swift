@@ -26,6 +26,10 @@ final class RelaidPage: ReaderPage {
         return false
     }
     var lookEnd = LateLookEnd.judged
+    var canReadItsWords = true
+    /// The late look's own read of the page, once it has put his words back.
+    var lookReads: VisibleRange?
+    func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { lookReads }
     /// What a put-back leaves on screen, and where.
     var putBackLeaves: (words: String, at: Locator)?
 
@@ -201,6 +205,33 @@ final class RelaidPage: ReaderPage {
         page.hisHandHoldsThePage = false
         for _ in 0..<200 where page.wordsPutBack.count == before { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.wordsPutBack.dropFirst(before).first == ReaderJS.normalize(Self.startWords), "his words were not looked for once he let go")
+        model.close()
+    }
+
+    /// Vertical text's words can be on the screen and not be read there. After a late look that read none, a report of the
+    /// page as it is, or a thumb lifted from it, moves nothing. In a page whose words can be read, both do (#1690).
+    @Test(arguments: [false, true], [false, true])
+    func aPageWhoseWordsCantBeReadIsLeftAsItIs(canRead: Bool, underAThumb: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("cant-read")
+        page.canReadItsWords = canRead
+        page.lookReads = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: nil)
+        if underAThumb { page.onPutBack = { page.hisHandHoldsThePage = true; model.noteInteraction() } }
+        // The restore read no words either, and not on his page: what it read says nothing for the late look.
+        let restored = VisibleRange(href: his.href.string, start: 0.5, end: 0.53, text: nil)
+        _ = await model.finishRestore(visible: restored) { true }
+        page.onPutBack = nil
+        let before = page.putBacks.count
+        try #require(before > 0, "setup: the late look ran")
+        if underAThumb {
+            page.hisHandHoldsThePage = false
+        } else {
+            // Past the time in which a report is the reflow's own.
+            try await Task.sleep(for: .milliseconds(1300))
+            page.words = Self.nextWords
+            await model.locationDidChange(try #require(page.currentLocation).copy(locations: { $0.progression = 0.08 }))
+        }
+        for _ in 0..<(canRead ? 500 : 100) where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect((page.putBacks.count > before) == canRead, "his words were put back \(page.putBacks.count - before) times after the look")
         model.close()
     }
 

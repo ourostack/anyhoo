@@ -4260,6 +4260,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private(set) var lookEnd = LateLookEnd.judged
+    var canReadItsWords: Bool { !navigator.settings.verticalText }
 
     /// Where the page on the screen is in its chapter.
     private struct PageAlong {
@@ -4522,14 +4523,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if !pagesRunAcross, let web = Self.webViewOnScreen(in: navigator.view) { _ = await scrollsAgree(web, after: .scrollView) }
         var visible = await liveVisibleRange()
         let asked = ContinuousClock.now
-        while visible == nil || (visible?.text == nil && !pagesRunAcross && !navigator.settings.verticalText), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
+        while visible == nil || (visible?.text == nil && !pagesRunAcross && canReadItsWords), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
             try? await Task.sleep(for: .milliseconds(50))
             visible = await liveVisibleRange()
         }
         guard stillWanted() else { return (visible, false) }
         // Down the chapter, a page still read without words shows none of his: a picture fills it. Vertical text can be read
         // without words with his on the screen (#1709), and is left where it is.
-        let wordless = !pagesRunAcross && !navigator.settings.verticalText && !isFixedLayout && visible?.text == nil
+        let wordless = !pagesRunAcross && canReadItsWords && !isFixedLayout && visible?.text == nil
         if let shown = visible, wordless || (shown.text != nil && !shown.contains(anchor)) {
             if hisHandCame(since: mark) { return (visible, true) }
             let words = await progression(of: text) ?? saved.locations.progression
@@ -4651,7 +4652,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let last = read ?? visible else { return (nil, false) }
         // Nothing says which spread is on the screen, so the read alone neither finds his words there nor misses them. Vertical
         // text's screen is never read this way, and its page's own read is all there is to judge by.
-        if holds == nil, !navigator.settings.verticalText {
+        if holds == nil, canReadItsWords {
             readerLog.notice("late look: the screen can't be read, so his words aren't known to be on it")
             return (Self.screenNotKnown(last), false)
         }
