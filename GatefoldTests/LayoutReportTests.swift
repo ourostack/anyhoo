@@ -1636,8 +1636,10 @@ final class DriftingPage: ReaderPage {
 
     enum GrowsUnread: String, CaseIterable {
         case hisChapter, notAtAll, theNextChapter, notAtAllTheNextChapter, theChapterBefore, notAtAllTheChapterBefore
-        /// Swiped back into with one page of it laid out: it grows, or that page is all there is.
-        case theOnePageLaidOutOfTheChapterBefore, notAtAllTheOnePageChapterBefore
+        /// Swiped back into with one page of it laid out, or three: it grows once that is on screen, or that is all there is.
+        case onePageOfTheChapterBefore, notAtAllOnePageOfTheChapterBefore, threePagesOfTheChapterBefore, notAtAllThreePagesOfTheChapterBefore
+        /// Its one page is all there is, and he closes the book straight after.
+        case notAtAllAOnePageNextChapterThenHeCloses
     }
 
     /// As above, with the page named under his finger before he dragged it, so that no place was taken on the way.
@@ -1673,11 +1675,16 @@ final class DriftingPage: ReaderPage {
         f.model.noteDrag()
         f.page.underHisHand = false
         f.page.screen = nil
-        let onePage = grows == .theOnePageLaidOutOfTheChapterBefore || grows == .notAtAllTheOnePageChapterBefore
-        f.model.dragRested(.turned, since: mark, length: onePage ? 900 : 9000)
+        let laidOut: Double? = switch grows {
+        case .onePageOfTheChapterBefore, .notAtAllOnePageOfTheChapterBefore: 900
+        case .threePagesOfTheChapterBefore, .notAtAllThreePagesOfTheChapterBefore: 2700
+        default: nil
+        }
+        let closes = grows == .notAtAllAOnePageNextChapterThenHeCloses
+        f.model.dragRested(.turned, since: mark, length: laidOut ?? (closes ? 900 : 9000))
         try await Task.sleep(for: .milliseconds(200))
-        if onePage {
-            _ = try shows(0, of: 900, in: 10, "words on the one page laid out")
+        if let laidOut {
+            _ = try shows(laidOut - 900, of: laidOut, in: 10, "words on the last page laid out")
             try await Task.sleep(for: .milliseconds(500))
         }
         let (left, length, file) = switch grows {
@@ -1686,12 +1693,18 @@ final class DriftingPage: ReaderPage {
         case .theNextChapter: (0.0, 11700.0, 12)
         case .notAtAllTheNextChapter: (0.0, 9000.0, 12)
         case .theChapterBefore: (8100.0, 11700.0, 10)
-        case .theOnePageLaidOutOfTheChapterBefore: (8100.0, 9000.0, 10)
-        case .notAtAllTheOnePageChapterBefore: (0.0, 900.0, 10)
+        case .onePageOfTheChapterBefore, .threePagesOfTheChapterBefore: (8100.0, 9000.0, 10)
+        case .notAtAllOnePageOfTheChapterBefore: (0.0, 900.0, 10)
+        case .notAtAllThreePagesOfTheChapterBefore: (1800.0, 2700.0, 10)
+        case .notAtAllAOnePageNextChapterThenHeCloses: (0.0, 900.0, 12)
         case .notAtAllTheChapterBefore: (8100.0, 9000.0, 10)
         }
         let page = try shows(left, of: length, in: file, "words on the screen once it could be read")
-        let held = [.notAtAll, .notAtAllTheNextChapter, .notAtAllTheChapterBefore, .notAtAllTheOnePageChapterBefore].contains(grows)
+        let held = grows.rawValue.hasPrefix("notAtAll")
+        if closes {
+            try await Task.sleep(for: .milliseconds(500))
+            f.model.close()
+        }
         let expected = held ? page : his
         if held {
             for _ in 0..<400 where saved()?.href != page.href || saved()?.locations.progression != page.locations.progression {
