@@ -424,4 +424,47 @@ import WebKit
             #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
         }
     }
+
+    /// In Scroll, the page slides down two screens between the late look's read and its first look at the screen: the
+    /// read has his words, the screen doesn't, and nothing moved sideways to say so (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageThatSlidesDownInScrollGetsHisWordsBack() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-scroll", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        await model.go(to: rig.entry)
+        let inChapter = await Self.waitFor(30) { host.screenNow()?.path.hasSuffix("1342-h-9.htm.html") == true && !host.isLoadingChapter }
+        try #require(inChapter, "Chapter XXXVII's file is on screen")
+        let chapter = try #require(host.navigator.currentLocation)
+        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
+        let along = await Self.waitFor(30) { (host.screenNow()?.down?.top ?? 0) > 2000 }
+        try #require(along, "the page went half way down the chapter; screen \(String(describing: host.screenNow()))")
+        try await Task.sleep(for: .seconds(1))
+        let captured = await model.captureAnchor()
+        let words = try #require(captured?.text?.trimmingCharacters(in: .whitespacesAndNewlines), "his anchor has words")
+
+        /// How far his words start below the screen's top, in points, and the screen's length.
+        func below() async -> (Double, Double)? {
+            guard let at = await host.progression(of: words), let down = await host.screenWhenSized(within: .seconds(5))?.down else { return nil }
+            return (at * down.length - down.top, down.viewport)
+        }
+        var slid: Double?
+        host.beforeLateLookLooksForTest = {
+            guard slid == nil, let scroll = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + 2 * scroll.bounds.height), animated: false)
+            slid = await below()?.0
+        }
+        defer { host.beforeLateLookLooksForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        let off = try #require(slid, "setup: the late look looked at the screen")
+        try #require(off < -300, "setup: the page slid until his words were \(off) pt from the screen's top")
+        let measured = await below()
+        let (top, viewport) = try #require(measured)
+        // A line his place starts on can begin a little above the screen's top.
+        #expect(top > -60 && top < viewport, "his words start \(top) pt below the screen's top, of \(viewport)")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+    }
 }

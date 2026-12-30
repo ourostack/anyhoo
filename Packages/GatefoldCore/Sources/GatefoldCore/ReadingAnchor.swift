@@ -25,6 +25,8 @@ public struct VisibleRange: Equatable, Sendable {
     /// The other files whose whole page is on screen beside `href`'s: a fixed-layout book's two pages are two files, and
     /// the navigator names only the left one (gatefold#75). Always empty for a reflowable book.
     public var alongside: [String]
+    /// The page was read, but nothing says it is the page on the screen (`verdict`).
+    public var screenUnknown = false
 
     public init(href: String, start: Double, end: Double, text: String? = nil, alongside: [String] = []) {
         self.href = href
@@ -40,7 +42,7 @@ public struct VisibleRange: Equatable, Sendable {
     public func verdict(for anchor: ReadingAnchor) -> AnchorVerdict {
         guard anchor.href == href else { return alongside.contains(anchor.href) ? .visible : .lost }
         guard let needle = anchor.text?.openingWords, !needle.isEmpty else { return .wordless }
-        guard let text else { return .unread }
+        guard let text, !screenUnknown else { return .unread }
         return text.contains(needle) ? .visible : .lost
     }
 
@@ -69,7 +71,7 @@ public enum AnchorVerdict: String, Sendable {
     case visible = "anchor-visible"
     /// The text on screen was read and his words aren't in it (or the page is another file).
     case lost = "anchor-lost"
-    /// The page's text wasn't read: nothing is proven either way.
+    /// The page's text wasn't read, or the screen wasn't known to show it: nothing is proven either way.
     case unread = "anchor-unread"
     /// His place has no words to look for (the open's bare place, gatefold#250): nothing is proven either way, and
     /// the place is no one's loss to fix; it is told apart from a page that wasn't read.
