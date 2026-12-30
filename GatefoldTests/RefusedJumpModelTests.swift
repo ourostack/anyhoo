@@ -925,12 +925,14 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func aBackThatGaveUpIsHisPlaceOnlyOnceItComes(_ comesLate: Bool) async throws {
         let o = try await open()
-        o.model.backBeat = { await Task.yield() }
+        // Real time until he has left: bare yields can spend all Back's beats before this test's next turn (anyhoo#1693).
+        o.model.backBeat = { try? await Task.sleep(for: .milliseconds(200)) }
         let (going, held) = try await goBackSlowly(o)
         let left = try #require(o.page.currentLocation)
         let owed = try #require(o.model.owedPlaceOnLeaving())
         try #require(o.saved?.href.string == o.start.href.string, "leaving didn't keep where Back was going")
         await o.model.keepOwedPlace(owed)
+        o.model.backBeat = { await Task.yield() }
         while !o.model.backGaveUp { await Task.yield() }
         #expect(o.saved?.href.string == left.href.string, "the place is still where Back never got to")
         if comesLate {
