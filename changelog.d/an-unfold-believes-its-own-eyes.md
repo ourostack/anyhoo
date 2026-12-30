@@ -1,6 +1,6 @@
 ---
-title: The Page That Swore You Were Lost
+title: The Book That Didn't Believe Its Own Eyes
 kind: fix
-try: Open a book a third of the way in, unfold the phone, and see that the words you were reading are still there. Do it a few times.
+try: Open a book a third of the way in and unfold the phone. The words you were reading should still be on the screen. Do it a few times.
 ---
-Unfold the phone at just the wrong moment, and the book would lay your words out safely on the new spread, then glance at a stale memory of the page before and cry that you were lost. Your words were right there. The book simply hadn't looked twice. Now it looks again until the page and the screen agree, and if a late lurch drags the page away while it looks, it hauls your words back.
+There were your words, safe on the freshly unfolded spread, and there was the book, squinting at a memory of the page before and privately deciding it had lost you. One glance, taken a heartbeat too soon, was all it ever gave. Now, when the page and the screen disagree after an unfold, the book looks again for up to a second before it makes up its mind. And if the page lurches away while it is looking, it tries to bring your words back.

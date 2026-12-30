@@ -4226,9 +4226,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("late look: his words were off the page as the script read it; put back with \(landing.jumps, privacy: .public) jumps, his words \(landing.range?.contains(anchor) == true, privacy: .public)")
         }
         guard stillWanted(), let shown = visible, shown.contains(anchor) else { return visible }
-        let at = await progression(of: text) ?? shown.start
+        var at = await progression(of: text) ?? shown.start
         guard stillWanted() else { return visible }
-        let place = saved.copy(locations: { $0.progression = at })
+        var place = saved.copy(locations: { $0.progression = at })
         // Judged on a scroll view as wide as the page: one still at a layout's width from before took his words' spread
         // for the one after it (gatefold#1079).
         await screenTakesThePagesWidth()
@@ -4275,23 +4275,49 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             await pageTakesBackTheMoveForTest(web, to: from)
             await afterLateLookMoveForTest?(moves)
             guard stillWanted() else { return visible }
-            if let now = screenNow() {
-                holds = ScreenPageGeometry.holds(progression: at, scrollWidth: now.scrollWidth, scrollLeft: now.scrollLeft,
-                                                 viewportWidth: now.viewportWidth)
-                if !holds {
-                    readerLog.notice("late look: the scroll view left his words' spread once the page agreed where it is, for \(Int(now.scrollLeft), privacy: .public) of \(Int(now.scrollWidth), privacy: .public) pt")
-                }
+            let look = await screenHolds(text, at: at)
+            guard stillWanted() else { return visible }
+            if let now = look.holds {
+                holds = now
+                if !holds { readerLog.notice("late look: the scroll view left his words' spread once the page agreed where it is, \(self.screenForLog, privacy: .public)") }
             }
-            guard holds else { continue }
-            (read, holds) = await readOnceThePageHears(anchor, at: at, stillWanted: stillWanted)
-            guard stillWanted() else { return read ?? visible }
+            at = look.at
+            if holds {
+                (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, stillWanted: stillWanted)
+                guard stillWanted() else { return visible }
+            }
             if holds { break }
+            place = saved.copy(locations: { $0.progression = at })
         }
         let how = holds ? "brought there" : came ? "it wouldn't stay there" : "it never came"
         readerLog.notice("late look: the scroll view was off his words' spread; \(how, privacy: .public) after \(moves, privacy: .public) moves in \(ReaderModel.ms(since: started), privacy: .public) ms")
         guard stillWanted() else { return visible }
-        if holds, let read { return read }
-        return await liveVisibleRange() ?? visible
+        if !holds {
+            (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, stillWanted: stillWanted)
+            guard stillWanted() else { return visible }
+        }
+        let last = read ?? visible
+        guard !holds, let last, last.contains(anchor), let now = screenNow() else { return last }
+        // The page's script still reads his words, but the scroll view shows another spread: what he sees is judged, and
+        // his words aren't on it.
+        readerLog.notice("late look: his words are read on the page, but not on the screen, \(self.screenForLog, privacy: .public)")
+        return VisibleRange(href: last.href, start: now.scrollLeft / now.scrollWidth,
+                            end: min(1, (now.scrollLeft + now.viewportWidth) / now.scrollWidth), text: "")
+    }
+
+    private var screenForLog: String {
+        screenNow().map { "at \(Int($0.scrollLeft)) of \(Int($0.scrollWidth)) pt" } ?? "its length not known"
+    }
+
+    /// Whether the scroll view shows the spread his words are on, both as the chapter is laid out now: laid out again
+    /// since they were last found, it can hold them at another progression. nil while the scroll view's length isn't the
+    /// page's.
+    private func screenHolds(_ text: String, at last: Double) async -> (at: Double, holds: Bool?) {
+        await screenTakesThePagesWidth()
+        let at = await progression(of: text) ?? last
+        guard let now = screenNow() else { return (at, nil) }
+        return (at, ScreenPageGeometry.holds(progression: at, scrollWidth: now.scrollWidth, scrollLeft: now.scrollLeft,
+                                             viewportWidth: now.viewportWidth))
     }
 
     /// The page as its script reads it, once that is the page the scroll view shows; and whether the scroll view still
@@ -4299,29 +4325,34 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// unfold at 0.31 (App run 52635158329) the scroll view ended on his words' spread, and the one read made then, 3 ms
     /// later, was of the spread before, so the restore called his words lost with them on the screen (#1682). So a read
     /// without his words is made again while the scroll view holds them, for 1 s; words still missing then are missing.
-    private func readOnceThePageHears(_ anchor: ReadingAnchor, at: Double,
-                                      stillWanted: @MainActor () -> Bool) async -> (visible: VisibleRange?, holds: Bool) {
+    /// His hand on the page ends it with no read: the page is his to move, and a read from before it says nothing of it.
+    private func readOnceThePageHears(_ anchor: ReadingAnchor, text: String, at last: Double,
+                                      stillWanted: @MainActor () -> Bool) async -> (visible: VisibleRange?, holds: Bool, at: Double) {
         let started = ContinuousClock.now
-        var reads = 0
+        var reads = 0, at = last
         while true {
             var read = await liveVisibleRange()
             reads += 1
             if let change = lateLookReadForTest { read = await change(read, reads) }
-            guard stillWanted() else { return (read, true) }
+            guard stillWanted() else { return (read, true, at) }
             // The screen is looked at after the read: a scroll that lands during it takes his words off the screen.
-            if let now = screenNow(),
-               !ScreenPageGeometry.holds(progression: at, scrollWidth: now.scrollWidth, scrollLeft: now.scrollLeft,
-                                         viewportWidth: now.viewportWidth) {
-                readerLog.notice("late look: the scroll view left his words' spread as the page was read, for \(Int(now.scrollLeft), privacy: .public) of \(Int(now.scrollWidth), privacy: .public) pt")
-                return (read, false)
+            let look = await screenHolds(text, at: at)
+            at = look.at
+            guard stillWanted() else { return (read, true, at) }
+            if hisHandOnThePage(Self.webViewOnScreen(in: navigator.view)) {
+                readerLog.notice("late look: his drag or turn has the page as it was read; the late look leaves his place to it")
+                return (nil, true, at)
             }
-            let found = read?.contains(anchor) == true
-            if found || Task.isCancelled || ContinuousClock.now - started >= .seconds(1)
-                || hisHandOnThePage(Self.webViewOnScreen(in: navigator.view)) {
+            if look.holds == false {
+                readerLog.notice("late look: the scroll view left his words' spread as the page was read, \(self.screenForLog, privacy: .public)")
+                return (read, false, at)
+            }
+            let found = look.holds == true && read?.contains(anchor) == true
+            if found || Task.isCancelled || ContinuousClock.now - started >= .seconds(1) {
                 if reads > 1 {
                     readerLog.notice("late look: the page read \(reads, privacy: .public) times in \(ReaderModel.ms(since: started), privacy: .public) ms until it heard the scroll view, his words \(found, privacy: .public)")
                 }
-                return (read, true)
+                return (read, true, at)
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
