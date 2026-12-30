@@ -1618,7 +1618,7 @@ final class DriftingPage: ReaderPage {
     static let restingWords = "the words of the page he rests on"
 
     /// A slide whose page was named midway through his drag, his finger still down.
-    struct NamedMidway {
+    @MainActor struct NamedMidway {
         let f: Fixture
         let chapter: Locator
         let mark: ReaderModel.DragMark
@@ -1660,16 +1660,16 @@ final class DriftingPage: ReaderPage {
         f.model.noteDrag()
         before.shows(0.4, nextWords)
         await before.names(0.4)
-        let saved = try await before.saved(0.4)
-        try #require(saved != nil, "setup: his first swipe kept no place")
+        let first = try await before.saved(0.4)
+        try #require(first != nil, "setup: his first swipe kept no place")
         let drag = NamedMidway(f: f, chapter: chapter, mark: f.model.markBeforeADrag(), rests: rests)
         f.model.noteInteraction()
         f.model.noteDrag()
         f.page.underHisHand = true
         drag.shows(rests + 0.002, restingWords)
         await drag.names(rests + 0.002)
-        let saved = try await drag.saved(rests + 0.002)
-        try #require(saved != nil, "setup: the page named midway wasn't saved")
+        let midway = try await drag.saved(rests + 0.002)
+        try #require(midway != nil, "setup: the page named midway wasn't saved")
         drag.shows(rests, restingWords)
         return drag
     }
