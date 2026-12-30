@@ -2946,8 +2946,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // his swipe is over: the page it was still bringing is laid out anew.
             for drag in hisDrags {
                 measure(drag)
-                drag.went = 0
-                drag.elsewhere = false
+                drag.place = drag.way
+                drag.reflows += 1
                 drag.finger = fingerWatch.at
                 drag.spent = 0
                 if !fingerWatch.isDown { drag.measured = true }
@@ -4305,8 +4305,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// `went`: how far his hand took the page since his place was last known, apart from where a new layout did.
     /// `elsewhere`: it took him to another chapter's page, or to one that can't be measured.
     private final class HisDrag {
+        /// How far his hand has taken the page in all, and how many times to a page that can't be measured from the last.
+        struct Way { var along = 0.0, leaps = 0 }
         let number: Int
-        var went = 0.0, elsewhere = false, measured = false, followed = false, wasMoving = true
+        var way = Way()
+        /// `way` where his place was last read. Set, never subtracted: reads of one page can overlap.
+        var place = Way()
+        var went: Double { way.along - place.along }
+        var elsewhere: Bool { way.leaps != place.leaps }
+        /// The reflows that began during it.
+        var reflows = 0
+        var measured = false, followed = false, wasMoving = true
         var seen: PageAlong?
         /// Where his finger was as `went` was last nothing, and how much of its way since the page has gone.
         var finger: CGPoint?, spent = 0.0
@@ -4339,18 +4348,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// edge: he has reached the page that edge is on, and the rest of the swipe is still to count.
     func hisPlaceIsBeingRead() -> (@MainActor () -> Void)? {
         let rightToLeft = navigator.settings.readingProgression == .rtl
-        let reached = hisDrags.map { drag -> (HisDrag, Double, Bool) in
+        let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, reflows: Int) in
             measure(drag)
-            guard let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere else { return (drag, drag.went, drag.elsewhere) }
-            let pages = drag.went / page.screen
-            return (drag, (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen, false)
-        }
-        return {
-            for (drag, went, elsewhere) in reached {
-                drag.went -= went
-                if elsewhere { drag.elsewhere = false }
+            var place = drag.way
+            if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
+                let pages = drag.went / page.screen
+                place.along = drag.place.along + (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen
             }
+            return (drag, place, drag.reflows)
         }
+        // A reflow begun since has put the count at nothing already.
+        return { for read in reached where read.drag.reflows == read.reflows { read.drag.place = read.place } }
     }
 
     /// Counts how far the page went since it was last looked at, if his hand moved it. While his finger is down the page
@@ -4363,14 +4371,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let now = pageAlong(), let seen = drag.seen else { return false }
         drag.seen = now
         guard let step = now.went(from: seen) else {
-            drag.elsewhere = true
+            drag.way.leaps += 1
             drag.finger = fingerWatch.at
             drag.spent = 0
             return true
         }
         guard moving || wasMoving else { return true }
         guard fingerWatch.isDown, let finger = fingerWatch.at, let from = drag.finger else {
-            drag.went += step
+            drag.way.along += step
             return true
         }
         let rightToLeft = navigator.settings.readingProgression == .rtl
@@ -4382,7 +4390,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             drag.slack -= abs(step - within)
             his = step
         }
-        drag.went += his
+        drag.way.along += his
         drag.spent += his
         return true
     }
@@ -4412,7 +4420,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let drag = HisDrag(number: dragMark, seen: touched ?? now, finger: fingerWatch.at)
         hisDrags = hisDrags.suffix(19) + [drag]
         guard drag.seen != nil else {
-            drag.elsewhere = true
+            drag.way.leaps += 1
             drag.measured = true
             return
         }
@@ -4426,7 +4434,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     // A chapter he swiped into can be long in loading: the page is his all the same.
                     let since = gone ?? .now
                     gone = since
-                    guard ContinuousClock.now - since < .seconds(5) else { drag.elsewhere = true; break }
+                    guard ContinuousClock.now - since < .seconds(5) else { drag.way.leaps += 1; break }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }

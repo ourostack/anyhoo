@@ -4662,6 +4662,7 @@ final class ReaderModel {
     private func takeWordsOfThePageHeMovedTo(turnedOrJumped: Bool, given: Locator?, recheck: Bool) {
         let movesNow = moves, reflow = reflowCount, swipesNow = swipesSeen, swipes = swipesReported
         Task { [weak self] in
+            let dragsReachedIt = self?.page?.hisPlaceIsBeingRead()
             guard let self, let shown = await self.page?.visibleRange(), self.moves == movesNow, self.reflowCount == reflow,
                   self.swipesSeen == swipesNow,
                   !self.isClosed, self.keeper.reflowing == nil, let kept = self.keeper.anchor else { return }
@@ -4672,7 +4673,10 @@ final class ReaderModel {
                 && kept.text != self.wordsAsReflowSettled
             guard !jumpsWords, looked == .lost || looked == .wordless || (looked == .unread && turnedOrJumped) else {
                 // They are on the page he moved to.
-                if looked == .visible { self.wordsRead(move: movesNow, swipes: swipes) }
+                if looked == .visible {
+                    self.wordsRead(move: movesNow, swipes: swipes)
+                    dragsReachedIt?()
+                }
                 // Never after a touch: the old words would be put back over the page he is swiping to.
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
                 return
@@ -4682,6 +4686,7 @@ final class ReaderModel {
                                                           text: ReaderJS.normalize(text)))
                 self.anchorLocator = given
                 self.wordsRead(move: movesNow, swipes: swipes)
+                dragsReachedIt?()
             } else {
                 guard await self.captureAnchor(ifStill: { self.swipesSeen == swipesNow }) != nil, self.moves == movesNow else { return }
             }
