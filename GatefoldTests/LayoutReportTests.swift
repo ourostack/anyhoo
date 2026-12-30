@@ -1340,6 +1340,87 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(his), "the page the layout brought was saved as his")
     }
 
+    enum DuringTheSave: String, CaseIterable {
+        case swipesNamedAfterIt, swipesNamedDuringIt, swipesNamedMidwayDuringIt, touchesThenSwipesAfterIt
+        case taps, dragsAndSpringsBack
+
+        var turnsThePage: Bool { self != .taps && self != .dragsAndSpringsBack }
+    }
+
+    /// His swipe's page is saved once its words are read. A swipe he makes meanwhile is his next one, and its page is saved
+    /// too; a tap or a drag that springs back is not one, and the page the layout then brings is not his (anyhoo#1686).
+    @Test(arguments: DuringTheSave.allCases)
+    func aSwipeMadeWhileTheOneBeforeIsSavedIsSavedToo(_ then: DuringTheSave) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Double? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        let chapter = try Self.nextChapter(f)
+        func shows(_ progression: Double, _ words: String) -> Locator {
+            let place = Locator(href: chapter.href, mediaType: .xhtml,
+                                locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+            f.page.words = words
+            f.page.currentLocation = place
+            f.page.screen = ScreenNow(path: "/" + chapter.href.string, scrollLeft: progression * 9000, scrollWidth: 9000, viewportWidth: 900)
+            return place
+        }
+
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        let first = shows(0.4, Self.nextWords)
+        var reading = false, held = true
+        f.page.beforeAnchor = {
+            guard !reading else { return }
+            reading = true
+            while held { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let save = Task { await f.model.locationDidChange(first) }
+        for _ in 0..<400 where !reading { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(reading, "setup: the first page's words were never read")
+
+        let mark = f.model.markBeforeADrag()
+        f.model.noteInteraction()
+        f.page.underHisHand = then != .taps
+        if then != .taps, then != .touchesThenSwipesAfterIt { f.model.noteDrag() }
+        let second = "words on the page his second swipe brought"
+        switch then {
+        case .swipesNamedDuringIt:
+            f.page.underHisHand = false
+            await f.model.locationDidChange(shows(0.5, second))
+        case .swipesNamedMidwayDuringIt:
+            await f.model.locationDidChange(shows(0.408, "words read between two pages"))
+        case .dragsAndSpringsBack:
+            f.page.underHisHand = false
+            f.model.dragsSprangBack(since: mark)
+        case .swipesNamedAfterIt, .touchesThenSwipesAfterIt, .taps: break
+        }
+        held = false
+        await save.value
+
+        switch then {
+        case .swipesNamedAfterIt, .touchesThenSwipesAfterIt:
+            if then == .touchesThenSwipesAfterIt { f.model.noteDrag() }
+            let page = shows(0.5, second)
+            f.page.underHisHand = false
+            await f.model.locationDidChange(page)
+        case .swipesNamedMidwayDuringIt:
+            _ = shows(0.5, second)
+            f.page.underHisHand = false
+            f.model.dragRested(.turned, since: mark, length: 9000)
+        case .taps, .dragsAndSpringsBack:
+            await f.model.locationDidChange(shows(0.2, "words the layout brought"))
+        case .swipesNamedDuringIt: break
+        }
+        let expected = then.turnsThePage ? 0.5 : 0.4
+        for _ in 0..<200 where saved() != expected { try await Task.sleep(for: .milliseconds(25)) }
+        // A slower save of another page has had its time.
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(saved() == expected, "\(then): saved at \(saved() ?? -1)")
+    }
+
     enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, aDragSpringsBack, thenHeSwipes }
 
     /// A finger that only rests on the page as the iPad's turn settles moves nothing: the pages the layout brings under it are
