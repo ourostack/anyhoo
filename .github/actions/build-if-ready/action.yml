@@ -1,0 +1,28 @@
+name: Take the build before the simulator boots, if it has passed
+description: >-
+  Downloads products.tgz to the runner's temp folder when this run's `Build for testing` has already passed, and checks
+  that it's whole. Used before the simulator starts booting: a boot freezes the runner for minutes (load over 400), and a
+  download beside it stalled up to its 4-minute limit (#1645). Never fails: without `whole`, the job waits for the build
+  and downloads it after the boot. Needs what .github/actions/await-build needs.
+outputs:
+  whole:
+    description: true when products.tgz is there and whole.
+    value: ${{ steps.whole.outputs.whole }}
+runs:
+  using: composite
+  steps:
+    - id: built
+      uses: ./.github/actions/await-build
+      with:
+        once: "true"
+    - id: fetch
+      if: steps.built.outputs.ready == 'true'
+      uses: actions/download-artifact@v4
+      continue-on-error: true
+      with:
+        name: ${{ steps.built.outputs.artifact }}
+        path: ${{ runner.temp }}
+    - id: whole
+      if: steps.fetch.outcome == 'success'
+      shell: bash
+      run: if gzip -t "$RUNNER_TEMP/products.tgz"; then echo "whole=true" >> "$GITHUB_OUTPUT"; fi

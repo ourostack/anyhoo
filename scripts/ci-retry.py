@@ -50,10 +50,11 @@ passed 9 tests with every log empty. So is a shard whose simulator lost its devi
 reported can be trusted then: main's run 47094027092 failed ipad-place-scroll-stalled that way, two tests red on a
 runner that crawled. So is a place whose DeviceHub lost a control the place had pressed before
 (`hub_lost`): main's run 47040260751 failed 0.31 that way after 5 of 6 unfolds. So is a shard whose app Apple's
-accessibility code crashed (`ax_crashed`, gatefold#695: scripts/ci-crashes.sh found AXBinaryMonitor's crash on its own
+accessibility code crashed (`ax_crashed`, gatefold#695: scripts/ci-crashes.sh found it crashing on its own
 queue, with no app frame) when every other error is that crash's own trace, the lost app and XCTest's lost connection to
 it, or an exit code: main's run 47398537204 failed ipad-reviewer-reopen that way 417 s into a test whose reopens had
-all matched, and nothing retried it. An assertion beside it keeps it red. Any other failure, an assertion above
+all matched, and nothing retried it. An assertion beside it keeps it red: a test
+ends at the read that finds its app gone (AppGone.swift), but one that failed before that read may have been the app's own. Any other failure, an assertion above
 all, is not retried and keeps its gate red. A failed shard is retried once too when a "Launch bot.ouro.gatefold" made
 no app process (`launch_hung`): ci-within.py stops it 90 s on with "The app never launched", where xcodebuild would
 have waited for it until the step's limit, 37 and 47 min in App jobs 142073107496 and 141332681399 (the 7 days to
@@ -157,9 +158,10 @@ NO_PROCESS = re.compile(r"made no app process in \d+ s|started no test runner or
 CANCELED = re.compile(r"^Testing was canceled$")
 
 
-def await_build(status, limit):
+def await_build(status, limit, once="false"):
     """For the selftest: (exit code, its errors as annotations) of the await-build action's own script, its build at
-    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never)."""
+    `status` for its first three looks and passed after them, giving up on a queued one after `limit` seconds (0: never). With `once` "true", what one look says
+    in place of the errors: whether the build is ready."""
     with open(os.path.join(HERE, "..", ".github", "actions", "await-build", "action.yml"), encoding="utf-8") as f:
         script = textwrap.dedent(f.read().split("      run: |\n", 1)[1])
     with tempfile.TemporaryDirectory() as d:
@@ -173,10 +175,14 @@ if [ "$(wc -l < {d}/looks)" -le 3 ]; then echo "{status}"; else echo "completed 
                 f.write(text)
             os.chmod(os.path.join(d, name), 0o755)
         env = {"PATH": f"{d}:/usr/bin:/bin", "GATEFOLD_XCODE_ID": "x", "GITHUB_SHA": "s", "GITHUB_REPOSITORY": "o/r",
-               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "GITHUB_ENV": os.path.join(d, "env"), "QUEUED_LIMIT": limit}
+               "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": os.path.join(d, "output"), "GITHUB_ENV": os.path.join(d, "env"), "QUEUED_LIMIT": limit, "ONCE": once}
         ran = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
         said = os.path.exists(env["GITHUB_ENV"]) and "BUILD_QUEUED=true\n" in open(env["GITHUB_ENV"], encoding="utf-8").read()
         assert said == (ran.returncode != 0), "a job that gives its Mac back, and no other, sets BUILD_QUEUED"
+        if once == "true":
+            with open(os.path.join(d, "looks"), encoding="utf-8") as looks, open(env["GITHUB_OUTPUT"], encoding="utf-8") as output:
+                assert len(looks.readlines()) == 1, "one look, never a wait"
+                return ran.returncode, "ready=true\n" in output.read()
     return ran.returncode, [{"annotation_level": "failure", "title": "", "message": m}
                             for m in re.findall(r"^::error::(.+)$", ran.stdout, re.M)]
 
@@ -1111,6 +1117,15 @@ def selftest():
                                  "78", "30", "12", "17", "600"], capture_output=True, text=True)
     errors = said(late_setup.stdout + late_setup.stderr)
     check(late_setup.returncode != 0 and errors and no_app_code(errors + [exit1]), "setup past its 30 min (#1372): no app code ran")
+    # App run 52473533734's ipad-reviewer-rest (job 162454299997): the runtime's image was still moving after 900 s. The
+    # settle's own words were near the mark, not on it, so the shard booted nothing, ran nothing and wasn't retried.
+    unsettled = subprocess.run([sys.executable, "-I", "-c", "import importlib.util as u, sys\n"
+                                "s = u.spec_from_file_location('sim', sys.argv[1]); sim = u.module_from_spec(s); s.loader.exec_module(sim)\n"
+                                "sim.settle('iOS-27-2', limit=0, images=lambda: {'a': {'runtimeIdentifier': 'iOS-27-2', 'state': 'Ready', "
+                                "'mountPath': '/Library/Developer/CoreSimulator/Volumes/iOS_24B8117'}})",
+                                os.path.join(HERE, "ci-simulator.py")], capture_output=True, text=True)
+    errors = said(unsettled.stdout)
+    check(errors and no_app_code(errors + [exit1]), f"a runtime that never settled: no app code ran: {unsettled.stdout}{unsettled.stderr}")
     launch = {"annotation_level": "failure", "title": "The runner, not the app", "message": "No test started: the test "
               "runner could not be installed or launched. No app code ran; rerun it on a fresh runner (gatefold#135)."}
     check(no_app_code([unbooted[0], launch, unbooted[2]]), "a test runner that never launched: no app code ran")
@@ -1141,6 +1156,9 @@ def selftest():
     check(code == 1 and no_app_code(gave_back + [exit65]), "a build still queued at the limit: the job gives its Mac back, to be retried")
     check(await_build("in_progress null", "1") == (0, []), "a build under way at the limit: the job waits for it")
     check(await_build("queued null", "0") == (0, []), "no limit: it waits for a queued build")
+    check(await_build("completed success", "0", once="true") == (0, True), "one look at a build that has passed: ready")
+    for state in ("in_progress null", "queued null", "completed failure", "unknown"):
+        check(await_build(state, "0", once="true") == (0, False), f"one look at a build that is {state}: not ready, and no red")
     n = lambda p, name, v: {**t(p, name, "failure"), "no_app_code": v}
     r = classify([n("Duo", "duo-reviewer-numbers", True), t("Duo", "b", "success")], prefixes, "duo")
     check(r == ({**{k: "ok" for k in prefixes}, "duo": "bad"}, ["duo-reviewer-numbers"]),
@@ -1546,7 +1564,7 @@ def selftest():
     check(ax_crashed(ax), "job 145292383707: Apple's accessibility crash, the lost app and exit codes: retried")
     check(not ax_crashed(ax + [not_nil]), "an assertion beside the accessibility crash keeps it red")
     # Main's job 160325604353, ipad fine-tune: its annotations as they were, with ci-crashes.sh's line as it reads now, and
-    # without the bare assertion the test then made of a dead app's empty page (it stops there now, gatefold#1434).
+    # without the bare assertion the test then made of a dead app's empty page (a test ends there now, gatefold#1574).
     fine = "FineTunePlaceUITests/testAFontChangeKeepsHisPage()"
     died = [{"annotation_level": "failure", "title": fine, "message": m} for m in (
         "bot.ouro.gatefold crashed", "Failed to get matching snapshot: Application bot.ouro.gatefold is not running",
@@ -1554,6 +1572,18 @@ def selftest():
         "/Users/runner/Library/Logs/DiagnosticReports 10 s on (0 from earlier launches): it ended without crashing, or the "
         "system ended it.")]
     check(ax_crashed(died + [exit1, ax[3], exit65]), "job 160325604353: the app found gone beside Apple's crash: retried")
+    # App run 52214982768, ipad-undo-edge (job 161513386774): its annotations up to the read that found the app gone, where
+    # the test ends now, with ci-crashes.sh's line as it reads now (gatefold#1574). It went on to three assertions of a
+    # dead app, which kept the shard red.
+    curl = "MetalCurlUITests/testEveryTurnIsDrawnOnMetalWithNoRenderBoxDisplay()"
+    loader = [{"annotation_level": "failure", "title": curl, "message": m} for m in (
+        "bot.ouro.gatefold crashed", "Failed to get matching snapshot: Application bot.ouro.gatefold is not running",
+        "failed - the app died: the book found it no longer running at read 2. Its crash report: "
+        "Gatefold-2026-12-28-100131.ips, written 2026-12-28T10:01:31Z.")] + [
+        exit1, {"annotation_level": "failure", "title": "The runner", "message": "Gatefold-2026-12-28-100131.ips: Apple's "
+                "accessibility code (AXCodeLoader) crashed on its own queue, with no app frame. Apple's accessibility code "
+                "crashed, not the app; rerun it (gatefold#695)."}, exit65]
+    check(ax_crashed(loader), "job 161513386774: Apple's crash on a third queue, and the test ended there: retried")
     check(not ax_crashed(died + [exit1, exit65]), "the app found gone with no accessibility line: red")
     check(not ax_crashed(ax[:2] + [exit65]), "the app crashed with no accessibility line: the app's own, red")
     check(not ax_crashed([exit65]), "an exit code alone: not this")

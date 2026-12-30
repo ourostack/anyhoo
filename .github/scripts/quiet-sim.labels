@@ -113,3 +113,10 @@ com.apple.Safari.SafeBrowsing.Service
 com.apple.geoanalyticsd
 com.apple.generativeexperiencesd
 com.apple.voicebankingd
+# The HomePod Intercom and Drop In daemon (its launchd events are named com.apple.announce). In most of the long waits
+# for a shard's load to settle, across the 52 shards of main runs 52388576802 and 52446274344, it held the most runnable
+# threads (2 to 4) long after the boot; the median wait was 120 s and 9 were over 200 s (#1644). It held 42 of run
+# 47970606050's 47 warm shards too (warm-sim.yml). The label is the one in the iOS 27.2 runtime's LaunchDaemons plist
+# (com.apple.announced.plist), and launchd didn't start it again once removed (probe 52506503843). Anyhoo uses neither,
+# and the announcements it makes through VoiceOver don't go through this daemon.
+com.apple.announced
