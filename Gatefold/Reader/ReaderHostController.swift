@@ -1441,7 +1441,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// agreement again instead (`screenWhenSized`, on KVO, nothing polled), and says false if the screen still can't be
     /// read.
     /// A move of his while it waited owns the page: the scroll view is left where that move has it (anyhoo#1608).
-    func bringScreen(to place: Locator) async -> Bool {
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
         let steps = weakModel?.hisSteps
         // Put on a spread by the page's own width only (gatefold#1079).
         await screenTakesThePagesWidth()
@@ -1466,8 +1466,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if shows() { return true }
         let offset: CGPoint
         if let down = screen.down {
-            // His finger on the page, or its glide after it, has the page.
-            guard !scroll.isTracking, !scroll.isDecelerating else { return false }
+            // His finger on the page, or its glide after it, has the page. So does a scroll of his that has ended:
+            // Readium tells of it, and it counts as his move, only 0.3 s later.
+            guard !scroll.isTracking, !scroll.isDecelerating, from.map({ abs($0 - down.top) <= 1 }) ?? true else { return false }
             let y = down.top(for: progression)
             offset = CGPoint(x: scroll.contentOffset.x, y: y > 0 ? y : -scroll.adjustedContentInset.top)
         } else {

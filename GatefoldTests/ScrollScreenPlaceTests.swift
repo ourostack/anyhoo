@@ -134,6 +134,10 @@ import WebKit
             #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true, "the page didn't follow the screen to \(offset) pt")
         }
 
+        // A scroll of his since the place was read is never taken back, though his finger is up.
+        #expect(await host.bringScreen(to: there, from: Double(resting) - 40) == false, "the screen came though he had scrolled")
+        #expect(abs(scroll.contentOffset.y - resting) <= 1, "his scroll was taken back, to \(scroll.contentOffset.y) pt")
+
         // The last resort's look and move bring his words between the insets, never under the status bar or the bottom one
         // (gatefold#1497): his words already there, 10 pt from the screen's top and so under the bar, in the last 40 pt of a
         // whole screen from the chapter's top, and the chapter's first and last.

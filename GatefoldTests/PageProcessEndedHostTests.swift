@@ -252,50 +252,6 @@ import WebKit
         #expect(shown.contains(ReadingAnchor(href: shown.href, progression: place, text: nil)), "his chapter's heading, at \(place), is off the page (\(shown.start)..\(shown.end))")
     }
 
-    /// Two jumps into a chapter still on its way: the chapter then opens at the first's place, and he ends at the second's,
-    /// as the page, its scroll view and the place kept all have it (anyhoo#1608).
-    @Test(.timeLimit(.minutes(5)), .noPageCount) func twoJumpsIntoAChapterOnItsWayEndAtTheSecond() async throws {
-        let rig = try await LastResortHostTests.rig("two-jumps")
-        defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
-        let host = rig.host, file = "909196632077550380_1342-h-9.htm.html"
-        let link = try #require(rig.publication.readingOrder.first { $0.href.hasSuffix(file) })
-        func place(_ progression: Double) -> Locator {
-            Locator(href: link.url().removingFragment(), mediaType: .xhtml, locations: .init(progression: progression))
-        }
-        _ = await rig.model.captureAnchor()
-        try #require(rig.model.keeper.anchor?.href.hasSuffix(file) == false, "setup: he starts in another chapter")
-        BookOpener.holdStylesheets()
-        // Its held chapter stands still past 3 s, and a fresh page for that would load at the second place.
-        host.stalledLoadsStayForTest = true
-        Task { await rig.model.go(to: place(0.2), rememberBack: true) }
-        var guardEnds = ContinuousClock.now + .seconds(60)
-        while rig.model.jumpsPastTheVeil == 0 || host.jumpUnderWay, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
-        try #require(rig.model.hisJumpStands && rig.model.hisJumpsBack == 0, "setup: his jump is still on its way")
-        let steps = rig.model.hisSteps
-        Task { await rig.model.go(to: place(0.8), rememberBack: true) }
-        guardEnds = ContinuousClock.now + .seconds(20)
-        while rig.model.hisSteps == steps, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(rig.model.hisSteps > steps, "setup: he jumped again")
-        BookOpener.releaseStylesheets()
-        func holdsTheSecond(_ range: VisibleRange?) -> Bool {
-            range?.href.hasSuffix(file) == true && range?.contains(ReadingAnchor(href: range?.href ?? "", progression: 0.8, text: nil)) == true
-        }
-        guardEnds = ContinuousClock.now + .seconds(90)
-        while host.jumpUnderWay || rig.model.keptPlace?.href.string.hasSuffix(file) != true, ContinuousClock.now < guardEnds {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        // Long enough for the first jump to have moved the page once more.
-        try await Task.sleep(for: .seconds(4))
-        let shown = await host.pageRange(), screen = host.screenNow(), kept = rig.model.keptPlace?.locations.progression ?? -1
-        print("TWOJUMPS on \(shown?.start ?? -1)..\(shown?.end ?? -1), scroll view \(screen?.scrollLeft ?? -1) of \(screen?.scrollWidth ?? -1), kept \(kept)")
-        #expect(holdsTheSecond(shown), "the page is on \(shown?.start ?? -1)..\(shown?.end ?? -1), not 0.8, where he went")
-        let sees = try #require(screen, "setup: the screen can be read")
-        #expect(ScreenPageGeometry.holds(progression: 0.8, scrollWidth: sees.scrollWidth, scrollLeft: sees.scrollLeft, viewportWidth: sees.viewportWidth),
-                "the scroll view is at \(sees.scrollLeft) of \(sees.scrollWidth) pt")
-        #expect(ScreenPageGeometry.shows(progression: kept, scrollWidth: sees.scrollWidth, scrollLeft: sees.scrollLeft, viewportWidth: sees.viewportWidth),
-                "the place kept is \(kept), off the page he is on")
-    }
-
     /// The page goes silent under his jump and is built again where the jump goes; before it is ready he jumps to another
     /// place in that chapter. The page built for the jump he gave up never comes in front (anyhoo#1502).
     @Test(.timeLimit(.minutes(5)), .noPageCount) func aSilentPageBuiltForAJumpNeverTakesHimThereOnceHeHasGoneElsewhere() async throws {

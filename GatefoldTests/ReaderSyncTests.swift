@@ -304,8 +304,12 @@ final class ScriptedPage: ReaderPage {
     func screenNow() -> ScreenNow? { screen }
     /// Every place the scroll view was put on again.
     private(set) var screenPlacements: [Locator] = []
-    func bringScreen(to place: Locator) async -> Bool {
+    /// How far down he scrolls just before the scroll view is put on a place, his scroll not told of yet.
+    var scrollsBeforeBrought: Double?
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
+        if let scrolls = scrollsBeforeBrought { screen?.down?.top += scrolls }
         if let screen, Self.shows(place, on: screen) { return true }
+        if let from, let top = screen?.down?.top, abs(from - top) > 1 { return false }
         screenPlacements.append(place)
         guard screenComesWhenPlacedAgain else { return false }
         screen = screenShowing(place, down: screen?.down != nil)
@@ -787,6 +791,30 @@ final class ScriptedPage: ReaderPage {
         try expectTheSeconds("once the first jump is back")
         let saved = f.app.library.book(Self.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         #expect(abs((saved?.locations.progression ?? 0) - 0.8) < 0.0001, "saved \(saved.map(ReaderModel.placeTag) ?? "nothing"), not where he went")
+        f.model.close()
+    }
+
+    /// He scrolls on as a second jump comes back, his finger up before the page is put on that jump's place: he stays where
+    /// he scrolled to, and that is kept (anyhoo#1608).
+    @Test func aScrollAsASecondJumpComesBackIsNeverTakenBack() async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        let first = place(0.2)
+        f.page.pageStartsBefore = 0
+        f.page.currentLocation = first
+        f.page.screen = f.page.screenShowing(first, down: true)
+        await f.model.locationDidChange(first)
+        f.page.readiumStaysPut = true
+        f.page.screenStaysPut = true
+        f.page.scrollsBeforeBrought = 2 * ScriptedPage.viewport
+        await f.model.go(to: place(0.8), rememberBack: true)
+        let stopped = 0.2 * ScriptedPage.chapterWidth + 2 * ScriptedPage.viewport
+        #expect(f.page.screen?.down?.top == stopped, "the page was put at \(f.page.screen?.down?.top ?? -1) pt, not left at \(stopped)")
+        #expect(f.page.screenPlacements.isEmpty)
+        let kept = f.model.keptPlace?.locations.progression ?? -1
+        #expect(abs(kept - stopped / ScriptedPage.chapterWidth) < 0.001, "the place kept is \(kept)")
         f.model.close()
     }
 

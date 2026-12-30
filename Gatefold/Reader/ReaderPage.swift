@@ -54,8 +54,9 @@ protocol ReaderPage: AnyObject {
     /// Puts the web view's scroll view on the spread `place` is on, and waits on the scroll view's own offset (KVO), not
     /// the page's script or Readium, until it shows it (gatefold#793: after a catch-up landing the script, Readium and the
     /// place all named the settle's spread while the scroll view stayed a spread back). True once it does, at once when it
-    /// already did; false at its deadline.
-    func bringScreen(to place: Locator) async -> Bool
+    /// already did; false at its deadline. Down a chapter with `from`, how far down it was when `place` was read, it is left
+    /// alone, and the answer is false, once it has moved from there: he has scrolled since.
+    func bringScreen(to place: Locator, from: Double?) async -> Bool
     /// An open's cover has lifted with no restore under it, the open having put the page on its place itself: Readium's
     /// place is checked against the page as shown, and the page stands in and is asked to report again when Readium names
     /// another (#860's stand-in, as at a restore's lift).
@@ -174,7 +175,8 @@ extension ReaderPage {
     func screenNow() -> ScreenNow? { nil }
     func screenWhenSized(within limit: Duration?) async -> ScreenNow? { screenNow() }
     func screenAsItIs() -> ScreenNow? { screenNow() }
-    func bringScreen(to place: Locator) async -> Bool { true }
+    func bringScreen(to place: Locator, from: Double?) async -> Bool { true }
+    func bringScreen(to place: Locator) async -> Bool { await bringScreen(to: place, from: nil) }
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
