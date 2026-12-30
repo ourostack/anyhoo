@@ -2567,12 +2567,10 @@ final class ReaderModel {
             // sees to a chapter that is there and shows nothing).
             // The offer counts its move once its veil is up (`land(on:)`), so only a move of his since makes it an older one (anyhoo#1558).
             guard let out = self.hisNewestJump, self.steps == jump || (offer && self.hisSteps == his), let from = out.from, let to = out.toward else { return }
-            let leavesItsFile = !ContentsIndex.sameResource(from, to)
-            // Should its load never end, or no chapter be in view just now, each layout change asks again.
-            if leavesItsFile { self.hisJump?.outlivedItsVeil = true }
+            // One to another chapter may only be slow: whether it hangs is asked at each layout change.
+            guard ContentsIndex.sameResource(from, to) else { self.hisJump?.outlivedItsVeil = true; return }
             while self.strayJump?.jump == jump, self.page?.isLoadingChapter == true, !self.isClosed { await self.jumpBeat() }
-            guard self.strayJump?.jump == jump else { return }
-            if leavesItsFile { self.judgeAJumpPastItsVeil() } else { self.hisJumpHangs(out.count) }
+            if self.strayJump?.jump == jump { self.hisJumpHangs(out.count) }
         }
     }
     /// Every move of the page, his or ours: a jump, a turn, a swipe. Only the newest one's landing is
@@ -4690,8 +4688,7 @@ final class ReaderModel {
             let laidOutAnew = awaitedJump.map { $0.move == moves && isRelaid(since: $0) && !isWhereAnEarlierMoveWent(locator, before: $0) } == true
             if touched || (landedUnreportedBefore == hisSteps && !laidOutAnew), Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
-                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched, words: nil,
-                                                  beforeALayout: keeper.reflowing == nil && hisNewestJump?.reflows == reflowCount)
+                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched)
                 awaitedJump?.turnedSwipeAway = true
                 Task { await takeWordsOfTheSwipeInHisJump() }
             } else if ofAnEarlierMove {
@@ -4740,8 +4737,8 @@ final class ReaderModel {
         // and the reopen showed the file's start (gatefold#450: on CI's starved iPad the start came 7 s
         // after the jump and the place 1.4 s after that, the start's write long done). Left unkept, the
         // place's report keeps the move, and a leave before it keeps the jump's target.
+        if !hisMove, !duringTurn, !leaving { aHungJumpsChapterIsNamed(locator) }
         if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isJumpsFileStart(locator) {
-            hungJump(reaching: locator).map(hangsNoLonger)
             readerLog.notice("place: the file's start on a jump's way to \(Self.placeTag(self.jumpOnItsWay!.target), privacy: .public); not his move, nothing kept")
             // Named only after the jump is back, its check for a place never reported long since run and passed (the
             // veil let go mid-load, 5 s on CI's starved Duo, and the start came 0.3 s later): checked again once the
@@ -4752,43 +4749,15 @@ final class ReaderModel {
         // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
         // look for the words he left and take the page back to them. A link's too, at the start of the chapter he is in:
         // only a chapter still loading names its start on the way.
-        var swipedPastAHungJump = false
-        let jumpsTarget = jumpOnItsWay.flatMap { $0.move == moves ? $0.target : nil }
-        // In another chapter only the jump, or a swipe of his, can have brought him there: a touch with no drag moves no page.
-        let isTheJumps = dragsSinceLocation == 0 || jumpsTarget.map { Self.samePage($0, locator) } == true
-        if !hisMove, !duringTurn, !leaving, let jump = hungJump(reaching: locator), touchedSinceLocation || !isLinksFileStart(locator),
-           // One never taken to hang may still be on its way: untouched, only its own place is its landing.
-           jump.hasHung || touchedSinceLocation || jumpsTarget.map({ Self.samePage($0, locator) }) ?? true {
-            let staysAtItsStart = startHeStaysAt == locator
-            if touchedSinceLocation, !staysAtItsStart, (locator.locations.progression ?? 0) == 0,
-               isLinksFileStart(locator) || (jumpsTarget?.locations.progression ?? 0) > 0 {
-                hangsNoLonger(jump)
-                lastReported = reportedBefore
-                readerLog.notice("place: the start of a jump's chapter after a touch of his (\(Self.placeTag(locator), privacy: .public)); its place may still be named")
-                if startAwaited != locator { Task { await takeTheStartOnceNothingElseIsNamed(jump.count, start: locator) } }
-                return
-            }
-            hangsNoLonger(jump)
-            // A swipe comes to a chapter's start only off the last page of the one before.
-            let swipeLeadsHere = (locator.locations.progression ?? 0) > 0 || jump.from.map { isNextChapter(locator.href.string, after: $0) } == true
-            if isTheJumps || (staysAtItsStart && !swipeLeadsHere) {
-                readerLog.notice("place: a jump that hung landed after all, at \(Self.placeTag(locator), privacy: .public)")
-                hisJumpIsBack(jump.count, went: true, at: staysAtItsStart ? locator : jumpsTarget ?? locator)
-                if staysAtItsStart { hisJump?.stoodAtItsStart = true }
-            } else {
-                swipedPastAHungJump = swipeLeadsHere && Self.pageMoved(reportedBefore, locator)
-            }
-        } else if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isAHungJumpLanding(locator), let jump = hisNewestJump {
+        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isAHungJumpLanding(locator), let jump = hisNewestJump {
             readerLog.notice("place: a jump that hung landed after all, at \(Self.placeTag(locator), privacy: .public)")
             layoutOnly = false
-            hisJumpIsBack(jump.count, went: true)
+            // Where he asked to go; a link into another chapter, whose place may not be known, where the page is.
+            let asked = jumpOnItsWay.flatMap { $0.move == moves ? $0.target : nil }
+            hisJumpIsBack(jump.count, went: true, at: asked ?? (isInAHungJumpsChapter(locator) ? locator : nil))
         } else if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isLinksFileStart(locator) {
             // The page is kept by the wait below. Should his next jump end that wait and then never go, he is on it still.
             if awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
-            if let jump = hungJump(reaching: locator) {
-                hangsNoLonger(jump)
-                Task { await takeAHungLinksStartOnceShown(jump.count, start: locator) }
-            }
             readerLog.notice("place: the file's start on a link's way into \(locator.href.string, privacy: .public); not his move, nothing kept")
             // Back before its file was up, the link left the words of the page he tapped as his: a layout change before the
             // page is kept would put that page back.
@@ -5028,7 +4997,7 @@ final class ReaderModel {
         // but not one on that trip's own page, which may be it landing (Readium reports before the jump
         // returns). Whatever such a report kept, the trip's return writes his place again (`goBack`),
         // unless a newer move still on its way does.
-        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && (swipedPastAHungJump || !mayBeStrayLanding(locator, after: reportedBefore)) {
+        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && !mayBeStrayLanding(locator, after: reportedBefore) {
             hisSteps += 1
             landed(takeStep(), at: locator)
         }
@@ -5790,8 +5759,6 @@ final class ReaderModel {
         var reflowEnded = false
         /// Put back as two pages became one (`takeJumpOnSpread`), its place kept already as the left page's words.
         var fromSpread = false
-        /// Its go hadn't returned, and its chapter stood at its start: that was taken for its place until the go says otherwise.
-        var stoodAtItsStart = false
     }
     @ObservationIgnored private var hisJump: HisJump?
     /// The latest jump refused, or given up, with him still on the page he asked from: its move, and the move of his that
@@ -5887,7 +5854,7 @@ final class ReaderModel {
         let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
         let touches = touchesSinceLocation + (owed?.touches ?? 0), drags = dragsSinceLocation + (owed?.drags ?? 0)
         touchedBeforeJump = touches > 0 ? (hisSteps, touches, drags) : nil
-        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, touched: $0.touched, words: $0.words, beforeALayout: $0.beforeALayout) : nil }
+        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, touched: $0.touched, words: $0.words) : nil }
         touchesSinceLocation = 0
         return hisSteps
     }
@@ -5904,8 +5871,6 @@ final class ReaderModel {
         let jump: Int
         let touched: Bool
         var words: Locator?
-        /// Named before any layout change since the jump: the page is his swipe's own, not a boundary the layout moved.
-        var beforeALayout = false
     }
     @ObservationIgnored private var swipeReportedInJump: SwipeInJump?
 
@@ -5933,14 +5898,14 @@ final class ReaderModel {
     private func hisJumpIsBack(_ count: Int, went: Bool, at place: Locator? = nil, fragment: String? = nil) {
         guard let jump = hisJump, jump.count == count else { return }
         let place = place ?? jumpOnItsWay.flatMap { $0.move == moves ? $0.target : nil }
-        guard !jump.isBack || ((jump.place?.locations.progression == nil || (went && jump.stoodAtItsStart)) && place?.locations.progression != nil) else {
+        guard !jump.isBack || (jump.place?.locations.progression == nil && place?.locations.progression != nil) else {
             // Its place is known, but not the element to find it by in another layout, found only since (anyhoo#1503).
             if went, jump.fragment == nil, let fragment { hisJump?.fragment = fragment }
             return
         }
         guard went else {
             // Refused as the page he asked from was still being read: that page is saved as the jump's veil ends.
-            if !(jump.hasHung && (jump.unkept != nil || leftAPageUnread(jump))) { moveOfAJumpRefused = jump.move }
+            if !(jump.hangs && (jump.unkept != nil || leftAPageUnread(jump))) { moveOfAJumpRefused = jump.move }
             return hisJumpEnds(count)
         }
         if !jump.isBack { hisJumpsBack += 1 }
@@ -5952,7 +5917,6 @@ final class ReaderModel {
         // Late, but there: its place is his after all (`jumpNeverWent`).
         if targetNeverReached?.move == moves { targetNeverReached = nil }
         hisJump?.isBack = true
-        hisJump?.stoodAtItsStart = false
         hisJump?.place = place?.copy(text: { $0 = Locator.Text() })
         hisJump?.fragment = fragment
         jumpBackForTest?(hisJump?.place)
@@ -6002,9 +5966,9 @@ final class ReaderModel {
         hisWordsStand(after: jump)
     }
 
-    /// The jump may never come back (anyhoo#1504): Back gave up, or a jump outlived its veil with his chapter still in view.
-    /// He is still on the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
-    /// all the same: landing late, it is his place from then on (`hisJumpIsBack`).
+    /// The jump may never come back (anyhoo#1504): Back gave up, or a jump outlived its veil: one to another chapter, only
+    /// with his own still in view at a layout change (`judgeAJumpPastItsVeil`). He is still on the page he asked from, so a layout change puts his words back as ever, and nothing waits for
+    /// the jump. It is kept all the same: landing late, it is his place from then on (`hisJumpIsBack`).
     private func hisJumpHangs(_ count: Int) {
         guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.arrived, !jump.hangs else { return }
         readerLog.notice("reflow: his jump may never come back; no restore gives way to it any more")
@@ -6015,8 +5979,7 @@ final class ReaderModel {
         // A swipe from before he asked, not reported as he did: the page he is on is his, and its words are still to be read.
         // Its touch isn't given back as a refused jump's is, or it would pass for a move newer than the jump.
         if let before = touchedBeforeJump, before.jump == count, before.drags > 0, dragMovesThePage,
-           anchorSwipes == swipesReported, jump.offHisWords || (jump.reflows == reflowCount && pageIsOffHisWords)
-               || swipeReportedInJump.map({ $0.jump == count && $0.touched && $0.beforeALayout }) == true {
+           anchorSwipes == swipesReported, jump.offHisWords || (jump.reflows == reflowCount && pageIsOffHisWords) {
             swipesReported += 1
             jump.swipes = swipesReported
             jump.pageMove = jump.pageMove ?? 0
@@ -6049,15 +6012,17 @@ final class ReaderModel {
         if jump.hangs, ScreenPageGeometry.document(path, isChapter: toward) {
             readerLog.notice("reflow: the chapter of a jump taken to hang is here; a restore gives way to it again")
             hangsNoLonger(jump)
-        } else if !jump.hangs, ScreenPageGeometry.document(path, isChapter: from) {
+        } else if !jump.hangs, ScreenPageGeometry.document(path, isChapter: from),
+                  // A swipe not yet named as he asked: the words kept may be the page before's, so the restore gives way.
+                  !(touchedBeforeJump.map { $0.jump == jump.count && $0.drags > 0 } ?? false) {
             hisJumpHangs(jump.count)
         }
     }
 
-    /// The chapter his newest jump goes to is in view, though the jump isn't back: the words of the page he left are no longer
-    /// looked for, or they would come back over the chapter he asked for.
+    /// The other chapter a jump once taken to hang goes to is in view, though the jump isn't back: the words of the page he
+    /// left are no longer looked for, or they would come back over it.
     private var hisJumpsChapterIsInView: Bool {
-        guard let jump = hisNewestJump, !jump.isBack, let from = jump.from, let toward = jump.toward,
+        guard let jump = hisNewestJump, jump.hasHung, !jump.isBack, let from = jump.from, let toward = jump.toward,
               !ContentsIndex.sameResource(from, toward), let path = page?.chapterInView else { return false }
         return ScreenPageGeometry.document(path, isChapter: toward)
     }
@@ -6069,12 +6034,16 @@ final class ReaderModel {
         return keeper.restoreMayMove(move: hisMoves)
     }
 
-    /// His newest jump, still out past its veil, when `l` is in the other chapter it goes to. Its chapter can have been in view
-    /// before the jump was ever taken to hang, and its go never return all the same.
-    private func hungJump(reaching l: Locator) -> HisJump? {
-        guard let jump = hisNewestJump, jump.hasHung || jump.outlivedItsVeil, !jump.isBack, moves != backMove, let from = jump.from, let toward = jump.toward,
-              !ContentsIndex.sameResource(from, toward), ContentsIndex.sameResource(l.href.string, toward) else { return nil }
-        return jump
+    /// `l` is in the other chapter his newest jump goes to, and the jump, not back yet, has been taken to hang.
+    private func isInAHungJumpsChapter(_ l: Locator) -> Bool {
+        guard let jump = hisNewestJump, jump.hasHung, !jump.isBack, moves != backMove, let from = jump.from, let toward = jump.toward else { return false }
+        return !ContentsIndex.sameResource(from, toward) && ContentsIndex.sameResource(l.href.string, toward)
+    }
+
+    /// Readium names the chapter a jump taken to hang goes to: it was only slow, and counts as any jump on its way again.
+    private func aHungJumpsChapterIsNamed(_ l: Locator) {
+        guard let jump = hisNewestJump, jump.hangs, isInAHungJumpsChapter(l) else { return }
+        hangsNoLonger(jump)
     }
 
     /// A jump to another chapter hangs, so it leaves nothing: once a layout change is over, a report of the chapter he is
@@ -6085,66 +6054,7 @@ final class ReaderModel {
         return !ContentsIndex.sameResource(from, toward) && ContentsIndex.sameResource(l.href.string, from)
     }
 
-    /// `next` comes right after `chapter` in the book, so a swipe off that one's last page brings him to its start.
-    private func isNextChapter(_ next: String, after chapter: String) -> Bool {
-        guard let i = readingOrderHrefs.firstIndex(where: { ContentsIndex.sameResource($0, chapter) }), i + 1 < readingOrderHrefs.count else { return false }
-        return ContentsIndex.sameResource(readingOrderHrefs[i + 1], next)
-    }
-
-    /// The start of his jump's chapter, named after a touch of his: whose page it is waits for another to be named.
-    @ObservationIgnored private var startAwaited: Locator?
-    /// None was, so he stays there.
-    @ObservationIgnored private var startHeStaysAt: Locator?
-
-    /// The start of a jump's chapter came up after a touch of his. It may be a step on the jump's way, or where his swipe off
-    /// the last page brought him. With no other page named once the chapter has loaded and the place has had its chance, it
-    /// is where he is.
-    private func takeTheStartOnceNothingElseIsNamed(_ count: Int, start: Locator) async {
-        let move = moves, before = lastReported, drags = dragsSinceLocation
-        startAwaited = start
-        defer { startAwaited = nil }
-        func current() -> Bool {
-            moves == move && hisNewestJump.map { $0.count == count && !$0.isBack } == true && lastReported == before && !isClosed
-        }
-        var looks = 0
-        while current(), looks < linksPlaceGraceLooks {
-            try? await Task.sleep(for: .milliseconds(50))
-            looks = keeper.reflowing != nil || page?.isLoadingChapter == true ? 0 : looks + 1
-        }
-        guard current() else { return }
-        // A layout change meanwhile let go of his touch.
-        if touchesSinceLocation == 0 {
-            touchesSinceLocation = 1
-            dragsSinceLocation = drags
-        }
-        startHeStaysAt = start
-        await locationDidChange(start)
-        startHeStaysAt = nil
-    }
-
-    /// A hung link has brought up its file's start. That may be a step on the way to its spot; with no other page named
-    /// once the file has loaded and its spot has had its chance, it is the link's page, though its go never returns.
-    private func takeAHungLinksStartOnceShown(_ count: Int, start: Locator) async {
-        let move = moves
-        func current() -> Bool {
-            moves == move && hisNewestJump.map { $0.count == count && !$0.isBack } == true && linkInsideFile?.move == move
-                && lastReported == start && !touchedSinceLocation && !isClosed
-        }
-        var looks = 0
-        while current(), looks < linksPlaceGraceLooks {
-            try? await Task.sleep(for: .milliseconds(50))
-            looks = keeper.reflowing != nil || page?.isLoadingChapter == true ? 0 : looks + 1
-        }
-        guard current() else { return }
-        readerLog.notice("link: its go never returned, but its file is up; it is back")
-        hisJumpIsBack(count, went: true, at: start)
-        hisJump?.stoodAtItsStart = true
-        linkInsideFile?.isBack = true
-        await keepLinksPageOnceShown()
-    }
-
     private func hangsNoLonger(_ jump: HisJump) {
-        guard jump.hasHung else { return }
         hisJump?.hangs = false
         layoutOnly = false
         if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
@@ -6189,6 +6099,8 @@ final class ReaderModel {
 
     /// A report naming the place a hung jump was sent to, before its go returns: it has landed.
     private func isAHungJumpLanding(_ l: Locator) -> Bool {
+        // In another chapter, any page but its start, a step on the way: Readium names the page that holds the place, by its start.
+        if isInAHungJumpsChapter(l) { return recordedMoves < moves && !isJumpsFileStart(l) && !isLinksFileStart(l) }
         // A link's spot goes by where the text puts it, near enough to tell its page from the one he left (#1561).
         let link = linkInsideFile.flatMap { link in link.target.map { (target: $0, move: link.move, from: link.from) } }
         guard let jump = hisNewestJump, jump.hangs, !jump.isBack, recordedMoves < moves,
