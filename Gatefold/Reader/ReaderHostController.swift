@@ -1409,7 +1409,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         screen(sized: false)
     }
 
-    var chapterInView: String? { navigator.viewIfLoaded.flatMap { Self.webViewOnScreen(in: $0) }?.url?.path }
+    // A fixed-layout page is a wrapper of Readium's, whose path names no chapter.
+    var chapterInView: String? { isFixedLayout ? nil : navigator.viewIfLoaded.flatMap { Self.webViewOnScreen(in: $0) }?.url?.path }
 
     private func screen(sized: Bool) -> ScreenNow? {
         guard !isLoadingChapter, !navigator.settings.verticalText, let page = navigator.viewIfLoaded,
@@ -3693,7 +3694,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // His move (a turn, a jump, a landing) since the reflow began also ends it: the page is his again.
         func current() -> Bool {
             guard generation == reflowGeneration, let model = weakModel else { return false }
-            return model.keeper.restoreMayMove(move: model.hisMoves)
+            return model.restoreMayGoOn()
         }
         defer { giveWayIfHeMoved(generation: generation) }
         // His scroll not yet reported as the device turned: its words, read before the layout changed, are what the
