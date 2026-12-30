@@ -661,6 +661,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var panForward = true
     /// Set when the pan ends before the turn is ready; the preparing task finishes with it.
     private var panEnded: Bool?
+    /// His drag's turn has moved Readium onto the page beneath the leaf (`dragBegan`).
+    private var turnIsBeneath = false
     /// His drag of the page (curl or fade) is on it, from its begin to its lift, whether it lifted a leaf or waits for
     /// Readium (`panWaits`).
     private var dragging = false
@@ -5916,8 +5918,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             return false
         }
-        // A tap's turn is his from here: Readium is on the page beneath, laid out as he turned it.
+        // A tap's turn is his from here: Readium is on the page beneath, laid out as he turned it. So is a drag's he has
+        // let go of past the turn, though its leaf falls only once the page beneath is pictured (anyhoo#1546).
         if committed { weakModel?.turnMovedBeneath(reaching: reached) }
+        turnIsBeneath = true
+        if panEnded == true, !committed { weakModel?.turnCommitted() }
         if LaunchOptions.holdLayBackScroll != nil {
             let words = try? await navigator.answer(ReaderJS.visibleText) as? String
             heldBeneath = HeldBeneath(words: words, x: Self.webViewOnScreen(in: navigator.view)?.scrollView.contentOffset.x ?? 0)
@@ -6344,6 +6349,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         panStart = point
         if model.chromeVisible { model.setChrome(false) }
         panEnded = nil
+        turnIsBeneath = false
         // Readium busy, or his jump held: the drag lifts no leaf. If it turns when he lets go, the turn waits for
         // Readium as a tap's does (`turnWaitsForReadium`).
         panWaits = TurnGate.waitsForReadium(holdingHisJump: refusedJumps.isHolding, readiumBusy: navigator.isNavigating,
@@ -6379,6 +6385,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         guard curl.isActive, curl.top != nil, curl.beneath != nil else {
             panEnded = complete
+            if complete, turnIsBeneath { weakModel?.turnCommitted() }
             return
         }
         Task { await finish(complete: complete, velocity: velocity) }

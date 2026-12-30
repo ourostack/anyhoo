@@ -1964,6 +1964,7 @@ final class ReaderModel {
 
     func acceptSuggestion() async {
         guard let s = suggestion, !isClosed else { return }
+        countTurnStillFalling()
         hisMoves += 1
         let asked = hisJumpBegins(toward: nil, counted: false), wordsBefore = keeper.anchor
         defer { hisJumpEnds(asked) }
@@ -5351,6 +5352,8 @@ final class ReaderModel {
 
     /// A turn landed or sprang back: take the place from where the navigator is now.
     func userTurnedPage() {
+        // Counted already, as his jump began with the leaf still falling (`countTurnStillFalling`).
+        guard !fallingTurnCounted else { return fallingTurnCounted = false }
         host?.pairTurned()
         if LaunchOptions.lateLayout != nil || LaunchOptions.lateParagraphs != nil { BookOpener.lateLayoutArmed.withLock { $0 = true } }
         // The turn counts itself; its tap or swipe is no second move under a reflow.
@@ -5441,12 +5444,22 @@ final class ReaderModel {
         }
     }
 
+    /// His jump begins with a turn's leaf still falling: the turn is the older move, so it is counted now, before the jump's.
+    /// Counted as its leaf landed, it passed for a newer move than the jump, and leaving kept its page (anyhoo#1546).
+    private func countTurnStillFalling() {
+        guard !fallingTurnCounted, turnFalling || (beneathOpen && page?.isTurning == true) else { return }
+        userTurnedPage()
+        fallingTurnCounted = true
+    }
+    /// The turn whose leaf is falling is counted, and its landing counts nothing more.
+    @ObservationIgnored private var fallingTurnCounted = false
+
     /// His turn has let go and will land (a tap's turn, or a drag let go past the turn): Readium is already
     /// on the page beneath while the leaf falls, and the turn counts only when it lands (`userTurnedPage`).
     /// His first words on that page are read while the leaf falls, for a leave before it lands.
     func turnCommitted() {
         // A tap's turn commits as it starts and again as its leaf lets go: once is the read.
-        guard !turnFalling else { return }
+        guard !turnFalling, !fallingTurnCounted else { return }
         turnFalling = true
         fallingWords = nil
         turnCommits += 1
@@ -6401,6 +6414,7 @@ final class ReaderModel {
     func go(toProgression progression: Double, rememberBack: Bool, his: Bool = true, path: RefusedJumpCounts.Path = .scrubber,
             words: String? = nil, again: (() async -> Void)? = nil, arrived: (@MainActor () -> Void)? = nil,
             unless overtaken: () -> Bool = { false }) async -> Bool {
+        if his { countTurnStillFalling() }
         reflowTouches = 0
         if his { hisMoves += 1 }
         hasMoved = true
@@ -6483,6 +6497,7 @@ final class ReaderModel {
     }
 
     func go(to entry: TOCEntry) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -6856,6 +6871,7 @@ final class ReaderModel {
     }
 
     func follow(_ link: ReadiumShared.Link) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -7183,6 +7199,7 @@ final class ReaderModel {
     /// `markingTheMatch`: a search result's match is underlined where it landed, as the other device's place is, so
     /// his eye finds it (review panel 2026-11-22: the hit had no mark on the page).
     func go(to locator: Locator, rememberBack: Bool, markingTheMatch: Bool = false) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -7349,6 +7366,7 @@ final class ReaderModel {
     func goBack() async {
         guard let back = backLocator, goingBack == nil else { return }
         backGaveUp = false
+        countTurnStillFalling()
         reflowTouches = 0
         // Back is his newest move: a jump of his still held for Readium never goes after it. Back's is the only move
         // that can come while one is held: Readium takes no touch on the page while it is busy (its pagination view's
