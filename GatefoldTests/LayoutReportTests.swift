@@ -1340,14 +1340,16 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(his), "the page the layout brought was saved as his")
     }
 
-    /// Readium still names the page from midway through the drag once it rests, a few points off it. The page is saved with its
-    /// words all the same (anyhoo#1677).
-    @Test(arguments: [SwipeEnds.springsBack, .landsUnnamed])
-    func thePageHisHandLeftIsSavedWithItsWords(_ ends: SwipeEnds) async throws {
-        let f = try await Self.open()
-        defer { f.model.close() }
-        f.model.setPreferences { $0.pageTurn = .slide }
-        let chapter = try Self.nextChapter(f)
+    static let restingWords = "the words of the page he rests on"
+
+    /// A slide whose page was named midway through his drag, his finger still down.
+    struct NamedMidway {
+        let f: Fixture
+        let chapter: Locator
+        let mark: ReaderModel.DragMark
+        /// Where the page comes to rest.
+        let rests: Double
+
         func at(_ progression: Double) -> Locator {
             Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
         }
@@ -1355,39 +1357,97 @@ final class DriftingPage: ReaderPage {
             f.page.words = words
             f.page.screen = ScreenNow(path: "/" + chapter.href.string, scrollLeft: progression * 9000, scrollWidth: 9000, viewportWidth: 900)
         }
-        func savedWithWords(_ progression: Double, _ words: String) async throws -> Bool {
-            for _ in 0..<200 {
-                let saved = f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
-                if let saved, let place = saved.locations.progression, abs(place - progression) < 0.000_1, saved.text.highlight == words { return true }
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            return false
-        }
         func names(_ progression: Double) async {
             f.page.currentLocation = at(progression)
             await f.model.locationDidChange(at(progression))
         }
+        /// The place saved, once it is `progression`.
+        func saved(_ progression: Double) async throws -> Locator? {
+            for _ in 0..<200 {
+                let saved = f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+                if let saved, let place = saved.locations.progression, abs(place - progression) < 0.000_1 { return saved }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            return nil
+        }
+        func letsGo(_ end: ReaderModel.DragEnd) {
+            f.page.underHisHand = false
+            f.model.dragRested(end, since: mark, length: 9000)
+        }
+    }
+
+    static func namedMidway(rests: Double) async throws -> NamedMidway {
+        let f = try await open()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let chapter = try nextChapter(f)
+        let before = NamedMidway(f: f, chapter: chapter, mark: f.model.markBeforeADrag(), rests: rests)
         f.model.noteInteraction()
         f.model.noteDrag()
-        shows(0.4, Self.nextWords)
-        await names(0.4)
-        try #require(try await savedWithWords(0.4, Self.nextWords), "setup: his first swipe kept no place")
-        let mark = f.model.markBeforeADrag()
-
+        before.shows(0.4, nextWords)
+        await before.names(0.4)
+        _ = try #require(try await before.saved(0.4), "setup: his first swipe kept no place")
+        let drag = NamedMidway(f: f, chapter: chapter, mark: f.model.markBeforeADrag(), rests: rests)
         f.model.noteInteraction()
         f.model.noteDrag()
         f.page.underHisHand = true
-        let rests = ends == .springsBack ? 0.4 : 0.5
-        shows(rests + 0.002, "the words of the page he rests on")
-        await names(rests + 0.002)
-        let midway = try await savedWithWords(rests + 0.002, "the words of the page he rests on")
-        try #require(midway, "setup: the page named midway wasn't saved")
+        drag.shows(rests + 0.002, restingWords)
+        await drag.names(rests + 0.002)
+        _ = try #require(try await drag.saved(rests + 0.002), "setup: the page named midway wasn't saved")
+        drag.shows(rests, restingWords)
+        return drag
+    }
 
-        shows(rests, "the words of the page he rests on")
-        f.page.underHisHand = false
-        f.model.dragRested(ends == .springsBack ? .sprangBack : .turned, since: mark, length: 9000)
-        let kept = try await savedWithWords(rests, "the words of the page he rests on")
-        #expect(kept, "the page his hand left was saved without its words")
+    /// Readium still names the page from midway through the drag once it rests, a few points off it. The page is saved with its
+    /// words all the same (anyhoo#1677).
+    @Test(arguments: [SwipeEnds.springsBack, .landsUnnamed])
+    func thePageHisHandLeftIsSavedWithItsWords(_ ends: SwipeEnds) async throws {
+        let drag = try await Self.namedMidway(rests: ends == .springsBack ? 0.4 : 0.5)
+        defer { drag.f.model.close() }
+        drag.letsGo(ends == .springsBack ? .sprangBack : .turned)
+        let kept = try #require(try await drag.saved(drag.rests), "the page his hand left was never saved")
+        #expect(kept.text.highlight == Self.restingWords, "the page his hand left was saved without its words")
+    }
+
+    enum OthersWords: String, CaseIterable { case readAsHeTouchesAgain, readOnThePageBefore }
+
+    /// Words that may be another page's never go with the page his hand left (anyhoo#1677).
+    @Test(arguments: OthersWords.allCases)
+    func thePageHisHandLeftIsNeverSavedWithAnotherPagesWords(_ words: OthersWords) async throws {
+        let others = "the words of another page"
+        let drag = try await Self.namedMidway(rests: words == .readAsHeTouchesAgain ? 0.4 : 0.5)
+        let f = drag.f
+        defer { f.model.close() }
+        f.page.words = others
+        switch words {
+        case .readAsHeTouchesAgain:
+            f.page.beforeAnchor = {
+                f.page.beforeAnchor = nil
+                f.page.underHisHand = true
+                f.model.noteInteraction()
+                f.model.noteDrag()
+                drag.shows(drag.rests - 300.0 / 9000, others)
+            }
+            drag.letsGo(.sprangBack)
+        case .readOnThePageBefore:
+            f.page.currentLocation = drag.at(0.4)
+            drag.letsGo(.turned)
+        }
+        let kept = try #require(try await drag.saved(drag.rests), "the page his hand left was never saved")
+        #expect(kept.text.highlight != others, "the page his hand left was saved with another page's words")
+    }
+
+    /// A jump from the page his hand left offers the way back with that page's words, which find it in another layout.
+    @Test func theWayBackToThePageHisHandLeftHasItsWords() async throws {
+        let drag = try await Self.namedMidway(rests: 0.4)
+        let f = drag.f
+        defer { f.model.close() }
+        drag.letsGo(.sprangBack)
+        _ = try #require(try await drag.saved(0.4), "the page his hand left was never saved")
+        f.page.screen = nil
+        await f.model.go(toProgression: 0.7, rememberBack: true)
+        let back = try #require(f.model.backLocator, "the jump left no way back")
+        #expect(abs((back.locations.progression ?? -1) - 0.4) < 0.01, "Back goes to another page")
+        #expect(back.text.highlight == Self.restingWords, "Back lost the words of the page he jumped from")
     }
 
     enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, aDragSpringsBack, thenHeSwipes }
