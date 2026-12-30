@@ -75,6 +75,8 @@ public actor FakeSyncService: SyncService {
     private let downloadTime: Duration?
     /// The highlighted book's exact place, which the InkPad's percent gives way to once asked for, this long after.
     private let latePlace: LatePlace?
+    private var holding: Bool
+    private var held: [CheckedContinuation<Void, Never>] = []
     private let bundle: Bundle
     private let now: @Sendable () -> Date
 
@@ -85,12 +87,13 @@ public actor FakeSyncService: SyncService {
     }
 
     public init(signedIn: Bool = false, scenario: Scenario = .normal, latency: Duration = .milliseconds(450), downloadTime: Duration? = nil,
-                latePlace: LatePlace? = nil,
+                latePlace: LatePlace? = nil, holdingAnswers: Bool = false,
                 bundle: Bundle = .main, now: @escaping @Sendable () -> Date = { Date() }) {
         self.scenario = scenario
         self.latency = latency
         self.downloadTime = downloadTime
         self.latePlace = latePlace
+        holding = holdingAnswers
         self.bundle = bundle
         self.now = now
         if signedIn {
@@ -300,7 +303,15 @@ public actor FakeSyncService: SyncService {
         subscribers.withLock { $0.values.forEach { $0.yield(change) } }
     }
 
+    /// Test hook: lets every held answer go, and holds no more.
+    public func letAnswersGo() {
+        holding = false
+        for answer in held { answer.resume() }
+        held = []
+    }
+
     private func pause() async throws {
+        if holding { await withCheckedContinuation { held.append($0) } }
         if latency > .zero { try await Task.sleep(for: latency) }
     }
 

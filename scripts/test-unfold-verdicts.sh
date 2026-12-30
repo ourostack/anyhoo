@@ -323,7 +323,7 @@ key="$(grep -E "^ +key: devicehub-" "$wf")"
 expect devicehub "the helper's cache is keyed on its source and Xcode" "$(printf '%s\n' "$key" | grep -c "hashFiles('.github/scripts/duo/devicehub.swift')" | tr -d ' ')$(printf '%s\n' "$key" | grep -c 'env.GATEFOLD_XCODE_ID' | tr -d ' ')" 11
 expect devicehub "the build restores it with the place's key" "$(printf '%s\n' "$build" | grep -cxF -- "$key" | tr -d ' ')" 1
 expect devicehub "the build compiles it on a miss" "$(printf '%s\n' "$build" | grep -c 'swiftc -Onone .github/scripts/duo/devicehub.swift' | tr -d ' ')$(printf '%s\n' "$build" | grep -cE "if: .*steps.hubcache.outputs.cache-hit != 'true'" | tr -d ' ')" 12
-expect devicehub "and saves it there" "$(printf '%s\n' "$build" | grep -c 'uses: actions/cache/save@v4' | tr -d ' ')" 1
+expect devicehub "and saves it there" "$(printf '%s\n' "$build" | grep -A2 'uses: actions/cache/save@v4' | grep -c 'unfold/devicehub$' | tr -d ' ')" 1
 expect devicehub "a place only restores it" "$(grep -c 'uses: actions/cache/restore@v4' "$wf" | tr -d ' ')$(grep -c 'actions/cache/save' "$wf" | tr -d ' ')" 10
 expect devicehub "a place compiles only on a miss" "$(grep -cE "if: steps.hubcache.outputs.cache-hit != 'true'" "$wf" | tr -d ' ')" 1
 expect devicehub "and its marks say so" "$(grep -c 'helper=", helper compiled here"' "$wf" | tr -d ' ')" 1

@@ -320,6 +320,49 @@ import WebKit
         #expect(rig.model.keptPlace?.href.string.hasSuffix(file) == true, "the place kept is in \(rig.model.keptPlace?.href.string ?? "nothing")")
     }
 
+    /// In slide a turn waits for the chapter in front to load. One whose load fails never will, and Readium leaves its
+    /// spinner up: his next turn leaves it (anyhoo#1663). He turns to it: after a jump Readium itself takes no turn until
+    /// the chapter has loaded.
+    @Test(.timeLimit(.minutes(5)), .noPageCount) func inSlideATurnWaitsForAChapterUntilItsLoadFails() async throws {
+        let rig = try await LastResortHostTests.rig("slide-failed-load")
+        defer { BookOpener.releaseStylesheets(); rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host, page = host.navigator
+        rig.model.setPreferences { $0.pageTurn = .slide }
+        host.stalledLoadsStayForTest = true
+        func inFront() -> WKWebView? { ReaderHostController.webViewOnScreen(in: page.view) }
+        func loading() -> Bool { host.showsLoadingSign && page.spreadLoads.contains { $0.webView === inFront() && !$0.isLoaded } }
+        let cover = inFront()
+        func frontID() -> Int? { page.spreadLoads.first { $0.webView === inFront() }?.id }
+        let coverID = frontID()
+        BookOpener.holdStylesheets()
+        var guardEnds = ContinuousClock.now + .seconds(60)
+        while inFront() === cover || !loading() || page.isNavigating || host.isTurningForTest, ContinuousClock.now < guardEnds {
+            if inFront() === cover, !host.isTurningForTest { _ = host.turn(forward: true) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let web = try #require(inFront(), "setup: a chapter is in front")
+        let id = try #require(frontID(), "setup: the chapter in front has a load")
+        try #require(web !== cover && loading() && !page.isNavigating, "setup: the chapter after the cover is in front, still loading")
+
+        _ = host.turn(forward: true)
+        try await Task.sleep(for: .seconds(3))
+        #expect(inFront() === web, "a turn went past the chapter while it loaded, to \(inFront()?.url?.lastPathComponent ?? "nothing")")
+
+        web.stopLoading()
+        // WebKit has said the load failed 3 to 5 s after it was stopped, on CI.
+        guardEnds = ContinuousClock.now + .seconds(30)
+        while !host.failedSpreads.contains(id), ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(host.failedSpreads.contains(id) && frontID() == id, "setup: the chapter's load never failed with it in front")
+        // Its laid-out page is wider than the screen, so Readium's own turn waited on it for good, and every turn after
+        // that was dropped as one under way (ourostack/swift-toolkit#62).
+        _ = host.turn(forward: true)
+        guardEnds = ContinuousClock.now + .seconds(20)
+        while frontID() == id || host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!host.isTurningForTest, "the turn off the chapter whose load failed never ended")
+        let next = frontID()
+        #expect(next != nil && next != id && next != coverID, "one turn on from the chapter whose load failed didn't bring another")
+    }
+
     /// The page goes silent in a layout change; his jump lands on it, and he turns a page. The words there can't be taken
     /// until the layout is done, so his anchor is still the place he jumped from: the page built again isn't there.
     @Test(.timeLimit(.minutes(5)), .noPageCount) func aSilentPageIsBuiltAgainWhereHeTurnedToAfterAJump() async throws {
