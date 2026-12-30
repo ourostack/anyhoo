@@ -4733,7 +4733,7 @@ final class ReaderModel {
         // place's report keeps the move, and a leave before it keeps the jump's target.
         let namesAJumpsFileStart = !hisMove && !duringTurn && !leaving && isJumpsFileStart(locator)
         // Nor did a tap, or a finger resting on the page as it loads, take him there.
-        if namesAJumpsFileStart { letGoOfATap("as a jump's file loads") }
+        if namesAJumpsFileStart || (!hisMove && !duringTurn && !leaving && isLinksFileStart(locator)) { letGoOfATap("as a jump's file loads") }
         if namesAJumpsFileStart, !touchedSinceLocation {
             readerLog.notice("place: the file's start on a jump's way to \(Self.placeTag(self.jumpOnItsWay!.target), privacy: .public); not his move, nothing kept")
             // Named only after the jump is back, its check for a place never reported long since run and passed (the
@@ -7476,8 +7476,20 @@ final class ReaderModel {
             dragOwesItsPage = false
             layoutOnly = false
         }
+        // His swipe (a step, not a move) came just before Back did, and the watch hasn't seen it: Back's jump took the page
+        // off the one he swiped to, so it goes back there (anyhoo#1699). A page that is neither Back's nor his newest
+        // landing is a further swipe of his, still to be reported.
+        if !freed, moves == move, steps != jump, swipedInMove == move, newestHasLanded, !isClosed, let newest = lastLanded,
+           let here = page?.currentLocation, !Self.samePage(here, newest),
+           Self.samePage(here, back) || (ContentsIndex.sameResource(here.href.string, back.href.string) && (here.locations.progression ?? 0) == 0) {
+            readerLog.notice("back: trip \(trip, privacy: .public) came in just after a swipe of his; page put back")
+            keepsUndo = false
+            if pendingBack?.jump == undo { pendingBack = nil }
+            if goingBack == trip { goingBack = nil }
+            return await putBack(to: newest, forMove: move)
+        }
         // Overtaken by another move, a Back takes no words: the page is that move's now. One that came
-        // back in time is overtaken only by a jump or turn of his (`moves`) and simply stops there. A
+        // back in time is overtaken only by a jump or turn of his (`moves`), or by the swipe above, and simply stops there. A
         // freed one, back after its reads ran out, is overtaken by any newer step or move (a swipe, a turn) and the
         // page is put back where that move left it.
         guard freed ? steps == jump && moves == move : moves == move else {
