@@ -152,7 +152,7 @@ struct ChapterPagesTests {
                        Entry(title: "Chapter 3", href: "2.xhtml", fragment: "c3", level: 0)]
         func at(_ column: Int, unsure: Bool) -> Int? {
             var geometry = page(column, of: 9, ["c2": (1, false), "c3": (6, false)])
-            geometry.starts["c2"]?.unsure = unsure
+            geometry.starts["c2"]?.isUnsure = unsure
             return left(book, "2.xhtml", geometry, entries, opens: [0, 2])
         }
         #expect(at(0, unsure: true) == nil)
