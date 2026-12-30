@@ -3993,13 +3993,13 @@ final class ReaderModel {
         // A reflow throws away the page loading behind this one; the catch-up still on offer gets a new one.
         if let waiting = suggestionLocator, !isClosed { prepareStandbyOnceShown(waiting) }
         let neverRead = visible.map { $0.screenUnknown && $0.text == nil } ?? true
-        wordsMayNotBeHis = neverRead || placeOwed ? (reflowCount, keeper.anchor) : nil
+        wordsMayNotBeHis = neverRead || (placeOwed && !holdsHisTurnsWords) ? (reflowCount, keeper.anchor) : nil
         if let visible, let anchor = keeper.anchor {
             judgeReflow(visible, anchor: anchor, when: "restore")
             // His words are on screen as the restore ends: a later report with no move of his is the layout's.
             // Unchanged by gatefold#534's stricter check: an unread page found by its progression still marks the restore's.
             if visible.contains(anchor), !placeOwed { restoredMove = moves }
-            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !neverRead {
+            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !holdsWordsThatMayNotBeHis {
                 lookAgainOnceHeLetsGo(of: anchor, placing: true, since: since)
             }
         } else {
@@ -4076,8 +4076,7 @@ final class ReaderModel {
                     // take them from the page he is on now. Not a turn whose page the restore put back: its words,
                     // read in the layout he turned in, are the anchor, and the restored page can open a line or two
                     // before them (gatefold#534).
-                    turnWords = self.turnTakenByReflow?.turn == self.beneathTurns && self.turnLandedUnderReflow == self.moves
-                        && self.reflowTouches == 0 && self.anchorLocator?.text.highlight != nil ? self.anchorLocator : nil
+                    turnWords = self.holdsHisTurnsWords ? self.anchorLocator : nil
                     // Words are read at once: Readium's own report, coming in during the wait, would save the place without them.
                     if turnWords == nil, await self.captureAnchor()?.text == nil {
                         await self.waitUntilReadiumNamesThePageShown()
@@ -5449,6 +5448,11 @@ final class ReaderModel {
     var touchedSinceLocation: Bool { touchesSinceLocation > 0 }
     /// His drags since the page was last reported. A reflow's restore puts back the page he had reached by then.
     var dragsNotReported: Int { touchedSinceLocation && keeper.reflowing == nil ? dragsSinceLocation : 0 }
+    /// A turn landed under the reflow, and the words held are its page's, read in the layout he turned in.
+    private var holdsHisTurnsWords: Bool {
+        turnTakenByReflow?.turn == beneathTurns && turnLandedUnderReflow == moves && reflowTouches == 0
+            && anchorLocator?.text.highlight != nil
+    }
     /// `moves` at the last location report: a report with none since is no turn or jump of his.
     @ObservationIgnored private var movesAtLastReport = 0
     /// This report came from the layout (see `locationDidChange`).
