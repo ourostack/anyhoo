@@ -21,15 +21,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9 }
-          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9 }
+          - { build: before, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257 }
+          - { build: after, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
       - uses: actions/checkout@v4
         with: { path: .trial, sparse-checkout: "trial" }
       - if: matrix.build == 'before'
-        run: git fetch -q --depth 1 origin f27497fb41703c8a384f19070c0b39523115926e && git checkout f27497fb41703c8a384f19070c0b39523115926e -- Gatefold/Reader/ReaderModel.swift
+        run: |
+          git fetch -q --depth 1 origin f27497fb41703c8a384f19070c0b39523115926e && git checkout f27497fb41703c8a384f19070c0b39523115926e -- Gatefold/Reader/ReaderModel.swift
+          echo 'extension ReaderModel { func restoreMayGoOn() -> Bool { keeper.restoreMayMove(move: hisMoves) } }' >> Gatefold/Reader/ReaderModel.swift
       - name: Add the trial's hooks, books and test, the same on each
         run: |
           python3 -I .trial/trial/patch.py
@@ -72,10 +74,10 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests", device: "iPhone Duo" }
-          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests", device: "iPhone Duo" }
-          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
-          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
+          - { build: before, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
+          - { build: after, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
+          - { build: before, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
+          - { build: after, sha: 5b8d910211a86e2a19d4159c5c64e44fccdde257, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
