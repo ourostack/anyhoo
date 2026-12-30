@@ -1403,8 +1403,8 @@ final class DriftingPage: ReaderPage {
 
     /// A chapter still loading can grow while his finger rests on the page he swiped to: the same screen is then another
     /// progression, and no swipe of his (anyhoo#1677).
-    @Test(arguments: [false, true])
-    func aChapterThatGrowsUnderHisFingerKeepsHisPage(thenHeTurns: Bool) async throws {
+    @Test(arguments: [4300.0, 4500], [false, true])
+    func aChapterThatGrowsUnderHisFingerKeepsHisPage(namedAt left: Double, thenHeTurns: Bool) async throws {
         let f = try await Self.open()
         defer { f.model.close() }
         f.model.setPreferences { $0.pageTurn = .slide }
@@ -1425,9 +1425,10 @@ final class DriftingPage: ReaderPage {
         f.model.noteInteraction()
         f.model.noteDrag()
         f.page.underHisHand = true
-        await f.model.locationDidChange(shows(4500, of: 9000, Self.nextWords))
-        for _ in 0..<200 where saved() != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
-        try #require(saved() == 0.5, "setup: his swipe kept no place")
+        await f.model.locationDidChange(shows(left, of: 9000, Self.nextWords))
+        for _ in 0..<40 { try await Task.sleep(for: .milliseconds(25)) }
+        let kept = try #require(saved(), "setup: his swipe kept no place")
+        try #require(abs(kept - left / 9000) < 0.06, "setup: saved at \(kept)")
 
         _ = shows(4500, of: 9900, "words the longer chapter brought")
         f.model.noteDrag()
@@ -1435,7 +1436,7 @@ final class DriftingPage: ReaderPage {
         f.page.underHisHand = false
         f.model.dragRested(.turned, since: mark)
         try await Task.sleep(for: .milliseconds(1500))
-        let expected = thenHeTurns ? 5400.0 / 9900 : 0.5
+        let expected = thenHeTurns ? 5400.0 / 9900 : kept
         #expect(abs((saved() ?? -1) - expected) < 0.000_1, "saved at \(saved() ?? -1)")
     }
 
