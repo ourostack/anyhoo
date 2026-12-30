@@ -658,6 +658,40 @@ jobs:
         with:
           path: ${{ runner.temp }}/unfold/devicehub
           key: ${{ steps.hubcache.outputs.cache-primary-key }}
+      # The hinge shards' helper, compiled here on main when its own source or Xcode changed, away from any simulator
+      # (scripts/ci-hinge-helper.sh). Never fails the build: a shard that misses compiles its own.
+      - name: The hinge shards' helper, its source and cache key
+        id: hinge-key
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+      - name: The hinge shards' helper, whether the cache has it
+        id: hinge-cache
+        if: steps.hinge-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
+          lookup-only: true
+      - name: Compile the hinge shards' helper (not in the cache)
+        id: hinge-compile
+        if: steps.hinge-cache.outcome == 'success' && steps.hinge-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: scripts/ci-hinge-helper.sh compile
+      - name: Keep the hinge shards' helper in the cache
+        if: steps.hinge-compile.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
       - name: The test-step stopper passes its selftest (#126)
         run: python3 -I scripts/ci-within.py --selftest
       - id: name
