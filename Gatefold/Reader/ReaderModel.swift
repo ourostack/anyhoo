@@ -3667,7 +3667,7 @@ final class ReaderModel {
     private var hisWordsWaitForHisHand: Bool { waitsForHisHand && handWatch?.placing == true }
 
     private func isLayoutAfterLostReflow(hisMove: Bool, duringTurn: Bool) -> Bool {
-        (reflowLostHisWords == moves || hisWordsWaitForHisHand) && !hisMove && !duringTurn && !touchedSinceLocation && keeper.reflowing == nil
+        (reflowLostHisWords == moves || (hisWordsWaitForHisHand && !holdsWordsThatMayNotBeHis)) && !hisMove && !duringTurn && !touchedSinceLocation && keeper.reflowing == nil
     }
 
     /// A report after a reflow's restore put his words on screen, with no move, jump or touch of his since: only
@@ -3742,6 +3742,7 @@ final class ReaderModel {
         let mark = page?.dragMarkForALook ?? 0, touches = touchesMade
         guard page?.hisHandHoldsThePage != true else {
             wordsNotKnownOnScreen(reflow: reflow)
+            if holdsWordsThatMayNotBeHis, touchedSinceLocation { return }
             return lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark)
         }
         let stillWanted: @MainActor () -> Bool = { [weak self] in
@@ -3789,6 +3790,7 @@ final class ReaderModel {
         let reflow = reflowCount
         guard page?.hisHandHoldsThePage != true, !waitsForHisHand else {
             if afterRestore { wordsNotKnownOnScreen(reflow: reflow) }
+            if holdsWordsThatMayNotBeHis { return }
             return lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: mark)
         }
         let number = afterRestore ? placingLookBegins() : nil
@@ -3997,7 +3999,7 @@ final class ReaderModel {
             // His words are on screen as the restore ends: a later report with no move of his is the layout's.
             // Unchanged by gatefold#534's stricter check: an unread page found by its progression still marks the restore's.
             if visible.contains(anchor), !placeOwed { restoredMove = moves }
-            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !holdsWordsThatMayNotBeHis {
+            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !neverRead {
                 lookAgainOnceHeLetsGo(of: anchor, placing: true, since: since)
             }
         } else {
@@ -4972,7 +4974,10 @@ final class ReaderModel {
         let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore) && !leavesTouches
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
-        if swipeReported { swipesReported += 1 }
+        if swipeReported {
+            swipesReported += 1
+            page?.hisSwipeWasReported()
+        }
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
@@ -5442,8 +5447,8 @@ final class ReaderModel {
         before.map { $0.href != now.href || $0.locations.progression != now.locations.progression } ?? true
     }
     var touchedSinceLocation: Bool { touchesSinceLocation > 0 }
-    /// His drags since the page was last reported.
-    var dragsNotReported: Int { touchedSinceLocation ? dragsSinceLocation : 0 }
+    /// His drags since the page was last reported. A reflow's restore puts back the page he had reached by then.
+    var dragsNotReported: Int { touchedSinceLocation && keeper.reflowing == nil ? dragsSinceLocation : 0 }
     /// `moves` at the last location report: a report with none since is no turn or jump of his.
     @ObservationIgnored private var movesAtLastReport = 0
     /// This report came from the layout (see `locationDidChange`).

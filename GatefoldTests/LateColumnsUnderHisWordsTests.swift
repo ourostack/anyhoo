@@ -165,7 +165,7 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    enum Columns: CaseIterable { case onTime, late, lateUnderATap }
+    enum Columns: CaseIterable { case onTime, late, lateUnderATap, lateUnderAThumb }
 
     /// A slow launch can leave the words held at the chapter's start while his page is on screen (gatefold#143). A restore
     /// and a late look that never read the page say nothing of whose words they are: the page's own report is where he is.
@@ -173,6 +173,7 @@ final class RelaidPage: ReaderPage {
         let (model, page, his) = try await Self.openAtTheStart("unread")
         page.lookEnd = .unanswered
         if columns == .lateUnderATap { page.onPutBack = { model.noteInteraction() } }
+        page.hisHandHoldsThePage = columns == .lateUnderAThumb
         _ = await model.finishRestore(visible: Self.unread(page)) { columns != .onTime }
         page.lookEnd = .judged
         page.onPutBack = nil
@@ -181,6 +182,7 @@ final class RelaidPage: ReaderPage {
         page.words = Self.hisWords
         page.currentLocation = his
         await model.locationDidChange(his)
+        page.hisHandHoldsThePage = false
         try await Task.sleep(for: .milliseconds(300))
         let after = page.wordsPutBack.dropFirst(before)
         #expect(!after.contains(ReaderJS.normalize(Self.startWords)), "the chapter's start was put back over his page")

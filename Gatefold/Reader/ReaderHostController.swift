@@ -4305,6 +4305,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return max(0, dragMark - max(underWay ? 1 : 0, weakModel?.dragsNotReported ?? 0))
     }
 
+    /// The page he swiped to is his place now: only what he moves from here on counts.
+    func hisSwipeWasReported() {
+        for drag in hisDrags { drag.went = 0 }
+    }
+
     private func noteThePageHeTouched() {
         if !isMovingUnderHisHand { pageAsHeTouched = pageAlong() }
     }
