@@ -3714,11 +3714,11 @@ final class ReaderModel {
         return shown ?? moved
     }
 
-    /// In slide, his words were to be put back while his finger was moving the page, which stays his to move (anyhoo#1689). They
-    /// are put back if his drag turns no page.
-    @ObservationIgnored private var wordsOwed: (move: Int, reflow: Int, afterRestore: Bool)?
-    private func givesWayToHisHand(afterRestore: Bool) -> Bool {
-        if pageTurn == .slide, page?.isMovingUnderHisHand == true { wordsOwed = (moves, reflowCount, afterRestore) }
+    /// In slide, his words were to be put back as he touched the page or his finger was moving it, which stays his to move
+    /// (anyhoo#1689). They are put back if his drag turns no page.
+    @ObservationIgnored private var wordsOwed: (words: ReadingAnchor, move: Int, reflow: Int, afterRestore: Bool)?
+    private func givesWayToHisHand(_ words: ReadingAnchor, afterRestore: Bool) -> Bool {
+        if pageTurn == .slide, touchedSinceLocation || page?.isMovingUnderHisHand == true { wordsOwed = (words, moves, reflowCount, afterRestore) }
         return wordsOwed != nil
     }
 
@@ -3730,8 +3730,8 @@ final class ReaderModel {
         wordsOwed = nil
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return !self.isClosed && self.moves == movesNow && !self.touchedSinceLocation && self.keeper.reflowing == nil
-                && self.reflowCount == reflow && !self.givesWayToHisHand(afterRestore: true)
+            return !self.isClosed && self.moves == movesNow && self.keeper.reflowing == nil && self.reflowCount == reflow
+                && !self.givesWayToHisHand(anchor, afterRestore: true) && !self.touchedSinceLocation
         }
         let moved = await page?.keepWordsOnPage(anchor, placing: true, stillWanted: stillWanted)
         guard stillWanted() else { return }
@@ -3742,20 +3742,20 @@ final class ReaderModel {
     }
 
     /// `counts`: false for the late report of a page already reported as it stands (`reportedAsItStands`), whose check
-    /// is that report's again.
-    private func recheckLanding(afterRestore: Bool = false, counts: Bool = true) {
+    /// is that report's again. `owed`: his drag stopped a check, made again however many there have been.
+    private func recheckLanding(afterRestore: Bool = false, counts: Bool = true, owed: Bool = false) {
         guard !hasMoved || afterRestore, !touchedSinceLocation, !isClosed, !isWarming, keeper.reflowing == nil,
-              let anchor = keeper.anchor, anchor.text != nil, landingChecks < 3 else { return }
+              let anchor = keeper.anchor, anchor.text != nil, owed || landingChecks < 3 else { return }
         wordsOwed = nil
-        guard !givesWayToHisHand(afterRestore: afterRestore) else { return }
+        guard !givesWayToHisHand(anchor, afterRestore: afterRestore) else { return }
         if counts { landingChecks += 1 }
         let movesNow = moves
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             // Words no longer his anchor (the landing guard set his place in their stead) are not put back.
             return !self.isClosed && self.moves == movesNow && (afterRestore || !self.hasMoved)
-                && !self.touchedSinceLocation && self.keeper.reflowing == nil && self.keeper.anchor == anchor
-                && !self.givesWayToHisHand(afterRestore: afterRestore)
+                && self.keeper.reflowing == nil && self.keeper.anchor == anchor
+                && !self.givesWayToHisHand(anchor, afterRestore: afterRestore) && !self.touchedSinceLocation
         }
         Task { [weak self] in
             guard let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted),
@@ -4707,6 +4707,7 @@ final class ReaderModel {
         guard !isClosed || leaving else { return }
         if leaving, isTargetNeverReached(locator) { return }
         // Before anything below asks whether he touched the page.
+        if pageTurn == .slide, !hisMove { page?.judgeADragAtRest() }
         if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly,
            Self.pageMoved(lastReported, locator) || keeper.reflowing == nil {
             dragOffAFailedPage = nil
@@ -5365,8 +5366,8 @@ final class ReaderModel {
             touchLetGo = true
         }
         readerLog.notice("touch: a drag that sprang back moved no page")
-        guard let owed = wordsOwed, owed.move == moves, owed.reflow == reflowCount else { return }
-        recheckLanding(afterRestore: owed.afterRestore)
+        guard let owed = wordsOwed, owed.words == keeper.anchor, owed.move == moves, owed.reflow == reflowCount else { return }
+        recheckLanding(afterRestore: owed.afterRestore, owed: true)
     }
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
     /// clears them.

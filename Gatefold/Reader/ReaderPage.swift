@@ -21,6 +21,8 @@ protocol ReaderPage: AnyObject {
     var isUnderHisHand: Bool { get }
     /// As `isUnderHisHand`, but not for a finger that only rests on the page.
     var isMovingUnderHisHand: Bool { get }
+    /// A page is about to be named: a slide's drag that has sprung back by now is told to the model first.
+    func judgeADragAtRest()
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
     /// web view then shows the page beneath, which is not his until the turn lands.
     var leafUp: LeafUp? { get }
@@ -158,6 +160,7 @@ extension ReaderPage {
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
     var isMovingUnderHisHand: Bool { false }
+    func judgeADragAtRest() {}
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
     var fileThatDidntLoad: String? { nil }

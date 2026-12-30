@@ -23,6 +23,9 @@ final class DriftingPage: ReaderPage {
     var isUnderHisHand: Bool { underHisHand }
     /// The same finger drags the page, and doesn't only rest on it.
     var isMovingUnderHisHand = false
+    /// What the reader does with a drag that has come to rest as a page is about to be named.
+    var judgesADrag: (() -> Void)?
+    func judgeADragAtRest() { judgesADrag?() }
     /// Runs before the page's own range is answered, as a slow page's would be.
     var beforeRange: (() async -> Void)?
     /// The page really on screen, when it isn't the one Readium names.
@@ -1253,7 +1256,12 @@ final class DriftingPage: ReaderPage {
     }
 
     enum MovedLayout: String, CaseIterable { case anotherPage, onlyTheLength }
-    enum DragEnds: String, CaseIterable { case springsBack, turns, springsBackThenTurns }
+    enum DragEnds: String, CaseIterable {
+        case springsBack, turns, springsBackThenTurns
+        /// The layout's page is named before the drag has been seen to rest.
+        case springsBackAsAPageIsNamed
+        var turnsAPage: Bool { self == .turns || self == .springsBackThenTurns }
+    }
 
     /// The layout moves the page, or only makes its chapter longer, under his finger. A drag that then springs back is no move
     /// of his, so the page the layout brings next isn't saved. One that turns the page is, and so is a second swipe begun
@@ -1309,13 +1317,14 @@ final class DriftingPage: ReaderPage {
             f.model.noteInteraction()
             f.model.noteDrag()
         }
-        let end = ends == .springsBack ? x : x + 900
-        if ends != .springsBack { judge.look(at: stand(x + 500, length: length), hand: .moving, drags: f.model.drags) }
+        let end = ends.turnsAPage ? x + 900 : x
+        if ends.turnsAPage { judge.look(at: stand(x + 500, length: length), hand: .moving, drags: f.model.drags) }
         for _ in 0..<2 { judge.look(at: stand(end, length: length), hand: .off, drags: f.model.drags) }
         f.page.underHisHand = false
-        ReaderHostController.takeBackADragThatSprangBack(judge, at: stand(end, length: length), rest: rest, since: mark, in: f.model)
+        let takesBack = { ReaderHostController.takeBackADragThatSprangBack(judge, at: stand(end, length: length), rest: rest, since: mark, in: f.model) }
+        if ends == .springsBackAsAPageIsNamed { f.page.judgesADrag = takesBack } else { takesBack() }
 
-        if ends == .springsBack {
+        if !ends.turnsAPage {
             await reports(2700, length: length, "words the late layout brought")
             try await Task.sleep(for: .milliseconds(1500))
             #expect(saved() == 0.5, "the page the layout brought was saved as his: \(saved() ?? -1)")
@@ -1350,6 +1359,44 @@ final class DriftingPage: ReaderPage {
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(900), hand: .resting, drags: 0)
         #expect(crossed.turned(endingAt: at(900, in: next)), "into the next chapter")
+    }
+
+    /// A page at rest with his hand off it has sprung back only if he turned none; one still moving may yet turn (anyhoo#1688).
+    @Test func aPageAtRestIsToldFromOneOnItsWay() {
+        final class Web {}
+        let web = Web()
+        func at(_ x: CGFloat) -> ReaderHostController.PageStand { .init(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, x, 0, 9000, 900]) }
+        var judge = ReaderHostController.DragJudge(rest: at(900))
+        judge.look(at: at(900), hand: .resting, drags: 0)
+        judge.look(at: at(1100), hand: .moving, drags: 1)
+        #expect(judge.restsUnturned(at: at(900), lastOff: nil), "back where it was")
+        #expect(judge.restsUnturned(at: at(910), lastOff: at(910)), "at rest, nudged by the layout as it sprang back")
+        #expect(!judge.restsUnturned(at: at(1100), lastOff: nil), "just let go of")
+        #expect(!judge.restsUnturned(at: at(1200), lastOff: at(1100)), "still on its way")
+        #expect(!judge.restsUnturned(at: at(1800), lastOff: at(1800)), "on the next page")
+    }
+
+    /// The layout moves his page away and he swipes back to it: a page turned, though it is where the first look found it (anyhoo#1688).
+    @Test func aSwipeBackToWhereTheLayoutTookHisPageFromCounts() async throws {
+        final class Web {}
+        let web = Web()
+        func at(_ x: CGFloat) -> ReaderHostController.PageStand { .init(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, x, 0, 9000, 900]) }
+        for layoutMovedIt in [true, false] {
+            let f = try await Self.open()
+            defer { f.model.close() }
+            f.model.setPreferences { $0.pageTurn = .slide }
+            let mark = f.model.markBeforeADrag(), before = f.model.touchedSinceLocation
+            try #require(!before, "setup: a touch was already pending")
+            var judge = ReaderHostController.DragJudge(rest: at(4500))
+            judge.look(at: at(4500), hand: .resting, drags: f.model.drags)
+            if layoutMovedIt { judge.look(at: at(3600), hand: .resting, drags: f.model.drags) }
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            judge.look(at: at(4300), hand: .moving, drags: f.model.drags)
+            for _ in 0..<2 { judge.look(at: at(4500), hand: .off, drags: f.model.drags) }
+            ReaderHostController.takeBackADragThatSprangBack(judge, at: at(4500), rest: at(4500), since: mark, in: f.model)
+            #expect(f.model.touchedSinceLocation == layoutMovedIt, "the layout \(layoutMovedIt ? "moved" : "left") his page")
+        }
     }
 
     /// Putting his words back after a layout never moves the page under his moving finger. Readium can name two pages in one
@@ -1402,8 +1449,8 @@ final class DriftingPage: ReaderPage {
     }
 
     /// A look for his words already under way stops as his finger moves the page, and is made again only once the drag has
-    /// sprung back (anyhoo#1689).
-    @Test func aLookForHisWordsStopsAsHisFingerMovesThePage() async throws {
+    /// sprung back (anyhoo#1689), even if it was the last one a layout is allowed.
+    @Test(arguments: [0, 2]) func aLookForHisWordsStopsAsHisFingerMovesThePage(looksBefore: Int) async throws {
         let f = try await Self.open()
         defer { f.model.close() }
         f.model.setPreferences { $0.pageTurn = .slide }
@@ -1414,28 +1461,39 @@ final class DriftingPage: ReaderPage {
         f.model.keeper.restoreDidComplete()
         f.model.reflowDidFinish(visible: await f.page.visibleRange())
         f.page.lookedForWords = []
+        f.page.words = "words the turned layout brought"
+        let chapter = try Self.nextChapter(f)
+        func layoutNames(_ progression: Double) async {
+            let place = Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+            f.page.currentLocation = place
+            await f.model.locationDidChange(place)
+        }
+        for look in 0..<looksBefore {
+            await layoutNames(0.1 * Double(look + 1))
+            for _ in 0..<80 where f.page.lookedForWords.count <= look { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        try #require(f.page.lookedForWords.count == looksBefore, "setup: the looks before weren't made")
+
         let mark = f.model.markBeforeADrag()
         var asked: [Bool] = []
         f.page.duringLook = { stillWanted in
             asked.append(stillWanted())
+            // His finger is down before it moves anything.
+            f.model.noteInteraction()
+            asked.append(stillWanted())
+            f.model.noteDrag()
             f.page.isMovingUnderHisHand = true
             asked.append(stillWanted())
             f.page.isMovingUnderHisHand = false
-            asked.append(stillWanted())
         }
-        f.page.words = "words the turned layout brought"
-        let place = try Self.nextChapter(f)
-        f.page.currentLocation = place
-        await f.model.locationDidChange(place)
+        await layoutNames(0.5)
         for _ in 0..<80 where asked.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(asked == [true, false, false], "the look went on under his finger, or after it")
+        #expect(asked == [true, false, false], "the look went on under his finger")
         f.page.duringLook = nil
 
-        f.model.noteInteraction()
-        f.model.noteDrag()
         f.model.dragsSprangBack(since: mark, afterALayout: true)
-        for _ in 0..<80 where f.page.lookedForWords.count < 2 { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(f.page.lookedForWords == [anchor, anchor], "his words weren't put back once his drag had sprung back")
+        for _ in 0..<80 where f.page.lookedForWords.count < looksBefore + 2 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(f.page.lookedForWords == Array(repeating: anchor, count: looksBefore + 2), "his words weren't put back once his drag had sprung back")
     }
 
     enum NamedMidSwipe: String, CaseIterable {
