@@ -1660,14 +1660,16 @@ final class DriftingPage: ReaderPage {
         f.model.noteDrag()
         before.shows(0.4, nextWords)
         await before.names(0.4)
-        _ = try #require(try await before.saved(0.4), "setup: his first swipe kept no place")
+        let saved = try await before.saved(0.4)
+        try #require(saved != nil, "setup: his first swipe kept no place")
         let drag = NamedMidway(f: f, chapter: chapter, mark: f.model.markBeforeADrag(), rests: rests)
         f.model.noteInteraction()
         f.model.noteDrag()
         f.page.underHisHand = true
         drag.shows(rests + 0.002, restingWords)
         await drag.names(rests + 0.002)
-        _ = try #require(try await drag.saved(rests + 0.002), "setup: the page named midway wasn't saved")
+        let saved = try await drag.saved(rests + 0.002)
+        try #require(saved != nil, "setup: the page named midway wasn't saved")
         drag.shows(rests, restingWords)
         return drag
     }
@@ -1679,7 +1681,8 @@ final class DriftingPage: ReaderPage {
         let drag = try await Self.namedMidway(rests: ends == .springsBack ? 0.4 : 0.5)
         defer { drag.f.model.close() }
         drag.letsGo(ends == .springsBack ? .sprangBack : .turned)
-        let kept = try #require(try await drag.saved(drag.rests), "the page his hand left was never saved")
+        let left = try await drag.saved(drag.rests)
+        let kept = try #require(left, "the page his hand left was never saved")
         #expect(kept.text.highlight == Self.restingWords, "the page his hand left was saved without its words")
     }
 
@@ -1707,7 +1710,8 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = drag.at(0.4)
             drag.letsGo(.turned)
         }
-        let kept = try #require(try await drag.saved(drag.rests), "the page his hand left was never saved")
+        let left = try await drag.saved(drag.rests)
+        let kept = try #require(left, "the page his hand left was never saved")
         #expect(kept.text.highlight != others, "the page his hand left was saved with another page's words")
     }
 
@@ -1717,7 +1721,8 @@ final class DriftingPage: ReaderPage {
         let f = drag.f
         defer { f.model.close() }
         drag.letsGo(.sprangBack)
-        _ = try #require(try await drag.saved(0.4), "the page his hand left was never saved")
+        let saved = try await drag.saved(0.4)
+        try #require(saved != nil, "the page his hand left was never saved")
         f.page.screen = nil
         await f.model.go(toProgression: 0.7, rememberBack: true)
         let back = try #require(f.model.backLocator, "the jump left no way back")
