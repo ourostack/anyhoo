@@ -4635,18 +4635,22 @@ final class ReaderModel {
     /// In slide, the page last named while his hand still had it, as a chapter loading beside it has Readium do: the place
     /// taken from that report, and the move, the reflow and the report it came in. That report spends his swipe's touch, so
     /// the page his hand then leaves was the layout's, and was never saved (anyhoo#1677). Nil once that page is known.
-    @ObservationIgnored private var namedUnderHisHand: (place: Locator, move: Int, reflow: Int, report: Int)?
+    /// `dragged`: he had dragged the page by then; `drags`: their count, for a drag begun since.
+    @ObservationIgnored private var namedUnderHisHand: (place: Locator, move: Int, reflow: Int, report: Int, dragged: Bool, drags: Int)?
+    /// A finger that only rests on the page moves nothing: what is named under it is the layout's or a jump's.
+    private var hisHandDragsTheNamedPage: Bool { namedUnderHisHand.map { $0.dragged || drags > $0.drags } == true }
     /// How many pages his hand has left after another was named under it.
     @ObservationIgnored private var pagesHisHandLeft = 0
 
-    /// The next page named after `namedUnderHisHand`, with no move of his or layout between, is where his swipe went.
+    /// A page named after `namedUnderHisHand`, once he has dragged and with no turn, jump or reflow between, is taken as where
+    /// his swipe went.
     private func countAsWhereHisHandLeftThePage(_ locator: Locator) {
         guard let named = namedUnderHisHand else { return }
         guard named.move == moves, named.reflow == reflowCount, keeper.reflowing == nil, pageTurn == .slide, !isClosed else {
             namedUnderHisHand = nil
             return
         }
-        guard !Self.samePage(named.place, locator) else { return }
+        guard hisHandDragsTheNamedPage, !Self.samePage(named.place, locator) else { return }
         pagesHisHandLeft += 1
         if page?.isUnderHisHand != true { namedUnderHisHand = nil }
         guard !touchedSinceLocation else { return }
@@ -4670,7 +4674,7 @@ final class ReaderModel {
                 looks += 1
                 let now = self.wholePageOnScreen()
                 guard let now, let before = last, Self.samePage(before, now) else { last = now; continue }
-                if !Self.samePage(named.place, now), self.lastReported.map({ Self.samePage($0, now) }) != true {
+                if self.hisHandDragsTheNamedPage, !Self.samePage(named.place, now), self.lastReported.map({ Self.samePage($0, now) }) != true {
                     readerLog.notice("place: the page his hand left, not named since it was under his hand (\(Self.placeTag(now), privacy: .public))")
                     await self.locationDidChange(now)
                 }
@@ -4915,7 +4919,8 @@ final class ReaderModel {
             swipeUnkept = (shown ?? locator, moves, report)
         }
         if pageTurn == .slide, !hisMove, !leaving, !placeOnly, !isWarming, page?.isUnderHisHand == true, page?.isTurning != true {
-            namedUnderHisHand = (swipeUnkept.flatMap { $0.report == report ? $0.place : nil } ?? locator, moves, reflowCount, report)
+            let dragged = (touchedAtReport && dragsSinceLocation > 0) || hisHandDragsTheNamedPage
+            namedUnderHisHand = (swipeUnkept.flatMap { $0.report == report ? $0.place : nil } ?? locator, moves, reflowCount, report, dragged, drags)
             lookForWhereHisHandLeavesThePage()
         }
         // A claim that ends without a write leaves the move to the next report.

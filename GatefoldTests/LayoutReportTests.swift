@@ -1332,6 +1332,64 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(his), "the page the layout brought was saved as his")
     }
 
+    enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, thePageMovesUnnamed, thenHeSwipes }
+
+    /// A finger that only rests on the page as the iPad's turn settles moves nothing: the pages the layout brings under it are
+    /// not his. One that then swipes is.
+    @Test(arguments: RestingFinger.allCases)
+    func pagesTheLayoutBringsUnderARestingFingerAreNotHis(_ then: RestingFinger) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Double? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        let chapter = try Self.nextChapter(f)
+        func at(_ progression: Double) -> Locator {
+            Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+        }
+        func shows(_ progression: Double, _ words: String) {
+            f.page.words = words
+            f.page.currentLocation = at(progression)
+            f.page.screen = ScreenNow(path: "/" + chapter.href.string, scrollLeft: progression * 9000, scrollWidth: 9000, viewportWidth: 900)
+        }
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        shows(0.5, Self.nextWords)
+        await f.model.locationDidChange(at(0.5))
+        for _ in 0..<200 where saved() != 0.5 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(saved() == 0.5, "setup: his swipe kept no place")
+
+        f.model.reflowReportWindow = 60
+        f.model.keeper.reflowWillBegin(.rotation)
+        f.model.reflowDidBegin()
+        f.model.keeper.restoreDidComplete()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.noteInteraction()
+        f.page.underHisHand = true
+        shows(0.4, "words the turned layout brought")
+        await f.model.locationDidChange(at(0.4))
+
+        let expected = then == .thenHeSwipes ? 0.7 : 0.5
+        switch then {
+        case .anotherPageIsNamed:
+            shows(0.3, "words the late layout brought")
+            await f.model.locationDidChange(at(0.3))
+            f.page.underHisHand = false
+        case .thePageMovesUnnamed:
+            shows(0.3, "words the late layout brought")
+            f.page.underHisHand = false
+        case .thenHeSwipes:
+            f.model.noteDrag()
+            shows(0.7, "words on the page he swiped to")
+            f.page.underHisHand = false
+            await f.model.locationDidChange(at(0.7))
+        }
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(saved() == expected, "\(then): saved at \(saved() ?? -1)")
+    }
+
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While
     /// they were on their way, Readium reported the page the layout brought, with no move of his, and that report
     /// started a look of the landing guard's. When the columns landed, the restore's own look was turned away by the
