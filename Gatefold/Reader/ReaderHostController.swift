@@ -4224,8 +4224,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// move; nothing waits for him to let go here, under the cover. The model looks again once he has (#1690).
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         await lateLookStartsForTest?()
-        // A drag under way counts as made during the look.
-        let mark = isMovingUnderHisHand ? max(0, dragMark - 1) : dragMark
+        let mark = dragMarkForALook
         let look = await lookForWords(anchor, since: mark, stillWanted: stillWanted)
         lookEnd = .judged
         guard stillWanted() else { return look.visible }
@@ -4263,6 +4262,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isWhereItWas(_ other: PageAlong) -> Bool {
             moved(from: other) < (runsAcross ? screen / 2 : abs(length - other.length) >= 1 ? 4 : 1)
         }
+        /// How far the page went from `other`, back being less than nothing. Laid out again meanwhile, only what the layout
+        /// doesn't account for; nil on another page.
+        func went(from other: PageAlong) -> Double? {
+            guard web == other.web, runsAcross == other.runsAcross else { return nil }
+            guard abs(length - other.length) < 1 || !isWhereItWas(other) else { return 0 }
+            return runsAcross ? across - other.across : down - other.down
+        }
         func isWithinHalfAScreen(of other: PageAlong) -> Bool { abs(length - other.length) < 1 && moved(from: other) < screen / 2 }
     }
     private func pageAlong() -> PageAlong? {
@@ -4279,6 +4285,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// began, so no look answers for another's.
     private var hisDrags: [(number: Int, page: PageAlong?)] = []
     private(set) var dragMark = 0
+    var dragMarkForALook: Int { isMovingUnderHisHand ? max(0, dragMark - 1) : dragMark }
 
     private func noteThePageHeTouched() {
         if !isMovingUnderHisHand { pageAsHeTouched = pageAlong() }
@@ -4303,24 +4310,42 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Waits until his hand is off the page and it rests. True when a drag of his since `mark` left it elsewhere (slide and
     /// Scroll), or nothing says it didn't.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
-        var last: PageAlong?, off: ContinuousClock.Instant?
+        var last: PageAlong?, off: ContinuousClock.Instant?, heard = false
+        // How far his hand took the page, apart from where a new layout did: a step counts while his hand moves it, and the
+        // first counts from where his drag found it.
+        var seen: PageAlong?, went = 0.0, moving = false
         while true {
             guard stillWanted(), !Task.isCancelled else { return true }
+            let wasMoving = moving
+            moving = isMovingUnderHisHand
+            if dragMark > mark, let now = pageAlong() {
+                if let from = seen ?? hisDrags.first(where: { $0.number > mark })?.page, seen == nil || moving || wasMoving {
+                    guard let step = now.went(from: from) else { return true }
+                    went += step
+                }
+                seen = now
+            }
             if hisHandHoldsThePage {
                 last = nil
                 off = nil
+                heard = false
             } else {
                 let since = off ?? .now
                 off = since
                 guard dragMark > mark else {
-                    // The turn a tap asks for starts a moment after the finger is up.
-                    if ContinuousClock.now - since >= .milliseconds(600) { return false }
+                    // The turn a tap asks for starts a moment after the finger is up, and only once the page has told of
+                    // the tap: a page that answers this has told of it.
+                    if ContinuousClock.now - since >= .milliseconds(600) {
+                        if heard { return false }
+                        _ = await liveVisibleRange()
+                        heard = true
+                    }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                guard let first = hisDrags.first(where: { $0.number > mark }), let before = first.page else { return true }
+                guard hisDrags.first(where: { $0.number > mark })?.page != nil else { return true }
                 let now = pageAlong()
-                if let now, let last, now.isStill(since: last) { return !now.isWhereItWas(before) }
+                if let now, let last, now.isStill(since: last) { return abs(went) >= (now.runsAcross ? now.screen / 2 : 1) }
                 // A chapter he swiped into can be long in loading: the page is his all the same.
                 guard ContinuousClock.now - since < .seconds(5) else { return true }
                 last = now
@@ -5575,6 +5600,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if navigator === self.navigator, stalledLoads.anySaysItDidntLoad { showLoadMessageIfDue() }
         if LaunchOptions.isUITest, navigator === self.navigator { notePageWebView() }
         if navigator === self.navigator { jumpMayHaveMoved() }
+        if losesReportsForTest { return }
         if let until = losingReportsUntil, ContinuousClock.now < until {
             readerLog.notice("UI test: Readium's report of \(ReaderModel.placeTag(locator), privacy: .public) lost as the leaf lays back")
             return
@@ -8507,6 +8533,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + across, y: scroll.contentOffset.y + down), animated: false)
     }
+    /// Tests: Readium's reports of the page don't come.
+    var losesReportsForTest = false
     func fingerLiftsForTest() {
         fingerForTest = nil
         fingerWatch.isDown = false

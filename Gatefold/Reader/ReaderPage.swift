@@ -34,6 +34,8 @@ protocol ReaderPage: AnyObject {
     var lookEnd: LateLookEnd { get }
     /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
     var dragMark: Int { get }
+    /// `dragMark` for a look that starts now: a drag still under way counts as one after it.
+    var dragMarkForALook: Int { get }
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -175,6 +177,7 @@ extension ReaderPage {
     var hisHandHoldsThePage: Bool { isUnderHisHand }
     var lookEnd: LateLookEnd { .judged }
     var dragMark: Int { 0 }
+    var dragMarkForALook: Int { dragMark }
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
