@@ -28,6 +28,8 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
+    /// As `isUnderHisHand`, and for a finger resting on a page he can see, in every page style.
+    var hisHandHoldsThePage: Bool { get }
     /// How the last `wordsOnScreen` ended.
     var lookEnd: LateLookEnd { get }
     /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
@@ -170,6 +172,7 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
+    var hisHandHoldsThePage: Bool { isUnderHisHand }
     var lookEnd: LateLookEnd { .judged }
     var dragMark: Int { 0 }
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }

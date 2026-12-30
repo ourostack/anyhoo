@@ -3731,7 +3731,10 @@ final class ReaderModel {
         let movesNow = moves
         let reflow = reflowCount
         let mark = page?.dragMark ?? 0, touches = touchesMade
-        guard page?.isUnderHisHand != true else { return lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark) }
+        guard page?.hisHandHoldsThePage != true else {
+            wordsNotKnownOnScreen(reflow: reflow)
+            return lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark)
+        }
         let stillWanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             return !self.isClosed && self.moves == movesNow && !self.touchedSinceLocation && self.keeper.reflowing == nil
@@ -3741,6 +3744,7 @@ final class ReaderModel {
         let ended: @MainActor () -> Bool = { [weak self] in
             guard let self, !stillWanted() else { return false }
             if self.touchesMade != touches, self.moves == movesNow, self.reflowCount == reflow {
+                self.wordsNotKnownOnScreen(reflow: reflow)
                 self.lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark)
             }
             return true
@@ -3750,7 +3754,7 @@ final class ReaderModel {
         let shown = await wordsOnScreen(anchor, after: moved, stillWanted: stillWanted)
         guard !ended() else { return }
         if case let .leftToHisHand(since) = page?.lookEnd { lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: since) }
-        rejudgeReflow(shown, reflow: reflow)
+        if let page, page.lookEnd != .judged { wordsNotKnownOnScreen(reflow: reflow) } else { rejudgeReflow(shown, reflow: reflow) }
         refreshBookmarkState(shown)
     }
 
@@ -3768,6 +3772,7 @@ final class ReaderModel {
                 && !self.touchedSinceLocation && self.keeper.reflowing == nil && self.keeper.anchor == anchor
         }
         let mark = page?.dragMark ?? 0, touches = touchesMade
+        guard page?.hisHandHoldsThePage != true else { return lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: mark) }
         Task { [weak self] in
             let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted)
             guard let self else { return }
@@ -3836,13 +3841,21 @@ final class ReaderModel {
     private func judgeReflow(_ visible: VisibleRange, anchor: ReadingAnchor, when: String, probe: Bool = true) {
         let found = visible.verdict(for: anchor)
         let verdict = "\(found.rawValue) \(reflowCount)"
-        if found == .lost { reflowLostHisWords = moves } else if visible.contains(anchor) { reflowLostHisWords = nil }
+        // Not known to be on the screen, they are looked for as lost ones are: a report of the page is no move of his.
+        if found == .lost || visible.screenUnknown { reflowLostHisWords = moves } else if visible.contains(anchor) { reflowLostHisWords = nil }
         if probe {
             anchorCheck = verdict
             anchorDetail = "anchor \(anchor.href)@\(anchor.progression) [\(anchor.text?.prefix(40) ?? "-")] visible \(visible.href) \(visible.start)..\(visible.end) [\(visible.text?.prefix(60) ?? "nil")]"
         }
         let at = visible.offset(of: anchor).map(String.init) ?? "none"
         readerLog.notice("reflow check (\(when, privacy: .public)): \(verdict, privacy: .public) columns \(self.layout.columns == .two ? 2 : 1, privacy: .public) his words at \(at, privacy: .public) of \(visible.text?.count ?? -1, privacy: .public) characters on screen, same file \(visible.href == anchor.href, privacy: .public) (Readium's report \(visible.start, privacy: .public), his place \(anchor.progression, privacy: .public))")
+    }
+
+    /// A late look in columns that landed late ended before it knew: what the restore read was the page before them.
+    private func wordsNotKnownOnScreen(reflow: Int) {
+        guard keeper.anchor != nil, keeper.reflowing == nil, reflow == reflowCount else { return }
+        reflowLostHisWords = moves
+        if anchorCheck == "\(AnchorVerdict.visible.rawValue) \(reflow)" { anchorCheck = "\(AnchorVerdict.unread.rawValue) \(reflow)" }
     }
 
     /// The page as reflow `reflow`'s late look left it (its new columns landed after the restore): judged again, for

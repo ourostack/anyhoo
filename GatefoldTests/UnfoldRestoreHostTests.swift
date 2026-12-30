@@ -338,7 +338,7 @@ import WebKit
         try #require(done, "the unfold's restore placed the page within 90 s")
         try #require(his != nil, "setup: the late look looked at a screen it couldn't read")
         let verdict = model.anchorCheck
-        #expect(!verdict.hasPrefix("anchor-visible"), "the check says \(verdict) of a screen nobody could read")
+        #expect(verdict.hasPrefix("anchor-unread"), "the check says \(verdict) of a screen nobody could read")
     }
 
     /// The chapter grows before his words between the late look's read of the page and its first look at the screen. The
@@ -566,7 +566,8 @@ import WebKit
                     _ = await host.navigator.evaluateJavaScript("""
                     document.body.insertAdjacentHTML('beforeend', '<p>More of the chapter, laid out late.</p>'.repeat(300)); true
                     """)
-                    try? await Task.sleep(for: .milliseconds(300))
+                    // The new layout settles before the page is asked to keep still.
+                    try? await Task.sleep(for: .milliseconds(1000))
                 }
                 let at = scroll.contentOffset.x
                 try? await Task.sleep(for: .milliseconds(1500))
@@ -784,5 +785,79 @@ import WebKit
         #expect(shows == true, "his words are on the screen")
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
         #expect(host.lateLookMovesForTest == before, "the late look moved a page that held his words")
+    }
+
+    enum Turn: String, CaseIterable { case slide, curl, fade }
+
+    /// An unfold ended with his words on the screen, then the page is a spread off as columns land late, his finger resting
+    /// on it: nothing moves while it does, his words aren't said to be on the screen, and they come back once it is gone,
+    /// though the page was reported meanwhile. In curl and fade no scroll view tells of that finger (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Turn.allCases)
+    func aFingerRestingAsColumnsLandLateHoldsThePage(_ turn: Turn) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-late-rest-\(turn.rawValue)", inSlide: turn == .slide, inFade: turn == .fade)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try #require("\(model.pageTurn)" == turn.rawValue)
+        let words = try await Self.halfWayIn(rig)
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil && !host.pageCoveredForTest }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        try #require(model.anchorCheck.hasPrefix("anchor-visible"), "setup: \(model.anchorCheck)")
+
+        host.fingerDownForTest()
+        defer { host.fingerLiftsForTest() }
+        let scroll = try Self.scrollView(host)
+        // The spread after his: read as his place, it would hold none of his words.
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
+        let at = scroll.contentOffset.x
+        await model.lookAgainInNewColumns()
+        #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) with his words off the screen")
+        try await Task.sleep(for: .seconds(4))
+        #expect(abs(scroll.contentOffset.x - at) < 1, "the page moved under his finger, from \(at) to \(scroll.contentOffset.x)")
+        #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words while he holds the page")
+
+        host.fingerLiftsForTest()
+        let holds = await Self.waitFor(20) { await Self.screenShows(words, host) == true }
+        #expect(holds, "his words are back once he lets go")
+        _ = await Self.waitFor(10) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+        #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
+    }
+
+    /// His touch in the late look is a tap that turns the page: the page he turned to stays (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Turn.allCases)
+    func aTapThatTurnsDuringTheLateLookKeepsThePageItTurnedTo(_ turn: Turn) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-late-tap-\(turn.rawValue)", inSlide: turn == .slide, inFade: turn == .fade)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try #require("\(model.pageTurn)" == turn.rawValue)
+        let words = try await Self.halfWayIn(rig)
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil && !host.pageCoveredForTest }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+
+        var turned = false
+        host.beforeLateLookLooksForTest = {
+            guard !turned else { return }
+            turned = true
+            host.fingerDownForTest(tellsTheModel: true)
+            try? await Task.sleep(for: .milliseconds(80))
+            host.fingerLiftsForTest()
+            // The page answers a tap a moment after the finger is up.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                _ = host.turn(forward: true)
+            }
+        }
+        defer { host.beforeLateLookLooksForTest = nil }
+        await model.lookAgainInNewColumns()
+        try #require(turned, "setup: he tapped during the look")
+        let away = await Self.waitFor(20) { !host.isTurningForTest && !host.isUnderHisHand ? await Self.screenShows(words, host) == false : false }
+        #expect(away, "the tap turned the page")
+        try await Task.sleep(for: .seconds(4))
+        let shows = await Self.screenShows(words, host)
+        #expect(shows == false, "the page he turned to stays")
     }
 }

@@ -26,7 +26,7 @@ import WebKit
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
     /// `reopening`: the library of an earlier rig of this name, for its book opened again.
-    static func rig(_ name: String, inScroll: Bool = false, inSlide: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
+    static func rig(_ name: String, inScroll: Bool = false, inSlide: Bool = false, inFade: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -43,6 +43,7 @@ import WebKit
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
         if inSlide { app.preferences.update(book.id) { $0.pageTurn = .slide } }
+        if inFade { app.preferences.update(book.id) { $0.pageTurn = .fade } }
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
         root.addChild(host)

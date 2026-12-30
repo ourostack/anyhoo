@@ -834,6 +834,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         lookSoon()
         if let noticer { navigator.view.addGestureRecognizer(noticer) }
+        navigator.view.addGestureRecognizer(fingerWatch)
         navigator.view.addGestureRecognizer(turnZoneTaps.recognizer)
         observers = [
             navigator.addObserver(pageTaps),
@@ -845,6 +846,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     private func unwire(_ navigator: EPUBNavigatorViewController) {
         if let noticer { navigator.view.removeGestureRecognizer(noticer) }
+        navigator.view.removeGestureRecognizer(fingerWatch)
+        fingerWatch.isDown = false
         navigator.view.removeGestureRecognizer(turnZoneTaps.recognizer)
         hitMap = nil
         for case let token as InputObservableToken in observers { navigator.removeObserver(token) }
@@ -4256,9 +4259,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return min(offset, abs(now - was / other.length * length))
         }
         func isStill(since other: PageAlong) -> Bool { moved(from: other) < 0.5 && abs(length - other.length) < 1 }
-        /// The same page, or in Scroll the same place: his drag moved nothing.
+        /// The same page, or in Scroll the same place: his drag moved nothing. Laid out again, a place is a few points off.
         func isWhereItWas(_ other: PageAlong) -> Bool {
-            moved(from: other) < (runsAcross || abs(length - other.length) >= 1 ? screen / 2 : 1)
+            moved(from: other) < (runsAcross ? screen / 2 : abs(length - other.length) >= 1 ? 4 : 1)
         }
         func isWithinHalfAScreen(of other: PageAlong) -> Bool { abs(length - other.length) < 1 && moved(from: other) < screen / 2 }
     }
@@ -4290,7 +4293,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         hisDrags = hisDrags.suffix(19) + [(dragMark, touched ?? now)]
     }
 
-    private func hisHandCame(since mark: Int) -> Bool { isUnderHisHand || dragMark > mark }
+    private func hisHandCame(since mark: Int) -> Bool { hisHandHoldsThePage || dragMark > mark }
+
+    private let fingerWatch = FingerWatch(target: nil, action: nil)
+    /// In curl and fade no scroll view tracks a finger that only rests. On a page still covered it holds nothing he can
+    /// see: a thumb on the glass as he unfolds the phone doesn't keep his words from being placed.
+    var hisHandHoldsThePage: Bool { isUnderHisHand || (fingerWatch.isDown && !pageCovered) }
 
     /// Waits until his hand is off the page and it rests. True when a drag of his since `mark` left it elsewhere (slide and
     /// Scroll), or nothing says it didn't.
@@ -4298,14 +4306,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var last: PageAlong?, off: ContinuousClock.Instant?
         while true {
             guard stillWanted(), !Task.isCancelled else { return true }
-            if isUnderHisHand {
+            if hisHandHoldsThePage {
                 last = nil
                 off = nil
             } else {
-                guard dragMark > mark else { return false }
-                guard let first = hisDrags.first(where: { $0.number > mark }), let before = first.page else { return true }
-                let now = pageAlong(), since = off ?? .now
+                let since = off ?? .now
                 off = since
+                guard dragMark > mark else {
+                    // The turn a tap asks for starts a moment after the finger is up.
+                    if ContinuousClock.now - since >= .milliseconds(600) { return false }
+                    try? await Task.sleep(for: .milliseconds(50))
+                    continue
+                }
+                guard let first = hisDrags.first(where: { $0.number > mark }), let before = first.page else { return true }
+                let now = pageAlong()
                 if let now, let last, now.isStill(since: last) { return !now.isWhereItWas(before) }
                 // A chapter he swiped into can be long in loading: the page is his all the same.
                 guard ContinuousClock.now - since < .seconds(5) else { return true }
@@ -4551,7 +4565,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// His drag of the page or his turn is under way, or his finger is on the page's own scroll view (a slide's swipe).
     private func hisHandOnThePage(_ web: WKWebView?, resting: Bool = true) -> Bool {
         if dragging || isTurning { return true }
-        if let finger = fingerForTest { return resting || finger.travelled }
+        if let finger = fingerForTest, weakModel?.pageTurn == .slide || weakModel?.pageTurn == .scroll { return resting || finger.travelled }
         // The web view's own scroll view, and Readium's around it, which a slide's swipe into another chapter moves.
         var view: UIView? = web?.scrollView
         while let now = view {
@@ -8473,12 +8487,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func turnByDragForTest() {
         dragLifted(complete: true, velocity: 0)
     }
-    /// Tests: his finger on a page that moves under it (slide and Scroll), as the touch noticer tells of it.
+    /// Tests: his finger on the page, as the touch noticer tells of it. In slide and Scroll it holds the scroll view too.
     private var fingerForTest: (travelled: Bool, model: Bool)?
     /// `tellsTheModel`: the model hears of the touch too, as of any on the page.
     func fingerDownForTest(tellsTheModel: Bool = false) {
         if tellsTheModel { weakModel?.noteInteraction(); noteWhereThePageRests() }
         noteThePageHeTouched()
+        fingerWatch.isDown = true
         fingerForTest = (false, tellsTheModel)
     }
     /// Tests: that finger drags the page this far through its chapter.
@@ -8492,7 +8507,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + across, y: scroll.contentOffset.y + down), animated: false)
     }
-    func fingerLiftsForTest() { fingerForTest = nil }
+    func fingerLiftsForTest() {
+        fingerForTest = nil
+        fingerWatch.isDown = false
+    }
     /// Once, when `pageTakesBackTheMoveForTest`: the page scrolls itself back to `from` once it agrees with its scroll
     /// view where it is, so its scroll is a move the scroll view follows (asked before the page has heard of the
     /// move, a scroll to where the page still is would be no move at all).
@@ -11668,6 +11686,35 @@ struct ReaderHostView: UIViewControllerRepresentable {
     }
 
     func didReceive(_ event: KeyEvent) async -> Bool { false }
+}
+
+/// Whether a finger is on the page, resting or moving, until the last one lifts. It never recognizes anything, so it takes
+/// no touch from the page or its gestures.
+private final class FingerWatch: UIGestureRecognizer {
+    var isDown = false
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { isDown = true }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(event) }
+    override func reset() {
+        super.reset()
+        isDown = false
+    }
+
+    private func lift(_ event: UIEvent) {
+        guard event.touches(for: self)?.contains(where: { $0.phase != .ended && $0.phase != .cancelled }) != true else { return }
+        isDown = false
+        state = .failed
+    }
 }
 
 /// Reports that a touch began, then steps aside without claiming it.
