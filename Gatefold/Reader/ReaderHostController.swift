@@ -4297,10 +4297,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard stillWanted() else { return visible }
         }
         guard let last = read ?? visible else { return nil }
-        guard holds == false, last.contains(anchor), let now = screenNow() else { return last }
+        guard holds == false, last.contains(anchor) else { return last }
         // The page's script still reads his words, but the scroll view shows another spread: what he sees is judged, and
         // his words aren't on it.
         readerLog.notice("late look: his words are read on the page, but not on the screen, \(self.screenForLog, privacy: .public)")
+        guard let now = screenNow() else { return VisibleRange(href: last.href, start: last.start, end: last.end, text: "") }
         return VisibleRange(href: last.href, start: now.scrollLeft / now.scrollWidth,
                             end: min(1, (now.scrollLeft + now.viewportWidth) / now.scrollWidth), text: "")
     }
@@ -4351,7 +4352,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return (read, false, at)
             }
             let found = look.holds == true && read?.contains(anchor) == true
-            if found || Task.isCancelled || ContinuousClock.now - started >= .seconds(1) {
+            // A screen that can't be read (vertical text's never can) has nothing for the page to be waited on.
+            if found || (held == nil && look.holds == nil) || Task.isCancelled || ContinuousClock.now - started >= .seconds(1) {
                 if reads > 1 {
                     readerLog.notice("late look: the page read \(reads, privacy: .public) times in \(ReaderModel.ms(since: started), privacy: .public) ms until it heard the scroll view, his words \(found, privacy: .public)")
                 }
