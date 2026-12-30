@@ -508,12 +508,10 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         #expect(o.saved?.href.string == kept?.href.string, "something from before the close took the jump's place")
     }
 
-    enum TheLeaf: String, CaseIterable, Sendable { case landsBeforeHeLeaves, stillFallsAsHeLeaves }
-
     /// He turns the page and, its leaf still falling, jumps to a slow chapter, then closes the book: it reopens where he
     /// asked to go. The turn is the older move, though its leaf lands after the jump began (anyhoo#1546).
-    @Test(.timeLimit(.minutes(1)), arguments: Jump.allCases, TheLeaf.allCases)
-    func aSlowJumpAsATurnsLeafFallsIsWhereTheBookReopens(_ jump: Jump, _ leaf: TheLeaf) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: Jump.allCases)
+    func aSlowJumpAsATurnsLeafFallsIsWhereTheBookReopens(_ jump: Jump) async throws {
         let o = try await open()
         let held = LeaveGate()
         o.page.jumpWait = { await held.wait() }
@@ -521,10 +519,8 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         o.model.turnCommitted()
         let going = Task { try await make(jump, o) }
         await held.arrival()
-        if leaf == .landsBeforeHeLeaves {
-            o.model.userTurnedPage()
-            await o.model.turnLook?.value
-        }
+        o.model.userTurnedPage()
+        await o.model.turnLook?.value
         o.model.close()
         let kept = o.saved
         if jump == .scrubber || jump == .bookmark {

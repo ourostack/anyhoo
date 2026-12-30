@@ -1964,6 +1964,7 @@ final class ReaderModel {
 
     func acceptSuggestion() async {
         guard let s = suggestion, !isClosed else { return }
+        countTurnStillFalling()
         hisMoves += 1
         let asked = hisJumpBegins(toward: nil, counted: false), wordsBefore = keeper.anchor
         defer { hisJumpEnds(asked) }
