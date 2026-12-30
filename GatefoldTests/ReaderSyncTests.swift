@@ -214,6 +214,8 @@ final class ScriptedPage: ReaderPage {
     /// As the host measures it: the page on screen, from its own geometry, from 2 pt before its edge.
     func pageRange() async -> VisibleRange? {
         guard !pageUnmeasured, let here = shownLocation ?? currentLocation else { return nil }
+        if let scrolls = scrollsAsRangeIsRead { screen?.down?.top += scrolls }
+        scrollsAsRangeIsRead = nil
         let start = here.locations.progression ?? 0
         return VisibleRange(href: here.href.string, start: max(0, start - ReaderJS.pageRangeLead / Self.chapterWidth), end: min(1, start + 0.03), text: wordsOnScreen)
     }
@@ -304,10 +306,9 @@ final class ScriptedPage: ReaderPage {
     func screenNow() -> ScreenNow? { screen }
     /// Every place the scroll view was put on again.
     private(set) var screenPlacements: [Locator] = []
-    /// How far down he scrolls just before the scroll view is put on a place, his scroll not told of yet.
-    var scrollsBeforeBrought: Double?
+    /// How far down he scrolls as the page's script is next asked for its range, his scroll not told of yet.
+    var scrollsAsRangeIsRead: Double?
     func bringScreen(to place: Locator, from: Double?) async -> Bool {
-        if let scrolls = scrollsBeforeBrought { screen?.down?.top += scrolls }
         if let screen, Self.shows(place, on: screen) { return true }
         if let from, let top = screen?.down?.top, abs(from - top) > 1 { return false }
         screenPlacements.append(place)
@@ -808,7 +809,7 @@ final class ScriptedPage: ReaderPage {
         await f.model.locationDidChange(first)
         f.page.readiumStaysPut = true
         f.page.screenStaysPut = true
-        f.page.scrollsBeforeBrought = 2 * ScriptedPage.viewport
+        f.page.scrollsAsRangeIsRead = 2 * ScriptedPage.viewport
         await f.model.go(to: place(0.8), rememberBack: true)
         let stopped = 0.2 * ScriptedPage.chapterWidth + 2 * ScriptedPage.viewport
         #expect(f.page.screen?.down?.top == stopped, "the page was put at \(f.page.screen?.down?.top ?? -1) pt, not left at \(stopped)")
