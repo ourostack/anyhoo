@@ -63,10 +63,13 @@ struct ReaderChrome: View {
                     // Half open, the bottom half lies on the table: its controls are one deck, floating over the
                     // page as glass and going with the rest, never an opaque panel cutting the page off (Ari,
                     // 2026-11-27).
-                    if layout.posture == .tabletop {
-                        TabletopDeck(model: model, showAppearance: $showAppearance, showContents: $showContents)
-                    } else {
-                        bottomBar
+                    // Under Your Page they are taken away, not made clear: glass still draws at no opacity.
+                    if !panelCoversBar {
+                        if layout.posture == .tabletop {
+                            TabletopDeck(model: model, showAppearance: $showAppearance, showContents: $showContents)
+                        } else {
+                            bottomBar
+                        }
                     }
                 }
         }
@@ -79,7 +82,16 @@ struct ReaderChrome: View {
     /// Between the top row's buttons.
     static let topGap: CGFloat = 4
 
-    static func safeTop(_ insets: EdgeInsets) -> CGFloat { max(insets.top, 12) }
+    /// The least room above anything at the screen's top.
+    static let topRoom: CGFloat = 12
+    /// The widest Your Page gets.
+    static let panelWidth: CGFloat = 560
+    /// Your Page is open over the foot's controls, whose lower edges alone would show under it. On a wide iPad they stand
+    /// beside it, and stay.
+    private var panelCoversBar: Bool {
+        let widest = model.hasPill && backInBar ? max(Self.barToolsWidth, backSize.width) : Self.barToolsWidth
+        return showAppearance && screen.width < Self.panelWidth + 2 * (widest + 16)
+    }
 
     /// The most the Close and bookmark buttons take of a sideways iPhone's top corners, where Ouro HX places them. The
     /// reader ignores the safe area, so its layout can't read the camera's side: a phone over twice as wide as it is tall
@@ -121,6 +133,10 @@ struct ReaderChrome: View {
     /// The bars' heights, for the slips that stand clear of them.
     static let topBarHeight: CGFloat = 4 + 8 + 44 + 8
     static let bottomBarHeight: CGFloat = 4 + 8 + 48 + 8
+    /// The room under a slip at the foot: clear of the home indicator, or of the controls' bar when they are up.
+    static func slipBottomBand(safeBottom: CGFloat, controlsUp: Bool) -> CGFloat {
+        max(max(safeBottom, 12) + 8, controlsUp ? 12 + 8 + bottomBarHeight : 0)
+    }
 
     private var backButton: some View {
         BackPill(label: model.backLabel, gaveUp: model.jumpGaveUp, tint: model.theme.background.opacity(0.7)) {

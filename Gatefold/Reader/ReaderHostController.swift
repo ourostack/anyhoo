@@ -8945,7 +8945,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// The page's spreads Readium has shown (`SpreadLoadEvent.shown`): each one's load and its own move to the place
     /// are done. Kept by spread, as a spread is shown once.
     private var shownSpreads: Set<Int> = []
-    private var failedSpreads: Set<Int> = []
+    private(set) var failedSpreads: Set<Int> = []
     /// When each spread laid out now began loading, in ms on `loadsClock`.
     private var spreadsBegan: [Int: Int] = [:]
 
