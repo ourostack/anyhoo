@@ -569,6 +569,45 @@ final class UnreportedJumpPage: ReaderPage {
         #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the entry's place")
     }
 
+    /// The text puts the entry a little off its heading, and the reopen went past it (#1604): the heading's `id` is kept
+    /// too, also for an entry picked before the open had placed it. An old-style `name` isn't ("generator"): Readium would
+    /// stay at the file's start for it.
+    @Test(arguments: [("chap06", ["chap06"]), ("chap%306", ["chap06"]), ("generator", [])], [true, false])
+    func leavingAScrollModeContentsJumpKeepsItsHeading(entry: (spot: String, kept: [String]), placed: Bool) async throws {
+        let (app, model, page) = try await open("scroll-entry-heading")
+        model.setPreferences { $0.pageTurn = .scroll }
+        let (file, link) = try linkIntoAFile(model, entry.spot)
+        let i = try #require(model.publication.readingOrder.firstIndex { $0.href == file.href })
+        let positions = try await model.publication.positionsByReadingOrder().get()
+        let start = try #require(positions[i].first?.locations.totalProgression)
+        await model.go(to: TOCEntry(id: 902, title: "Chapter 6", level: 0, link: link, progression: start + (placed ? 0.002 : 0), placedInFile: placed))
+        await model.chosenEntryRead?.value
+        #expect(page.sent.allSatisfy { $0.locations.fragments.isEmpty })
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(ContentsIndex.sameResource(saved.href.string, file.url().string), "kept in \(saved.href.string), not the file he chose")
+        #expect((saved.locations.progression ?? 0) > 0, "kept at the file's start, not the entry's place")
+        #expect(saved.locations.fragments == entry.kept)
+    }
+
+    /// The heading goes with its own jump only: a jump since, left on its way too, keeps its own place.
+    @Test func aJumpSinceDropsTheContentsEntrysHeading() async throws {
+        let (app, model, page) = try await open("scroll-entry-overtaken")
+        model.setPreferences { $0.pageTurn = .scroll }
+        let (file, link) = try linkIntoAFile(model)
+        let i = try #require(model.publication.readingOrder.firstIndex { $0.href == file.href })
+        let positions = try await model.publication.positionsByReadingOrder().get()
+        let start = try #require(positions[i].first?.locations.totalProgression)
+        await model.go(to: TOCEntry(id: 903, title: "Chapter 6", level: 0, link: link, progression: start + 0.002, placedInFile: true))
+        await model.chosenEntryRead?.value
+        await model.go(toProgression: 0.43, rememberBack: true)
+        let target = try #require(page.sent.last, "the jump went out")
+        model.close()
+        let saved = try #require(savedPlace(app), "leaving kept no place")
+        #expect(saved.locations.progression == target.locations.progression)
+        #expect(saved.locations.fragments.isEmpty)
+    }
+
     /// Under a reflow he turned, then jumped partway into a file still loading. As the reflow ends Readium names that file's
     /// start: it is not kept as the jump's place, and leaving keeps the target (gatefold#450).
     @Test func aReflowEndingUnderAJumpNeverKeepsItsFilesStart() async throws {
@@ -608,6 +647,22 @@ final class UnreportedJumpPage: ReaderPage {
     private func linkIntoAFile(_ model: ReaderModel, _ spot: String = "chap06") throws -> (file: ReadiumShared.Link, link: ReadiumShared.Link) {
         let file = try #require(model.publication.readingOrder.first { $0.href.contains("-h-11.htm") })
         return (file, ReadiumShared.Link(href: "\(file.href)#\(spot)", mediaType: file.mediaType))
+    }
+
+    enum PickedFrom: String, CaseIterable { case thePage, contents, contentsPlaced }
+    /// The link tapped on the page, or picked in Scroll's Contents before the open had placed it (#1604) or once it had (#1653).
+    private func follow(_ link: ReadiumShared.Link, from: PickedFrom, _ model: ReaderModel) async {
+        guard from != .thePage else { return await model.follow(link) }
+        model.setPreferences { $0.pageTurn = .scroll }
+        await model.go(to: TOCEntry(id: 904, title: "Chapter 6", level: 0, link: link, progression: from == .contents ? 0.3 : await placeInBook(link, model),
+                                   placedInFile: from == .contentsPlaced))
+    }
+
+    /// A place in the book a little into the link's file, as the open works one out from the text.
+    private func placeInBook(_ link: ReadiumShared.Link, _ model: ReaderModel) async -> Double {
+        let i = model.publication.readingOrder.firstIndex { ContentsIndex.sameResource($0.href, link.url().removingFragment().string) }
+        let positions = (try? await model.publication.positionsByReadingOrder().get()) ?? []
+        return (i.flatMap { positions[$0].first?.locations.totalProgression } ?? 0) + 0.002
     }
 
     private func place(in file: ReadiumShared.Link, _ progression: Double) -> Locator {
@@ -664,10 +719,11 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
     /// also when a rotation came as it loaded, a touch that moved nothing, or he went inactive for a moment (#1561).
-    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"]) func aLinkToItsFilesFirstPageKeepsThatPage(_ how: String) async throws {
+    @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"], PickedFrom.allCases)
+    func aLinkToItsFilesFirstPageKeepsThatPage(how: String, from: PickedFrom) async throws {
         let (app, model, page) = try await open("spot-first-page-\(how)")
         let (file, link) = try linkIntoAFile(model)
-        await model.follow(link)
+        await follow(link, from: from, model)
         await model.chosenEntryRead?.value
         page.words = "stand-in-words-of-the-first-page"
         let start = place(in: file, 0)
@@ -740,10 +796,10 @@ final class UnreportedJumpPage: ReaderPage {
 
     /// A touch that moved nothing on the page a link opened, then leaving before that page is kept: still the link's file,
     /// never the page before it (#1561).
-    @Test func leavingALinksPageAfterATouchKeepsItsFile() async throws {
+    @Test(arguments: PickedFrom.allCases) func leavingALinksPageAfterATouchKeepsItsFile(from: PickedFrom) async throws {
         let (app, model, page) = try await open("spot-touch-leave")
         let (file, link) = try linkIntoAFile(model)
-        await model.follow(link)
+        await follow(link, from: from, model)
         await model.chosenEntryRead?.value
         let start = place(in: file, 0)
         page.currentLocation = start
@@ -751,6 +807,58 @@ final class UnreportedJumpPage: ReaderPage {
         model.noteInteraction()
         model.close()
         #expect(isKept(file, app), "leaving after a touch kept the page before the link")
+    }
+
+    /// A spot that isn't in its file's text opens the file's start: leaving right away keeps that page, also after a touch
+    /// (#1655). Should the page find the spot after all, that is his place.
+    @Test(arguments: [PickedFrom.thePage, .contents], ["closed", "touched", "found later"])
+    func leavingAsASpotNotInItsFileOpensKeepsTheFile(from: PickedFrom, how: String) async throws {
+        let (app, model, page) = try await open("no-spot-leave")
+        let (file, link) = try linkIntoAFile(model, "no-such-spot")
+        model.linksPlaceGraceLooks = .max
+        await follow(link, from: from, model)
+        await model.chosenEntryRead?.value
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        if how == "touched" { model.noteInteraction() }
+        if how == "found later" {
+            let spot = place(in: file, 0.6)
+            page.currentLocation = spot
+            await model.locationDidChange(spot)
+            for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        model.close()
+        for _ in 0..<80 where !isKept(file, app) { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(isKept(file, app), "leaving kept the page before the jump")
+        #expect(savedPlace(app)?.locations.progression == (how == "found later" ? 0.6 : 0))
+    }
+
+    /// A layout change named his page at its chapter's start, his words a little further in. He follows a link in that chapter
+    /// to a spot its text doesn't have, and leaves before the jump is back: his own place stands (#1655).
+    @Test func leavingMidLinkInHisOwnChapterKeepsHisPlace() async throws {
+        let (app, model, page) = try await open("no-spot-own-chapter")
+        let (file, link) = try linkIntoAFile(model, "no-such-spot")
+        page.words = "stand-in-words-of-his-page"
+        let his = place(in: file, 0.02)
+        page.currentLocation = his
+        model.userTurnedPage()
+        await model.locationDidChange(his)
+        for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.02 { try await Task.sleep(for: .milliseconds(25)) }
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        try #require(savedPlace(app)?.locations.progression == 0.02, "setup: the layout's report moved his place")
+        let gate = LeaveGate()
+        page.linkGate = gate
+        let jump = Task { await model.follow(link) }
+        await gate.arrival()
+        await model.chosenEntryRead?.value
+        model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(savedPlace(app)?.locations.progression == 0.02, "kept at \(savedPlace(app)?.locations.progression ?? -1), not his place")
+        await gate.open()
+        await jump.value
     }
 
     /// He turns or swipes off the page a link opened, into the chapter before, and leaves before that page is kept: his own

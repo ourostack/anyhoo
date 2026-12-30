@@ -4,7 +4,7 @@ import XCTest
 
 /// Every UI test fails if its app held XCTest's idle wait (`IdleHolds`): a UIKit animation open 10 s or more makes
 /// each tap after it wait 60 s, and on main that went unseen until a shard ran out of time (the shelf's hidden
-/// navigation bar, main run 46285674021). Each launch of the app in a test (`LogMirrorOff`'s launch swap) names a
+/// navigation bar, main run 46285674021). Each launch of the app in a test (`LaunchHook`'s launch swap) names a
 /// file for the app's holds; as the test ends, before its own `tearDown`, the guard reads it, prints what it says and
 /// fails the test on any hold the allowlist doesn't name.
 final class IdleGuard: NSObject, XCTestObservation, @unchecked Sendable {
@@ -23,6 +23,9 @@ final class IdleGuard: NSObject, XCTestObservation, @unchecked Sendable {
         test = nil
         path = nil
     }
+
+    /// Has the test running now end at its next failure (`AppGone`).
+    func endTestAtNextFailure() { test?.continueAfterFailure = false }
 
     /// Called as a test launches the app: names the file, once a test, and has the test judge it as it ends.
     func prepare(_ app: XCUIApplication) {

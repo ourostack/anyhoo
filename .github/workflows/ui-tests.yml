@@ -68,8 +68,8 @@ on:
         description: >-
           Open the Duo's hinge for the tests: Device Hub, driven by ouro-devicehub (ourostack/ouro-ui-apple) at the
           revision or release project.yml asks for, answers each OuroDuoHinge request. The tests get TEST_RUNNER_OURO_DUO_POSTURE_DIR,
-          and a skipped test fails the shard, since a skip there means the hinge never reached it. The build takes a
-          few minutes of the 30 for setup, while the simulator boots.
+          and a skipped test fails the shard, since a skip there means the hinge never reached it. The helper comes
+          from the cache (scripts/ci-hinge-helper.sh); a miss compiles it, several minutes of the 30 for setup.
         type: boolean
         default: false
       # A pull request's shard rerun by hand (a later attempt than `changes`') waits in lane 16 too (app.yml).
@@ -150,6 +150,17 @@ jobs:
         env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ github.event.inputs.sha }}
+      - id: halt
+        name: Stop here if this main run has already failed (gatefold#1494)
+        # Main's next run waits for this one's last shard, and no build can come of a run whose required check failed.
+        # The checks after the tests skip too: a step that passes with no test run would tell red-main this commit was
+        # free of a failure in it.
+        if: github.event_name == 'push'
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -I scripts/ci-stop-failed-run.py
       - uses: ./.github/actions/select-xcode
       - name: Turn off Spotlight indexing on the runner
         timeout-minutes: 2
@@ -185,6 +196,11 @@ jobs:
           restore-keys: |
             ${{ steps.warm-key.outputs.restore }}
             ${{ steps.warm-key.outputs.restore_before }}
+      - id: early
+        name: "Take the build now, if it has passed (before the simulator's boot freezes the runner; #1645)"
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/build-if-ready
       - name: Keep the runner's agent ahead of the simulator for the whole job (gatefold#404)
         # A first boot freezes this 3-CPU runner for 10 min and more (load 500 to 760); GitHub then loses the agent and
         # cancels the job from outside. scripts/ci-runner-priority.py raises the agent's priority and lowers the
@@ -198,35 +214,38 @@ jobs:
           export BOOT_SIM_WARM_SET
           echo "Warm device: ${BOOT_SIM_WARM_SET:-none}"
           python3 -I scripts/ci-simulator.py start "${{ inputs.sim }}" "${{ inputs.device }}"
-      - name: Build ouro-devicehub, which moves the Duo's hinge (hinge shards)
-        if: inputs.hinge
-        run: |
-          set -euo pipefail
-          # The same Ouro UI for Apple the app resolves: a pinned `revision:`, or its `exactVersion:`.
-          read -r key value <<< "$(awk '/^  OuroUIApple:/ { f = 1; next } f && /^  [A-Za-z]/ { exit }
-            f && /(revision|exactVersion):/ { sub(":", "", $1); print $1, $2; exit }' project.yml)"
-          case "$key" in
-            revision) rev="$value" ;;
-            exactVersion) rev="v$value" ;;
-            *) rev="" ;;
-          esac
-          [ -n "$rev" ] || { echo "::error::could not read OuroUIApple's revision or exactVersion from project.yml"; exit 1; }
-          echo "ouro-devicehub from ourostack/ouro-ui-apple $rev"
-          git init -q "$RUNNER_TEMP/ouro-ui-apple"
-          git -C "$RUNNER_TEMP/ouro-ui-apple" fetch -q --depth 1 https://github.com/ourostack/ouro-ui-apple "$rev"
-          git -C "$RUNNER_TEMP/ouro-ui-apple" checkout -q FETCH_HEAD
-          (cd "$RUNNER_TEMP/ouro-ui-apple" && swift build -c release --product ouro-devicehub 2>&1 | tail -5 \
-            && echo "HUB=$(swift build -c release --show-bin-path)/ouro-devicehub" >> "$GITHUB_ENV")
       - name: Sample the runner's load, and whose threads make it, every 20 s for the whole job (gatefold#39)
         run: nohup sh scripts/ci-load-sample.sh "$RUNNER_TEMP/load.log" 20 > /dev/null 2>&1 &
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
+        if: steps.early.outputs.whole != 'true'
         # Up to the build's own 35 min once it has a Mac; it usually lands 2 to 4 min after the run starts. One still
         # waiting for a Mac at 22 min, with 5 to 7 min to build, would leave setup past its 30, or nearly.
         timeout-minutes: 36
         uses: ./.github/actions/await-build
         with:
           queued-limit: "1320"
+      # ouro-devicehub, which moves the Duo's hinge: compiled once by app.yml's build job on main and kept in the cache
+      # (scripts/ci-hinge-helper.sh says why). After the wait for the build, so a run whose
+      # build compiled it finds it. A miss compiles it here.
+      - id: hinge-key
+        name: The hinge helper's source and cache key (hinge shards)
+        if: inputs.hinge
+        run: |
+          set -o pipefail
+          scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+      - id: hinge-cache
+        name: Restore the hinge helper (hinge shards)
+        if: inputs.hinge
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
+      - name: Compile the hinge helper (hinge shards, not in the cache)
+        if: inputs.hinge && steps.hinge-cache.outputs.cache-hit != 'true'
+        run: scripts/ci-hinge-helper.sh compile
       - name: The ${{ inputs.device }} finished booting
         # Before the download: a first boot holds the runner's load at 500 to 760, and a download beside it stalls to
         # its 4-min limit (gatefold#198). boot-sim.sh retries a boot that fails or hangs (#57); this waits with a limit.
@@ -243,6 +262,7 @@ jobs:
         if: inputs.hinge
         run: |
           set -eu
+          HUB="$RUNNER_TEMP/hinge/ouro-devicehub"
           open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
           sleep 20
           "$HUB" dump | tail -20
@@ -250,8 +270,9 @@ jobs:
           nohup "$HUB" serve "$dir" > "$RUNNER_TEMP/devicehub.log" 2>&1 &
           echo "TEST_RUNNER_OURO_DUO_POSTURE_DIR=$dir" >> "$GITHUB_ENV"
       - id: fetch
-        # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
-        # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.
+        # Only when the build hadn't passed before the boot. Usually 4 s, but beside a boot that is still settling, up to
+        # this limit (gatefold#144, #1645). A download cut off here tries once more, rather than eating the tests' time.
+        if: steps.early.outputs.whole != 'true'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         continue-on-error: true
@@ -266,7 +287,7 @@ jobs:
         timeout-minutes: 2
         run: gzip -t "$RUNNER_TEMP/products.tgz"
       - name: Download the build again (the first try failed, ran past 4 min or came truncated; gatefold#144, gatefold#89)
-        if: steps.fetch.outcome != 'success' || steps.whole.outcome != 'success'
+        if: steps.early.outputs.whole != 'true' && (steps.fetch.outcome != 'success' || steps.whole.outcome != 'success')
         uses: actions/download-artifact@v4
         timeout-minutes: 6
         with:
@@ -404,7 +425,7 @@ jobs:
           fi
           exit $status
       - name: The app did not crash, and the system did not end it for memory (gatefold#76)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.halt.outcome != 'failure' }}
         timeout-minutes: 2
         run: sh scripts/ci-crashes.sh check
       - name: Why each failed test failed (from the result bundles, text withheld)
@@ -413,7 +434,7 @@ jobs:
         run: python3 -I scripts/ci-failures.py "$RUNNER_TEMP"/ui.xcresult
       - name: The app's place log, closed off (file and progression only, never the book's words)
         # Every run, so a green run can be audited too (gatefold#127).
-        if: always()
+        if: always() && steps.halt.outcome != 'failure'
         # Kept as the job ran (a `log show` over hours of a busy simulator took 23 min and ran the job
         # out of time, losing every log), so here it is only closed off.
         timeout-minutes: 2
@@ -461,6 +482,15 @@ jobs:
         with:
           name: ${{ inputs.shard }}-xcresults-${{ github.run_attempt }}${{ inputs.try }}
           path: ${{ runner.temp }}/ui.xcresult
+      - name: Stop the simulator, so the runner can end the job
+        # A job that ends during the first boot kept its Mac 195 to 222 s more while the runner cleaned up around it; with
+        # the simulator stopped first, 63 to 85 s (probe run 52506503843; #1648). After every log is uploaded. Each stop has
+        # its own limit: a timed-out step leaves an error that scripts/ci-retry.py could take for the shard's.
+        if: failure() || cancelled()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          for who in '-f boot-sim.sh' launchd_sim; do perl -e 'alarm 75; exec @ARGV' pkill -9 $who || true; done
       # No fail-fast here, even in the merge queue: a UI-test shard's failure must not cancel its siblings. Each
       # sibling that finishes leaves a pass on this tree, so a re-enqueue reruns only the shard that failed
       # (scripts/ci-proof.py). Cancelling them threw those passes away, and the rerun gave every flake a new chance.

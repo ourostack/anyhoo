@@ -404,6 +404,9 @@ enum LaunchOptions {
         guard isUITest, defaults.object(forKey: "GatefoldHoldNextChapterLoads") != nil else { return nil }
         return defaults.integer(forKey: "GatefoldHoldNextChapterLoads")
     }
+    /// UI tests only: a load that stands still is neither loaded afresh nor said not to have loaded, so a chapter served
+    /// late (`slowChapterSeconds`) stays under its loading sign until it comes, however slow the runner.
+    static var stalledLoadsStay: Bool { isUITest && defaults.bool(forKey: "GatefoldStalledLoadsStay") }
     /// UI tests only: each book's second chapter in its reading order (the first past the cover) needs a picture the
     /// server holds for good, so its load stands still after its document was answered, as load 14 did for 15 minutes on
     /// main's iPad (run 46657121020, gatefold#858). This many of its loads are held: 1, its own, and its fresh page
@@ -491,6 +494,11 @@ enum LaunchOptions {
     static var holdReopenPicture: Double? {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenPicture") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenPicture")
+    }
+    /// UI tests only: main is held this many seconds once a reopen has asked for its reader (`ReopenCover.stall`).
+    static var reopenStall: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldReopenStall") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldReopenStall")
     }
     /// UI tests only: a tap's turn holds this many seconds once Readium is on the page beneath, before its leaf
     /// falls and it lands, so a turn of the iPad straight after the tap always begins under the turn (gatefold#534).
@@ -740,6 +748,10 @@ enum LaunchOptions {
         let seconds = defaults.double(forKey: "GatefoldLatePlaceSeconds")
         return .init(cfi: cfi, after: .seconds(seconds > 0 ? seconds : 25))
     }
+    /// UI tests: the fake Cloud answers nothing until `letAnswersGoNotification` is posted, so a test can read what the app
+    /// says before it has heard.
+    static var holdAnswers: Bool { isUITest && defaults.bool(forKey: "GatefoldHoldAnswers") }
+    static let letAnswersGoNotification = "com.ourostack.gatefold.letAnswersGo"
     static var noLatency: Bool { defaults.bool(forKey: "GatefoldNoLatency") }
     static var downloadAll: Bool { defaults.bool(forKey: "GatefoldDownloadAll") }
     /// UI tests: sample books (resource names, comma-separated) arrive once the app has started, as if chosen in

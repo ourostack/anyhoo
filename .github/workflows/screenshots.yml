@@ -34,9 +34,13 @@ permissions:
   actions: read
 
 # Release renders share one group; a dispatch has its own branch's group, so a probe never replaces a pending render.
+# Every TestFlight run starts one of these, and only `plan` finds out whether it has anything to render, so releases
+# queue: with one waiting place, a run about to skip would cancel the render waiting there (#1701). A backlog is cheap:
+# each renders the newest build, or skips once that has pictures. GitHub refuses `max` where a run may be cancelled.
 concurrency:
   group: screenshots-${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
 jobs:
   plan:

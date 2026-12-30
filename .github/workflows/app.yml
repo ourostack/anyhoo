@@ -553,7 +553,7 @@ jobs:
           # against main, on every device main runs it on, and fails closed on one no shard lists: #921's verify run
           # named duo-contents only, and main went red on ipad-reviewer-contents, which runs the same class. A changed
           # helper (no test class) counts as each class that uses a type or function it defines; one no class uses,
-          # or one that acts on every test (IdleGuard, LogMirrorOff), fails and says to dispatch the full suite.
+          # or one that acts on every test (IdleGuard, LaunchHook), fails and says to dispatch the full suite.
           CHANGED: ${{ github.event.inputs.sha == '' && github.ref_name != 'main' && 'from-git' || '' }}
           LISTED: ${{ runner.temp }}/listed.txt
         run: |
@@ -660,6 +660,40 @@ jobs:
         with:
           path: ${{ runner.temp }}/unfold/devicehub
           key: ${{ steps.hubcache.outputs.cache-primary-key }}
+      # The hinge shards' helper, compiled here on main when its own source or Xcode changed, away from any simulator
+      # (scripts/ci-hinge-helper.sh). Never fails the build: a shard that misses compiles its own.
+      - name: The hinge shards' helper, its source and cache key
+        id: hinge-key
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          scripts/ci-hinge-helper.sh source | tee -a "$GITHUB_OUTPUT"
+      - name: The hinge shards' helper, whether the cache has it
+        id: hinge-cache
+        if: steps.hinge-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
+          lookup-only: true
+      - name: Compile the hinge shards' helper (not in the cache)
+        id: hinge-compile
+        if: steps.hinge-cache.outcome == 'success' && steps.hinge-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: scripts/ci-hinge-helper.sh compile
+      - name: Keep the hinge shards' helper in the cache
+        if: steps.hinge-compile.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/hinge/ouro-devicehub
+          key: ${{ steps.hinge-key.outputs.key }}
       - name: The test-step stopper passes its selftest (#126)
         run: python3 -I scripts/ci-within.py --selftest
       - id: name
@@ -790,6 +824,7 @@ jobs:
           python3 -I scripts/ci-bootstrap.py --selftest
           python3 -I scripts/ci-rerun-runner.py --selftest
           python3 -I scripts/ci-retry.py --selftest
+          python3 -I scripts/ci-stop-failed-run.py --selftest
           python3 -I scripts/ci-failures.py --selftest
           python3 -I scripts/ci-orchestration.py --selftest
           python3 -I scripts/ci-orchestration.py check
@@ -1808,6 +1843,7 @@ jobs:
       extra: ${{ needs.changes.outputs.edited-duo }}
       full: ${{ needs.changes.outputs.full }}
       cold: ${{ matrix.cold }}
+      hinge: ${{ matrix.hinge }}
       timeout: ${{ fromJSON(needs.changes.outputs.timeouts)[matrix.shard] }}
       lane: ${{ github.event_name == 'pull_request' && 16 || fromJSON(needs.changes.outputs.lanes || '{}')[matrix.shard] || matrix.lane }}
       try: "-retry"
@@ -2045,6 +2081,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-undo-gate:
@@ -2077,6 +2115,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-taps-gate:
@@ -2109,6 +2149,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   ipad-reviewer-gate:
@@ -2142,6 +2184,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   duo-gate:
@@ -2174,6 +2218,8 @@ jobs:
           echo "Shards: $SHARDS; after retrying the cancelled and starved ones: ${RETRIED:-not judged}"
           # A shard GitHub cancelled, or a starved runner failed (gatefold#363), that passed its `retry-*` job counts
           # as passed; any other failed shard never does.
+          # Red, and titled so red-main doesn't take it for a failure of the code's (scripts/ci-stop-failed-run.py).
+          if [ "$RETRIED" = stopped ]; then echo "::error title=infra::Not judged: this main run had already failed, so some of these shards never ran."; exit 1; fi
           [ "$SHARDS" = success ] || { [ "$RETRIED" = ok ] && [ "$SHARDS" != skipped ]; }
 
   # xcode-27 is the only hosted image with Xcode 27.1: the first SDK with the iPhone Duo fold APIs, the iOS 27
@@ -2276,7 +2322,8 @@ jobs:
     permissions:
       contents: read
       actions: write
-    # `launch` is true when the job gave its Mac back to a build still queued for one, when the tests failed before any
+    # `launch` is true when the job gave its Mac back to a build still queued for one, when its simulator never got
+    # ready, when the tests failed before any
     # test started, for a reason in the machine, or when our own stop
     # ended them at the step's time limit with no test failed: `unit-retry` then runs the same steps once more on a
     # fresh runner.
@@ -2290,19 +2337,26 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha }}
       - uses: ./.github/actions/select-xcode
+      - id: early
+        name: "Take the build now, if it has passed (before the simulator's boot freezes the runner; #1645)"
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/build-if-ready
       - name: Keep the runner's agent ahead of the simulator for the whole job (gatefold#404)
         run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
       - name: Start an iPhone Duo booting
         run: python3 -I scripts/ci-simulator.py start gatefold-duo "iPhone Duo"
       - name: Wait for this commit's build (Build for testing runs while the simulator boots)
         id: artifact
+        if: steps.early.outputs.whole != 'true'
         timeout-minutes: 36
         uses: ./.github/actions/await-build
         with:
           queued-limit: "1320" # the UI shards'; `unit-retry` then runs the tests once the build has passed
       - id: fetch
-        # Usually 4 s, but 13 of 144 took over 2 min and one 10.6 min (gatefold#144), in bunches across jobs: the
-        # artifact store, not the runner. A download cut off at 4 min tries once more, rather than eating the tests' time.
+        # Only when the build hadn't passed before the boot. Usually 4 s, but beside a boot that is still settling, up to
+        # this limit (gatefold#144, #1645). A download cut off here tries once more, rather than eating the tests' time.
+        if: steps.early.outputs.whole != 'true'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         continue-on-error: true
@@ -2317,7 +2371,7 @@ jobs:
         timeout-minutes: 2
         run: gzip -t "$RUNNER_TEMP/products.tgz"
       - name: Download the build again (the first try failed, ran past 4 min or came truncated; gatefold#144, gatefold#89)
-        if: steps.fetch.outcome != 'success' || steps.whole.outcome != 'success'
+        if: steps.early.outputs.whole != 'true' && (steps.fetch.outcome != 'success' || steps.whole.outcome != 'success')
         uses: actions/download-artifact@v4
         timeout-minutes: 6
         with:
@@ -2382,11 +2436,15 @@ jobs:
       # Any test that failed or crashed keeps the failure the tests', never retried.
       - name: Did the tests fail, or only never start or run out of time? (those run once more, on a fresh runner)
         id: launch
-        if: failure() && (steps.tests.outcome == 'failure' || env.BUILD_QUEUED == 'true')
+        if: failure() && (steps.tests.outcome == 'failure' || steps.booted.outcome == 'failure' || env.BUILD_QUEUED == 'true')
+        env:
+          BOOTED: ${{ steps.booted.outcome }}
         run: |
           # This job gave its Mac back to a build still queued for one (await-build). Pull request run 52214982768 held a
           # Mac for 36 min that way, went red, and nothing ran its tests again.
           if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # The simulator never got ready, so the tests were skipped; that step said why (#1674).
+          if [ "$BOOTED" = failure ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if why=$(python3 -I scripts/ci-bootstrap.py why "$RUNNER_TEMP/unit.log"); then
             echo "launch=true" >> "$GITHUB_OUTPUT"
             echo "::error title=The runner, not the app::No test started: $why. No app code ran; rerun it on a fresh runner (gatefold#135)."
@@ -2419,9 +2477,18 @@ jobs:
           name: unit-xcresults-${{ github.run_attempt }}${{ github.job == 'unit-retry' && '-retry' || '' }}
           path: ${{ runner.temp }}/unit.xcresult
       # Merge queue only: a failed job cancels the other runs on this commit, so the queue drops it now
-      # (.github/actions/fail-fast). Last, so the logs above are uploaded first.
+      # (.github/actions/fail-fast). After the uploads, so the logs above are kept.
       - if: failure() && github.event_name == 'merge_group'
         uses: ./.github/actions/fail-fast
+      - name: Stop the simulator, so the runner can end the job
+        # A job that ends during the first boot kept its Mac 195 to 222 s more while the runner cleaned up around it; with
+        # the simulator stopped first, 63 to 85 s (probe run 52506503843; #1648). After every log is uploaded. Each stop has
+        # its own limit: a timed-out step leaves an error that scripts/ci-retry.py could take for the shard's.
+        if: failure() || cancelled()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          for who in '-f boot-sim.sh' launchd_sim; do perl -e 'alarm 75; exec @ARGV' pkill -9 $who || true; done
 
   # Unit tests once more, on a fresh runner and only once the build has passed, when the first try gave its Mac back to
   # that build, or its tests never started for a reason in the machine,

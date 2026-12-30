@@ -16,13 +16,23 @@ private final class HeldJumpPage: ReaderPage {
 
     @discardableResult func go(to locator: Locator) async -> Bool {
         sent.append(locator)
-        if landsAtOnce { currentLocation = locator; return true }
+        if stays { return true }
+        if landsAtOnce {
+            if namesLate { shown = locator } else { currentLocation = locator }
+            return true
+        }
         return await withCheckedContinuation { held.append($0) }
     }
     func go(his locator: Locator, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
         await go(to: locator) ? .taken : .refused
     }
     func go(to link: ReadiumShared.Link) async {}
+    /// Later sends are taken, and the page stays where it is.
+    var stays = false
+    /// A send shows its page at once, and Readium names the page before it until `name`.
+    var namesLate = false
+    private(set) var shown: Locator?
+    func name() { (currentLocation, shown) = (shown ?? currentLocation, nil) }
     /// Later sends land at once, with no `land`.
     var landsAtOnce = false
     func go(his link: ReadiumShared.Link, path: RefusedJumpCounts.Path, limit: Duration) async -> RefusedJumps.Outcome {
@@ -70,7 +80,7 @@ private final class HeldJumpPage: ReaderPage {
     /// The number first: words are found on a page by their opening ones, so two pages opening alike pass for one.
     private func words(_ here: Locator) -> String { "\(here.locations.progression ?? -1) is where these words are in \(here.href.string)" }
     func visibleRange() async -> VisibleRange? {
-        guard let here = currentLocation else { return nil }
+        guard let here = shown ?? currentLocation else { return nil }
         let start = here.locations.progression ?? 0
         return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: words(here))
     }
@@ -90,13 +100,16 @@ private final class HeldJumpPage: ReaderPage {
     func answerWords() { holdWords = false; wordsHeld.forEach { $0.resume() }; wordsHeld = [] }
     /// The words of one held read, by the order they were asked for in.
     func answer(_ read: Int) { wordsHeld.remove(at: read).resume() }
+    /// A page with no words to read, such as a picture's.
+    var wordless = false
     /// A held read's words are those of the page as it was asked, not as it is answered.
     var readsAsAsked = false
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         wordReads += 1
+        if wordless { return nil }
         let asked = currentLocation
         if holdWords { await withCheckedContinuation { wordsHeld.append($0) } }
-        guard let named = readsAsAsked ? asked : currentLocation else { return nil }
+        guard let named = readsAsAsked ? asked : shown ?? currentLocation else { return nil }
         let here = named.copy(locations: { $0.progression = self.firstWords ?? $0.progression })
         return (ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: words(here)),
                 here.copy(text: { $0 = Locator.Text(highlight: self.words(here)) }))
@@ -227,6 +240,113 @@ private final class HeldJumpPage: ReaderPage {
         let putsBack = startRestore(model)
         #expect(putsBack?.href == target.href.string, "the second layout change puts back \(putsBack?.href ?? "nothing")")
         #expect(putsBack?.progression == target.locations.progression)
+    }
+
+    nonisolated enum Named: String, CaseIterable { case duringTheLayout, afterIt }
+    /// A refused Contents entry is sent again, so it has no case of its own.
+    nonisolated enum InHisChapter: String, CaseIterable { case placeLands, placeRefused, linkLands, linkRefused, linkNamedFirst, entryLands }
+    /// A jump within his chapter, still out as he turns the iPad: the layout names the page he is leaving, at its new
+    /// boundary, and that is never the jump's place (anyhoo#1502). Landed, its own page is saved; refused, his words are.
+    @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, InHisChapter.allCases)
+    func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, _ kind: InHisChapter) async throws {
+        let lands = kind != .placeRefused && kind != .linkRefused
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let here = try #require(page.currentLocation)
+        let at = try #require(here.locations.progression)
+        // Off his boundary, so the opening is known to be kept with its words.
+        await model.captureAnchor()
+        let before = savedPlace(app)
+        let to = at > 0.5 ? at - 0.4 : at + 0.4
+        let target = here.copy(locations: { $0.progression = to; $0.position = nil })
+        let boundary = here.copy(locations: { $0.progression = max(0, at - 0.01); $0.position = nil })
+        // Reports past the time in which any report is the layout's.
+        model.reflowReportWindow = 0
+        page.element = to
+        // The link's name isn't in the file, so only the screen tells how much of it a page holds.
+        page.screen = ScreenNow(path: here.href.string, scrollLeft: boundary.locations.progression! * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+        let link = ReadiumShared.Link(href: "\(here.href.string)#partway", mediaType: .xhtml)
+        let jump = Task {
+            switch kind {
+            case .placeLands, .placeRefused: await model.go(to: target, rememberBack: true)
+            case .linkLands, .linkRefused, .linkNamedFirst: await model.follow(link)
+            case .entryLands: await model.go(to: TOCEntry(id: 902, title: "Partway", level: 0, link: link, progression: 0.4))
+            }
+        }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the jump is out")
+        page.landsAtOnce = true
+        beginReflow(model)
+        page.currentLocation = boundary
+        if named == .duringTheLayout { await model.locationDidChange(boundary) }
+        _ = startRestore(model)
+        if named == .afterIt { await model.locationDidChange(boundary) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(savedPlace(app)?.locations.progression == before?.locations.progression, "the page he is leaving was saved with the jump still out")
+        if lands {
+            page.screen = ScreenNow(path: here.href.string, scrollLeft: to * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+            if kind == .linkNamedFirst {
+                // The link's page is up and named, and its go may never return: nothing else would save it.
+                page.currentLocation = target
+                await model.locationDidChange(target)
+                try await until { savedPlace(app)?.locations.progression == to }
+                #expect(savedPlace(app)?.locations.progression == to, "the link's own page wasn't saved with its go still out")
+            }
+            page.land(naming: target)
+            await model.locationDidChange(target)
+        } else {
+            page.refuse()
+        }
+        await jump.value
+        if lands { try await until { savedPlace(app)?.locations.progression == to } }
+        try await Task.sleep(for: .milliseconds(600))
+        let saved = savedPlace(app)
+        if lands {
+            #expect(saved?.locations.progression == to, "the page he left was saved as the jump's: \(saved?.locations.progression ?? -1), left \(at), asked for \(to)")
+        } else {
+            #expect(saved?.locations.progression == before?.locations.progression && saved?.text.highlight == before?.text.highlight,
+                    "a refused jump changed his place from \(before?.locations.progression ?? -1) to \(saved?.locations.progression ?? -1)")
+        }
+    }
+
+    /// Readium still names a page he has left as he follows a link, and the link goes to just before that page: the link's
+    /// own page is saved, not taken for the page he left (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkFromAPageReadiumHasntNamedYetIsSavedOnItsOwnPage(overtakes: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        let named = try #require(page.currentLocation)
+        let at = try #require(named.locations.progression)
+        try #require(at > 0.01, "setup: a page before the one Readium names")
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        func show(_ at: Double) { page.screen = ScreenNow(path: named.href.string, scrollLeft: at * 10_000, scrollWidth: 10_000, viewportWidth: 300) }
+        var first: Task<Void, Never>?
+        if overtakes {
+            // A jump to another chapter from that page, while it was still on screen, hasn't come back.
+            show(at)
+            let other = try #require(model.publication.readingOrder.last { !ContentsIndex.sameResource($0.url().string, named.href.string) })
+            first = Task { await model.follow(other) }
+            try await until { page.out == 1 }
+            await model.locationDidChange(named)
+        }
+        show(at > 0.5 ? at - 0.4 : at + 0.4)
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(named.href.string)#partway", mediaType: .xhtml)) }
+        let out = overtakes ? 2 : 1
+        try await until { page.out == out }
+        try #require(page.out == out, "setup: the link is out")
+        page.landsAtOnce = true
+        beginReflow(model)
+        _ = startRestore(model)
+        let its = named.copy(locations: { $0.progression = at - 0.01; $0.position = nil })
+        show(at - 0.01)
+        page.currentLocation = its
+        await model.locationDidChange(its)
+        try await until { savedPlace(app)?.locations.progression == at - 0.01 }
+        #expect(savedPlace(app)?.locations.progression == at - 0.01, "the link's page was taken for the page he left")
+        if overtakes { page.refuse() }
+        page.land(naming: its)
+        await first?.value
+        await jump.value
     }
 
     /// The layout's own report of the page he is leaving, after the restore gave way and with the jump still out: it is
@@ -696,6 +816,219 @@ private final class HeldJumpPage: ReaderPage {
         try await until { page.elementReads > 0 }
         for _ in 0..<20 { await Task.yield() }
         #expect(startRestore(model)?.progression == 0.2, "folding doesn't show the heading")
+    }
+
+    nonisolated enum Found: String, CaseIterable {
+        case onAnotherPage, namedLate, beforeItsWordsAreTaken, asTheLinkEnds, oldWordsReadLast, thenSwipedOff
+        case swipedOffBeforeItsSave, swipedIntoALoadingChapter, swipedToTheNextTwoPages, swipedAndFoldedAtOnce, onAPageWithNoWords, whileThePageLeftAnswers
+        case onThePageShown, afterHisTurn, afterATap, tooLate
+        var isSwipedOffFirst: Bool { [.swipedOffBeforeItsSave, .swipedIntoALoadingChapter, .swipedToTheNextTwoPages, .swipedAndFoldedAtOnce].contains(self) }
+        var isGoneTo: Bool { ![.onThePageShown, .afterHisTurn, .afterATap, .tooLate].contains(self) }
+    }
+    /// He folds before the link's chapter can say where its heading is, and it can only once the restore has given way: the
+    /// page goes on to the heading and is saved there, but not if it shows it already, once he has turned the page or tapped
+    /// it, or so late that he is reading (anyhoo#1543).
+    @Test(.timeLimit(.minutes(1)), arguments: Found.allCases) func aLinksHeadingFoundOnlyAfterTheFoldIsGoneTo(_ found: Found) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        model.lateHeadingLimit = found == .tooLate ? .zero : .seconds(30)
+        if found == .thenSwipedOff || found.isSwipedOffFirst {
+            model.setPreferences { $0.pageTurn = .slide }
+            model.reflowReportWindow = 0
+        }
+        let (entry, file) = try await entry(model, page)
+        page.showsTwoPages = true
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        try await until { model.hisJumpsBack == 1 }
+        page.showsTwoPages = false
+        beginReflow(model)
+        if found == .beforeItsWordsAreTaken || found == .swipedAndFoldedAtOnce {
+            await jump.value
+            page.holdWords = true
+        }
+        try #require(startRestore(model) == nil, "setup: the restore knew the heading's place")
+        (page.landsAtOnce, page.namesLate) = (true, found == .namedLate)
+        let sent = page.sent.count
+        switch found {
+        case .asTheLinkEnds, .oldWordsReadLast:
+            // The link itself is still looking, and then its page's words are slow to be read.
+            let reads = page.elementReads
+            try await until { page.elementReads > reads + 1 }
+            (page.holdWords, page.readsAsAsked) = (true, true)
+            page.element = 0.2
+            try await until { !page.wordsHeld.isEmpty }
+            if found == .oldWordsReadLast { page.holdWords = false }
+            try await until { page.sent.count > sent }
+            #expect(page.sent.count > sent, "the page waited for its words before it went")
+            if found == .oldWordsReadLast {
+                try await until { savedPlace(app)?.locations.progression == 0.2 }
+                try #require(!page.wordsHeld.isEmpty, "setup: no read of the page before was still out")
+            }
+            page.answerWords()
+            await jump.value
+        case .beforeItsWordsAreTaken:
+            page.element = 0.2
+            try await until { page.sent.count > sent }
+            page.answerWords()
+        case .swipedAndFoldedAtOnce:
+            // No words are taken before the heading is found: the link's jump is still the one a fold would go to.
+            break
+        default:
+            await jump.value
+            await model.captureAnchor()
+            try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the fold left him on weren't taken")
+        }
+        if found == .afterHisTurn {
+            page.currentLocation = file.copy(locations: { $0.progression = 0.1 })
+            model.userTurnedPage()
+            await model.turnLook?.value
+        } else if found == .afterATap {
+            // The tap for the controls, up and down again, clears its touch.
+            model.noteInteraction()
+            model.controlsTapped(visible: true)
+            model.controlsTapped(visible: false)
+        }
+        if found == .whileThePageLeftAnswers {
+            // Readium names the link's file, and the one before still answers, with an element of the same name.
+            (page.leftPageAnswers, page.element) = (true, 0.3)
+            await model.captureAnchor()
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(page.sent.count == sent, "the page went to where the heading is in another chapter")
+            page.leftPageAnswers = false
+        }
+        page.wordless = found == .onAPageWithNoWords
+        page.element = found == .onThePageShown ? 0.06 : 0.2
+        guard found.isGoneTo else {
+            // Words taken start the search again.
+            await model.captureAnchor()
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(page.sent.count == sent, "the page moved under him")
+            return
+        }
+        if found == .thenSwipedOff {
+            page.holdWords = true
+            try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
+            try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
+            var writing = false, holds = true
+            model.placeWriteWait = {
+                writing = true
+                while holds { try? await Task.sleep(for: .milliseconds(10)) }
+            }
+            page.screen = ScreenNow(path: file.href.string, scrollLeft: 200, scrollWidth: 1000, viewportWidth: 100)
+            model.noteInteraction()
+            model.noteDrag()
+            page.answerWords()
+            try await until { writing }
+            try #require(writing, "setup: the heading's page wasn't being saved")
+            // Readium reports his swipe during that save.
+            page.currentLocation = file.copy(locations: { $0.progression = 0.25 })
+            let swipe = Task { await model.locationDidChange(file.copy(locations: { $0.progression = 0.25 })) }
+            try await Task.sleep(for: .milliseconds(100))
+            holds = false
+            await swipe.value
+            try await until { savedPlace(app)?.locations.progression == 0.25 }
+            #expect(savedPlace(app)?.locations.progression == 0.25, "the page he swiped to wasn't saved")
+            return
+        }
+        if found.isSwipedOffFirst {
+            page.holdWords = true
+            try await until { page.currentLocation?.locations.progression == 0.2 && !page.wordsHeld.isEmpty }
+            try #require(!page.wordsHeld.isEmpty, "setup: the heading's page wasn't being read")
+            // The words of the page the fold left him on can be the ones out so far.
+            if found == .swipedAndFoldedAtOnce { try await Task.sleep(for: .milliseconds(200)) }
+            // The screen is on the next page, or can't be read as a chapter loads, and Readium hasn't said so yet.
+            page.screen = found == .swipedIntoALoadingChapter ? nil : ScreenNow(path: file.href.string, scrollLeft: 300, scrollWidth: 1000, viewportWidth: 100)
+            model.noteInteraction()
+            model.noteDrag()
+            if found == .swipedToTheNextTwoPages || found == .swipedAndFoldedAtOnce {
+                // Its words are the ones read.
+                page.showsTwoPages = true
+                page.currentLocation = file.copy(locations: { $0.progression = 0.3 })
+            }
+            page.answerWords()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(savedPlace(app)?.locations.progression != 0.2, "the page he had swiped off was saved")
+            if found == .swipedAndFoldedAtOnce {
+                try await until { model.keeper.anchor?.progression == 0.3 }
+                try #require(model.keeper.anchor?.progression == 0.3, "setup: the words of the page he swiped to weren't taken")
+                // Before Readium's report, and before the wait for a swipe that springs back is over.
+                page.showsTwoPages = false
+                beginReflow(model)
+                #expect(startRestore(model)?.progression == 0.3, "the fold took him back to the heading he had swiped off")
+                return
+            }
+            page.currentLocation = file.copy(locations: { $0.progression = 0.3 })
+            await model.locationDidChange(file.copy(locations: { $0.progression = 0.3 }))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(savedPlace(app)?.locations.progression == 0.3, "the page he swiped to wasn't saved")
+            // Past the wait for a swipe that springs back.
+            try await Task.sleep(for: .seconds(2))
+            page.showsTwoPages = false
+            beginReflow(model)
+            #expect(startRestore(model)?.progression == 0.3, "the fold took him back to the heading he had swiped off")
+            return
+        }
+        if found == .namedLate {
+            try await until { page.shown != nil }
+            try await Task.sleep(for: .milliseconds(200))
+            page.name()
+        }
+        try await until { savedPlace(app)?.locations.progression == 0.2 }
+        #expect(page.sent.last?.locations.progression == 0.2, "the page stayed before the heading")
+        #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't saved")
+        #expect(model.keeper.anchor?.progression == 0.2, "the next layout change would put back the page before the heading")
+        if found == .onAPageWithNoWords {
+            // With words, its place in the book is the page's own, and this page's places have none.
+            let kept = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+            #expect(kept.totalProgression > 0, "the book was saved as at its start")
+        }
+    }
+
+    nonisolated enum NeverShown: String, CaseIterable { case sentButStayed, foundTooLateOnTwoPages, foundUnderTheNextLayout }
+    /// The page never showed the heading, so no later layout change takes him there (anyhoo#1543).
+    @Test(.timeLimit(.minutes(1)), arguments: NeverShown.allCases) func aHeadingThePageNeverShowedIsNotWhereTheNextFoldGoes(_ how: NeverShown) async throws {
+        let (model, page, _) = try await open()
+        defer { model.close() }
+        let tooLate = how == .foundTooLateOnTwoPages, underTheNext = how == .foundUnderTheNextLayout
+        model.lateHeadingLimit = tooLate ? .zero : .seconds(30)
+        let (entry, file) = try await entry(model, page)
+        page.showsTwoPages = tooLate
+        let jump = Task { await model.follow(entry.link) }
+        try await until { page.out == 1 }
+        page.land(naming: file)
+        try await until { model.hisJumpsBack == 1 }
+        beginReflow(model)
+        try #require(startRestore(model) == nil, "setup: the restore knew the heading's place")
+        if underTheNext {
+            // The words of the page it left him on are still being read as the next layout change begins.
+            page.holdWords = true
+            for _ in 0..<3 where page.wordsHeld.isEmpty { try await until { !page.wordsHeld.isEmpty } }
+            try #require(!page.wordsHeld.isEmpty, "setup: the page's words weren't being read")
+            beginReflow(model)
+            let reads = page.elementReads
+            page.element = 0.2
+            try await until { page.elementReads > reads + 1 }
+            try #require(page.elementReads > reads + 1, "setup: the heading wasn't looked for")
+            model.noteInteraction()
+            #expect(startRestore(model)?.progression != 0.2, "the restore took him to a heading he never saw")
+            page.answerWords()
+            return await jump.value
+        }
+        await jump.value
+        await model.captureAnchor()
+        try #require(model.keeper.anchor?.progression == 0.05, "setup: the words of the page the layout left him on weren't taken")
+        page.stays = true
+        let sent = page.sent.count, reads = page.elementReads
+        page.element = 0.2
+        try await until { tooLate ? page.elementReads > reads + 1 : page.sent.count > sent }
+        try #require(tooLate ? page.elementReads > reads + 1 : page.sent.count > sent, "setup: the heading wasn't found")
+        if !tooLate { model.noteInteraction() }
+        try await Task.sleep(for: .milliseconds(600))
+        page.showsTwoPages = false
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.05, "the fold took him to a heading he never saw")
     }
 
     nonisolated enum Since: String, CaseIterable { case stillTwoPages, turned }
@@ -1813,6 +2146,163 @@ private final class HeldJumpPage: ReaderPage {
         #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)), "his anchor, at \(kept.progression), is off the page he ends on")
     }
 
+    /// anyhoo#1636: the old layout's offset, carried over, left the page between two spreads with the heading on it. The
+    /// restore took that for his place, and Readium then moved the page to the spread before. The page is put there each
+    /// time a restore judges it, so he must still end on a whole page with the heading on it. Put `ahead` of the heading's
+    /// page, its first move off there is put back for 300 ms, as WebKit does with a page scrolled twice in a row: seen
+    /// still between the pages, the heading was taken for his page's, and he ended on the page before (run 52515230044).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [[upright, narrow], [narrow, upright]], [true, false])
+    func aPageBetweenTwoPagesIsNotHisPlace(sizes: [CGSize], ahead: Bool) async throws {
+        struct Put: Decodable { var x: Double; var heading: Double; var v: Double }
+        let rig = try await LastResortHostTests.rig("jump-between-\(Int(sizes[0].width))-\(Int(sizes[1].width))-\(ahead)")
+        let model = rig.model, host = rig.host
+        defer { host.beforeRestoreJudgesForTest = nil; model.close(); rig.window.isHidden = true }
+        func turn(to size: CGSize) {
+            model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+            rig.window.frame = CGRect(origin: .zero, size: size)
+            rig.window.rootViewController?.view.frame = rig.window.bounds
+            host.view.frame = rig.window.bounds
+            rig.window.layoutIfNeeded()
+        }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        if sizes[0] != Self.upright { turn(to: sizes[0]); try await settled() }
+        var turned = false, puts: [Put] = []
+        host.beforeRestoreJudgesForTest = {
+            let script = """
+            (function () {
+              const h = document.getElementById("pgepubid00295"), se = document.scrollingElement, v = se.clientWidth;
+              if (!h || !v) { return null; }
+              const heading = h.getBoundingClientRect().left + se.scrollLeft;
+              delete se.scrollLeft;
+              se.scrollLeft = Math.floor((heading + 1) / v) * v + v * \(ahead ? -0.1 : 0.04);
+              if (\(ahead)) {
+                const at = se.scrollLeft, own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft");
+                let putBack = false;
+                Object.defineProperty(se, "scrollLeft", {
+                  configurable: true,
+                  get: function () { return own.get.call(this); },
+                  set: function (x) {
+                    const between = own.get.call(this) === at;
+                    own.set.call(this, x);
+                    if (putBack || !between) { return; }
+                    putBack = true;
+                    own.set.call(this, at);
+                    setTimeout(() => { if (own.get.call(this) === at) { own.set.call(this, x); } }, 300);
+                  },
+                });
+              }
+              return JSON.stringify({ x: se.scrollLeft, heading: heading, v: v });
+            })()
+            """
+            guard turned, let json = try? await host.navigator.answer(script) as? String,
+                  let put = try? JSONDecoder().decode(Put.self, from: Data(json.utf8)) else { return }
+            print("JUMPREFLOW put between two pages, at \(put.x) of pages \(put.v) wide, the heading at \(put.heading)")
+            puts.append(put)
+        }
+        model.jumpBackForTest = { _ in
+            guard !turned else { return }
+            turned = true
+            turn(to: sizes[1])
+        }
+        await model.go(to: rig.entry)
+        try #require(turned, "setup: the page turned during the landing")
+        try await settled()
+        let put = try #require(puts.last, "setup: a restore judged the page between two pages")
+        try #require(put.heading >= put.x && put.heading < put.x + put.v, "setup: the heading was on the page between two pages")
+        try #require(abs(put.x - (put.x / put.v).rounded() * put.v) > 10, "setup: the page was between two pages")
+        try await expectHeadingOnPage(host)
+        let now = try #require(host.screenNow())
+        let offset = abs(now.scrollLeft), page = (offset / now.viewportWidth).rounded() * now.viewportWidth
+        #expect(abs(offset - page) <= 2, "he ended between two pages, at \(offset) pt of pages \(now.viewportWidth) pt wide")
+    }
+
+    /// The page's script still sees the next page as his words are read, for two reads or for every one, and the page
+    /// then turns: the words held are never the next page's, and he stays on the chapter's heading (anyhoo#1584). When it
+    /// is the scroll view that is behind, as after a Cloud landing, the script's words are taken (gatefold#793), unless the
+    /// page `moves` as the read waits for it: then they are read again on the page it moved to.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [(2, false, false), (1000, false, false), (1000, true, false), (1, true, true)])
+    func wordsReadWhileTheScriptIsBehindTheScreenAreNotHis(lateReads: Int, screenBehind: Bool, moves: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("jump-late-script-\(lateReads)-\(screenBehind)-\(moves)")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        try await expectHeadingOnPage(host)
+        let sized = await host.screenWhenSized(within: .seconds(5))
+        try #require(sized != nil, "setup: the screen can be read")
+        _ = try await host.navigator.answer(ReaderJS.install)
+        let set = try await host.navigator.answer("""
+        (function () {
+          const g = window.gatefold, se = document.scrollingElement, anchor = g.anchor, geometry = g.geometry;
+          let left = \(lateReads), late = false, behind = true;
+          window.lateReads = 0;
+          if (\(screenBehind)) {
+            Object.defineProperty(window, "scrollX", { configurable: true, get: function () { return se.scrollLeft + (behind ? window.innerWidth : 0); } });
+          }
+          function onTheNextPage(read) {
+            const x = se.scrollLeft;
+            se.scrollLeft = x + window.innerWidth;
+            try { return read(); } finally { se.scrollLeft = x; }
+          }
+          g.anchor = function (fx, ids) {
+            if (left <= 0) { return anchor.call(g, fx, ids); }
+            left -= 1; late = true; window.lateReads += 1;
+            return onTheNextPage(function () { return anchor.call(g, fx, ids); });
+          };
+          g.geometry = function () {
+            if (!late) { return geometry.call(g); }
+            late = false;
+            if (\(moves)) { setTimeout(function () { behind = false; se.scrollLeft += 2 * window.innerWidth; }, 100); }
+            return onTheNextPage(function () { return geometry.call(g); });
+          };
+          return true;
+        })()
+        """) as? Bool
+        try #require(set == true, "setup: the page's script answers from the next page")
+        let taken = moves ? await host.currentAnchor()?.0 : await model.captureAnchor()
+        let late = try await host.navigator.answer("window.lateReads") as? Int
+        try #require((late ?? 0) > 0, "setup: his words were read while the script was behind")
+        if moves {
+            let range = await host.pageRange(), shown = try #require(range), read = try #require(taken)
+            #expect(shown.contains(ReadingAnchor(href: read.href, progression: read.progression, text: nil)),
+                    "the words of a page he left as they were read were kept: \(read.progression), off the page on screen (\(shown.start)..\(shown.end))")
+            return
+        }
+        if screenBehind {
+            #expect(taken?.text != nil, "the words of a page whose scroll view is behind were refused")
+            #expect((late ?? 8) < 8, "they were read \(late ?? -1) times, as often as a page that never answers")
+            return
+        }
+        #expect((taken == nil) == (lateReads > 2), "words are taken once the script catches up, and never before")
+        let range = await host.pageRange(), shown = try #require(range), kept = try #require(model.keeper.anchor)
+        print("JUMPREFLOW late script \(lateReads): \(late ?? -1) late reads, anchor \(kept.progression), page \(shown.start)..\(shown.end)")
+        #expect(shown.contains(ReadingAnchor(href: kept.href, progression: kept.progression, text: nil)),
+                "his anchor, at \(kept.progression), is off the page on screen (\(shown.start)..\(shown.end))")
+        let size = CGSize(width: 1180, height: 560)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: size)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: size)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        try await settled()
+        // By its words, not its element: the restore puts a column break inside the heading to start the left page with
+        // his words, and the element's own box then begins on the page before.
+        let words = await host.progression(of: "CHAPTER XXXVII."), after = await host.pageRange()
+        let at = try #require(words, "the heading's words were found in the file on screen"), end = try #require(after)
+        print("JUMPREFLOW late script \(lateReads): after the turn the heading's words at \(at), page \(end.start)..\(end.end)")
+        #expect(end.contains(ReadingAnchor(href: end.href, progression: at, text: nil)),
+                "the chapter's heading, its words at \(at), is off the page on screen (\(end.start)..\(end.end))")
+    }
+
     /// A place in the chapter's text: its words, and where they start among the chapter's letters, which no layout changes.
     private struct Marked: Decodable { var at: Int; var words: String; var after: String?; var kind: String }
     /// Where a place is as laid out now, the page on screen, and one page's (or spread's) share of the chapter.
@@ -1937,6 +2427,62 @@ private final class HeldJumpPage: ReaderPage {
         print("JUMPWORDS total: \(missed) of \(tried) ended off his words' page, and \(undecided) with bare words also near by; by its number alone \(byNumber); further than that number \(worse)")
         #expect(missed == 0, "\(missed) of \(tried) turns ended off the page with the words he jumped to")
         #expect(worse == 0, "\(worse) of \(tried) ended further from his words than the number would have")
+    }
+
+    /// anyhoo#1601: the turn to two pages starts the left page at the chapter's title, by a column break inside its heading,
+    /// and the chapter picked again, in Contents or by a link, opened the pages before its title.
+    @Test(.timeLimit(.minutes(4)), .noPageCount)
+    func aChapterPickedAgainAfterATurnShowsItsTitle() async throws {
+        let rig = try await LastResortHostTests.rig("jump-again-after-turn")
+        let model = rig.model, host = rig.host
+        defer { model.close(); rig.window.isHidden = true }
+        func settled() async throws {
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+            try await Task.sleep(for: .seconds(3))
+            _ = await Self.waitFor(30) { model.keeper.reflowing == nil && !host.isLoadingChapter }
+        }
+        func expectTitleOnPage(_ when: String) async throws {
+            let words = await host.progression(of: "CHAPTER XXXVII."), range = await host.pageRange()
+            let at = try #require(words), shown = try #require(range)
+            print("JUMPREFLOW again: \(when), the title at \(at), page \(shown.start)..\(shown.end)")
+            #expect(shown.contains(ReadingAnchor(href: shown.href, progression: at, text: nil)),
+                    "\(when), the title, at \(at), is off the page on screen (\(shown.start)..\(shown.end))")
+        }
+        await model.go(to: rig.entry)
+        try await settled()
+        // How far down its column the title falls differs from device to device, and it gets a break only when it is more
+        // than two lines down. On two pages it follows six lines here, so every device gives it one.
+        let lines = """
+        (function(){
+          const heading = document.getElementById("pgepubid00295"), style = document.createElement("style"), above = document.createElement("p");
+          style.textContent = "#lines-above{display:none} @media (min-width:1000px){#lines-above{display:block;break-before:column}"
+            + " #pgepubid00295{break-before:auto!important;page-break-before:auto!important}}";
+          above.id = "lines-above";
+          above.innerHTML = Array(6).fill("The chapter before.").join("<br/>");
+          document.head.append(style);
+          heading.before(above);
+          return true;
+        })()
+        """
+        let added = try await host.navigator.answer(lines) as? Bool
+        try #require(added == true, "setup: six lines go above the title")
+        _ = await model.captureAnchor()
+        let spread = CGSize(width: 1180, height: 560)
+        model.updateLayout(ReaderLayoutResolver.resolve(LayoutInput(containerSize: spread)), reason: .rotation)
+        rig.window.frame = CGRect(origin: .zero, size: spread)
+        rig.window.rootViewController?.view.frame = rig.window.bounds
+        host.view.frame = rig.window.bounds
+        rig.window.layoutIfNeeded()
+        try await settled()
+        let broken = try await host.navigator.answer("!!document.getElementById('gatefold-pin')") as? Bool
+        try #require(broken == true, "setup: a column break starts the left page at the title")
+        try await expectTitleOnPage("after the turn")
+        await model.go(to: rig.entry)
+        try await settled()
+        try await expectTitleOnPage("picked again in Contents")
+        await model.follow(rig.entry.link)
+        try await settled()
+        try await expectTitleOnPage("picked again by a link")
     }
 
     nonisolated enum Way: String { case contents, link, search, highlight }

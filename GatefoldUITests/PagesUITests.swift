@@ -29,12 +29,6 @@ final class PagesUITests: XCTestCase {
                             "-GatefoldOfferFoldSeconds", "0"]
         let book = "gutenberg-pride-and-prejudice"
 
-        // What people open Anyhoo to do, a page at a time, so the review can count the taps.
-        launch(shelf)
-        save("Main job 1: The shelf", once: "library.grid")
-        el("book.\(book)").tap()
-        save("Main job 2: Reading", once: "reader.page")
-
         launch(base)
         save("First run 1: Welcome", once: "welcome.signIn")
         el("welcome.signIn").tap()
@@ -48,6 +42,13 @@ final class PagesUITests: XCTestCase {
         }
         launch(shelf + ["-GatefoldOpenBook", book, "-GatefoldShowEnd", "YES"])
         save("The end of a book", once: "endLeaf")
+
+        // What people open Anyhoo to do, a page at a time, so the review can count the taps. Last, because the review
+        // then goes back to the shelf from where this ends and looks at it again.
+        launch(shelf)
+        save("Main job 1: The shelf", once: "library.grid")
+        el("book.\(book)").tap()
+        save("Main job 2: Reading", once: "reader.page")
     }
 
     private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }

@@ -206,6 +206,9 @@ public struct ChapterLoads<ID: Hashable & Sendable>: Sendable {
                      serve: load.state.serve)
     }
 
+    /// Load `id`'s page was shown where it stands (`shownAsItStands`).
+    public func wasShownAsItStands(_ id: ID) -> Bool { shown.contains(id) }
+
     /// The book closed at `ms`: every load still under way that stood still is told taken down.
     public mutating func end(ms: Int) -> [Event] {
         defer { watched = [:]; lastLook = nil }

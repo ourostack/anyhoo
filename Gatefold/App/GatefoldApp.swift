@@ -438,6 +438,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var covers
     @State private var reader: ReaderModel?
+    /// UI tests only: the reader has been asked for and isn't given to UIKit yet (`LaunchOptions.reopenStall`).
+    @State private var readerHeldBack = false
     @State private var opening = false
     /// The books most likely to be opened next (Reading Now's first few), already open behind the shelf.
     @State private var warm: [ReaderModel] = []
@@ -584,8 +586,22 @@ struct RootView: View {
             if let tour = LaunchOptions.openTour { await openTour(tour) }
         }
         .onChange(of: reader == nil, initial: true) { _, none in app.readerShowing = !none }
-        .fullScreenCover(item: $reader) { model in
+        .fullScreenCover(item: readerHeldBack ? .constant(nil) : $reader) { model in
             ReaderScreen(model: model) { closeReader(model) }
+            .background {
+                if let cover = model.reopenCover { ReopenCoverUp(cover: cover).ignoresSafeArea() }
+            }
+            // UI tests only: how far the reopened reader was drawn from its place as it came up.
+            .overlay(alignment: .topLeading) {
+                if LaunchOptions.isUITest, let moved = model.reopenCover?.moved {
+                    Text("moved")
+                        .font(.system(size: 1))
+                        .opacity(0.01)
+                        .accessibilityIdentifier("reader.reopenMoved")
+                        .accessibilityValue("\(moved.points) points in \(moved.frames) frames")
+                        .allowsHitTesting(false)
+                }
+            }
             // Zooms from its cover when the shelf shows it, except when reopening onto his page's picture: a zoom
             // there drew a shrunken second copy of the page over the picture for a few frames. Decided once per
             // reader: switching it when the picture went rebuilt the reader and blanked its page.
@@ -852,13 +868,20 @@ struct RootView: View {
                     model.reopenAdapted = reopenPicture?.adapted ?? false
                     // A transaction without animation still slid the cover up over the picture: UIKit
                     // presents it, so UIKit's animations are held off until it is up.
+                    let cover = ReopenCover()
+                    model.reopenCover = cover
                     var still = Transaction()
                     still.disablesAnimations = true
-                    UIView.setAnimationsEnabled(false)
+                    cover.hold()
+                    readerHeldBack = LaunchOptions.reopenStall != nil
                     withTransaction(still) { reader = model }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(100))
-                        UIView.setAnimationsEnabled(true)
+                    if let stall = LaunchOptions.reopenStall {
+                        Task {
+                            await ReopenCover.stall(stall)
+                            // Not in `still`: UIKit slid the reader up although it was asked for in that, and a test
+                            // that hands it over in that never slides, whatever the hold does.
+                            readerHeldBack = false
+                        }
                     }
                 } else {
                     model.zoomsFromCover = app.zoomsFromCover(book.id)
