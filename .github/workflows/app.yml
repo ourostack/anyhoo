@@ -2255,7 +2255,8 @@ jobs:
     permissions:
       contents: read
       actions: write
-    # `launch` is true when the job gave its Mac back to a build still queued for one, when the tests failed before any
+    # `launch` is true when the job gave its Mac back to a build still queued for one, when its simulator never got
+    # ready, when the tests failed before any
     # test started, for a reason in the machine, or when our own stop
     # ended them at the step's time limit with no test failed: `unit-retry` then runs the same steps once more on a
     # fresh runner.
@@ -2367,11 +2368,15 @@ jobs:
       # Any test that failed or crashed keeps the failure the tests', never retried.
       - name: Did the tests fail, or only never start or run out of time? (those run once more, on a fresh runner)
         id: launch
-        if: failure() && (steps.tests.outcome == 'failure' || env.BUILD_QUEUED == 'true')
+        if: failure() && (steps.tests.outcome == 'failure' || steps.booted.outcome == 'failure' || env.BUILD_QUEUED == 'true')
+        env:
+          BOOTED: ${{ steps.booted.outcome }}
         run: |
           # This job gave its Mac back to a build still queued for one (await-build). Pull request run 52214982768 held a
           # Mac for 36 min that way, went red, and nothing ran its tests again.
           if [ "${BUILD_QUEUED:-}" = true ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # The simulator never got ready, so the tests were skipped; that step said why (#1674).
+          if [ "$BOOTED" = failure ]; then echo "launch=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if why=$(python3 -I scripts/ci-bootstrap.py why "$RUNNER_TEMP/unit.log"); then
             echo "launch=true" >> "$GITHUB_OUTPUT"
             echo "::error title=The runner, not the app::No test started: $why. No app code ran; rerun it on a fresh runner (gatefold#135)."
