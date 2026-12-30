@@ -332,6 +332,8 @@ import WebKit
         func inFront() -> WKWebView? { ReaderHostController.webViewOnScreen(in: page.view) }
         func loading() -> Bool { host.showsLoadingSign && page.spreadLoads.contains { $0.webView === inFront() && !$0.isLoaded } }
         let cover = inFront()
+        func frontID() -> Int? { page.spreadLoads.first { $0.webView === inFront() }?.id }
+        let coverID = frontID()
         BookOpener.holdStylesheets()
         var guardEnds = ContinuousClock.now + .seconds(60)
         while inFront() === cover || !loading() || page.isNavigating || host.isTurningForTest, ContinuousClock.now < guardEnds {
@@ -339,6 +341,7 @@ import WebKit
             try await Task.sleep(for: .milliseconds(50))
         }
         let web = try #require(inFront(), "setup: a chapter is in front")
+        let id = try #require(frontID(), "setup: the chapter in front has a load")
         try #require(web !== cover && loading() && !page.isNavigating, "setup: the chapter after the cover is in front, still loading")
 
         _ = host.turn(forward: true)
@@ -346,17 +349,18 @@ import WebKit
         #expect(inFront() === web, "a turn went past the chapter while it loaded, to \(inFront()?.url?.lastPathComponent ?? "nothing")")
 
         web.stopLoading()
-        // WebKit has said the load failed 2.8 s after it was stopped, on CI: he asks again until it has.
+        // WebKit has said the load failed 3 to 5 s after it was stopped, on CI.
+        guardEnds = ContinuousClock.now + .seconds(30)
+        while !host.failedSpreads.contains(id), ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(host.failedSpreads.contains(id) && frontID() == id, "setup: the chapter's load never failed with it in front")
+        // Its laid-out page is wider than the screen, so Readium's own turn waited on it for good, and every turn after
+        // that was dropped as one under way (ourostack/swift-toolkit).
+        _ = host.turn(forward: true)
         guardEnds = ContinuousClock.now + .seconds(20)
-        while inFront() === web, ContinuousClock.now < guardEnds {
-            if !host.isTurningForTest { _ = host.turn(forward: true) }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        #expect(inFront() !== web, "a turn never left the chapter whose load failed")
-        // Readium's turn waits on the failed page for good, and every turn after it is dropped as one under way.
-        guardEnds = ContinuousClock.now + .seconds(5)
-        while host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        while frontID() == id || host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!host.isTurningForTest, "the turn off the chapter whose load failed never ended")
+        let next = frontID()
+        #expect(next != nil && next != id && next != coverID, "one turn on from the chapter whose load failed didn't bring another")
     }
 
     /// The page goes silent in a layout change; his jump lands on it, and he turns a page. The words there can't be taken
