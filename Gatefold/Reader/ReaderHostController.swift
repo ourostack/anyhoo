@@ -2942,9 +2942,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A turn of his that has let go and not landed counts as made: its landing is that turn, and the restore
         // puts back its page, never the one before it (gatefold#534).
         if model.keeper.reflowing == nil {
-            hisDragsReachedHisPlace()
-            // Off the glass, his swipe is over: the page it was still bringing is laid out anew.
-            if !fingerWatch.isDown { hisDrags.last?.measured = true }
+            // The reflow puts back the place he had reached, so none of the way he dragged before it counts. Off the glass,
+            // his swipe is over: the page it was still bringing is laid out anew.
+            for drag in hisDrags {
+                measure(drag)
+                drag.went = 0
+                drag.elsewhere = false
+                drag.finger = fingerWatch.at
+                drag.spent = 0
+                if !fingerWatch.isDown { drag.measured = true }
+            }
             dragMarkAtReflow = dragMark - (hisDrags.last?.measured == false && aDragIsUnderWay ? 1 : 0)
         }
         model.keeper.reflowWillBegin(reason, move: model.reflowMove())
@@ -4327,22 +4334,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return dragMark
     }
 
-    /// The page he swiped to is his place now: only what he moves from here on counts.
-    func hisSwipeWasReported() { hisDragsReachedHisPlace() }
-
-    /// Where pages turn, the words read of a page under way are those at its leading edge: it has reached the page that edge
-    /// is on, and the rest of its way is still to count.
-    private func hisDragsReachedHisPlace() {
-        for drag in hisDrags {
-            if !drag.measured { measure(drag) }
-            if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
-                drag.went -= (drag.went / page.screen + 0.05).rounded(.down) * page.screen
-            } else {
-                drag.went = 0
+    /// Asked as the page's words are about to be read, and what it answers called once they are his place: only what he moved
+    /// since they were read still counts. Where pages turn, the words read of a page under way are those at the screen's left
+    /// edge: he has reached the page that edge is on, and the rest of the swipe is still to count.
+    func hisPlaceIsBeingRead() -> (@MainActor () -> Void)? {
+        let rightToLeft = navigator.settings.readingProgression == .rtl
+        let reached = hisDrags.map { drag -> (HisDrag, Double, Bool) in
+            measure(drag)
+            guard let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere else { return (drag, drag.went, drag.elsewhere) }
+            let pages = drag.went / page.screen
+            return (drag, (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen, false)
+        }
+        return {
+            for (drag, went, elsewhere) in reached {
+                drag.went -= went
+                if elsewhere { drag.elsewhere = false }
             }
-            drag.elsewhere = false
-            drag.finger = fingerWatch.at
-            drag.spent = 0
         }
     }
 

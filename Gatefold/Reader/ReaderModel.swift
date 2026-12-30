@@ -4973,10 +4973,7 @@ final class ReaderModel {
         let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore) && !leavesTouches
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
-        if swipeReported {
-            swipesReported += 1
-            page?.hisSwipeWasReported()
-        }
+        if swipeReported { swipesReported += 1 }
         let readerMoved = (!layoutOnly && !alreadyKept) || touchedAtReport
         // The move this report was judged for. Its reads below can outlast a jump (a report of the book's
         // start, read before a launch jump, waited for the web view and resumed after the jump landed).
@@ -6349,6 +6346,7 @@ final class ReaderModel {
     func captureAnchor(ifStill: () -> Bool = { true }) async -> ReadingAnchor? {
         guard keeper.reflowing == nil, !deferAnchorWhileBareOwed() else { return nil }
         let move = moves, swipes = swipesReported, lateHeadings = lateHeadingsShown
+        let dragsReachedIt = page?.hisPlaceIsBeingRead()
         guard let (anchor, anchorLoc) = await page?.currentAnchor(), keeper.reflowing == nil,
               !deferAnchorWhileBareOwed() else { return nil }
         // Kept, the words of the page his jump left would pass for the jump's own, and the next layout change put them back.
@@ -6371,6 +6369,7 @@ final class ReaderModel {
             anchorReflow = reflowCount
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
+            dragsReachedIt?()
             if let jump = hisJump, jump.isBack {
                 let measured = jump.picked != nil && jump.place?.locations.progression != nil
                 jumpOnSpread = measured && page?.showsTwoPages == true ? jump : nil

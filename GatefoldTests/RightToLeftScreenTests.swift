@@ -91,9 +91,19 @@ import WebKit
 
 /// A one-chapter Arabic book, synthetic, written as an EPUB with nothing compressed.
 enum RightToLeftBook {
-    static func write() throws -> URL {
+    /// `numbered`: a number after every other word, so each page's words are found on that page alone.
+    static func write(numbered: Bool = false) throws -> URL {
         let words = "كان الكتاب على الطاولة قرب النافذة وكانت الصفحات تنتظر من يقرأها في هدوء المساء "
-        let chapter = (1...120).map { "<p>\($0). \(String(repeating: words, count: 4))</p>" }.joined()
+        var count = 1000
+        func sentence() -> String {
+            guard numbered else { return words }
+            return words.split(separator: " ").enumerated().map { at, word in
+                guard at.isMultiple(of: 2) else { return "\(word) " }
+                count += 1
+                return "\(word) \(count) "
+            }.joined()
+        }
+        let chapter = (1...120).map { "<p>\($0). \((1...4).map { _ in sentence() }.joined())</p>" }.joined()
         let files: [(String, String)] = [
             ("mimetype", "application/epub+zip"),
             ("META-INF/container.xml", """
