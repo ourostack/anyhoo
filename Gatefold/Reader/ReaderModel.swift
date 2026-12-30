@@ -4316,9 +4316,8 @@ final class ReaderModel {
     /// `locator` is the start of the file his newest jump is bound for, with the jump's place further in and
     /// its move not yet kept: the first of a two-step jump's reports (gatefold#450).
     private func isJumpsFileStart(_ locator: Locator) -> Bool {
-        // A fixed-layout page is whole on screen: its start is where a jump inside it lands. Back settles its own reports
-        // (`goBack`).
-        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, jump.move != backMove, recordedMoves != moves,
+        // A fixed-layout page is whole on screen: its start is where a jump inside it lands.
+        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, recordedMoves != moves,
               ContentsIndex.sameResource(locator.href.string, jump.target.href.string), (locator.locations.progression ?? 1) == 0,
               (jump.target.locations.progression ?? 0) > 0 else { return false }
         return true
@@ -4737,6 +4736,8 @@ final class ReaderModel {
             // veil let go mid-load, 5 s on CI's starved Duo, and the start came 0.3 s later): checked again once the
             // page has loaded and painted, or nothing is ever kept (SingleColumnUITests:126, run 46367440000).
             if placeCheckedForMove == jumpOnItsWay?.move { Task { await keepPlaceNeverReportedOnceLoaded() } }
+            // Should Back stop here, short of his page, this is the page he is on (`awaitedJumpEnded`).
+            if moves == backMove, awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
             return
         }
         // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
@@ -7511,8 +7512,14 @@ final class ReaderModel {
         // Refused, the page he asked from is his place, and may not be kept yet: a link's first page (#1561).
         if refused { await awaitedJumpEnded(move, went: false) }
         await captureAnchor()
+        // The page shows Back's place: Readium still naming its chapter's start is behind, and that start is never his (#1503).
+        func placeReached(_ here: Locator) -> Locator {
+            let isStart = isReflowable && ContentsIndex.sameResource(here.href.string, back.href.string)
+                && (here.locations.progression ?? 1) == 0 && (back.locations.progression ?? 0) > 0
+            return isStart ? back : here
+        }
         // No move since: it is his Back, late, and its place is kept now (its report may have come first).
-        if freed, steps == jump, !isClosed, let here = page?.currentLocation {
+        if freed, steps == jump, !isClosed, let here = page?.currentLocation.map(placeReached) {
             // Late, but there: the pill no longer says it didn't go.
             backGaveUp = false
             await locationDidChange(here, hisMove: true)
@@ -7525,9 +7532,16 @@ final class ReaderModel {
                 ? anchorLocator.flatMap { $0.href == back.href && $0.text.highlight != nil && screenShows($0) ? $0.text : nil } : nil
             await locationDidChange(words.map { text in back.copy(text: { $0 = text }) } ?? back, hisMove: true)
         }
-        // Sent more than once: the dropped try's report (the chapter's start) claimed Back's move and was
-        // kept, and the landing's own report then read as layout. His page is kept here, once.
-        else if !freed, backLanded, sends > 1, steps == jump, !isClosed, let here = page?.currentLocation { await locationDidChange(here, hisMove: true) }
+        // Sent more than once: a dropped try's report can have claimed Back's move and been kept, and the landing's own
+        // report then read as layout. His page is kept here, once.
+        else if !freed, backLanded, sends > 1, steps == jump, !isClosed, let here = page?.currentLocation.map(placeReached) {
+            await locationDidChange(here, hisMove: true)
+        }
+        // Back with only its chapter's start named: checked now, and again should that start be named only later.
+        else if !freed, backLanded, steps == jump, !isClosed {
+            placeCheckedForMove = move
+            if keeper.reflowing == nil { await keepPlaceNeverReported() }
+        }
         await awaitedJumpEnded(move)
     }
     /// The Back trip whose jump is out now (sent, not come back): only such a trip is ended by a move of his.

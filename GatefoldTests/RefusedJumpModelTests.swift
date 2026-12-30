@@ -920,6 +920,51 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         #expect(o.saved?.locations.progression == 0.4, "something from before the close took Back's place")
     }
 
+    /// When the layout changes on a slow Back (anyhoo#1503).
+    enum Turned: String, CaseIterable, Sendable { case never, onTheWay, asItLands }
+
+    /// Readium names the first page of Back's chapter while that loads, then Back's page: he is on Back's page, and the book
+    /// reopens there, also when the iPad is turned on the way or as Back lands (anyhoo#1503).
+    @Test(.timeLimit(.minutes(1)), arguments: [PageTurnStyle.curl, .slide], Turned.allCases)
+    func aSlowBacksPageIsHisPlaceOnceItsChaptersStartWasNamed(_ pageTurn: PageTurnStyle, _ turned: Turned) async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = pageTurn }
+        func turn() { o.model.keeper.reflowWillBegin(.rotation); o.model.reflowDidBegin() }
+        func turnEnds() async { o.model.reflowDidFinish(visible: await o.page.visibleRange()) }
+        let (going, held) = try await goBackSlowly(o)
+        if turned == .onTheWay { turn() }
+        let first = place(o, 0, total: 0.27)
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
+        if turned == .onTheWay { await turnEnds() }
+        if turned == .asItLands { turn() }
+        await held.open()
+        await going.value
+        await o.model.locationDidChange(o.start)
+        if turned == .asItLands { await turnEnds() }
+        for _ in 0..<50 { await Task.yield() }
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.4, "the book reopens at the start of Back's chapter")
+    }
+
+    /// Back's page is on the screen, and Readium names only its chapter's first page, before Back is done or just after.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aBackWhosePageIsNeverNamedIsHisPlace(_ namedAfter: Bool) async throws {
+        let o = try await open()
+        let (going, held) = try await goBackSlowly(o)
+        let first = place(o, 0, total: 0.27)
+        if !namedAfter { await o.model.locationDidChange(first) }
+        await held.open()
+        await going.value
+        if namedAfter { await o.model.locationDidChange(first) }
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.4, "the start of Back's chapter was kept as his place")
+    }
+
     /// Back gives up, and he is still on the page he asked from: that is his place, also when the app went inactive
     /// meanwhile. Back coming in after all is his place again.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
