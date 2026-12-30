@@ -4652,31 +4652,65 @@ final class ReaderModel {
     /// How many pages `dragRested` has saved.
     @ObservationIgnored private var pagesHisHandLeft = 0
 
+    /// The page his hand left, until `dragRested` has saved it. A drag begun meanwhile that springs back leaves it his.
+    @ObservationIgnored private var pageHisHandLeft: PageHisHandLeft?
+    private struct PageHisHandLeft {
+        let end: DragEnd, mark: DragMark, report: Int, restedAt: Date
+        var taken: Locator?
+        var length: Double, drags: Int, touches: Int
+    }
+
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
     /// that sprang back is saved only over a place taken on the way, between two pages. `length` is the chapter's as the page
     /// came to rest: one that grows before the screen can be read may have other words there, and the place he had stands.
     func dragRested(_ end: DragEnd, since mark: DragMark, length: Double) {
-        guard let named = namedUnderHisHand else { return }
+        let before = pageHisHandLeft, named = namedUnderHisHand
+        pageHisHandLeft = nil
         namedUnderHisHand = nil
-        let taken = named.his.flatMap { $0.report > mark.report ? $0 : nil }
-        guard named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow, end == .turned || taken != nil else { return }
-        let drags = self.drags
+        let taken = named?.his.flatMap { $0.report > mark.report ? $0.place : nil }
+        if end == .sprangBack, var before, before.drags == mark.drags {
+            (before.length, before.drags, before.touches) = (length, drags, touchesMade)
+            before.taken = taken ?? before.taken
+            return keepPageHisHandLeft(before)
+        }
+        guard let named, named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow, end == .turned || taken != nil else { return }
+        keepPageHisHandLeft(PageHisHandLeft(end: end, mark: mark, report: named.report, restedAt: Date(), taken: taken, length: length,
+                                            drags: drags, touches: touchesMade))
+    }
+
+    private func keepPageHisHandLeft(_ left: PageHisHandLeft) {
+        pageHisHandLeft = left
+        let mark = left.mark
         Task { [weak self] in
             // The screen can't be read until a chapter just loaded has its length.
             for look in 0..<50 {
                 if look > 0 { try? await Task.sleep(for: .milliseconds(100)) }
-                guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == drags,
+                guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == left.drags,
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
                 guard let now = self.wholePageOnScreen() else { continue }
-                if let taken, Self.samePage(taken.place, now) { return }
-                guard let screen = self.page?.screenNow(), abs(screen.scrollWidth - length) < 1 else { return }
+                let isTaken = left.taken.map { Self.samePage($0, now) } == true
+                guard !isTaken, let screen = self.page?.screenNow(), abs(screen.scrollWidth - left.length) < 1 else {
+                    self.pageHisHandLeft = nil
+                    if self.swipeUnkept?.report == left.report { self.swipeUnkept = nil }
+                    return
+                }
                 // Readium takes a swipe back to the chapter's end, and there again for up to 4 s as more of it is laid out.
-                if end == .turned, look < 45, let from = mark.reported, self.isEarlierChapter(now, than: from) { continue }
+                if left.end == .turned, Date().timeIntervalSince(left.restedAt) < 4.5, let from = mark.reported, self.isEarlierChapter(now, than: from) {
+                    // Should he leave meanwhile.
+                    if (self.swipeUnkept?.report ?? 0) <= left.report { self.swipeUnkept = (now, mark.move, left.report) }
+                    continue
+                }
+                self.pageHisHandLeft = nil
                 self.pagesHisHandLeft += 1
-                self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
+                // A touch or a drag made since the page came to rest is his next swipe's.
+                var touches = left.touches
+                if self.touchesSinceLocation <= self.laterTouches(than: touches) {
+                    self.touchesSinceLocation += 1
+                    touches += 1
+                }
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
                 readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
-                return await self.locationDidChange(now, atRest: true)
+                return await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true)
             }
         }
     }
@@ -4713,6 +4747,7 @@ final class ReaderModel {
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
                            leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false) async {
         let pagesHisHandLeft = self.pagesHisHandLeft
+        let ownTouches = touchesSinceLocation - laterTouches(than: touchesBefore), ownDrags = dragsSinceLocation
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
@@ -5039,7 +5074,12 @@ final class ReaderModel {
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
         // A page of ours saved with his next swipe already begun: that swipe's own report, perhaps during this save, needs it.
-        if !leavesTouches { touchesSinceLocation = laterTouches(than: touchesBefore) }
+        if atRest {
+            dragsSinceLocation = max(0, dragsSinceLocation - ownDrags)
+            touchesSinceLocation = max(0, touchesSinceLocation - ownTouches)
+        } else if !leavesTouches {
+            touchesSinceLocation = laterTouches(than: touchesBefore)
+        }
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the

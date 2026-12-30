@@ -1715,6 +1715,72 @@ final class DriftingPage: ReaderPage {
         #expect(kept.text.highlight != others, "the page his hand left was saved with another page's words")
     }
 
+    enum SwipesAgain: String, CaseIterable { case asThePageIsLookedFor, asItsWordsAreRead }
+
+    /// His next swipe can begin before the page his hand left is saved. Both pages are his (anyhoo#1677).
+    @Test(arguments: SwipesAgain.allCases)
+    func aSwipeBegunBeforeThePageHisHandLeftIsSavedCounts(_ begins: SwipesAgain) async throws {
+        let drag = try await Self.namedMidway(rests: 0.5)
+        let f = drag.f
+        defer { f.model.close() }
+        switch begins {
+        case .asThePageIsLookedFor:
+            let screen = f.page.screen
+            f.page.screen = nil
+            drag.letsGo(.turned)
+            f.model.noteInteraction()
+            f.page.screen = screen
+        case .asItsWordsAreRead:
+            f.page.beforeAnchor = {
+                f.page.beforeAnchor = nil
+                f.model.noteInteraction()
+                f.model.noteDrag()
+            }
+            drag.letsGo(.turned)
+        }
+        let left = try await drag.saved(drag.rests)
+        #expect(left != nil, "the page his hand left was never saved")
+        if begins == .asThePageIsLookedFor { f.model.noteDrag() }
+        drag.shows(0.7, "words on the page his next swipe brought")
+        await drag.names(0.7)
+        let next = try await drag.saved(0.7)
+        #expect(next != nil, "the page of his next swipe was never saved")
+    }
+
+    enum AsItWaits: String, CaseIterable { case heLeaves, aDragSpringsBack }
+
+    /// A swipe back into the chapter before is saved once Readium is done laying it out. Leaving first, or a small drag that
+    /// springs back, doesn't lose it (anyhoo#1677).
+    @Test(arguments: AsItWaits.allCases)
+    func aSwipeBackIntoAChapterIsKeptAsItWaits(_ then: AsItWaits) async throws {
+        let drag = try await Self.namedMidway(rests: 0.5)
+        let f = drag.f
+        defer { f.model.close() }
+        let before = f.publication.readingOrder[10].url().string
+        func isSaved() -> Bool {
+            let saved = f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+            return saved?.href.string == before && abs((saved?.locations.progression ?? 0) - 0.9) < 0.000_1
+        }
+        f.page.words = "words at the end of the chapter before"
+        f.page.screen = ScreenNow(path: "/" + before, scrollLeft: 8100, scrollWidth: 9000, viewportWidth: 900)
+        drag.letsGo(.turned)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(!isSaved(), "setup: it was saved without a wait")
+        switch then {
+        case .heLeaves:
+            f.model.close()
+        case .aDragSpringsBack:
+            let mark = f.model.markBeforeADrag()
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            try await Task.sleep(for: .milliseconds(300))
+            f.model.dragsSprangBack(since: mark)
+            f.model.dragRested(.sprangBack, since: mark, length: 9000)
+        }
+        for _ in 0..<400 where !isSaved() { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(isSaved(), "the page he swiped back to was never saved")
+    }
+
     /// A jump from the page his hand left offers the way back with that page's words, which find it in another layout.
     @Test func theWayBackToThePageHisHandLeftHasItsWords() async throws {
         let drag = try await Self.namedMidway(rests: 0.4)
