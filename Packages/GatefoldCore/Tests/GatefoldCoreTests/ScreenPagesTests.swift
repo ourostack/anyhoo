@@ -289,4 +289,15 @@ struct ScreenPagesTests {
         // Not laid out: no screen holds anything.
         #expect(!ScreenPageGeometry.holds(progression: 0, scrollWidth: 0, scrollLeft: 0, viewportWidth: 0))
     }
+
+    /// Down a chapter, words low on the screen are on it too, though its top is most of a screen above them.
+    @Test func wordsLowOnAScrolledScreenAreOnIt() {
+        let screen = ScreenPageGeometry.Down(length: 10000, top: 2000, viewport: 600)
+        #expect(screen.holds(0.2))
+        #expect(screen.holds(0.255))
+        #expect(!screen.holds(0.26))
+        #expect(!screen.holds(0.199))
+        // Pulled past the chapter's end, the screen is still its last one.
+        #expect(ScreenPageGeometry.Down(length: 10000, top: 9500, viewport: 600).holds(0.945))
+    }
 }

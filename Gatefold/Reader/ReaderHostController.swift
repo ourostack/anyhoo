@@ -198,6 +198,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // A recovered press's menu stands over the page it was on: a turn takes it.
             if isTurning { recoveredPress.giveWay() }
             if !isTurning { keepKeys() }
+            if !isTurning { weakModel?.pageLaidOutAgain() }
             restChanged()
             // Landed: the chapter nearer his place is the one kept ready.
             if !isTurning { prepareNextChapter() }
@@ -1543,6 +1544,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard let self, let size else { return }
             size.agreed = [:]
             self.askDocumentsSize(size)
+            if let web = size.web, TurnZoneTaps.isOnScreen(web, in: self.navigator.view) { self.weakModel?.pageLaidOutAgain() }
         }
         size.watches = [
             web.observe(\.url, options: [.new]) { _, _ in MainActor.assumeIsolated { changed() } },
@@ -5067,6 +5069,49 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return VisibleRange(href: shown.href, start: start, end: max(start, end), text: shown.text)
     }
 
+    /// Read twice over, by the page's script and by its scroll view, which can sit on another spread than the script says
+    /// (`wordsOnScreen`): known only once the two agree, for which they have a second.
+    func verdictOnScreen(_ anchor: ReadingAnchor) async -> AnchorVerdict {
+        guard !isFixedLayout, let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return await visibleRange()?.verdict(for: anchor) ?? .unread
+        }
+        // Content that moves his words without changing the chapter's length is told by the page alone. A page is watched
+        // once its links are read, which a scrolled one's, or one with a frame in it, never are.
+        await TurnZoneTaps.watchMoves(in: navigator.view, watch: pageMoveWatch, calls: pageCalls)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while true {
+            if let found = await verdictByPageAndScreen(anchor, text: text) { return found }
+            guard ContinuousClock.now < deadline else { return .unread }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// One read for `verdictOnScreen`; nil when it can't tell, or the page moved under it.
+    private func verdictByPageAndScreen(_ anchor: ReadingAnchor, text: String) async -> AnchorVerdict? {
+        // Under a leaf or a drag of his the web view can show the page beneath.
+        guard !isMovingUnderHisHand, !isLoadingChapter, let read = await visibleRange() else { return nil }
+        // Looked for in the text itself: Readium can name the next chapter with his words still on screen.
+        let byPage = read.verdict(for: ReadingAnchor(href: read.href, progression: anchor.progression, text: anchor.text))
+        guard byPage == .visible || byPage == .lost else { return nil }
+        // Vertical text has no screen to read (`screenNow`).
+        if navigator.settings.verticalText { return byPage }
+        if pagesRunAcross { await screenTakesThePagesWidth(within: .seconds(1)) }
+        guard let screen = screenNow() else { return nil }
+        let holds: Bool
+        if ScreenPageGeometry.document(screen.path, isChapter: anchor.href) {
+            // Every place they are at: a phrase said twice is his wherever it is on screen.
+            guard let places = await progressions(of: text), !places.isEmpty else { return nil }
+            holds = places.contains { at in
+                screen.down?.holds(at) ?? ScreenPageGeometry.holds(progression: at, scrollWidth: screen.scrollWidth,
+                                                                  scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth)
+            }
+        } else {
+            holds = false
+        }
+        guard screenNow() == screen, !isMovingUnderHisHand, holds == (byPage == .visible) else { return nil }
+        return byPage
+    }
+
     /// Where `quote` is in the resource on screen, as a progression; nil when it isn't there.
     func progression(of quote: String) async -> Double? {
         return await Self.onSpread {
@@ -5428,6 +5473,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return
         }
         moveSerial += 1
+        weakModel?.pageLaidOutAgain()
         // And it may look different with nothing moved (a picture that arrived late): its leaf is made again once the
         // map is read again.
         readyLeaf.drop(.pageChanged)

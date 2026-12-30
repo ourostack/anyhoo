@@ -84,6 +84,9 @@ protocol ReaderPage: AnyObject {
     func currentAnchor() async -> (ReadingAnchor, Locator)?
     /// The same words, read only: nothing on screen (the running head) takes them up.
     func wordsOnPage() async -> Locator?
+    /// Whether `anchor`'s words are on the screen he sees: `visible` and `lost` only when that is known, else `unread`.
+    /// Reads only; the page isn't moved.
+    func verdictOnScreen(_ anchor: ReadingAnchor) async -> AnchorVerdict
     /// The page on screen has loaded, and its document has a picture and no words: a book's cover.
     func pageIsWordless() async -> Bool
     /// The page is up: the reader makes sure a key reaches it (`ReaderHostController.keepKeys`).
@@ -149,6 +152,7 @@ extension ReaderPage {
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}
+    func verdictOnScreen(_ anchor: ReadingAnchor) async -> AnchorVerdict { await visibleRange()?.verdict(for: anchor) ?? .unread }
     func pageIsWordless() async -> Bool { false }
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }

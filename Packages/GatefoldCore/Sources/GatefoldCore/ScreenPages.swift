@@ -243,6 +243,14 @@ public struct ScreenPageGeometry: Equatable, Sendable {
             return abs(min(progression * length, furthest) - inside) < viewport / 2
         }
 
+        /// Whether a point in the chapter, such as where his words start, is on this screen, from its top to its bottom:
+        /// `ScreenPageGeometry.holds` for pages that run down.
+        public func holds(_ progression: Double) -> Bool {
+            guard length > 0, viewport > 0 else { return false }
+            let y = progression * length
+            return y >= inside - 1 && y < inside + viewport - 1
+        }
+
         /// The place to save or remember for this screen, as `placeAsShown` for pages that run across.
         public func placeAsShown(named progression: Double?, inShownFile: Bool) -> Double? {
             guard length > 0, viewport > 0 else { return nil }

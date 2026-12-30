@@ -3715,6 +3715,8 @@ final class ReaderModel {
     }
 
     func lookAgainInNewColumns() async {
+        looksUnderWay += 1
+        defer { looksUnderWay -= 1; pageLaidOutAgain() }
         guard let anchor = keeper.anchor, anchor.text != nil, !isClosed, keeper.reflowing == nil else { return }
         if let jump = hisNewestJump, !jump.isBack, leftAPageUnread(jump) { return }
         let movesNow = moves
@@ -3745,7 +3747,9 @@ final class ReaderModel {
             return !self.isClosed && self.moves == movesNow && (afterRestore || !self.hasMoved)
                 && !self.touchedSinceLocation && self.keeper.reflowing == nil && self.keeper.anchor == anchor
         }
+        looksUnderWay += 1
         Task { [weak self] in
+            defer { self?.looksUnderWay -= 1; self?.pageLaidOutAgain() }
             guard let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted),
                   let self, stillWanted() else { return }
             // A put-back that moved the page ends on the screen too (gatefold#793's path), once: no cover waits here.
@@ -3781,6 +3785,67 @@ final class ReaderModel {
         }
         let at = visible.offset(of: anchor).map(String.init) ?? "none"
         readerLog.notice("reflow check (\(when, privacy: .public)): \(verdict, privacy: .public) columns \(self.layout.columns == .two ? 2 : 1, privacy: .public) his words at \(at, privacy: .public) of \(visible.text?.count ?? -1, privacy: .public) characters on screen, same file \(visible.href == anchor.href, privacy: .public) (Readium's report \(visible.start, privacy: .public), his place \(anchor.progression, privacy: .public))")
+    }
+
+    /// Every report, look and change of the page that can have moved his words (`pageLaidOutAgain`).
+    @ObservationIgnored private var layoutsSeen = 0
+    /// Looks for his words that are moving the page now; the check waits for the last of them.
+    @ObservationIgnored private var looksUnderWay = 0
+    @ObservationIgnored private var judgingTheSettledPage = false
+    @ObservationIgnored private var swipesAsReflowSettled = 0
+    @ObservationIgnored private var restoreReadNothing = false
+
+    /// The latest reflow has ended, there are words to look for, and the page isn't being laid out for a newer one. One
+    /// that ended with nothing read ("no-anchor") is judged once there is something to read.
+    private var reflowHasItsCheck: Bool {
+        !isClosed && keeper.reflowing == nil && keeper.anchor != nil && anchorCheck.hasSuffix(" \(reflowCount)")
+            && (anchorCheck.hasPrefix("anchor-") || anchorCheck.hasPrefix("no-anchor"))
+    }
+    /// A restore that read nothing may have been one his own move overtook.
+    private var heMayHaveMovedSinceTheReflow: Bool {
+        restoreReadNothing || moves != movesAsReflowSettled || swipesSeen != swipesAsReflowSettled || draggedSinceReflow || dragsSinceLocation > 0
+    }
+
+    /// The page may have changed since the reflow's check read it: once it has settled, the check is made again
+    /// (anyhoo#1711), so it never describes a layout that has gone. It only reads: his place and the page stay.
+    func pageLaidOutAgain() {
+        layoutsSeen += 1
+        guard reflowHasItsCheck, !judgingTheSettledPage else { return }
+        judgingTheSettledPage = true
+        Task { [weak self] in await self?.judgeTheSettledPage() }
+    }
+
+    private func judgeTheSettledPage() async {
+        defer { judgingTheSettledPage = false }
+        var lostOnce = false
+        while true {
+            let seen = layoutsSeen, move = moves
+            // Words just found gone can be on their way back: Readium's own report of a layout, which has them put back,
+            // comes a while after the page changed.
+            try? await Task.sleep(for: .milliseconds(lostOnce ? 1000 : 100))
+            // A look under way, or a reflow, asks again as it ends.
+            guard reflowHasItsCheck, looksUnderWay == 0 else { return }
+            guard seen == layoutsSeen else { lostOnce = false; continue }
+            guard let anchor = keeper.anchor else { return }
+            var found = await page?.verdictOnScreen(anchor) ?? .unread
+            guard reflowHasItsCheck, looksUnderWay == 0 else { return }
+            guard seen == layoutsSeen, move == moves, anchor == keeper.anchor else { lostOnce = false; continue }
+            let moved = heMayHaveMovedSinceTheReflow
+            // Words he left himself, before those of his new page are taken, aren't lost.
+            if found == .lost, moved { found = .unread }
+            let verdict = "\(found.rawValue) \(reflowCount)"
+            guard verdict != anchorCheck else { return }
+            if found == .lost, !lostOnce { lostOnce = true; continue }
+            anchorCheck = verdict
+            // The log's checks are the layout's alone: Real unfold is judged by them, and fails on one that read nothing.
+            // This one can be asked of a page still moving, so that is told in other words.
+            if found == .unread {
+                readerLog.notice("reflow \(self.reflowCount, privacy: .public): the settled page couldn't be read for his words")
+            } else if !moved {
+                readerLog.notice("reflow check (settled): \(verdict, privacy: .public) columns \(self.layout.columns == .two ? 2 : 1, privacy: .public)")
+            }
+            return
+        }
     }
 
     /// The page as reflow `reflow`'s late look left it (its new columns landed after the restore): judged again, for
@@ -3833,6 +3898,8 @@ final class ReaderModel {
     private var dragMovesThePage: Bool { pageTurn == .scroll || pageTurn == .slide }
 
     func reflowDidFinish(visible: VisibleRange?) {
+        // The page can have changed since `visible` was read.
+        defer { pageLaidOutAgain() }
         letGoOfATap("during it")
         // A restore landed: the open's bare place is never put back after it.
         openedOnBarePlace = nil
@@ -3859,6 +3926,8 @@ final class ReaderModel {
         // A drag made while it ran may have moved nothing: the next report can be the restore's own page.
         dragOwesItsPage = false
         movesAsReflowSettled = moves
+        swipesAsReflowSettled = swipesSeen
+        restoreReadNothing = visible == nil
         wordsAsReflowSettled = keeper.anchor?.text
         if LaunchOptions.isUITest { reflowProbe = "\(reflowCount) placed" }
         // A reflow throws away the page loading behind this one; the catch-up still on offer gets a new one.
@@ -4639,6 +4708,7 @@ final class ReaderModel {
                            leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false) async {
         locationReports += 1
         let report = locationReports
+        defer { pageLaidOutAgain() }
         guard !isClosed || leaving else { return }
         if leaving, isTargetNeverReached(locator) { return }
         // Before anything below asks whether he touched the page.
@@ -6248,6 +6318,7 @@ final class ReaderModel {
             anchorReflow = reflowCount
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
+            pageLaidOutAgain()
             if let jump = hisJump, jump.isBack {
                 let measured = jump.picked != nil && jump.place?.locations.progression != nil
                 jumpOnSpread = measured && page?.showsTwoPages == true ? jump : nil
