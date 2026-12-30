@@ -1270,6 +1270,8 @@ final class DriftingPage: ReaderPage {
             for _ in 0..<200 where saved()?.locations.progression != place.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
         }
         try await turns(to: at(0.5), words: Self.nextWords)
+        // A turn looks again at the page after 700 ms, and would take the page put back.
+        await f.model.turnLook?.value
         let his = try #require(saved()), words = try #require(f.model.keeper.anchor)
         try #require(his.locations.progression == 0.5, "setup: his turn kept no place")
 
