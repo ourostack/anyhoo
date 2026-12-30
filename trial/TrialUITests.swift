@@ -211,7 +211,7 @@ final class TrialUITests: XCTestCase {
         }
         run("#1500 #1573", list, minutes: 75) { n, go in
             let way = "\(go.issue) \(go.way), \(go.style)"
-            func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("quick-\(n)-none") }
+            @MainActor func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("quick-\(n)-none") }
             guard !openMade(own, ownTitle, turnedOn(go.style)).isEmpty else { return bad("not opened") }
             guard let left = home(go.from, 12) else { return bad("not at its start but at \(shown)") }
             forget("armed")
@@ -257,7 +257,7 @@ final class TrialUITests: XCTestCase {
         }
         run("Leaving", list, minutes: 100) { n, go in
             let way = "\(go.issue) \(go.way), \(go.style)\(go.close ? ", book closed" : "")"
-            func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("closing-\(n)-none") }
+            @MainActor func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("closing-\(n)-none") }
             guard !openMade(own, ownTitle, turnedOn(go.style) + go.args).isEmpty else { return bad("not opened") }
             var target = go.target
             // Back needs a page he jumped from.
@@ -367,7 +367,7 @@ final class TrialUITests: XCTestCase {
         }
         run("Given up", list, minutes: 60) { n, go in
             let way = "\(go.way), \(go.style)"
-            func bad(_ why: String) { count(way, "NO RESULT"); say("\(n) \(way): NO RESULT, \(why)"); shot("hung-\(n)-none") }
+            @MainActor func bad(_ why: String) { count(way, "NO RESULT"); say("\(n) \(way): NO RESULT, \(why)"); shot("hung-\(n)-none") }
             upright()
             guard !openMade(own, ownTitle, turnedOn(go.style) + go.args).isEmpty else { return bad("not opened") }
             if go.moves == ["back"] { guard home(3, 14) != nil else { return bad("no page to go back to") }; pause(2) }
@@ -407,7 +407,7 @@ final class TrialUITests: XCTestCase {
         }
         run("Right-hand page", list, minutes: 65) { n, go in
             let way = "\(go.issue) \(go.way), \(go.style)"
-            func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("right-\(n)-none") }
+            @MainActor func bad(_ why: String) { count(way, "NO RESULT"); say("\(go.issue) \(n) \(way): NO RESULT, \(why)"); shot("right-\(n)-none") }
             upright()
             guard !openMade(own, ownTitle, turnedOn(go.style)).isEmpty else { return bad("not opened") }
             flip(); pause(2); _ = settled(60)
@@ -419,8 +419,8 @@ final class TrialUITests: XCTestCase {
                 // Low on the right-hand page, so one page cannot show it by luck.
                 if spotOn.count == 2, spotOn[0] > 0.5, spotOn[0] < 1, spotOn[1] > 0.3, spotOn[1] < 1 { picked = p; where_ = tried.last ?? ""; break }
             }
-            guard let picked, let pair = now() else { return bad("nothing landed low on the right-hand page: \(tried.joined(separator: "; "))") }
-            let target = at(go.chapter, picked)
+            guard let chosen = picked, let pair = now() else { return bad("nothing landed low on the right-hand page: \(tried.joined(separator: "; "))") }
+            let target = at(go.chapter, chosen)
             pause(3); shot("right-\(n)-pair")
             var sawAt = ""
             if go.closes {
@@ -446,7 +446,7 @@ final class TrialUITests: XCTestCase {
         }
         run("#1498", list, minutes: 50) { n, go in
             let way = "#1498 \(go.0) as the layout changes, \(go.2)"
-            func bad(_ why: String) { count(way, "NO RESULT"); say("#1498 \(n) \(way): NO RESULT, \(why)"); shot("unsaved-\(n)-none") }
+            @MainActor func bad(_ why: String) { count(way, "NO RESULT"); say("#1498 \(n) \(way): NO RESULT, \(why)"); shot("unsaved-\(n)-none") }
             upright()
             guard !openMade(own, ownTitle, turnedOn(go.2)).isEmpty, let opened = now() else { return bad("not opened") }
             down()
