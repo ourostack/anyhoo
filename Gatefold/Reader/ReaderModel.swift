@@ -5940,14 +5940,8 @@ final class ReaderModel {
             moveOfAJumpNeverLanded = moves
             if let swipe = swipeReportedInJump, swipe.jump == count, let words = swipe.words, let text = words.text.highlight,
                keeper.reflowing != nil || jump.restoreGaveWay {
-                swipeReportedInJump = nil
-                // The layout has changed since, so the page he swiped to is known by its words alone: his anchor from now,
-                // which the restore still to come, or the look below, puts back.
-                let anchor = ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0, text: text)
-                if keeper.reflowing != nil { keeper.turnUnderReflow(anchor) } else { keeper.userSettled(on: anchor) }
-                anchorLocator = words
-                wordsRead(move: jump.pageMove ?? 0, swipes: swipesReported)
-                keepSwipeNow()
+                // The restore still to come, or the look below, puts them back.
+                takeSwipedPage(by: words, text, jump)
             } else if let swipe = swipeReportedInJump, swipe.jump == count {
                 swipeReportedInJump = nil
                 // He is still on the page he swiped to: its report is taken in now, words and all, as it was before the jump.
@@ -5967,9 +5961,20 @@ final class ReaderModel {
         hisWordsStand(after: jump)
     }
 
+    /// The layout has changed since he swiped and asked for `jump`, so the page he swiped to is known by its words alone: his
+    /// anchor from now.
+    private func takeSwipedPage(by words: Locator, _ text: String, _ jump: HisJump) {
+        swipeReportedInJump = nil
+        let anchor = ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0, text: text)
+        if keeper.reflowing != nil { keeper.turnUnderReflow(anchor) } else { keeper.userSettled(on: anchor) }
+        anchorLocator = words
+        wordsRead(move: jump.pageMove ?? 0, swipes: swipesReported)
+        keepSwipeNow()
+    }
+
     /// The jump may never come back (anyhoo#1504): Back gave up, or a jump outlived its veil: one to another chapter, only
-    /// with his own still in view at a layout change (`judgeAJumpPastItsVeil`). He is still on the page he asked from, so a layout change puts his words back as ever, and nothing waits for
-    /// the jump. It is kept all the same: landing late, it is his place from then on (`hisJumpIsBack`).
+    /// with his own still in view at a layout change (`judgeAJumpPastItsVeil`). He is still on the page he asked from, so a
+    /// layout change puts his words back as ever, and nothing waits for the jump. It is kept all the same: landing late, it is his place from then on (`hisJumpIsBack`).
     private func hisJumpHangs(_ count: Int) {
         guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.arrived, !jump.hangs else { return }
         readerLog.notice("reflow: his jump may never come back; no restore gives way to it any more")
@@ -6013,9 +6018,13 @@ final class ReaderModel {
         if jump.hangs, ScreenPageGeometry.document(path, isChapter: toward) {
             readerLog.notice("reflow: the chapter of a jump taken to hang is here; a restore gives way to it again")
             hangsNoLonger(jump)
-        } else if !jump.hangs, ScreenPageGeometry.document(path, isChapter: from),
-                  // A swipe not yet named as he asked: the words kept may be the page before's, so the restore gives way.
-                  !(touchedBeforeJump.map { $0.jump == jump.count && $0.drags > 0 } ?? false) {
+        } else if !jump.hangs, ScreenPageGeometry.document(path, isChapter: from) {
+            if let swipe = swipeReportedInJump, swipe.jump == jump.count, let words = swipe.words, let text = words.text.highlight {
+                takeSwipedPage(by: words, text, jump)
+                touchedBeforeJump = nil
+            }
+            // A swipe from before he asked, its words not read: those kept may be the page before's, so the restore gives way.
+            guard touchedBeforeJump.map({ $0.jump == jump.count && $0.drags > 0 }) != true else { return }
             hisJumpHangs(jump.count)
         }
     }

@@ -1465,7 +1465,7 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// His jump into another chapter, sent and past its veil, never back.
-    private func aHungJumpToAnotherChapter(_ model: ReaderModel, _ page: HeldJumpPage, byLink: Bool = false, inView: String? = nil) async throws -> (Task<Void, Never>, Locator) {
+    private func aHungJumpToAnotherChapter(_ model: ReaderModel, _ page: HeldJumpPage, byLink: Bool = false, toASpot: Bool = false, inView: String? = nil) async throws -> (Task<Void, Never>, Locator) {
         let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
         let found = await ReaderSyncTests.locate(model.publication, 0.6)
         let target = try #require(found)
@@ -1473,7 +1473,7 @@ private final class HeldJumpPage: ReaderPage {
         page.chapterInView = inView ?? old.href.string
         let jump = Task {
             if byLink {
-                await model.follow(ReadiumShared.Link(href: target.href.string, mediaType: .xhtml))
+                await model.follow(ReadiumShared.Link(href: target.href.string + (toASpot ? "#spot" : ""), mediaType: .xhtml))
             } else {
                 await model.go(to: target, rememberBack: true)
             }
@@ -1587,7 +1587,7 @@ private final class HeldJumpPage: ReaderPage {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
         model.reflowReportWindow = 0
-        let (jump, target) = try await aHungJumpToAnotherChapter(model, page, byLink: byLink)
+        let (jump, target) = try await aHungJumpToAnotherChapter(model, page, byLink: byLink, toASpot: byLink)
         beginReflow(model)
         try #require(startRestore(model) != nil, "setup: the layout change puts his words back")
         model.keeper.restoreDidComplete()
@@ -1649,7 +1649,7 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// He swipes and asks for a jump before that page is named; it is named while the jump is out, and a layout change comes. The
-    /// page he swiped to is his, and the words of the one before it are not put back.
+    /// page he swiped to is his: saved, and put back by that layout change and the next.
     @Test(.timeLimit(.minutes(1))) func aSwipeNamedInAHungJumpOutlivesALayoutChange() async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
@@ -1662,8 +1662,16 @@ private final class HeldJumpPage: ReaderPage {
         let (jump, _) = try await aHungJumpToAnotherChapter(model, page)
         page.currentLocation = next
         await model.locationDidChange(next)
-        beginReflow(model)
-        #expect(startRestore(model) != before, "the layout change brings back the page before the one he swiped to")
+        // Its words are read before the layout changes.
+        try await Task.sleep(for: .milliseconds(200))
+        try #require(before.progression != next.locations.progression)
+        for turn in 1...2 {
+            beginReflow(model)
+            #expect(startRestore(model)?.progression == next.locations.progression, "layout change \(turn) loses the page he swiped to")
+            guard model.keeper.reflowing != nil else { break }
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
         try await until { savedPlace(app)?.locations.progression == next.locations.progression }
         #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the page he swiped to wasn't kept")
         page.refuse()
