@@ -1615,6 +1615,56 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(his), "the page the layout brought was saved as his")
     }
 
+    /// Readium still names the page from midway through the drag once it rests, a few points off it. The page is saved with its
+    /// words all the same (anyhoo#1677).
+    @Test(arguments: [SwipeEnds.springsBack, .landsUnnamed])
+    func thePageHisHandLeftIsSavedWithItsWords(_ ends: SwipeEnds) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let chapter = try Self.nextChapter(f)
+        func at(_ progression: Double) -> Locator {
+            Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+        }
+        func shows(_ progression: Double, _ words: String) {
+            f.page.words = words
+            f.page.screen = ScreenNow(path: "/" + chapter.href.string, scrollLeft: progression * 9000, scrollWidth: 9000, viewportWidth: 900)
+        }
+        func savedWithWords(_ progression: Double, _ words: String) async throws -> Bool {
+            for _ in 0..<200 {
+                let saved = f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+                if let saved, let place = saved.locations.progression, abs(place - progression) < 0.000_1, saved.text.highlight == words { return true }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            return false
+        }
+        func names(_ progression: Double) async {
+            f.page.currentLocation = at(progression)
+            await f.model.locationDidChange(at(progression))
+        }
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        shows(0.4, Self.nextWords)
+        await names(0.4)
+        try #require(try await savedWithWords(0.4, Self.nextWords), "setup: his first swipe kept no place")
+        let mark = f.model.markBeforeADrag()
+
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.underHisHand = true
+        let rests = ends == .springsBack ? 0.4 : 0.5
+        shows(rests + 0.002, "the words of the page he rests on")
+        await names(rests + 0.002)
+        let midway = try await savedWithWords(rests + 0.002, "the words of the page he rests on")
+        try #require(midway, "setup: the page named midway wasn't saved")
+
+        shows(rests, "the words of the page he rests on")
+        f.page.underHisHand = false
+        f.model.dragRested(ends == .springsBack ? .sprangBack : .turned, since: mark, length: 9000)
+        let kept = try await savedWithWords(rests, "the words of the page he rests on")
+        #expect(kept, "the page his hand left was saved without its words")
+    }
+
     enum RestingFinger: String, CaseIterable { case anotherPageIsNamed, aDragSpringsBack, thenHeSwipes }
 
     /// A finger that only rests on the page as the iPad's turn settles moves nothing: the pages the layout brings under it are
