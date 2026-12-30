@@ -4872,8 +4872,8 @@ final class ReaderModel {
         // brings none, so it never opens the place to a late report from the layout.
         if touchedSinceLocation { layoutOnly = false }
         // His turn or jump, not saved yet (one the reflow still owes is saved at its end, a landing of ours by the landing), or
-        // the second look of a turn made since the reflow settled.
-        let turnedOrJumped = (hasMoved && !isWarming && moves != recordedMoves && !owedByAReflow)
+        // the second look of a turn made since the reflow settled. A jump that hangs has moved nothing: its report is the layout's.
+        let turnedOrJumped = (hasMoved && !isWarming && moves != recordedMoves && !owedByAReflow && !isTheLayoutsWithAJumpHung(locator))
             || (hisMove && moves != movesAsReflowSettled)
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time.
@@ -6100,7 +6100,11 @@ final class ReaderModel {
     /// A report naming the place a hung jump was sent to, before its go returns: it has landed.
     private func isAHungJumpLanding(_ l: Locator) -> Bool {
         // In another chapter, any page but its start, a step on the way: Readium names the page that holds the place, by its start.
-        if isInAHungJumpsChapter(l) { return recordedMoves < moves && !isJumpsFileStart(l) && !isLinksFileStart(l) }
+        // A Contents entry still looking for its heading (`land(on:inside:)`) is also only passing its chapter's start.
+        if isInAHungJumpsChapter(l) {
+            let isEntrysFileStart = fragmentJumpMove == moves && (l.locations.progression ?? 1) == 0
+            return recordedMoves < moves && !isEntrysFileStart && !isJumpsFileStart(l) && !isLinksFileStart(l)
+        }
         // A link's spot goes by where the text puts it, near enough to tell its page from the one he left (#1561).
         let link = linkInsideFile.flatMap { link in link.target.map { (target: $0, move: link.move, from: link.from) } }
         guard let jump = hisNewestJump, jump.hangs, !jump.isBack, recordedMoves < moves,

@@ -1486,11 +1486,12 @@ private final class HeldJumpPage: ReaderPage {
     /// His jump or link into another chapter never moves the page, and he turns the iPad three times: each time his words
     /// come back, and the page's new boundary is never kept as his place. The trial of build 150 lost them on the first
     /// turn (anyhoo#1504).
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func aHungJumpToAnotherChapterKeepsHisWordsThroughLayoutChanges(byLink: Bool) async throws {
+    /// `atOnce`: the layout names its page while a report still counts as the restore's own.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+    func aHungJumpToAnotherChapterKeepsHisWordsThroughLayoutChanges(byLink: Bool, atOnce: Bool) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
-        model.reflowReportWindow = 0
+        model.reflowReportWindow = atOnce ? 60 : 0
         let words = try #require(model.keeper.anchor), savedBefore = savedPlace(app)?.locations.progression
         let (jump, _) = try await aHungJumpToAnotherChapter(model, page, byLink: byLink)
         for turn in 1...3 {
@@ -1544,6 +1545,37 @@ private final class HeldJumpPage: ReaderPage {
         beginReflow(model)
         let next = startRestore(model)
         #expect(next?.href == target.href.string && next?.progression == target.locations.progression, "the next layout change would undo the late jump")
+    }
+
+    /// A Contents entry partway into another chapter hangs, and then its chapter comes, named by its start with the heading
+    /// still to be found. That start is never put back or kept, and the heading's page is his once it is reached.
+    @Test(.timeLimit(.minutes(1))) func aHungContentsEntrysChapterStartIsNotItsPlace() async throws {
+        let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let (entry, file) = try await entry(model, page)
+        page.chapterInView = page.currentLocation?.href.string
+        let before = model.jumpsPastTheVeil
+        let jump = Task { await model.go(to: entry) }
+        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
+        beginReflow(model)
+        try #require(startRestore(model) != nil, "setup: the layout change puts his words back")
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        page.chapterInView = file.href.string
+        let start = file.copy(locations: { $0.progression = 0 })
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        beginReflow(model)
+        #expect(startRestore(model) == nil, "a layout change put back the chapter's start before the heading was found")
+        #expect(savedPlace(app)?.href != file.href, "the chapter's start was kept")
+        (page.element, page.landsAtOnce) = (0.2, true)
+        page.land(naming: start)
+        await jump.value
+        try await until { savedPlace(app)?.locations.progression == 0.2 }
+        #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't kept")
+        beginReflow(model)
+        #expect(startRestore(model)?.progression == 0.2, "the next layout change would undo the entry")
     }
 
     /// The jump or link lands and is named after a layout change put his words back, and its go never returns, or is refused: the
