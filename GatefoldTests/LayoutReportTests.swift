@@ -1252,7 +1252,7 @@ final class DriftingPage: ReaderPage {
         /// The page his swipe before landed on, named only once his next finger is down: in this chapter, or the next.
         case thePageOfHisSwipeBefore, theNextChapterBetweenPages
     }
-    enum SwipeEnds: String, CaseIterable { case landsNamed, landsUnnamed, springsBack }
+    enum SwipeEnds: String, CaseIterable { case landsNamed, landsUnnamed, landsUnreadable, springsBack }
 
     /// Readium can name the page while a slide is under his finger, as a chapter beside it loads. The page his hand leaves
     /// is saved all the same, whether Readium names it or not, and the page the iPad's next turn lays out is not
@@ -1315,8 +1315,14 @@ final class DriftingPage: ReaderPage {
         if ends != .springsBack { his = at(0.6, inTheNext: crosses) }
         shows(his, "words on the page his hand left")
         f.page.underHisHand = false
+        let screen = f.page.screen
+        if ends == .landsUnreadable { f.page.screen = nil }
         if ends == .landsNamed { await f.model.locationDidChange(his) }
         f.model.dragRested(ends == .springsBack && named == .betweenPages ? .sprangBack : .turned, since: mark)
+        if ends == .landsUnreadable {
+            try await Task.sleep(for: .milliseconds(200))
+            f.page.screen = screen
+        }
         let kept = try await saves(his)
         #expect(kept, "the page his hand left was never saved")
         // A slower save of the page named midway has had its time.
@@ -1400,8 +1406,8 @@ final class DriftingPage: ReaderPage {
         final class Web {}
         let web = Web(), next = Web()
         typealias Judge = ReaderHostController.DragJudge
-        func at(_ x: CGFloat, in page: Web? = nil) -> ReaderHostController.PageStand {
-            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 900, 900, x, 0, 9000, 900])
+        func at(_ x: CGFloat, in page: Web? = nil, length: CGFloat = 9000) -> ReaderHostController.PageStand {
+            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 900, 900, x, 0, length, 900])
         }
         func end(_ looks: [(CGFloat, Judge.Hand, Int)]) -> ReaderModel.DragEnd? {
             var judge = Judge(rest: at(900))
@@ -1421,6 +1427,12 @@ final class DriftingPage: ReaderPage {
         #expect(end([(1000, .moving, 1), (900, .off, 1), (0, .off, 1), (0, .off, 1)]) == nil, "the layout moved it once it had sprung back")
         #expect(end([(1000, .moving, 1), (900, .off, 1), (1800, .off, 2), (1800, .off, 2)]) == .turned, "a second swipe between two looks")
         #expect(end([(900, .resting, 1), (1800, .resting, 2), (1800, .off, 2)]) == .turned, "a swipe between two resting looks")
+        #expect(end([(900, .resting, 0), (850, .resting, 0), (900, .moving, 1), (850, .off, 1), (850, .off, 1)]) == nil,
+                "the layout moved it before his drag, which sprang back")
+        var grew = Judge(rest: at(900))
+        grew.look(at: at(1000, length: 9900), hand: .moving, drags: 1)
+        grew.look(at: at(900, length: 9900), hand: .off, drags: 1)
+        #expect(grew.end(at: at(900, length: 9900)) == .sprangBack, "the chapter only grew")
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(1300), hand: .moving, drags: 1)
         crossed.look(at: at(0, in: next), hand: .off, drags: 1)

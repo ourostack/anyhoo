@@ -4644,17 +4644,24 @@ final class ReaderModel {
     func dragRested(_ end: DragEnd, since mark: DragMark) {
         guard let named = namedUnderHisHand else { return }
         namedUnderHisHand = nil
-        guard !isClosed, pageTurn == .slide, named.report > mark.report, keeper.reflowing == nil,
-              named.move == moves, mark.move == moves, named.reflow == reflowCount, mark.reflow == reflowCount,
-              let now = wholePageOnScreen() else { return }
         let taken = named.his.flatMap { $0.report > mark.report ? $0.place : nil }
-        if let taken, Self.samePage(taken, now) { return }
-        guard end == .turned || taken != nil else { return }
-        pagesHisHandLeft += 1
-        touchesSinceLocation = max(touchesSinceLocation, 1)
-        dragsSinceLocation = max(dragsSinceLocation, 1)
-        readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
-        Task { await locationDidChange(now) }
+        guard named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow, end == .turned || taken != nil else { return }
+        let drags = self.drags
+        Task { [weak self] in
+            // The screen can't be read until a chapter just loaded has its length.
+            for look in 0..<50 {
+                if look > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+                guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == drags,
+                      self.moves == mark.move, self.reflowCount == mark.reflow else { return }
+                guard let now = self.wholePageOnScreen() else { continue }
+                if let taken, Self.samePage(taken, now) { return }
+                self.pagesHisHandLeft += 1
+                self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
+                self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
+                readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
+                return await self.locationDidChange(now)
+            }
+        }
     }
 
     /// The whole page nearest the screen, in the file on screen; nil down a chapter, and when the screen can't be read.
