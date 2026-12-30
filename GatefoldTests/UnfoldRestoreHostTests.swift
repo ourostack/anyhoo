@@ -952,7 +952,25 @@ import WebKit
         #expect(shows == true, "his words are on the screen")
     }
 
-    enum AfterTheReport: CaseIterable { case rests, dragsOn, finishesTheSwipe }
+    enum AfterTheReport: CaseIterable {
+        case rests, dragsOn, finishesTheSwipe, finishesFromLess, springsBack
+        var first: CGFloat {
+            switch self {
+            case .rests, .dragsOn: 1
+            case .finishesTheSwipe, .springsBack: 0.6
+            case .finishesFromLess: 0.4
+            }
+        }
+        var then: CGFloat {
+            switch self {
+            case .rests: 0
+            case .dragsOn: 1
+            case .finishesTheSwipe: 0.4
+            case .finishesFromLess: 0.6
+            case .springsBack: -0.6
+            }
+        }
+    }
 
     /// He swiped, the page was reported, and his finger never left the glass. The page he swiped to is his place: a late
     /// layout that takes it a spread back has it put back once he lifts. A page he drags to after the report stays (#1690).
@@ -972,22 +990,21 @@ import WebKit
         let width = scroll.bounds.width, start = scroll.contentOffset.x
         host.fingerDownForTest(tellsTheModel: true)
         defer { host.fingerLiftsForTest() }
-        host.fingerDragsForTest(across: after == .finishesTheSwipe ? width * 0.6 : width)
+        host.fingerDragsForTest(across: width * after.first)
+        // Part way, the words read can still be the page's he is leaving.
         let reported = await Self.waitFor(20) {
-            model.dragsNotReported == 0 && model.keeper.anchor?.text.map { !$0.contains(words) } == true
+            model.dragsNotReported == 0 && (after.first < 1 || model.keeper.anchor?.text.map { !$0.contains(words) } == true)
         }
         try #require(reported, "setup: the page he swiped to was reported, and its words read")
+        try await Task.sleep(for: .seconds(1))
         let his = try #require(model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines))
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false }
-        switch after {
-        case .rests: try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back")
-        case .dragsOn: host.fingerDragsForTest(across: width)
-        case .finishesTheSwipe: break
-        }
+        if after == .rests { try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back") }
+        if after == .dragsOn { host.fingerDragsForTest(across: width) }
         try await Task.sleep(for: .milliseconds(200))
         await model.lookAgainInNewColumns()
-        if after == .finishesTheSwipe { host.fingerDragsForTest(across: width * 0.4) }
+        if after.first < 1 { host.fingerDragsForTest(across: width * after.then) }
         try await Task.sleep(for: .milliseconds(200))
         host.fingerLiftsForTest()
         if after == .rests {
@@ -995,14 +1012,17 @@ import WebKit
             #expect(holds, "the page he swiped to is back")
         } else {
             try await Task.sleep(for: .seconds(4))
-            #expect(abs(scroll.contentOffset.x - start - width * (after == .dragsOn ? 2 : 1)) < 2, "the page he dragged to stays")
+            #expect(abs(scroll.contentOffset.x - start - width * (after.first + after.then)) < 2, "the page he dragged to stays")
         }
     }
 
+    enum Held: CaseIterable { case still, rolls, asTheLayoutNudges, liftsAsTheLayoutMoves }
+
     /// He drags down the chapter, stops, and unfolds with his finger still on the glass. The page he had reached is his
     /// place: the unfold leaves the scroll view off it, and it is there once he lifts (#1690).
-    @Test(.timeLimit(.minutes(4)), .noPageCount) func aFingerStillDownFromADragBeforeTheUnfoldKeepsItsPage() async throws {
-        let rig = try await LastResortHostTests.rig("unfold-held-drag", inScroll: true)
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Held.allCases)
+    func aFingerStillDownFromADragBeforeTheUnfoldKeepsItsPage(finger: Held) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-held-drag-\(finger)", inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         let words = try await Self.halfWayDown(rig)
@@ -1026,9 +1046,45 @@ import WebKit
         Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
         let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
         try #require(done && left, "the unfold's restore placed the page within 90 s, its scroll view moved off his words")
+        let scroll = try Self.scrollView(host)
+        func layoutMoves(_ down: CGFloat) {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + down), animated: false)
+        }
+        if finger == .rolls { host.fingerDragsForTest(down: 2) }
+        if finger == .asTheLayoutNudges { layoutMoves(8) }
+        try await Task.sleep(for: .milliseconds(200))
         host.fingerLiftsForTest()
+        if finger == .liftsAsTheLayoutMoves { layoutMoves(-scroll.bounds.height) }
         let holds = await Self.waitFor(20) { await Self.showsDown(his, host) == true }
         #expect(holds, "the place he dragged to is on the screen")
         #expect(model.keeper.anchor?.text?.contains(his.prefix(40)) == true, "and is still his place")
+    }
+
+    /// A swipe of his, reported already, is still settling as he unfolds. The unfold's look isn't left to it: his page is
+    /// put on the screen, though the scroll view was a spread off (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aSwipeStillSettlingAsHeUnfoldsDoesNotStopTheLook() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-settling", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+        host.fingerDownForTest(tellsTheModel: true)
+        defer { host.fingerLiftsForTest() }
+        host.fingerDragsForTest(across: try Self.scrollView(host).bounds.width)
+        let reported = await Self.waitFor(20) {
+            model.dragsNotReported == 0 && model.keeper.anchor?.text.map { !$0.contains(words) } == true
+        }
+        try #require(reported, "setup: the page he swiped to was reported, and its words read")
+        let his = try #require(model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines))
+        host.fingerLiftsForTest(pageStillFollows: true)
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false)
+        let began = await Self.waitFor(20) { model.keeper.reflowing != nil || host.restoresPlacedForTest > placed }
+        try #require(began, "the unfold's reflow began")
+        host.fingerLiftsForTest()
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the look was left to a swipe already over: \(model.anchorCheck)")
+        let shows = await Self.screenShows(his, host)
+        #expect(shows == true, "the page he swiped to is on the screen")
     }
 }

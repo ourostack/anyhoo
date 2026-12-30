@@ -834,6 +834,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         lookSoon()
         if let noticer { navigator.view.addGestureRecognizer(noticer) }
+        fingerWatch.onLift = { [weak self] in self?.hisFingerLifts() }
         navigator.view.addGestureRecognizer(fingerWatch)
         navigator.view.addGestureRecognizer(turnZoneTaps.recognizer)
         observers = [
@@ -2942,7 +2943,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // puts back its page, never the one before it (gatefold#534).
         if model.keeper.reflowing == nil {
             hisDragsReachedHisPlace()
-            dragMarkAtReflow = dragMark - (aDragIsUnderWay ? 1 : 0)
+            // Off the glass, his swipe is over: the page it was still bringing is laid out anew.
+            if !fingerWatch.isDown { hisDrags.last?.measured = true }
+            dragMarkAtReflow = dragMark - (hisDrags.last?.measured == false && aDragIsUnderWay ? 1 : 0)
         }
         model.keeper.reflowWillBegin(reason, move: model.reflowMove())
         model.reflowDidBegin()
@@ -4261,11 +4264,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let was = runsAcross ? other.across : other.down, now = runsAcross ? across : down
             return min(offset, abs(now - was / other.length * length))
         }
+        /// The least his hand moves the page to bring another place: in Scroll, less than a line of text, and more than a
+        /// finger rolls as it rests or lifts.
+        var leastMove: Double { runsAcross ? screen / 2 : 16 }
         func isStill(since other: PageAlong) -> Bool { moved(from: other) < 0.5 && abs(length - other.length) < 1 }
-        /// The same page, or in Scroll the same place: his drag moved nothing. Laid out again, a place is a few points off.
-        func isWhereItWas(_ other: PageAlong) -> Bool {
-            moved(from: other) < (runsAcross ? screen / 2 : abs(length - other.length) >= 1 ? 4 : 1)
-        }
         /// How far the page went from `other`, back being less than nothing; nil on another page. Laid out again meanwhile,
         /// a page put where its place now is went nowhere, and one put most of a screen or more away went only as far as
         /// it is from that place.
@@ -4302,7 +4304,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// Where his finger was as `went` was last nothing, and how much of its way since the page has gone.
         var finger: CGPoint?, spent = 0.0
         init(number: Int, seen: PageAlong?, finger: CGPoint?) { self.number = number; self.seen = seen; self.finger = finger }
-        func movedThePage(_ page: PageAlong) -> Bool { elsewhere || abs(went) >= (page.runsAcross ? page.screen / 2 : 1) }
+        /// What the page may go beyond his finger: it takes up a drag some 10 pt after the finger began it.
+        var slack = 10.0
     }
     private(set) var dragMark = 0
     /// `dragMark` as the last reflow began: the place it puts back has every drag up to here in it.
@@ -4320,19 +4323,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return max(dragMarkAtReflow, dragMark - max(underWay ? 1 : 0, weakModel?.dragsNotReported ?? 0))
         }
         guard !underWay, let page = pageAlong(),
-              hisDrags.allSatisfy({ $0.number <= dragMarkAtReflow || ($0.measured && !$0.movedThePage(page)) }) else { return dragMarkAtReflow }
+              hisDrags.allSatisfy({ $0.number <= dragMarkAtReflow || ($0.measured && !$0.elsewhere && abs($0.went) < page.leastMove) }) else { return dragMarkAtReflow }
         return dragMark
     }
 
     /// The page he swiped to is his place now: only what he moves from here on counts.
     func hisSwipeWasReported() { hisDragsReachedHisPlace() }
 
-    /// Where pages turn, a swipe under way has reached the page most of it shows; the rest of its way is still to count.
+    /// Where pages turn, the words read of a page under way are those at its leading edge: it has reached the page that edge
+    /// is on, and the rest of its way is still to count.
     private func hisDragsReachedHisPlace() {
         for drag in hisDrags {
             if !drag.measured { measure(drag) }
             if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
-                drag.went -= (drag.went / page.screen).rounded() * page.screen
+                drag.went -= (drag.went / page.screen + 0.05).rounded(.down) * page.screen
             } else {
                 drag.went = 0
             }
@@ -4345,6 +4349,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Counts how far the page went since it was last looked at, if his hand moved it. While his finger is down the page
     /// goes no farther than the finger did: what is left is a layout's move. False with no page there to look at.
     @discardableResult private func measure(_ drag: HisDrag) -> Bool {
+        if drag.measured { return true }
         let moving = isMovingUnderHisHand && dragMark == drag.number, wasMoving = drag.wasMoving
         drag.wasMoving = moving
         if moving { drag.followed = true }
@@ -4365,11 +4370,26 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let way = now.runsAcross ? Double(finger.x - from.x) * (rightToLeft ? 1 : -1) : Double(from.y - finger.y)
         let left = way - drag.spent
         let within = left > 0 ? min(max(step, 0), left) : max(min(step, 0), left)
-        // The page takes up a drag some 10 pt after the finger began it.
-        let his = abs(step - within) <= 12 ? step : within
+        var his = within
+        if abs(step - within) <= drag.slack {
+            drag.slack -= abs(step - within)
+            his = step
+        }
         drag.went += his
         drag.spent += his
         return true
+    }
+
+    /// His finger is about to be off the glass. A page he let go of at rest goes nowhere more by his hand: what moves it from
+    /// here is a layout.
+    private func hisFingerLifts() {
+        guard let drag = hisDrags.last, !drag.measured else { return }
+        measure(drag)
+        Task { [weak self] in
+            guard let self, !drag.measured, !self.fingerWatch.isDown, !self.isMovingUnderHisHand else { return }
+            drag.wasMoving = false
+            self.measure(drag)
+        }
     }
 
     private func noteThePageHeTouched() {
@@ -4405,6 +4425,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 }
                 // A busy page can be slow to follow a finger that has already travelled, and follow it once it is up.
                 if self.isUnderHisHand || self.fingerWatch.isDown { held = .now }
+                if drag.measured { break }
                 if !drag.wasMoving, !wasMoving, self.dragMark != drag.number || ContinuousClock.now - held > .milliseconds(300) { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
@@ -4446,7 +4467,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 guard !drags.isEmpty, !drags.contains(where: \.elsewhere) else { return true }
                 let now = pageAlong()
                 if let now, let last, now.isStill(since: last), drags.allSatisfy(\.measured) {
-                    return abs(drags.reduce(0) { $0 + $1.went }) >= (now.runsAcross ? now.screen / 2 : 1)
+                    return abs(drags.reduce(0) { $0 + $1.went }) >= now.leastMove
                 }
                 // A chapter he swiped into can be long in loading: the page is his all the same.
                 guard ContinuousClock.now - since < .seconds(5) else { return true }
@@ -8643,6 +8664,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var losesReportsForTest = false
     /// `pageStillFollows`: the scroll view has yet to go where the finger took it.
     func fingerLiftsForTest(pageStillFollows: Bool = false) {
+        if fingerWatch.isDown { hisFingerLifts() }
         if !pageStillFollows { fingerForTest = nil }
         fingerWatch.isDown = false
     }
@@ -11827,6 +11849,8 @@ struct ReaderHostView: UIViewControllerRepresentable {
 /// no touch from the page or its gestures.
 private final class FingerWatch: UIGestureRecognizer {
     var isDown = false
+    /// Called as the last finger goes, with `isDown` still true.
+    var onLift: (() -> Void)?
     /// Where the finger is, or last was, in the window.
     var at: CGPoint?
 
@@ -11858,6 +11882,7 @@ private final class FingerWatch: UIGestureRecognizer {
 
     private func lift(_ event: UIEvent) {
         guard event.touches(for: self)?.contains(where: { $0.phase != .ended && $0.phase != .cancelled }) != true else { return }
+        if isDown { onLift?() }
         isDown = false
         state = .failed
     }
