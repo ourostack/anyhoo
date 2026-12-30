@@ -3830,14 +3830,14 @@ final class ReaderModel {
         return true
     }
 
-    /// A touch that moved no page is let go of as a reflow begins, as it ends, and, made just after it, at the next
-    /// report (he taps, or takes hold of the iPad again, as it turns): that report is the layout's own, and would have
+    /// A touch that moved no page is let go of as a leaf lays back, as a reflow begins, as it ends, and, made just after
+    /// either, at the next report (he taps, or takes hold of the iPad again, as it turns): that report is the layout's own, and would have
     /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
     /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
         if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
-        readerLog.notice("reflow: a touch \(when, privacy: .public) that moved no page is no move of his")
+        readerLog.notice("touch: one \(when, privacy: .public) that moved no page is no move of his")
         touchesSinceLocation = 0
         touchLetGo = true
     }
@@ -4764,6 +4764,7 @@ final class ReaderModel {
             if drag.move == moves, drag.file != named.removingPercentEncoding ?? named { countDrag(underThisReflow: drag.reflow == reflowCount) }
         }
         if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
+        if !hisMove, !duringTurn, leafLaidBack?.move == moves { letGoOfATap("since a leaf laid back") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
         // Readium's own report of the page just reported as it stands, coming in late (`reportedAsItStands`): taken in
@@ -5384,6 +5385,26 @@ final class ReaderModel {
     func dragDidNotTurn() {
         reflowTouches = 0
         dragsSinceLocation = 0
+        leafLaidBack = (keeper.anchor, anchorLocator, anchorReflow, moves)
+        letGoOfATap("whose leaf laid back")
+    }
+
+    /// The words kept for him, with their place and layout, as a leaf laid back, and his moves then. Until his next move no
+    /// touch is one: he can take hold of the page again before Readium names the page put back (anyhoo#1698).
+    @ObservationIgnored private var leafLaidBack: (words: ReadingAnchor?, place: Locator?, reflow: Int, move: Int)?
+
+    /// The page a leaf laid back on is on the screen again. His words on it stay his, wherever down it they are: its first
+    /// words can lie on the page before once the Duo opens (anyhoo#1698). Off it, or with none, the page's first are taken.
+    func takeWordsLaidBackOn() async {
+        if let laid = leafLaidBack, laid.move == moves, let words = laid.words, let shown = await page?.visibleRange(),
+           shown.verdict(for: words) == .visible {
+            guard laid.move == moves, keeper.reflowing == nil, keeper.anchor != words else { return }
+            keeper.userSettled(on: words)
+            anchorLocator = laid.place
+            anchorReflow = laid.reflow
+            return
+        }
+        await captureAnchor()
     }
 
     /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
