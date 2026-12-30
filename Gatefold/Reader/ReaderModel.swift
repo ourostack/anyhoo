@@ -4641,8 +4641,7 @@ final class ReaderModel {
 
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
     /// that sprang back is saved only over a place taken on the way, between two pages. `length` is the chapter's as the page
-    /// came to rest: one that grows before the screen can be read has other words there, but for its first page, and the place he had
-    /// stands.
+    /// came to rest: one that grows before the screen can be read may have other words there, and the place he had stands.
     func dragRested(_ end: DragEnd, since mark: DragMark, length: Double) {
         guard let named = namedUnderHisHand else { return }
         namedUnderHisHand = nil
@@ -4657,8 +4656,9 @@ final class ReaderModel {
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
                 guard let now = self.wholePageOnScreen() else { continue }
                 if let taken, Self.samePage(taken.place, now) { return }
-                if (now.locations.progression ?? 0) > 0, let screen = self.page?.screenNow(),
-                   abs(screen.scrollWidth - length) >= 1 { return }
+                guard let screen = self.page?.screenNow(), abs(screen.scrollWidth - length) < 1 else { return }
+                // One page may be all that is laid out yet of a chapter he swiped back into, whose end he is owed.
+                if screen.scrollWidth < screen.viewportWidth * 1.5, look < 45 { continue }
                 self.pagesHisHandLeft += 1
                 self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)

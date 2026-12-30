@@ -4304,8 +4304,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Where the page on screen stands: which web view, where it is in the reader, and how far along its chapter.
     struct PageStand {
         let web: ObjectIdentifier, numbers: [CGFloat]
-        /// On its chapter's first page, whose words stay the same however the chapter grows.
-        var opensChapter = false
         func isSame(as other: PageStand) -> Bool { distance(from: other) < 0.5 }
         /// As `isSame`, whatever the chapter's length: more of it can load while his finger is down.
         func isSamePlace(as other: PageStand) -> Bool {
@@ -4338,7 +4336,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         private var last: (stand: PageStand, hand: Hand, drags: Int)?
         private var layoutMovedIt = false, restMoved = false
         /// The whole page that last rested, and where the page last stood as its chapter grew. A chapter that grows brings other
-        /// words to the same place, but for its first page, so a drag that ends there again turned to none of them.
+        /// words to the same place, so a drag that ends there again turned to none of them.
         private var rested: PageStand, grew: PageStand?
         init(rest: PageStand) { (from, rested) = (rest, rest) }
 
@@ -4363,10 +4361,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// How the drag ended, with the page at rest at `stand`; nil when that page, or the words on it, are the layout's.
         func end(at stand: PageStand) -> ReaderModel.DragEnd? {
             if layoutMovedIt { return nil }
-            if !stand.opensChapter {
-                if grew?.isSamePlace(as: stand) == true { return nil }
-                if rested.isSamePlace(as: stand), abs(rested.length - stand.length) >= 1 { return nil }
-            }
+            if grew?.isSamePlace(as: stand) == true { return nil }
+            if rested.isSamePlace(as: stand), abs(rested.length - stand.length) >= 1 { return nil }
             if !stand.isSamePlace(as: from) { return .turned }
             return restMoved ? nil : .sprangBack
         }
@@ -4377,7 +4373,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return PageStand(web: ObjectIdentifier(web), numbers: [
             frame.minX, frame.minY, frame.width, frame.height, scroll.contentOffset.x, scroll.contentOffset.y,
             scroll.contentSize.width, scroll.contentSize.height,
-        ], opensChapter: abs(fromChapterStart(Double(scroll.contentOffset.x), in: scroll)) < 0.5)
+        ])
     }
     /// In slide, where the page rested as his finger went down; nil while it was still moving.
     private var restBeforeDrag: (stand: PageStand, mark: ReaderModel.DragMark, judge: DragJudge)?
