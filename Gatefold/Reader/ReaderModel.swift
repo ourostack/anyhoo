@@ -3794,9 +3794,11 @@ final class ReaderModel {
     @ObservationIgnored private var judgingTheSettledPage = false
     @ObservationIgnored private var swipesAsReflowSettled = 0
 
-    /// The latest reflow has its verdict, and the page isn't being laid out for a newer one.
+    /// The latest reflow has ended, there are words to look for, and the page isn't being laid out for a newer one. One
+    /// that ended with nothing read ("no-anchor") is judged once there is something to read.
     private var reflowHasItsCheck: Bool {
-        !isClosed && keeper.reflowing == nil && anchorCheck.hasPrefix("anchor-") && anchorCheck.hasSuffix(" \(reflowCount)")
+        !isClosed && keeper.reflowing == nil && keeper.anchor != nil && anchorCheck.hasSuffix(" \(reflowCount)")
+            && (anchorCheck.hasPrefix("anchor-") || anchorCheck.hasPrefix("no-anchor"))
     }
     private var heMovedSinceTheReflow: Bool {
         moves != movesAsReflowSettled || swipesSeen != swipesAsReflowSettled || draggedSinceReflow || dragsSinceLocation > 0
@@ -3822,9 +3824,8 @@ final class ReaderModel {
             // A look under way, or a reflow, asks again as it ends.
             guard reflowHasItsCheck, looksUnderWay == 0 else { return }
             guard seen == layoutsSeen else { lostOnce = false; continue }
-            let anchor = keeper.anchor
-            var found = AnchorVerdict.unread
-            if let anchor, let page { found = await page.verdictOnScreen(anchor) }
+            guard let anchor = keeper.anchor else { return }
+            var found = await page?.verdictOnScreen(anchor) ?? .unread
             guard reflowHasItsCheck, looksUnderWay == 0 else { return }
             guard seen == layoutsSeen, move == moves, anchor == keeper.anchor else { lostOnce = false; continue }
             let moved = heMovedSinceTheReflow
@@ -3834,8 +3835,11 @@ final class ReaderModel {
             guard verdict != anchorCheck else { return }
             if found == .lost, !lostOnce { lostOnce = true; continue }
             anchorCheck = verdict
-            // The log's checks are the layout's alone: Real unfold is judged by them.
-            if !moved {
+            // The log's checks are the layout's alone: Real unfold is judged by them, and fails on one that read nothing.
+            // This one can be asked of a page still moving, so that is told in other words.
+            if found == .unread {
+                readerLog.notice("reflow \(self.reflowCount, privacy: .public): the settled page couldn't be read for his words")
+            } else if !moved {
                 readerLog.notice("reflow check (settled): \(verdict, privacy: .public) columns \(self.layout.columns == .two ? 2 : 1, privacy: .public)")
             }
             return

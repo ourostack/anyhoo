@@ -66,16 +66,31 @@ import WebKit
         }
         try #require(settled, "setup: the unfold settled on \(model.anchorCheck)")
 
-        // Three screens of late content before his words push them on.
+        // Three screens of content at the chapter's end, which move nothing before them.
         let web = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view))
         _ = try await web.evaluateJavaScript("""
         for (let i = 0; i < 3; i++) {
           const late = document.createElement("div");
+          late.className = "late";
           late.style.cssText = "height: 90vh; break-inside: avoid;";
-          document.body.prepend(late);
+          document.body.append(late);
         }
         1
         """)
+        try await Task.sleep(for: .seconds(2))
+        let still = await Self.waitFor(20) {
+            let shows = await Self.onScreen(words, host)
+            return model.anchorCheck.hasPrefix("anchor-visible") && shows == true
+        }
+        try #require(still, "setup: content after his words left the check at \(model.anchorCheck)")
+
+        // Now they come before his words, and push them on: the chapter is as long as it was, so only the page itself can
+        // say that anything moved.
+        let before = try #require(await host.progression(of: words))
+        _ = try await web.evaluateJavaScript("document.querySelectorAll('div.late').forEach((late) => document.body.prepend(late)); 1")
+        let after = try #require(await host.progression(of: words)), screen = try #require(host.screenNow())
+        let pushed = (after - before) * (screen.down?.length ?? screen.scrollWidth)
+        try #require(pushed > (screen.down?.viewport ?? screen.viewportWidth), "setup: his words moved \(pushed) points, less than a screen")
 
         // The check and the screen agree, and go on agreeing for a second.
         var agreed = 0, last = ""

@@ -5075,6 +5075,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !isFixedLayout, let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return await visibleRange()?.verdict(for: anchor) ?? .unread
         }
+        // Pages that turn have their changes watched since their links were read; a scrolled page's links never are, and
+        // content that moves his words without changing the chapter's length would go unseen.
+        if !pagesRunAcross { _ = await TurnZoneTaps.readHitMap(in: navigator.view, watch: pageMoveWatch, calls: pageCalls) }
         let deadline = ContinuousClock.now + .seconds(1)
         while true {
             if let found = await verdictByPageAndScreen(anchor, text: text) { return found }
@@ -5092,7 +5095,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard byPage == .visible || byPage == .lost else { return nil }
         // Vertical text has no screen to read (`screenNow`).
         if navigator.settings.verticalText { return byPage }
-        await screenTakesThePagesWidth(within: .seconds(1))
+        if pagesRunAcross { await screenTakesThePagesWidth(within: .seconds(1)) }
         guard let screen = screenNow() else { return nil }
         let holds: Bool
         if ScreenPageGeometry.document(screen.path, isChapter: anchor.href) {
