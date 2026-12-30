@@ -4304,14 +4304,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Where the page on screen stands: which web view, where it is in the reader, and how far along its chapter.
     struct PageStand {
         let web: ObjectIdentifier, numbers: [CGFloat]
+        /// On its chapter's first page, whose words stay the same however the chapter grows.
+        var opensChapter = false
         func isSame(as other: PageStand) -> Bool { distance(from: other) < 0.5 }
         /// As `isSame`, whatever the chapter's length: more of it can load while his finger is down.
         func isSamePlace(as other: PageStand) -> Bool {
             web == other.web && zip(numbers.prefix(6), other.numbers.prefix(6)).allSatisfy { abs($0 - $1) < 0.5 }
         }
-        /// Whether they are at least half a page apart, whatever the chapter's length.
-        func isAnotherPage(than other: PageStand) -> Bool {
-            web != other.web || zip(numbers.prefix(6), other.numbers.prefix(6)).contains { abs($0 - $1) >= numbers[2] / 2 }
+        /// Whether one whole page is on screen, as at `rest`, and not parts of two.
+        func isWholePage(asAt rest: PageStand) -> Bool {
+            let x = numbers[4], width = numbers[2]
+            return width > 0 && abs(numbers[0] - rest.numbers[0]) < 0.5 && abs(x - (x / width).rounded() * width) < 1
         }
         /// The chapter's length.
         var length: CGFloat { numbers[6] }
@@ -4334,16 +4337,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         private var from: PageStand
         private var last: (stand: PageStand, hand: Hand, drags: Int)?
         private var layoutMovedIt = false, restMoved = false
-        /// Where the page last rested, and where it last stood as its chapter grew. A chapter that grows brings other words to
-        /// the same place, so a drag that ends there again turned to none of them.
+        /// The whole page that last rested, and where the page last stood as its chapter grew. A chapter that grows brings other
+        /// words to the same place, but for its first page, so a drag that ends there again turned to none of them.
         private var rested: PageStand, grew: PageStand?
         init(rest: PageStand) { (from, rested) = (rest, rest) }
 
         /// `drags`: his drags so far, for one begun and ended between two looks.
         mutating func look(at stand: PageStand, hand: Hand, drags: Int) {
             if let last, last.stand.isSamePlace(as: stand), abs(last.stand.length - stand.length) >= 1 { grew = stand }
-            // A page he only caught on its way back is not another page.
-            if hand != .moving, rested.isAnotherPage(than: stand) { rested = stand }
+            if hand != .moving, !rested.isSamePlace(as: stand), stand.isWholePage(asAt: rested) { rested = stand }
             defer { last = (stand, hand, drags) }
             guard hand != .moving, let last, last.drags == drags else {
                 layoutMovedIt = false
@@ -4360,8 +4362,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         /// How the drag ended, with the page at rest at `stand`; nil when that page, or the words on it, are the layout's.
         func end(at stand: PageStand) -> ReaderModel.DragEnd? {
-            if layoutMovedIt || grew?.isSamePlace(as: stand) == true { return nil }
-            if rested.isSamePlace(as: stand), abs(rested.length - stand.length) >= 1 { return nil }
+            if layoutMovedIt { return nil }
+            if !stand.opensChapter {
+                if grew?.isSamePlace(as: stand) == true { return nil }
+                if rested.isSamePlace(as: stand), abs(rested.length - stand.length) >= 1 { return nil }
+            }
             if !stand.isSamePlace(as: from) { return .turned }
             return restMoved ? nil : .sprangBack
         }
@@ -4372,7 +4377,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return PageStand(web: ObjectIdentifier(web), numbers: [
             frame.minX, frame.minY, frame.width, frame.height, scroll.contentOffset.x, scroll.contentOffset.y,
             scroll.contentSize.width, scroll.contentSize.height,
-        ])
+        ], opensChapter: abs(fromChapterStart(Double(scroll.contentOffset.x), in: scroll)) < 0.5)
     }
     /// In slide, where the page rested as his finger went down; nil while it was still moving.
     private var restBeforeDrag: (stand: PageStand, mark: ReaderModel.DragMark, judge: DragJudge)?

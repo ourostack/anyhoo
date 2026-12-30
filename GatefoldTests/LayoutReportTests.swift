@@ -1443,10 +1443,10 @@ final class DriftingPage: ReaderPage {
         #expect(abs((saved() ?? -1) - expected) < 0.000_1, "saved at \(saved() ?? -1)")
     }
 
-    enum GrowsUnread: String, CaseIterable { case hisChapter, notAtAll, theNextChapterHeSwipedInto }
+    enum GrowsUnread: String, CaseIterable { case hisChapter, notAtAll, theNextChapterHeSwipedInto, theChapterBeforeHeSwipedInto, notAtAllTheChapterBefore }
 
-    /// As above, with the page named under his finger before he dragged it, so that no place was taken on the way. A chapter he
-    /// swiped into has no place of his to keep, and is saved however it grows as it loads.
+    /// As above, with the page named under his finger before he dragged it, so that no place was taken on the way. A chapter's
+    /// first page has the same words however it grows, and is saved.
     @Test(arguments: GrowsUnread.allCases)
     func aPageNamedBeforeHisDragIsSavedUnlessItsChapterGrows(_ grows: GrowsUnread) async throws {
         let f = try await Self.open()
@@ -1456,10 +1456,10 @@ final class DriftingPage: ReaderPage {
             f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
         }
         let chapter = try Self.nextChapter(f)
-        let after = try #require(AnyURL(string: f.publication.readingOrder[12].url().string))
-        func shows(_ left: Double, of length: Double, inTheNext: Bool = false, _ words: String) -> Locator {
-            let place = Locator(href: inTheNext ? after : chapter.href, mediaType: .xhtml,
-                                locations: .init(progression: left / length, totalProgression: (inTheNext ? 0.36 : 0.33) + left / length / 100))
+        func shows(_ left: Double, of length: Double, in file: Int = 11, _ words: String) throws -> Locator {
+            let href = try #require(AnyURL(string: f.publication.readingOrder[file].url().string))
+            let place = Locator(href: href, mediaType: .xhtml,
+                                locations: .init(progression: left / length, totalProgression: 0.33 + Double(file - 11) * 0.03 + left / length / 100))
             f.page.words = words
             f.page.currentLocation = place
             f.page.screen = ScreenNow(path: "/" + place.href.string, scrollLeft: left, scrollWidth: length, viewportWidth: 900)
@@ -1467,7 +1467,7 @@ final class DriftingPage: ReaderPage {
         }
         f.model.noteInteraction()
         f.model.noteDrag()
-        let his = shows(3600, of: 9000, Self.nextWords)
+        let his = try shows(3600, of: 9000, Self.nextWords)
         await f.model.locationDidChange(his)
         for _ in 0..<200 where saved()?.locations.progression != 0.4 { try await Task.sleep(for: .milliseconds(25)) }
         try #require(saved()?.locations.progression == 0.4, "setup: his swipe kept no place")
@@ -1481,10 +1481,16 @@ final class DriftingPage: ReaderPage {
         f.page.screen = nil
         f.model.dragRested(.turned, since: mark, length: 9000)
         try await Task.sleep(for: .milliseconds(200))
-        let crosses = grows == .theNextChapterHeSwipedInto
-        let page = shows(crosses ? 0 : 4500, of: grows == .notAtAll ? 9000 : 11700, inTheNext: crosses, "words on the screen once it could be read")
+        let (left, length, file) = switch grows {
+        case .hisChapter: (4500.0, 11700.0, 11)
+        case .notAtAll: (4500.0, 9000.0, 11)
+        case .theNextChapterHeSwipedInto: (0.0, 11700.0, 12)
+        case .theChapterBeforeHeSwipedInto: (8100.0, 11700.0, 10)
+        case .notAtAllTheChapterBefore: (8100.0, 9000.0, 10)
+        }
+        let page = try shows(left, of: length, in: file, "words on the screen once it could be read")
         try await Task.sleep(for: .milliseconds(1500))
-        let expected = grows == .hisChapter ? his : page
+        let expected = grows == .hisChapter || grows == .theChapterBeforeHeSwipedInto ? his : page
         #expect(saved()?.href == expected.href)
         #expect(abs((saved()?.locations.progression ?? -1) - (expected.locations.progression ?? 0)) < 0.000_1,
                 "saved at \(saved()?.locations.progression ?? -1)")
@@ -1496,7 +1502,7 @@ final class DriftingPage: ReaderPage {
         let web = Web(), next = Web()
         typealias Judge = ReaderHostController.DragJudge
         func at(_ x: CGFloat, in page: Web? = nil, length: CGFloat = 9000) -> ReaderHostController.PageStand {
-            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 900, 900, x, 0, length, 900])
+            .init(web: ObjectIdentifier(page ?? web), numbers: [0, 0, 900, 900, x, 0, length, 900], opensChapter: x == 0)
         }
         func end(_ looks: [(CGFloat, Judge.Hand, Int)]) -> ReaderModel.DragEnd? {
             var judge = Judge(rest: at(900))
@@ -1538,6 +1544,14 @@ final class DriftingPage: ReaderPage {
                 "and as his next drag began, which sprang back")
         #expect(grown([(1800, 9000, .resting, 1), (1800, 9900, .resting, 1), (2300, 9900, .moving, 2), (2700, 9900, .off, 2)]) == .turned,
                 "and then he turned again")
+        for (length, last, expected) in [(9900.0, 1800.0, nil), (9000, 1800, .turned), (9900, 2700, .turned)] as [(CGFloat, CGFloat, ReaderModel.DragEnd?)] {
+            #expect(grown([(1300, 9000, .moving, 1), (1500, 9000, .resting, 1), (1800, 9000, .off, 1), (1750, 9000, .moving, 2),
+                           (1760, length, .moving, 2), (last, length, .off, 2), (last, length, .off, 2)]) == expected,
+                    "he caught the page on its way on, then dragged again: \(length), \(last)")
+        }
+        var opened = Judge(rest: at(900))
+        for length in [9000.0, 9900, 9900] { opened.look(at: at(0, in: next, length: length), hand: .off, drags: 1) }
+        #expect(opened.end(at: at(0, in: next, length: 9900)) == .turned, "the next chapter grew once he was on its first page")
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(1300), hand: .moving, drags: 1)
         crossed.look(at: at(0, in: next), hand: .off, drags: 1)
