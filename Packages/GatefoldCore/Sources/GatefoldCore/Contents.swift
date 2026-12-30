@@ -20,7 +20,7 @@ public struct ContentsIndex: Equatable, Sendable {
     }
 
     public let entries: [Entry]
-    private let order: [String: Int]
+    let order: [String: Int]
 
     public init(entries: [Entry], readingOrder: [String]) {
         self.entries = entries
@@ -105,6 +105,23 @@ public enum FragmentPlace {
             }
         }
         return nil
+    }
+
+    /// Whether no words come before the element in its file, so the file's first page is the element's too. A printed
+    /// book's page number ("[Pg 41]") isn't words.
+    public static func opensFile(_ fragment: String, in data: Data) -> Bool {
+        guard let fraction = fraction(of: fragment, in: data) else { return false }
+        let end = data.startIndex + Int((fraction * Double(data.count)).rounded())
+        let before = data[data.startIndex..<end]
+        guard let body = before.range(of: Data("<body".utf8)) else { return before.range(of: Data("<html".utf8)) != nil || before.isEmpty }
+        let markup = String(decoding: before[body.lowerBound...], as: UTF8.self)
+        // A picture can take a page or more of its own.
+        guard markup.range(of: #"(?i)<(img|svg|image|object)\b"#, options: .regularExpression) == nil else { return false }
+        let words = markup
+            .replacingOccurrences(of: #"(?s)<!--.*?-->|<[^>]*>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"&(nbsp|#160|#xa0);"#, with: " ", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"(?i)[\[({]?\s*(pg|page|p)?\.?\s*\d+\s*[\])}]?"#, with: " ", options: .regularExpression)
+        return words.allSatisfy(\.isWhitespace)
     }
 
     /// Whether an element's `id` is `fragment`: Readium goes to a spot by its `id` alone, never by an old-style `name`.

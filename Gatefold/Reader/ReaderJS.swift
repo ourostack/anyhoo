@@ -383,12 +383,55 @@ enum ReaderJS {
           return 1;
         },
         // The chapter's columns and the screen's place in them, for page numbers (`ScreenPageGeometry`).
-        geometry: function () {
+        // `ids`: the contents' anchors in this chapter, to say where each starts (`chapterStarts`).
+        geometry: function (ids) {
           const se = document.scrollingElement;
           return JSON.stringify({ w: se.scrollWidth, l: se.scrollLeft, v: window.innerWidth,
             verso: !!document.getElementById("gatefold-verso"), pinned: !!document.getElementById("gatefold-pin"),
             // Which chapter these columns are: the navigator's location can move on before its web view does.
-            doc: location.pathname });
+            doc: location.pathname, starts: ids ? this.chapterStarts(ids) : undefined });
+        },
+        // How far along the columns each of `ids` starts, and how far the last words before it are (null when none are):
+        // `{id: [at, after]}`. It starts at its first words or picture, wherever its own element is: an empty anchor can
+        // stand at the foot of the page before its heading. An id that isn't here is left out.
+        chapterStarts: function (ids) {
+          const apart = "figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum";
+          const range = document.createRange(), found = {};
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+          const letter = function (node, last) {
+            const at = node.data.search(last ? /\S\s*$/ : /\S/);
+            if (at < 0) { return null; }
+            range.setStart(node, at);
+            range.setEnd(node, at + 1);
+            return drawn(range);
+          };
+          const drawn = function (what) {
+            return Array.from(what.getClientRects()).find(function (r) { return r.width || r.height; }) || null;
+          };
+          ids.forEach(function (id) {
+            const el = document.getElementById(id) || document.getElementsByName(id)[0];
+            if (!el || !document.body.contains(el)) { return; }
+            walker.currentNode = el;
+            let node = el, at = null;
+            do {
+              if (node.nodeType === Node.TEXT_NODE) {
+                if (!node.parentElement.closest(".pagenum")) { at = letter(node, false); }
+              } else if (node.matches("img, svg, video, canvas, object, math")) { at = drawn(node); }
+            } while (!at && (node = walker.nextNode()));
+            if (!at) {
+              if (drawn(el)) { found[id] = [alongColumns(drawn(el)), null]; }
+              return;
+            }
+            // Only running text: a picture over a chapter's title is that chapter's.
+            let before = null;
+            const first = node;
+            walker.currentNode = first;
+            while (!before && (node = walker.previousNode())) {
+              if (node.nodeType === Node.TEXT_NODE && !node.parentElement.closest(apart)) { before = letter(node, true); }
+            }
+            found[id] = [alongColumns(at), before ? alongColumns(before) : null];
+          });
+          return found;
         },
         // Where words are in this resource, as the progression that puts their page on screen
         // (paginated). Whitespace may differ from the book file's, so words match across any run of it.
@@ -1067,6 +1110,12 @@ enum ReaderJS {
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
+    /// `geometry`, with where each of the chapter's contents anchors starts.
+    static func geometry(startsOf anchors: [String]) -> String {
+        guard !anchors.isEmpty else { return geometry }
+        let ids = (try? JSONEncoder().encode(anchors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return "window.gatefold ? window.gatefold.geometry(\(ids)) : null"
+    }
     /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
     static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"
     /// 1 when the page was between two pages and is now on the one it began in.

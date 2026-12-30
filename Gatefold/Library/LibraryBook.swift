@@ -1,6 +1,7 @@
 import Foundation
 import ReadiumShared
 import GatefoldCore
+import UIKit
 
 /// A book on this device's shelf: from the Cloud, imported from Files, or both.
 struct LibraryBook: Identifiable, Codable, Equatable {
@@ -52,6 +53,12 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     /// The first time the book was opened here, and how many times since, for the end leaf.
     var started: Date?
     var sessions: Int?
+    /// When he first turned a page here, and in how many opens he turned one: what the lines about a finished book count.
+    var readingBegan: Date?
+    var sittings: Int?
+    /// Whether `readingBegan` and `sittings` tell the whole read here. Nil until the book is first opened; false for one
+    /// already being read before they were kept, or on another device of his: the day that began isn't known.
+    var countsReading: Bool?
     /// The earliest sign that another device (the InkPad) was reading this book, and which, for the
     /// end leaf's "Started on your e-reader, finished here…" line.
     var otherSince: Date?
@@ -71,13 +78,25 @@ struct LibraryBook: Identifiable, Codable, Equatable {
         case .shared, .dropped, .sample, nil: return "Added"
         }
     }
+    /// Opened here at least once, or read on another of his devices.
+    var wasOpenedHere: Bool { lastOpened != nil || started != nil || (sessions ?? 0) > 0 }
+    /// The shelf's word where there's no progress to draw: where a book came from until it is opened, then how far he is,
+    /// as for any opened book. "New" there said he had never opened it (anyhoo#1712).
+    var unreadLabel: String { wasOpenedHere ? "\(displayPercent)%" : arrivalLabel }
     /// A book from the fake Cloud's bundled demo shelf.
     var isDemo: Bool { id.hasPrefix("gutenberg-") }
     var isFinished: Bool { finished != nil || cloud?.readStatus == "read" }
 
     /// On the Cloud's scale once he has landed on a Cloud place (`cloudScale`), so the shelf agrees with the InkPad.
+    /// The other device's place counts where the reader would offer it or open on it: on a book not opened here, and on one
+    /// read further there since (anyhoo#1712). An older place, one behind, or this app's own never moves it.
     var displayProgression: Double {
-        max(cloudScale?.onCloudScale(totalProgression) ?? totalProgression, lastOpened == nil ? (remote?.totalProgression ?? 0) : 0)
+        let own = cloudScale?.onCloudScale(totalProgression) ?? totalProgression
+        guard let remote else { return own }
+        guard let lastOpened else { return max(own, remote.totalProgression) }
+        let isOffered = remote.source != .gatefold && remote.updated > lastOpened
+            && JumpSuggestion.isAhead(remote: remote.totalProgression, percentOnly: true, local: own)
+        return isOffered ? remote.totalProgression : own
     }
 
     /// The shelf's "percent read": the same whole percent PocketBook's readers show for this place.
@@ -94,6 +113,35 @@ struct LibraryBook: Identifiable, Codable, Equatable {
             otherSince = position.updated
             otherDevice = position.source == .pocketBookWeb ? "web reader" : "e-reader"
         }
+    }
+
+    /// Decides, once, whether this book's reading is counted from its start (`countsReading`).
+    mutating func decideCountsReading() {
+        guard countsReading == nil else { return }
+        let readBefore = started != nil && lastOpened != nil
+        let readOnAnotherOfOurs = started == nil && remote?.source == .gatefold && (remote?.totalProgression ?? 0) > 0.005
+        countsReading = !readBefore && !readOnAnotherOfOurs
+    }
+
+    /// When reading began here, as far as is known: the first page turned, or the first open of a book whose reading isn't
+    /// counted, which can only be early.
+    private var beganHere: Date? { countsReading == true ? readingBegan : started }
+    @MainActor private static var here: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
+
+    /// The end leaf's line about the read, without the other device.
+    func finishLine(at now: Date) -> String {
+        FinishLine.text(started: countsReading == true ? readingBegan : nil, finished: finished ?? now, sessions: sittings ?? 0)
+    }
+
+    /// The end leaf's line about the read, and the Finished shelf's: one story, from one count.
+    @MainActor func endLeafStory(at now: Date) -> String {
+        ReadStory.text(otherDevice: otherDevice, otherSince: otherSince, started: beganHere, finished: finished ?? now,
+                       sessions: sittings ?? 0, here: Self.here, counted: countsReading == true)
+    }
+    @MainActor var shelfStory: String? {
+        guard let finished else { return nil }
+        return ReadStory.shelfLine(otherDevice: otherDevice, otherSince: otherSince, started: beganHere, finished: finished,
+                                   sessions: sittings ?? 0, here: Self.here, counted: countsReading == true)
     }
 
     var localSnapshot: ProgressSnapshot? {

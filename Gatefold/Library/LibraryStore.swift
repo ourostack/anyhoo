@@ -812,6 +812,8 @@ final class LibraryStore {
             $0.picked = nil
             $0.totalProgression = totalProgression
             $0.lastOpened = updated
+            // Reading that began there isn't this device's to count.
+            if $0.readingBegan == nil { $0.countsReading = false }
         }
     }
 
@@ -825,8 +827,21 @@ final class LibraryStore {
     /// A reading session began: remembers when the book was first opened and counts the sessions.
     func noteSession(_ id: String, at now: Date = Date()) {
         update(id, beneath: true) {
+            $0.decideCountsReading()
             if $0.started == nil { $0.started = now }
             $0.sessions = ($0.sessions ?? 0) + 1
+        }
+    }
+
+    /// The first page he turned since the book opened: that open is a sitting, and the first of them is the day he began
+    /// reading. Opening a book is not reading it (anyhoo#1712). A book already finished is being read again, which its
+    /// line doesn't count.
+    func noteReading(_ id: String, at now: Date = Date()) {
+        update(id, beneath: true) {
+            $0.decideCountsReading()
+            guard $0.countsReading == true, $0.finished == nil else { return }
+            if $0.readingBegan == nil { $0.readingBegan = now }
+            $0.sittings = ($0.sittings ?? 0) + 1
         }
     }
 

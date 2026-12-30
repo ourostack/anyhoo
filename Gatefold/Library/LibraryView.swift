@@ -746,7 +746,7 @@ struct BookTile: View {
                 if app.library.isReady(book), !book.isFinished {
                     Text("Ready").foregroundStyle(Color.ribbon)
                 } else if p <= 0.001, !book.isFinished {
-                    Text(book.arrivalLabel)
+                    Text(book.unreadLabel)
                 }
             }
         }
@@ -759,7 +759,7 @@ struct BookTile: View {
 
     private func accessibilityValue(_ state: DownloadState) -> String {
         var parts: [String] = []
-        if book.isFinished { parts.append("finished") } else if book.displayProgression > 0.001 { parts.append("\(book.displayPercent) percent read") }
+        if book.isFinished { parts.append("finished") } else if book.displayProgression > 0.001 || book.wasOpenedHere { parts.append("\(book.displayPercent) percent read") }
         switch state {
         case .cloudOnly: parts.append("in PocketBook Cloud")
         case .downloading:
@@ -1311,10 +1311,7 @@ struct FinishedColophon: View {
 
     /// The read's span, the same story the end leaf tells ("Read over 6 days, e-reader to phone").
     static func journey(_ book: LibraryBook) -> String? {
-        guard let finished = book.finished else { return nil }
-        return ReadStory.shelfLine(otherDevice: book.otherDevice, otherSince: book.otherSince, started: book.started,
-                                   finished: finished, sessions: book.sessions ?? 1,
-                                   here: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone")
+        book.shelfStory
     }
 }
 

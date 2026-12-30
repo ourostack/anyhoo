@@ -129,17 +129,6 @@ struct ScreenPagesTests {
         #expect(partial.number(href: "ch2.xhtml", progression: 0.5) == nil)
     }
 
-    @Test func pagesLeftInTheChapterCountScreenPages() {
-        let single = counted(layout(columns: 1))
-        #expect(single.pagesLeft(href: "ch1.xhtml", column: 2) == 2)
-        #expect(single.pagesLeft(href: "ch1.xhtml", column: 4) == 0)
-        let spread = counted(layout(columns: 2, width: 1376))
-        // Spread at ch3 columns 4-5 of 8: columns 6 and 7 are left.
-        #expect(spread.pagesLeft(href: "ch3.xhtml", column: 4) == 2)
-        #expect(spread.pagesLeft(href: "ch1.xhtml", column: 4) == 0, "only the blank page is left")
-        #expect(counted(layout(columns: 1)).pagesLeft(href: "nowhere.xhtml", column: 0) == nil)
-    }
-
     /// After an unfold Gatefold slips a blank verso before the chapter (or starts a column at his
     /// sentence) so his words open the left page. Those columns aren't the chapter's: the chapter's
     /// count comes only from a clean layout, and the verso page has no number.

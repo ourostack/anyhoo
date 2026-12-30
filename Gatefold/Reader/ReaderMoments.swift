@@ -242,14 +242,7 @@ struct EndLeafView: View {
     /// "Started on your e-reader, finished here on your phone" over "Read over 12 days", from what the shelf knows.
     private var story: String {
         guard let book = app.library.book(model.bookID) else { return leaf.line }
-        return ReadStory.text(
-            otherDevice: book.otherDevice,
-            otherSince: book.otherSince,
-            started: book.started,
-            finished: book.finished ?? Date(),
-            sessions: book.sessions ?? 1,
-            here: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone"
-        )
+        return book.endLeafStory(at: Date())
     }
 
     var body: some View {

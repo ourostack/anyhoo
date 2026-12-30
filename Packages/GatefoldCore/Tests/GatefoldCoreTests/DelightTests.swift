@@ -196,6 +196,7 @@ struct SyncSlipTests {
     @Test func oneAheadApproximateAndPercentOnly() {
         #expect(SyncSlip.ahead(device: "", pagesAhead: 1, percentAhead: nil, updated: nil, now: now, passage: nil).detail == "1 page ahead")
         #expect(SyncSlip.ahead(device: "InkPad", pagesAhead: 14, approximate: true, percentAhead: 3, updated: nil, now: now, passage: nil).detail == "About 14 pages ahead")
+        #expect(SyncSlip.ahead(device: "InkPad", pagesAhead: 1, approximate: true, percentAhead: 1, updated: nil, now: now, passage: nil).detail == "About 1 page ahead")
         let percent = SyncSlip.ahead(device: "PocketBook web reader", pagesAhead: nil, percentAhead: 12, updated: now.addingTimeInterval(-300), now: now, passage: nil)
         #expect(percent.title == "Your web reader read on without you")
         #expect(percent.detail == "12% further on · 5 min ago")
@@ -228,6 +229,25 @@ struct FinishLineTests {
         #expect(FinishLine.text(started: start, finished: start.addingTimeInterval(1800), sessions: 1, calendar: cal) == "Devoured in one sitting")
         #expect(FinishLine.text(started: start, finished: start.addingTimeInterval(3600), sessions: 3, calendar: cal) == "Finished · in a day, 3 sessions")
         #expect(FinishLine.text(started: nil, finished: start, sessions: 0, calendar: cal) == "Closed on the very last page")
+    }
+
+    /// One open that lasted days is no one sitting.
+    @Test func oneSittingOverSeveralDaysClaimsOnlyTheDays() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(FinishLine.text(started: start, finished: start.addingTimeInterval(2 * 86400), sessions: 1, calendar: cal) == "Finished · 3 days")
+    }
+
+    /// A book already being read when its reading began to be counted: neither line says a number.
+    @Test func aReadCountedOnlyInPartClaimsNoDays() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = start.addingTimeInterval(4 * 86400)
+        #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 2, here: "phone",
+                               counted: false, calendar: cal) == "Closed on the very last page")
+        #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 2, here: "phone",
+                                    counted: false, calendar: cal) == nil)
+        // The e-reader's start is known all the same.
+        #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start, started: end, finished: end, sessions: 0, here: "phone",
+                                    counted: false, calendar: cal) == "Read over 5 days, e-reader to phone")
     }
 
     @Test func theTwoDeviceStory() {
