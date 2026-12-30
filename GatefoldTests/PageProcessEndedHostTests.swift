@@ -346,11 +346,13 @@ import WebKit
         #expect(inFront() === web, "a turn went past the chapter while it loaded, to \(inFront()?.url?.lastPathComponent ?? "nothing")")
 
         web.stopLoading()
-        try await Task.sleep(for: .seconds(1))
-        try #require(inFront() === web && loading() && !page.isNavigating, "setup: the failed chapter is in front, its spinner still up")
-        _ = host.turn(forward: true)
+        try #require(inFront() === web && loading() && !page.isNavigating, "setup: the stopped chapter is in front, its spinner still up")
+        // WebKit has said the load failed 2.8 s after it was stopped, on CI: he asks again until it has.
         guardEnds = ContinuousClock.now + .seconds(20)
-        while inFront() === web, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        while inFront() === web, ContinuousClock.now < guardEnds {
+            if !host.isTurningForTest { _ = host.turn(forward: true) }
+            try await Task.sleep(for: .milliseconds(250))
+        }
         #expect(inFront() !== web, "a turn never left the chapter whose load failed")
     }
 
