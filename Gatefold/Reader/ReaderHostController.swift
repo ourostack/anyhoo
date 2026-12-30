@@ -1409,6 +1409,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         screen(sized: false)
     }
 
+    var chapterInView: String? { navigator.viewIfLoaded.flatMap { Self.webViewOnScreen(in: $0) }?.url?.path }
+
     private func screen(sized: Bool) -> ScreenNow? {
         guard !isLoadingChapter, !navigator.settings.verticalText, let page = navigator.viewIfLoaded,
               let web = Self.webViewOnScreen(in: page), let path = web.url?.path else { return nil }

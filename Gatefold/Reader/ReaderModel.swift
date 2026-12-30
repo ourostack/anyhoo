@@ -2562,12 +2562,13 @@ final class ReaderModel {
             self.jumpsPastTheVeil += 1
             readerLog.notice("veil: jump \(jump, privacy: .public) still on its way after \(beats, privacy: .public) beats (\(limit.heldSeconds, privacy: .public) s\(limit.byTap ? ", his tap" : "", privacy: .public)); the veil lets go, the jump goes on")
             self.host?.abandonVeil(jump: jump, after: limit.letGo)
-            // Inside the chapter he is in, no watch of the host's ends a jump whose go never returns (`watchPlacement`).
+            // No watch of the host's ends a jump whose go never returns with the page he asked from still up (`watchPlacement`
+            // sees to a chapter that is there and shows nothing).
             // The offer counts its move once its veil is up (`land(on:)`), so only a move of his since makes it an older one (anyhoo#1558).
-            guard let out = self.hisNewestJump, self.steps == jump || (offer && self.hisSteps == his), let from = out.from, let to = out.toward,
-                  ContentsIndex.sameResource(from, to) else { return }
+            guard let out = self.hisNewestJump, self.steps == jump || (offer && self.hisSteps == his), let from = out.from, let to = out.toward else { return }
             while self.strayJump?.jump == jump, self.page?.isLoadingChapter == true, !self.isClosed { await self.jumpBeat() }
-            if self.strayJump?.jump == jump { self.hisJumpHangs(out.count) }
+            guard self.strayJump?.jump == jump, ContentsIndex.sameResource(from, to) || self.isInView(from) else { return }
+            self.hisJumpHangs(out.count)
         }
     }
     /// Every move of the page, his or ours: a jump, a turn, a swipe. Only the newest one's landing is
@@ -3881,6 +3882,7 @@ final class ReaderModel {
         if pickedJump != nil { Task { [weak self] in await self?.findPicked() } }
         // A jump of his not yet kept still has its own report to come, and that one is his; with none to come after all,
         // reports are the layout's again (`hisJumpEnds`).
+        aHungJumpIsUnderWay()
         if !placeOwed {
             if hisNewestJump == nil || hisNewestJump?.hangs == true || recordedMoves == moves { layoutOnly = true } else { hisJump?.reflowEnded = true }
         }
@@ -4641,6 +4643,7 @@ final class ReaderModel {
         let report = locationReports
         guard !isClosed || leaving else { return }
         if leaving, isTargetNeverReached(locator) { return }
+        if !hisMove, !duringTurn, !leaving { aHungJumpIsUnderWay(naming: locator.href.string) }
         // Before anything below asks whether he touched the page.
         if let drag = dragOffAFailedPage, !hisMove, !duringTurn, !leaving, !placeOnly,
            Self.pageMoved(lastReported, locator) || keeper.reflowing == nil {
@@ -5548,6 +5551,7 @@ final class ReaderModel {
     /// it lands on the page as laid out now. True when a jump decided it.
     private func takeJumpUnderReflow() -> Bool {
         takeJumpOnSpread()
+        aHungJumpIsUnderWay()
         if let jump = hisNewestJump, jump.hangs, !jump.isBack, leftAPageUnread(jump), jump.turns == beneathTurns, !isClosed,
            keeper.restoreMayMove(move: hisMoves) {
             keeper.turnUnderReflowUnread()
@@ -5953,8 +5957,8 @@ final class ReaderModel {
         hisWordsStand(after: jump)
     }
 
-    /// The jump may never come back (anyhoo#1504): Back gave up, or one inside his chapter outlived its veil. He is still on
-    /// the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
+    /// The jump may never come back (anyhoo#1504): Back gave up, or a jump outlived its veil with his chapter still in view.
+    /// He is still on the page he asked from, so a layout change puts his words back as ever, and nothing waits for the jump. It is kept
     /// all the same: landing late, it is his place from then on (`hisJumpIsBack`).
     private func hisJumpHangs(_ count: Int) {
         guard var jump = hisJump, jump.count == count, !jump.isBack, !jump.arrived, !jump.hangs else { return }
@@ -5986,14 +5990,34 @@ final class ReaderModel {
     private func offerArrived(_ count: Int) {
         guard let jump = hisJump, jump.count == count, !jump.isBack else { return }
         hisJump?.arrived = true
-        guard jump.hangs else { return }
+        if jump.hangs { hangsNoLonger(jump) }
+    }
+
+    /// `chapter` is the one in view; with no page to ask, the one Readium names.
+    private func isInView(_ chapter: String) -> Bool {
+        if let path = page?.chapterInView { return ScreenPageGeometry.document(path, isChapter: chapter) }
+        return page?.currentLocation.map { ContentsIndex.sameResource($0.href.string, chapter) } == true
+    }
+
+    /// A jump to another chapter, taken to hang, was only slow to start: its chapter is in view, or `named` by a report. A
+    /// layout change gives way to it again, or it would bring back the page he left over a chapter still loading. Back
+    /// settles its own reports.
+    private func aHungJumpIsUnderWay(naming named: String? = nil) {
+        guard let jump = hisNewestJump, jump.hangs, !jump.isBack, moves != backMove, let from = jump.from, let toward = jump.toward,
+              !ContentsIndex.sameResource(from, toward), named.map({ ContentsIndex.sameResource($0, toward) }) ?? isInView(toward) else { return }
+        readerLog.notice("reflow: the chapter of a jump taken to hang is here; a restore gives way to it again")
+        hangsNoLonger(jump)
+        if keeper.reflowing != nil, !keeper.restoreMayMove(move: hisMoves) { hisJump?.restoreGaveWay = true }
+    }
+
+    private func hangsNoLonger(_ jump: HisJump) {
         hisJump?.hangs = false
         layoutOnly = false
         if jumpThatStayed?.move == jump.move { jumpThatStayed = nil }
         if moveOfAJumpNeverLanded == moves { moveOfAJumpNeverLanded = nil }
         // A restore begun while it hung would still put back the page he asked from. If he has moved on since, or a turn of his
         // is under way, it is for his newer page, and goes ahead.
-        if hisNewestJump?.count == count, jump.turns == beneathTurns, keeper.restoreMayMove(move: hisMoves) { keeper.turnUnderReflowUnread() }
+        if hisNewestJump?.count == jump.count, jump.turns == beneathTurns, keeper.restoreMayMove(move: hisMoves) { keeper.turnUnderReflowUnread() }
     }
 
     /// The page isn't the one his words were read on, or, laid out again since, the one last reported. A layout change moves

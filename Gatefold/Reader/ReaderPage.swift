@@ -51,6 +51,8 @@ protocol ReaderPage: AnyObject {
     /// The scroll view as it is now, whether or not it has been found to have its document's length: only to tell that
     /// a screen read on this document before has changed since (`ReaderModel.laidOutSinceWordsRead`), never as his place.
     func screenAsItIs() -> ScreenNow?
+    /// The path of the chapter file in view, whether or not it shows yet: one still loading or hidden counts. Nil when unknown.
+    var chapterInView: String? { get }
     /// Puts the web view's scroll view on the spread `place` is on, and waits on the scroll view's own offset (KVO), not
     /// the page's script or Readium, until it shows it (gatefold#793: after a catch-up landing the script, Readium and the
     /// place all named the settle's spread while the scroll view stayed a spread back). True once it does, at once when it
@@ -174,6 +176,7 @@ extension ReaderPage {
     func screenNow() -> ScreenNow? { nil }
     func screenWhenSized(within limit: Duration?) async -> ScreenNow? { screenNow() }
     func screenAsItIs() -> ScreenNow? { screenNow() }
+    var chapterInView: String? { nil }
     func bringScreen(to place: Locator) async -> Bool { true }
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
