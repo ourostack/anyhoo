@@ -249,7 +249,11 @@ final class RotationRepro: XCTestCase {
             let page = vtext, words = savedWords()
             swipe(by: el("reader.page").frame.width * 0.55)
             let saved = readsUntil(reads: 120, hangGuard: 40) { let now = savedWords(); return !now.isEmpty && now != words && vtext != page }
-            XCTAssertTrue(saved.ok, "\(when): a swipe that turned the page saved its words")
+            if !saved.ok, vtext == page {
+                XCTFail("\(when): a swipe over half the page turned it")
+            } else {
+                XCTAssertTrue(saved.ok, "\(when): a swipe that turned the page saved its words")
+            }
             _ = settle(quiet: 4, hangGuard: 20)
             return savedWords()
         }

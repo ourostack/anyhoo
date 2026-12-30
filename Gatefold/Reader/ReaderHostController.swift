@@ -4387,7 +4387,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         weakModel?.dragsSprangBack(since: watched.mark)
     }
 
-    var isFingerOnThePage: Bool {
+    private var isFingerOnThePage: Bool {
         var view: UIView? = viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)?.scrollView
         while let now = view {
             if let scroll = now as? UIScrollView, scroll.isTracking { return true }

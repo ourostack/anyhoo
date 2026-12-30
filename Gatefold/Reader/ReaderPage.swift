@@ -19,8 +19,6 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
-    /// A finger is down on the page's own scroll view: `isUnderHisHand` without a slide still coasting.
-    var isFingerOnThePage: Bool { get }
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
     /// web view then shows the page beneath, which is not his until the turn lands.
     var leafUp: LeafUp? { get }
@@ -157,7 +155,6 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
-    var isFingerOnThePage: Bool { false }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
     var fileThatDidntLoad: String? { nil }
