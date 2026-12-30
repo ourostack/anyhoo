@@ -1,9 +1,9 @@
 name: Released fixes trial (scratch, never merged)
-# For anyhoo#1678: the fixes in TestFlight build 151 (de1a2a0e), tried beside build 150 (e03d97de), the last without them.
-# Always ends green; the verdict is in each job's step summary and artifact.
+# For anyhoo#1502: the fix, and the same commit with main's ReaderModel.swift ("before"). Always ends green; the verdict
+# is in each job's step summary and artifact.
 on:
   push:
-    branches: ["probe/released-151-1678"]
+    branches: ["probe/link-mid-turn-1502"]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.build }}
-    outputs: { b150: "${{ steps.built.outputs.b150 }}", b151: "${{ steps.built.outputs.b151 }}" }
+    outputs: { before: "${{ steps.built.outputs.before }}", after: "${{ steps.built.outputs.after }}" }
     runs-on: xcode-27
     timeout-minutes: 90
     continue-on-error: true
@@ -21,13 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56 }
-          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef }
+          - { build: before, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7 }
+          - { build: after, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
       - uses: actions/checkout@v4
         with: { path: .trial, sparse-checkout: "trial" }
+      - if: matrix.build == 'before'
+        run: git fetch -q --depth 1 origin f27497fb41703c8a384f19070c0b39523115926e && git checkout f27497fb41703c8a384f19070c0b39523115926e -- Gatefold/Reader/ReaderModel.swift
       - name: Add the trial's hooks, books and test, the same on each
         run: |
           python3 -I .trial/trial/patch.py
@@ -49,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}/products.tgz", retention-days: 7, compression-level: 0 }
       - id: built
-        run: echo "b${{ matrix.build }}=yes" >> "$GITHUB_OUTPUT"
+        run: echo "${{ matrix.build }}=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -70,14 +72,10 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: launch, tests: "test1615 test1502", device: "iPad Pro 13-inch" }
-          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: launch, tests: "test1615 test1502", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: slide, tests: "test1609 test1620", device: "iPad Pro 13-inch" }
-          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: slide, tests: "test1609 test1620", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: landing, tests: "test1584", device: "iPad Pro 13-inch" }
-          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: landing, tests: "test1584", device: "iPad Pro 13-inch" }
-          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: duo, tests: "test1584Folded test1609Folded test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
-          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: duo, tests: "test1584Folded test1609Folded test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: before, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7, group: units, tests: "GatefoldTests/JumpUnderReflowTests", device: "iPhone Duo" }
+          - { build: after, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7, group: units, tests: "GatefoldTests/JumpUnderReflowTests", device: "iPhone Duo" }
+          - { build: after, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7, group: ipad, tests: "GatefoldUITests/TrialUITests/test1502", device: "iPad Pro 13-inch" }
+          - { build: after, sha: 3f739fc4f4ff57427e2e10c8e090ac56c1873bf7, group: duo, tests: "GatefoldUITests/TrialUITests/test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -131,8 +129,8 @@ jobs:
           nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
           for t in ${{ matrix.tests }}; do
             python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 115 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
-              "-only-testing:GatefoldUITests/TrialUITests/$t" -resultBundlePath "$RUNNER_TEMP/r-$t.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
-              | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+              "-only-testing:$t" -resultBundlePath "$RUNNER_TEMP/r-$(basename "$t").xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+              | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|✘|Test run with|: error:|TEST .*(SUCCEEDED|FAILED)" || true
           done
           sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
           xcrun simctl shutdown "$UDID" || true
@@ -142,7 +140,7 @@ jobs:
           UI="$RUNNER_TEMP/logs/ui.log"
           { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"
             echo '```'; cat "$RUNNER_TEMP/which.txt"; echo; grep -h " SUMMARY " "$UI"; echo '```'
-            echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$UI" | grep -v " SUMMARY "; echo '```'
+            echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)|✘|✔|Test run with" "$UI" | grep -v " SUMMARY "; echo '```'
           } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
