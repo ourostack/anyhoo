@@ -257,7 +257,8 @@ struct LayoutSettledScriptTests {
         let server = Server()
         let head = "<html><head><meta name='viewport' content='width=device-width'><style>body, p { margin: 0 }"
         let text = "</style></head><body><div style='height: 1000px'></div><p id='spot' style='height: 100px'>Here</p><i id='gone' style='display: none'>x</i><div style='height: 900px'></div></body></html>"
-        server.files = ["/down.html": head + text, "/columns.html": head + "body { height: 200px; column-width: 300px }" + text]
+        server.files = ["/down.html": head + text, "/columns.html": head + "html { height: 200px; column-width: 300px }" + text,
+                        "/wide.html": head + "div { width: 3000px }" + text]
         func place(_ path: String, _ id: String, scrolledTo top: Int = 0) async throws -> Double? {
             let (web, window) = try await show(path, server: server)
             defer { window?.isHidden = true }
@@ -272,6 +273,8 @@ struct LayoutSettledScriptTests {
             let at = try #require(try await place("/down.html", "spot", scrolledTo: top))
             #expect(abs(at - 0.5) < 0.002, "found at \(at), scrolled to \(top)")
         }
+        let wide = try #require(try await place("/wide.html", "spot"), "a chapter with something wider than the screen never finds the spot")
+        #expect(abs(wide - 0.5) < 0.002)
         #expect(try await place("/down.html", "missing") == -1)
         #expect(try await place("/down.html", "gone") == -1)
         #expect(try await place("/columns.html", "spot") == nil)

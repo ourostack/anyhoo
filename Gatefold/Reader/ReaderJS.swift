@@ -460,8 +460,8 @@ enum ReaderJS {
         },
         // `progressionOfId` in Scroll: how far down the chapter the element is. Null while it is still laid out in columns.
         placeDownOfId: function (id) {
-          const se = document.scrollingElement;
-          if (document.readyState !== "complete" || se.scrollWidth > window.innerWidth + 1 || !se.scrollHeight) { return null; }
+          const se = document.scrollingElement, cs = getComputedStyle(document.documentElement);
+          if (document.readyState !== "complete" || cs.columnWidth !== "auto" || cs.columnCount !== "auto" || !se.scrollHeight) { return null; }
           const el = document.getElementById(id) || document.getElementsByName(id)[0];
           if (!el || !el.getClientRects().length) { return -1; }
           return Math.max(0, Math.min(1, (el.getBoundingClientRect().top + se.scrollTop) / se.scrollHeight));

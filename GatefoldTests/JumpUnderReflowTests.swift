@@ -91,10 +91,14 @@ private final class HeldJumpPage: ReaderPage {
     }
     /// Every place the scroll view was put on again.
     private(set) var screenPlacements: [Locator] = []
+    var screenRefuses = false
+    /// Where the spread asked for starts, when its place is further in.
+    var screenGoesTo: Double?
     func bringScreen(to place: Locator) async -> Bool {
         screenPlacements.append(place)
+        if screenRefuses { return false }
         if let screen, let at = place.locations.progression {
-            self.screen = ScreenNow(path: place.href.string, scrollLeft: at * screen.scrollWidth, scrollWidth: screen.scrollWidth, viewportWidth: screen.viewportWidth)
+            self.screen = ScreenNow(path: place.href.string, scrollLeft: (screenGoesTo ?? at) * screen.scrollWidth, scrollWidth: screen.scrollWidth, viewportWidth: screen.viewportWidth)
             shown = nil
         }
         return true
@@ -470,6 +474,46 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(heading, app), "the link's page wasn't saved: \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
+    /// Two pages showing: the link's spot is on the right-hand page of the spread just before the one he left, which is still up.
+    @Test(.timeLimit(.minutes(1))) func aLinkToTheSpreadJustBeforeGoesThere() async throws {
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges()
+        defer { model.close() }
+        let edge = try #require(left.locations.progression), spread = edge - 0.03
+        page.element = edge - 0.01
+        page.screenGoesTo = spread
+        _ = startRestore(model)
+        page.landUnnamed()
+        await model.locationDidChange(left)
+        await jump.value
+        let there = left.copy(locations: { $0.progression = spread })
+        try await until { isSaved(there, app) }
+        #expect(isShown(there, on: page), "he was left on the spread he tapped the link on")
+        #expect(isSaved(there, app), "saved \(savedPlace(app)?.locations.progression ?? -1), the link's spread is at \(spread)")
+    }
+
+    nonisolated enum SlowPage: String, CaseIterable { case screenRefuses, spotUnread, screenNeverRead }
+    /// The screen can't be put on the link's spot, or the spot can't be read, for as long as is waited: the page he left is
+    /// never saved as the link's. With a screen that can never be read (vertical text), he is sent to the spot all the same.
+    @Test(.timeLimit(.minutes(1)), arguments: SlowPage.allCases) func aSlowPageNeverSavesThePageHeLeftAsTheLinks(_ how: SlowPage) async throws {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges()
+        defer { model.close() }
+        page.screenRefuses = how == .screenRefuses
+        page.failedLooks = how == .spotUnread ? .max : 0
+        if how == .screenNeverRead { page.screen = nil }
+        _ = startRestore(model)
+        page.landUnnamed()
+        await model.locationDidChange(left)
+        await jump.value
+        if how == .spotUnread {
+            try await Task.sleep(for: .seconds(4))
+        } else {
+            try await until { isSaved(heading, app) }
+            #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
+        }
+        #expect(!isSaved(left, app), "the page he left was saved as the link's")
+        if how == .screenNeverRead { #expect(page.sent.contains { $0.locations.progression == heading.locations.progression }, "he was left on the page he tapped the link on") }
+    }
+
     /// The link is back during the layout change, and he leaves before the screen is put on its page: the book reopens on the
     /// link's page, not the one he left.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func leavingBeforeTheLinksPageIsUpSavesTheLinksPage(inScroll: Bool) async throws {
@@ -516,7 +560,7 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(heading, app), "the link's page wasn't saved: \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
-    nonisolated enum HungLink: String, CaseIterable { case inPages, inScroll, stillChanging, screenUnread, noReport, rightHandPage, namedAfterTheHang }
+    nonisolated enum HungLink: String, CaseIterable { case inPages, inScroll, stillChanging, screenUnread, noReport, rightHandPage, namedAfterTheHang, longAfter }
     /// The link's page is on the screen, but the link's go never returns: that page is saved all the same.
     @Test(.timeLimit(.minutes(1)), arguments: HungLink.allCases) func aLinksPageIsSavedThoughItsGoNeverReturnsAfterALayoutChange(_ how: HungLink) async throws {
         var held = false
@@ -536,8 +580,12 @@ private final class HeldJumpPage: ReaderPage {
             try await Task.sleep(for: .milliseconds(500))
             #expect(!isSaved(left, app), "the page he left was saved as the link's")
         }
+        if how == .longAfter {
+            held = false
+            try await Task.sleep(for: .seconds(6))
+        }
         show(how == .rightHandPage ? heading.copy(locations: { $0.progression = 0.03 }) : heading, on: page)
-        if how != .noReport {
+        if how != .noReport, how != .longAfter {
             page.currentLocation = heading
             await model.locationDidChange(heading)
         }
