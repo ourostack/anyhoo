@@ -4293,12 +4293,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// there to measure.
     private final class HisDrag {
         let number: Int
-        var went: Double?, measured = false
+        var went: Double?, measured = false, followed = false
         init(number: Int, went: Double?) { self.number = number; self.went = went }
     }
     private(set) var dragMark = 0
-    /// A drag still being measured is under way, though the page may not follow it yet.
-    var dragMarkForALook: Int { isMovingUnderHisHand || hisDrags.last?.measured == false ? max(0, dragMark - 1) : dragMark }
+    /// A drag still being measured is under way until the page has followed it and he has let go. One whose page hasn't been
+    /// reported counts too; one that has is his place already.
+    var dragMarkForALook: Int {
+        let last = hisDrags.last, held = isUnderHisHand || fingerWatch.isDown
+        let underWay = isMovingUnderHisHand || last.map { !$0.measured && (held || !$0.followed) } == true
+        return max(0, dragMark - max(underWay ? 1 : 0, weakModel?.dragsNotReported ?? 0))
+    }
 
     private func noteThePageHeTouched() {
         if !isMovingUnderHisHand { pageAsHeTouched = pageAlong() }
@@ -4323,6 +4328,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             while let self, self.dragMark == drag.number || moving {
                 let wasMoving = moving
                 moving = self.isMovingUnderHisHand && self.dragMark == drag.number
+                if moving { drag.followed = true }
                 if let now = self.pageAlong() {
                     since = nil
                     guard let step = now.went(from: seen) else { drag.went = nil; break }

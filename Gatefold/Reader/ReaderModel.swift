@@ -3657,8 +3657,12 @@ final class ReaderModel {
     /// spread a restore had wrongly left on screen, and his place became the spread after his words.
     @ObservationIgnored private var reflowLostHisWords: Int?
 
-    /// The reflow whose restore never read the page: the words held may be from before he came to it (gatefold#143).
-    @ObservationIgnored private var restoreReadNothing: Int?
+    /// The words held as a reflow's restore ended with the page never read, or with his place still owed: they may be from
+    /// before he came to the page (gatefold#143). Until others are read, no touch of his has them looked for again.
+    @ObservationIgnored private var wordsMayNotBeHis: (reflow: Int, words: ReadingAnchor?)?
+    private var holdsWordsThatMayNotBeHis: Bool {
+        wordsMayNotBeHis.map { $0.reflow == reflowCount && $0.words == keeper.anchor } ?? false
+    }
 
     private var hisWordsWaitForHisHand: Bool { waitsForHisHand && handWatch?.placing == true }
 
@@ -3751,7 +3755,7 @@ final class ReaderModel {
             guard let self, !stillWanted() else { return false }
             if self.touchesMade != touches, self.moves == movesNow, self.reflowCount == reflow {
                 self.wordsNotKnownOnScreen(reflow: reflow)
-                self.lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark)
+                if !self.holdsWordsThatMayNotBeHis { self.lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark) }
             }
             return true
         }
@@ -3820,7 +3824,7 @@ final class ReaderModel {
     private func lookAgainOnceHeLetsGo(of anchor: ReadingAnchor, placing: Bool, since mark: Int) {
         let movesNow = moves, reflow = reflowCount, swipes = swipesReported
         // The one already waiting knows of his earlier drags.
-        if waitsForHisHand || (placing && restoreReadNothing == reflow) { return }
+        if waitsForHisHand { return }
         handWatch?.task.cancel()
         let wanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
@@ -3863,7 +3867,7 @@ final class ReaderModel {
     /// A report that comes with his finger on the page while his words are being put back: a touch that dragged nothing
     /// brought no page, so it doesn't make this one his. They are looked for once he lets go (#1690).
     private func letGoOfATouchAsHisWordsArePlaced() {
-        guard hisWordsAreBeingPlaced, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
+        guard hisWordsAreBeingPlaced, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
               let anchor = keeper.anchor, anchor.text != nil else { return }
         lookAgainOnceHeLetsGo(of: anchor, placing: true, since: page?.dragMarkForALook ?? 0)
         letGoOfATap("as his words were put back")
@@ -3901,7 +3905,7 @@ final class ReaderModel {
     /// A late look in columns that landed late ended before it knew: what the restore read was the page before them.
     private func wordsNotKnownOnScreen(reflow: Int) {
         guard keeper.anchor != nil, keeper.reflowing == nil, reflow == reflowCount else { return }
-        if restoreReadNothing != reflow, !placeOwed { reflowLostHisWords = moves }
+        if !holdsWordsThatMayNotBeHis { reflowLostHisWords = moves }
         let stale = [AnchorVerdict.visible, .lost].map { "\($0.rawValue) \(reflow)" }
         if stale.contains(anchorCheck) { anchorCheck = "\(AnchorVerdict.unread.rawValue) \(reflow)" }
     }
@@ -3986,13 +3990,14 @@ final class ReaderModel {
         if LaunchOptions.isUITest { reflowProbe = "\(reflowCount) placed" }
         // A reflow throws away the page loading behind this one; the catch-up still on offer gets a new one.
         if let waiting = suggestionLocator, !isClosed { prepareStandbyOnceShown(waiting) }
-        restoreReadNothing = visible.map { $0.screenUnknown && $0.text == nil } ?? true ? reflowCount : nil
+        let neverRead = visible.map { $0.screenUnknown && $0.text == nil } ?? true
+        wordsMayNotBeHis = neverRead || placeOwed ? (reflowCount, keeper.anchor) : nil
         if let visible, let anchor = keeper.anchor {
             judgeReflow(visible, anchor: anchor, when: "restore")
             // His words are on screen as the restore ends: a later report with no move of his is the layout's.
             // Unchanged by gatefold#534's stricter check: an unread page found by its progression still marks the restore's.
             if visible.contains(anchor), !placeOwed { restoredMove = moves }
-            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown {
+            if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !holdsWordsThatMayNotBeHis {
                 lookAgainOnceHeLetsGo(of: anchor, placing: true, since: since)
             }
         } else {
@@ -5437,6 +5442,8 @@ final class ReaderModel {
         before.map { $0.href != now.href || $0.locations.progression != now.locations.progression } ?? true
     }
     var touchedSinceLocation: Bool { touchesSinceLocation > 0 }
+    /// His drags since the page was last reported.
+    var dragsNotReported: Int { touchedSinceLocation ? dragsSinceLocation : 0 }
     /// `moves` at the last location report: a report with none since is no turn or jump of his.
     @ObservationIgnored private var movesAtLastReport = 0
     /// This report came from the layout (see `locationDidChange`).
