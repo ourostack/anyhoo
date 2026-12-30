@@ -135,9 +135,7 @@ final class FeelEveryScreenUITests: XCTestCase {
     }
 
     /// Your mind changed halfway: Fine-Tune sent back as it slides in, and Your Page put away as it opens.
-    func testChangingYourMindAboutThePage() throws {
-        // v1.26.0 needs four frames in 0.1 s to see a movement, and a busy simulator draws fewer.
-        try XCTSkipIf(true, "Put back with the Ouro UI for Apple release after v1.26.0, which has ourostack/ouro-ui-apple#814")
+    func testChangingYourMindAboutThePage() {
         for (sheet, sign, moves, back, door) in [("appearance", "appearance.customize", "appearance.fonts", "appearance.back", "appearance.customize"),
                                                  ("", "reader.appearance", "appearance.panel", "appearance.close", "reader.appearance")] {
             guard openBook(["-GatefoldPageTurn", "curl", "-GatefoldShowChrome", "YES"] + (sheet.isEmpty ? [] : ["-GatefoldSheet", sheet])),
