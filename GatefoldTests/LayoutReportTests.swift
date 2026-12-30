@@ -1344,11 +1344,11 @@ final class DriftingPage: ReaderPage {
         case swipesNamedAfterIt, swipesNamedDuringIt, swipesNamedMidwayDuringIt, swipesNamedMidwayAfterIt
         /// His finger goes down during the save, or before the page is named, and drags later.
         case touchesThenSwipesAfterIt, touchedBeforeItThenSwipesDuringIt, touchedBeforeItThenSwipesAfterIt
-        case taps, dragsAndSpringsBack, springsBackAfterIt, touchesThenLiftsAfterIt, movesNothingThenTurnsTheIPad
+        case taps, dragsAndSpringsBack, springsBackAfterIt, touchesThenLiftsAfterIt
 
         var turnsThePage: Bool {
             switch self {
-            case .taps, .dragsAndSpringsBack, .springsBackAfterIt, .touchesThenLiftsAfterIt, .movesNothingThenTurnsTheIPad: false
+            case .taps, .dragsAndSpringsBack, .springsBackAfterIt, .touchesThenLiftsAfterIt: false
             default: true
             }
         }
@@ -1375,14 +1375,17 @@ final class DriftingPage: ReaderPage {
         f.model.noteInteraction()
         f.model.noteDrag()
         if then.touchedBefore { f.model.noteInteraction() }
-        let mark = f.model.markBeforeADrag()
+        var mark = f.model.markBeforeADrag()
         f.page.underHisHand = then.touchedBefore
         let first = shows(0.4, Self.nextWords)
         let read = Self.holdTheNextRead(f)
         let save = Task { await f.model.locationDidChange(first) }
         try await read.begins()
 
-        if !then.touchedBefore { f.model.noteInteraction() }
+        if !then.touchedBefore {
+            mark = f.model.markBeforeADrag()
+            f.model.noteInteraction()
+        }
         f.page.underHisHand = then != .taps
         if then.dragsDuringIt { f.model.noteDrag() }
         let second = "words on the page his second swipe brought", between = "words read between two pages"
@@ -1414,12 +1417,12 @@ final class DriftingPage: ReaderPage {
             _ = shows(0.5, second)
             f.page.underHisHand = false
             f.model.dragRested(.turned, since: mark, length: 9000)
-        case .taps, .dragsAndSpringsBack, .springsBackAfterIt, .touchesThenLiftsAfterIt, .movesNothingThenTurnsTheIPad:
+        case .taps, .dragsAndSpringsBack, .springsBackAfterIt, .touchesThenLiftsAfterIt:
             _ = shows(0.4, Self.nextWords)
             f.page.underHisHand = false
             if then == .springsBackAfterIt { f.model.dragsSprangBack(since: mark) }
-            try await Task.sleep(for: .milliseconds(300))
-            if then == .movesNothingThenTurnsTheIPad {
+            // Its touch is a tap's from here, and the iPad's turn lets go of it, as it does of any tap.
+            if then.dragsDuringIt {
                 f.model.reflowReportWindow = 60
                 f.model.keeper.reflowWillBegin(.rotation)
                 f.model.reflowDidBegin()
@@ -1459,6 +1462,35 @@ final class DriftingPage: ReaderPage {
         later.0.end()
         await later.1.value
         try await Self.expectSaved(0.5, f, "\(slower) slower")
+    }
+
+    /// The layout names his page twice more, and his tap brings up the controls while its words are read each time: neither
+    /// place is his.
+    @Test func aTapForTheControlsWhileTwoLayoutReportsAreReadMovesNothing() async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let shows = try Self.shower(f)
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await f.model.locationDidChange(shows(0.4, Self.nextWords))
+        try await Self.expectSaved(0.4, f, "setup")
+
+        f.model.noteInteraction()
+        var saves: [(HeldRead, Task<Void, Never>)] = []
+        for place in [0.402, 0.404] {
+            let page = shows(place, Self.nextWords)
+            let read = Self.holdTheNextRead(f)
+            let save = Task { await f.model.locationDidChange(page) }
+            try await read.begins()
+            saves.append((read, save))
+        }
+        f.model.controlsTapped(visible: true)
+        for (read, save) in saves {
+            read.end()
+            await save.value
+        }
+        try await Self.expectSaved(0.4, f, "a tap for the controls")
     }
 
     /// A read of a page's first words that waits until the test lets it end.
