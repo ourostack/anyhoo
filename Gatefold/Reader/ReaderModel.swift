@@ -4890,6 +4890,7 @@ final class ReaderModel {
         let leaveWriting = leaveWriteMove == moves && !leaving && Self.pageMoved(linkInsideFile?.move == moves ? linkInsideFile?.from : jumpOnItsWay?.from, locator)
         let alreadyKept = (moves == recordedMoves && !hisMove && !leaveWriting) || claimedByEarlier
         let touchedAtReport = touchesSinceLocation > laterTouches(than: touchesBefore) && !leavesTouches
+        let touchesOnArrival = touchesMade, dragsOnArrival = dragsMade
         // No move counts a swipe or a scroll, so its page's words are known to be unread by this.
         let swipeReported = touchedAtReport && dragsSinceLocation > 0 && dragMovesThePage && !hisMove && Self.pageMoved(reportedBefore, locator)
         if swipeReported { swipesReported += 1 }
@@ -5013,7 +5014,11 @@ final class ReaderModel {
         // swipe or scroll (a turn counts itself in `userTurnedPage`).
         let noMoveOfOurs = moves == movesAtLastReport
         // A page of ours saved with his next swipe already begun: that swipe's own report, perhaps during this save, needs it.
-        if !leavesTouches { touchesSinceLocation = laterTouches(than: touchesBefore) }
+        if touchesBefore != nil, !leavesTouches {
+            touchesSinceLocation = laterTouches(than: touchesBefore)
+        } else if !leavesTouches {
+            spendTouches(madeBefore: touchesOnArrival, drags: dragsOnArrival)
+        }
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
@@ -5354,8 +5359,33 @@ final class ReaderModel {
     @ObservationIgnored private var touchesMade = 0
     /// Those not reported yet that he made once `touchesMade` was `count`; none without one.
     private func laterTouches(than count: Int?) -> Int { count.map { min(touchesSinceLocation, touchesMade - $0) } ?? 0 }
+    /// A report has taken in the touches made before it arrived. A swipe begun while its words were read is the next
+    /// report's (anyhoo#1686): one that has dragged the page, or whose finger is still on it. A tap moves no page, so it goes.
+    private func spendTouches(madeBefore touches: Int, drags: Int) {
+        let laterTouches = laterTouches(than: touches), laterDrags = dragsWaiting.filter { $0 > drags }
+        guard dragMovesThePage, !laterDrags.isEmpty || (laterTouches > 0 && page?.isUnderHisHand == true) else {
+            touchesSinceLocation = 0
+            return
+        }
+        // A finger already resting on the page as the report arrived can begin its drag after it.
+        touchesSinceLocation = max(laterTouches, 1)
+        dragsWaiting = laterDrags
+    }
     /// Drags on the page since the last location report: a touch without one is a tap.
-    @ObservationIgnored private var dragsSinceLocation = 0
+    private var dragsSinceLocation: Int {
+        get { dragsWaiting.count }
+        set {
+            dragsWaiting = Array(dragsWaiting.prefix(max(0, newValue)))
+            while dragsWaiting.count < newValue {
+                dragsMade += 1
+                dragsWaiting.append(dragsMade)
+            }
+        }
+    }
+    /// Each of those by its number, oldest first: a drag that sprang back is taken off the end.
+    @ObservationIgnored private var dragsWaiting: [Int] = []
+    /// Every drag counted there, never cleared.
+    @ObservationIgnored private var dragsMade = 0
     /// A touch was let go of as a reflow began or ended, for it had moved no page (`letGoOfATap`).
     @ObservationIgnored private var touchLetGo = false
     /// His last touch came just after a reflow settled, while its reports still come: judged by when he touched, for the
