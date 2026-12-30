@@ -93,7 +93,7 @@ extension ContentsIndex {
 
     private func isChapter(_ index: Int) -> Bool {
         let entry = entries[index]
-        guard Headings.isChapterLike(entry.title),
+        guard ContentsCleaner.isChapterLike(entry.title),
               entry.title.range(of: #"(?i)^(book|part|volume)\b"#, options: .regularExpression) == nil else { return false }
         let children = entries[(index + 1)...].prefix { $0.level > entry.level }
         guard !children.isEmpty else { return true }
