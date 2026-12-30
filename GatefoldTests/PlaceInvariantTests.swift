@@ -1413,7 +1413,7 @@ import Testing
         try #require((his.locations.progression ?? 0) > 0.05, "his page is partway through its chapter")
         await f.model.locationDidChange(his)
         await f.model.go(toProgression: 0.7, rememberBack: true)
-        f.model.backBeat = { await Task.yield() }
+        f.model.backBeat = Self.landingBeat
         f.page.dropsPlaceInFile = 1
         await f.model.goBack()
         let want = his.locations.totalProgression ?? -1
@@ -1495,7 +1495,7 @@ import Testing
         let lagging = f.model.location?.locations.progression ?? -1
         try #require(lagging < 0.001, "where he is lags at the chapter's start (it reads \(lagging))")
         await f.model.go(toProgression: 0.7, rememberBack: true)
-        f.model.backBeat = { await Task.yield() }
+        f.model.backBeat = Self.landingBeat
         await f.model.goBack()
         let want = his.locations.totalProgression ?? -1
         let at = f.page.currentLocation?.locations.totalProgression ?? -2
@@ -1562,7 +1562,7 @@ import Testing
         await f.model.go(toProgression: 0.7, rememberBack: true)
         await Self.yieldWhile { gate.held == nil }
         try #require(gate.held != nil, "the jump's write was never on its way")
-        f.model.backBeat = { await Task.yield() }
+        f.model.backBeat = Self.landingBeat
         f.page.dropsPlaceInFile = 1
         await f.model.goBack()
         let want = his.locations.totalProgression ?? -1
@@ -2626,6 +2626,7 @@ import Testing
         // One more tap tries again, and the pill says where it goes once more.
         f.page.loadingChapter = false
         f.page.holdsJumps = false
+        f.model.backBeat = Self.landingBeat
         let before = f.page.jumps.count
         await f.model.goBack()
         #expect(f.page.jumps.count == before + 1, "the next Back made no jump")
@@ -3011,6 +3012,10 @@ import Testing
         let here = try #require(f.page.currentLocation?.locations.totalProgression)
         try #require(f.model.screenPage(atTotal: here) != nil, "no screen page for his page")
     }
+
+    /// Back's beat in a test where Back must land. Back gives up after a count of beats, and a bare yield spends them all
+    /// before the landing's turn on a busy runner (anyhoo#1683). A test where Back must give up yields instead.
+    private static let landingBeat: () async -> Void = { try? await Task.sleep(for: .milliseconds(30)) }
 
     /// Yields while `waiting`: a move finds its place off the main actor, in real time, so a count of yields ran out
     /// before it on a slow runner (anyhoo#1588). Other suites wait with it too.
