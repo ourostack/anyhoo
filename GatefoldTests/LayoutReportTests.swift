@@ -1356,6 +1356,8 @@ final class DriftingPage: ReaderPage {
         #expect(turned([(1300, .moving, 1), (1800, .off, 1), (1800, .off, 1)]), "he turned it")
         #expect(turned([(1300, .moving, 1), (1800, .off, 1), (1000, .off, 1), (1000, .off, 1)]), "he turned it, then the layout moved it back")
         #expect(turned([(1300, .moving, 1), (1800, .off, 1), (1700, .moving, 2), (900, .off, 2), (900, .off, 2)]), "he turned on and back")
+        #expect(turned([(1400, .resting, 0), (1600, .moving, 1), (1800, .off, 1), (1800, .off, 1)]), "he turned from between two pages, where the layout had left him")
+        #expect(!turned([(910, .resting, 0), (1100, .moving, 1), (900, .off, 1), (900, .off, 1)]), "nudged by the layout, and back")
         var crossed = Judge(rest: at(900))
         crossed.look(at: at(900), hand: .resting, drags: 0)
         #expect(crossed.turned(endingAt: at(900, in: next)), "into the next chapter")
@@ -1374,6 +1376,9 @@ final class DriftingPage: ReaderPage {
         #expect(!judge.restsUnturned(at: at(1100), lastOff: nil), "just let go of")
         #expect(!judge.restsUnturned(at: at(1200), lastOff: at(1100)), "still on its way")
         #expect(!judge.restsUnturned(at: at(1800), lastOff: at(1800)), "on the next page")
+        let rest = ReaderHostController.PageStand(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, 900, 0, 10800, 900])
+        let landed = ReaderHostController.PageStand(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, 1800, 0, 10800, 900])
+        #expect(!landed.isGoingBack(to: rest, last: at(1800)), "its chapter grew, and the page he turned to stayed")
     }
 
     /// The layout moves his page away and he swipes back to it: a page turned, though it is where the first look found it (anyhoo#1688).
@@ -1450,7 +1455,9 @@ final class DriftingPage: ReaderPage {
 
     /// A look for his words already under way stops as his finger moves the page, and is made again only once the drag has
     /// sprung back (anyhoo#1689), even if it was the last one a layout is allowed.
-    @Test(arguments: [0, 2]) func aLookForHisWordsStopsAsHisFingerMovesThePage(looksBefore: Int) async throws {
+    /// Not over a page he swiped to first, whose words are still being read.
+    @Test(arguments: [(0, false), (2, false), (0, true)])
+    func aLookForHisWordsStopsAsHisFingerMovesThePage(looksBefore: Int, swipesFirst: Bool) async throws {
         let f = try await Self.open()
         defer { f.model.close() }
         f.model.setPreferences { $0.pageTurn = .slide }
@@ -1474,7 +1481,7 @@ final class DriftingPage: ReaderPage {
         }
         try #require(f.page.lookedForWords.count == looksBefore, "setup: the looks before weren't made")
 
-        let mark = f.model.markBeforeADrag()
+        var mark = f.model.markBeforeADrag()
         var asked: [Bool] = []
         f.page.duringLook = { stillWanted in
             asked.append(stillWanted())
@@ -1491,6 +1498,20 @@ final class DriftingPage: ReaderPage {
         #expect(asked == [true, false, false], "the look went on under his finger")
         f.page.duringLook = nil
 
+        if swipesFirst {
+            var wordsRead = false
+            f.page.beforeAnchor = { for _ in 0..<200 where !wordsRead { try? await Task.sleep(for: .milliseconds(25)) } }
+            await layoutNames(0.6)
+            try #require(f.model.keeper.anchor == anchor && !f.model.touchedSinceLocation, "setup: his swipe isn't waiting for its words")
+            mark = f.model.markBeforeADrag()
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            f.model.dragsSprangBack(since: mark, afterALayout: true)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(f.page.lookedForWords == [anchor], "his words from before his swipe were put back over its page")
+            wordsRead = true
+            return
+        }
         f.model.dragsSprangBack(since: mark, afterALayout: true)
         for _ in 0..<80 where f.page.lookedForWords.count < looksBefore + 2 { try await Task.sleep(for: .milliseconds(25)) }
         #expect(f.page.lookedForWords == Array(repeating: anchor, count: looksBefore + 2), "his words weren't put back once his drag had sprung back")

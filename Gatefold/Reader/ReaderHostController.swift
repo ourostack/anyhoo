@@ -4326,6 +4326,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isAnotherPage(than other: PageStand) -> Bool {
             web != other.web || abs((numbers[4] - numbers[0]) - (other.numbers[4] - other.numbers[0])) >= other.numbers[2] / 2 - 1
         }
+        /// Turned to from `start`. The layout can leave a page between two, and a swipe from there lands less than half a page on.
+        func isTurned(from start: PageStand) -> Bool {
+            if isAnotherPage(than: start) { return true }
+            return !start.isWholePage(asAt: start) && abs(numbers[4] - start.numbers[4]) >= start.numbers[2] / 10
+        }
         /// How far the page has moved from `other`; infinite when another page is on screen.
         func distance(from other: PageStand) -> CGFloat {
             guard web == other.web, numbers.count == other.numbers.count else { return .infinity }
@@ -4335,7 +4340,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isGoingBack(to rest: PageStand, last: PageStand?) -> Bool {
             if isSame(as: rest) { return true }
             guard let last else { return false }
-            return distance(from: rest) < last.distance(from: rest) - 0.5
+            // A chapter that has grown since brings the page no nearer.
+            return distance(from: rest) < last.grown(as: self).distance(from: rest) - 0.5
         }
     }
     /// Tells, from looks at the page from his finger going down until a drag in slide comes to rest, whether he turned it or the layout moved it.
@@ -4381,13 +4387,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 layoutChanged = true
             }
             let layoutMoved = hand != .moving && last.hand == hand && last.drags == drags && !last.stand.isSamePlace(as: stand)
-            if layoutMoved || last.drags != drags, last.stand.isAnotherPage(than: start) { turnedAPage = true }
+            if layoutMoved || last.drags != drags, last.stand.isTurned(from: start) { turnedAPage = true }
             guard layoutMoved, !turnedAPage, hand == .resting || last.stand.isSamePlace(as: start) else { return }
             start = stand
             layoutChanged = true
         }
         /// Whether his drags turned a page, with the page now at `stand`.
-        func turned(endingAt stand: PageStand) -> Bool { turnedAPage || stand.isAnotherPage(than: start) }
+        func turned(endingAt stand: PageStand) -> Bool { turnedAPage || stand.isTurned(from: start) }
         /// With his hand off the page: it rests at `stand` with no page turned. `lastOff`: where it was when last seen so.
         func restsUnturned(at stand: PageStand, lastOff: PageStand?) -> Bool {
             !turned(endingAt: stand) && (stand.isSame(as: start) || lastOff.map(stand.isSame) == true)
@@ -4563,12 +4569,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func watchTheDragHeldThroughTheTurn() {
         Task { [weak self] in
             var start: PageStand?
+            var lastOff: PageStand?
             while let self, let model = self.weakModel, !model.isClosed, model.pageTurn == .slide {
                 let underHisHand = self.isUnderHisHand
                 if model.keeper.reflowing != nil {
                     start = nil
                 } else if let stand = self.pageStand() {
-                    if let start, !self.isFingerOnThePage, stand.isAnotherPage(than: start) { return model.countADragHeldThroughATurn() }
+                    // Let go of past half a page, it can still be on its way back.
+                    if let start, !self.isFingerOnThePage {
+                        let goesOn = lastOff.map { stand.distance(from: start) > $0.distance(from: start) } == true
+                        if stand.isAnotherPage(than: start), goesOn || !underHisHand { return model.countADragHeldThroughATurn() }
+                        lastOff = stand
+                    }
                     if start == nil || !self.isMovingUnderHisHand { start = stand }
                 }
                 guard underHisHand else { return }

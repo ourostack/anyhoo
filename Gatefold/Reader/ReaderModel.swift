@@ -3716,9 +3716,9 @@ final class ReaderModel {
 
     /// In slide, his words were to be put back as he touched the page or his finger was moving it, which stays his to move
     /// (anyhoo#1689). They are put back if his drag turns no page.
-    @ObservationIgnored private var wordsOwed: (words: ReadingAnchor, move: Int, reflow: Int, afterRestore: Bool)?
+    @ObservationIgnored private var wordsOwed: (words: ReadingAnchor, move: Int, swipes: Int, reflow: Int, afterRestore: Bool)?
     private func givesWayToHisHand(_ words: ReadingAnchor, afterRestore: Bool) -> Bool {
-        if pageTurn == .slide, touchedSinceLocation || page?.isMovingUnderHisHand == true { wordsOwed = (words, moves, reflowCount, afterRestore) }
+        if pageTurn == .slide, touchedSinceLocation || page?.isMovingUnderHisHand == true { wordsOwed = (words, moves, swipesReported, reflowCount, afterRestore) }
         return wordsOwed != nil
     }
 
@@ -5366,7 +5366,8 @@ final class ReaderModel {
             touchLetGo = true
         }
         readerLog.notice("touch: a drag that sprang back moved no page")
-        guard let owed = wordsOwed, owed.words == keeper.anchor, owed.move == moves, owed.reflow == reflowCount else { return }
+        // Not over the page of a swipe since, whose own words may still be being read.
+        guard let owed = wordsOwed, owed.words == keeper.anchor, owed.move == moves, owed.swipes == swipesReported, owed.reflow == reflowCount else { return }
         recheckLanding(afterRestore: owed.afterRestore, owed: true)
     }
     /// Touches on the page since the last location report; a tap that only shows or hides the controls
