@@ -1,4 +1,5 @@
 import Foundation
+import GatefoldCloud
 import GatefoldCore
 import ReadiumShared
 import Testing
@@ -19,7 +20,7 @@ import WebKit
         return book
     }
 
-    private func place(_ progression: Double, at time: Date, from source: ReadingPosition.Source = .pocketBookNative) -> ReadingPosition {
+    private func place(_ progression: Double, at time: Date, from source: PositionSource = .pocketBookNative) -> ReadingPosition {
         ReadingPosition(cfi: nil, totalProgression: progression, updated: time, source: source)
     }
 
