@@ -1078,6 +1078,8 @@ import WebKit
         let rig = try await LastResortHostTests.rig("unfold-short-scroll", inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
+        // However slow the machine, the report comes just after the unfold.
+        model.reflowReportWindow = 60
         let words = try await Self.halfWayDown(rig)
         let placed = host.restoresPlacedForTest
         Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
@@ -1101,6 +1103,53 @@ import WebKit
         host.fingerLiftsForTest()
         let holds = await Self.waitFor(20) { await Self.showsDown(words, host) == true }
         #expect(holds, "his words are back on the screen")
+    }
+
+    /// Just after an unfold he pulls the page part of the way back, and its report finds his words still on the screen: his
+    /// place is still their page. Let spring back, a late layout having moved the page, they are on the screen; pulled all
+    /// the way, the page he went to stays (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])
+    func aPartWayPullReportedJustAfterAnUnfoldCountsFromHisWordsPage(springsBack: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-part-way-\(springsBack)", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        model.reflowReportWindow = 60
+        let words = try await Self.halfWayIn(rig)
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil && !host.pageCoveredForTest }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+
+        let scroll = try Self.scrollView(host)
+        let width = scroll.bounds.width, start = scroll.contentOffset.x
+        host.fingerDownForTest(tellsTheModel: true)
+        defer { host.fingerLiftsForTest() }
+        host.fingerDragsForTest(across: -0.3 * width)
+        let reported = await Self.waitFor(20) { model.dragsNotReported == 0 }
+        try #require(reported, "setup: the part-way pull was reported")
+        try await Task.sleep(for: .seconds(1))
+        try #require(model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines) == words,
+                     "setup: the report kept the words still on the screen")
+        if springsBack {
+            host.losesReportsForTest = true
+            try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back")
+            try await Task.sleep(for: .milliseconds(200))
+            await model.lookAgainInNewColumns()
+            host.fingerDragsForTest(across: 0.3 * width)
+        } else {
+            model.reflowReportWindow = 0
+            host.fingerDragsForTest(across: -0.7 * width)
+        }
+        defer { host.losesReportsForTest = false }
+        try await Task.sleep(for: .milliseconds(200))
+        host.fingerLiftsForTest()
+        if springsBack {
+            let holds = await Self.waitFor(20) { await Self.screenShows(words, host) == true }
+            #expect(holds, "his words are back on the screen")
+        } else {
+            try await Task.sleep(for: .seconds(4))
+            #expect(abs(scroll.contentOffset.x - (start - width)) < 2, "the page he went to stays")
+        }
     }
 
     /// In a right-to-left book the next page comes in at the screen's left edge, where the words are read: swiped most of the

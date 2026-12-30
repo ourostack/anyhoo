@@ -4345,20 +4345,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Asked as the page's words are about to be read, and what it answers called once they are his place: only what he moved
     /// since they were read still counts. Where pages turn, the words read of a page under way are those at the screen's left
-    /// edge: he has reached the page that edge is on, and the rest of the swipe is still to count.
-    func hisPlaceIsBeingRead() -> (@MainActor () -> Void)? {
+    /// edge: he has reached the page that edge is on, and the rest of the swipe is still to count. Words he already had
+    /// (`newWords` false), still on such a screen, are on the page he is counted from, and all of the swipe still counts.
+    func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? {
         let rightToLeft = navigator.settings.readingProgression == .rtl
-        let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, reflows: Int) in
+        let reached = hisDrags.map { drag -> (drag: HisDrag, place: HisDrag.Way, held: HisDrag.Way, reflows: Int) in
             measure(drag)
-            var place = drag.way
+            var place = drag.way, held = drag.way
             if let page = drag.seen, page.runsAcross, page.screen > 0, !drag.elsewhere {
                 let pages = drag.went / page.screen
                 place.along = drag.place.along + (rightToLeft ? (pages - 0.05).rounded(.up) : (pages + 0.05).rounded(.down)) * page.screen
+                held = drag.place
             }
-            return (drag, place, drag.reflows)
+            return (drag, place, held, drag.reflows)
         }
         // A reflow begun since has put the count at nothing already.
-        return { for read in reached where read.drag.reflows == read.reflows { read.drag.place = read.place } }
+        return { newWords in
+            for read in reached where read.drag.reflows == read.reflows { read.drag.place = newWords ? read.place : read.held }
+        }
     }
 
     /// Counts how far the page went since it was last looked at, if his hand moved it. While his finger is down the page

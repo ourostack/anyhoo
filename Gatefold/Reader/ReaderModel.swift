@@ -4675,7 +4675,7 @@ final class ReaderModel {
                 // They are on the page he moved to.
                 if looked == .visible {
                     self.wordsRead(move: movesNow, swipes: swipes)
-                    dragsReachedIt?()
+                    dragsReachedIt?(false)
                 }
                 // Never after a touch: the old words would be put back over the page he is swiping to.
                 if recheck { self.recheckLanding(afterRestore: self.restoredMove == movesNow) }
@@ -4686,7 +4686,7 @@ final class ReaderModel {
                                                           text: ReaderJS.normalize(text)))
                 self.anchorLocator = given
                 self.wordsRead(move: movesNow, swipes: swipes)
-                dragsReachedIt?()
+                dragsReachedIt?(true)
             } else {
                 guard await self.captureAnchor(ifStill: { self.swipesSeen == swipesNow }) != nil, self.moves == movesNow else { return }
             }
@@ -6374,7 +6374,7 @@ final class ReaderModel {
             anchorReflow = reflowCount
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
-            dragsReachedIt?()
+            dragsReachedIt?(true)
             if let jump = hisJump, jump.isBack {
                 let measured = jump.picked != nil && jump.place?.locations.progression != nil
                 jumpOnSpread = measured && page?.showsTwoPages == true ? jump : nil
