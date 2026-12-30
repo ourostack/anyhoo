@@ -4663,7 +4663,7 @@ final class ReaderModel {
                 self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
                 readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
-                return await self.locationDidChange(now)
+                return await self.locationDidChange(now, atRest: true)
             }
         }
     }
@@ -4676,6 +4676,15 @@ final class ReaderModel {
         return here < there
     }
 
+    /// The words just read are those of `page`, which still rests on the screen: they take its place. Readium's, a few points off
+    /// it, had the page saved without them (anyhoo#1677).
+    private func wordsAreOf(_ page: Locator) {
+        guard let words = anchorLocator, words.href == page.href, let at = page.locations.progression,
+              let now = wholePageOnScreen(), Self.samePage(now, page) else { return }
+        anchorLocator = page.copy(text: { $0 = words.text })
+        keeper.userSettled(on: ReadingAnchor(href: page.href.string, progression: at, text: keeper.anchor?.text))
+    }
+
     /// The whole page nearest the screen, in the file on screen; nil down a chapter, and when the screen can't be read.
     private func wholePageOnScreen() -> Locator? {
         guard let screen = page?.screenNow(), screen.down == nil, screen.viewportWidth > 0, screen.scrollWidth > 0,
@@ -4685,10 +4694,11 @@ final class ReaderModel {
     }
 
     /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's. `leavesTouches`: all of them are.
+    /// `atRest`: the page is read off the screen as it rests (`dragRested`), and Readium can still name it from midway through the drag.
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
-                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false) async {
+                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false) async {
         let pagesHisHandLeft = self.pagesHisHandLeft
         locationReports += 1
         let report = locationReports
@@ -4983,7 +4993,7 @@ final class ReaderModel {
             recheckLanding(afterRestore: afterRestore || afterLostReflow || relaid, counts: landingCheckCounts)
         } else {
             let held = keeper.anchor, heldLocator = anchorLocator
-            await captureAnchor()
+            if await captureAnchor() != nil, atRest { wordsAreOf(locator) }
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.
             guard moves == judgedMove else { return noteOvertaken(locator) }
