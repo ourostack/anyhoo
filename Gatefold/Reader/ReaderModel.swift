@@ -4655,9 +4655,9 @@ final class ReaderModel {
     /// The page his hand left, until `dragRested` has saved it. A drag begun meanwhile that springs back leaves it his.
     @ObservationIgnored private var pageHisHandLeft: PageHisHandLeft?
     private struct PageHisHandLeft {
-        let end: DragEnd, mark: DragMark, report: Int, restedAt: Date
+        let end: DragEnd, mark: DragMark, report: Int, restedAt: Date, length: Double
         var taken: Locator?
-        var length: Double, drags: Int, touches: Int
+        var drags: Int, touches: Int
     }
 
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
@@ -4669,12 +4669,15 @@ final class ReaderModel {
         namedUnderHisHand = nil
         let taken = named?.his.flatMap { $0.report > mark.report ? $0.place : nil }
         if end == .sprangBack, var before, before.drags == mark.drags {
-            (before.length, before.drags, before.touches) = (length, drags, touchesMade)
-            before.taken = taken ?? before.taken
-            return keepPageHisHandLeft(before)
+            if abs(before.length - length) < 1 {
+                (before.drags, before.touches) = (drags, touchesMade)
+                before.taken = taken ?? before.taken
+                return keepPageHisHandLeft(before)
+            }
+            if swipeUnkept?.report == before.report { swipeUnkept = nil }
         }
         guard let named, named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow, end == .turned || taken != nil else { return }
-        keepPageHisHandLeft(PageHisHandLeft(end: end, mark: mark, report: named.report, restedAt: Date(), taken: taken, length: length,
+        keepPageHisHandLeft(PageHisHandLeft(end: end, mark: mark, report: named.report, restedAt: Date(), length: length, taken: taken,
                                             drags: drags, touches: touchesMade))
     }
 

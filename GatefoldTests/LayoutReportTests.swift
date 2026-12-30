@@ -1781,6 +1781,27 @@ final class DriftingPage: ReaderPage {
         #expect(isSaved(), "the page he swiped back to was never saved")
     }
 
+    /// The chapter can grow before the page his hand left is read, and a small drag spring back in the longer one: other words
+    /// are there now, and the place he had stands (anyhoo#1677).
+    @Test func aDragThatSpringsBackInAGrownChapterDoesNotSaveItsPage() async throws {
+        let drag = try await Self.namedMidway(rests: 0.5)
+        let f = drag.f
+        defer { f.model.close() }
+        f.page.screen = nil
+        drag.letsGo(.turned)
+        let mark = f.model.markBeforeADrag()
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        try await Task.sleep(for: .milliseconds(200))
+        f.model.dragsSprangBack(since: mark)
+        f.model.dragRested(.sprangBack, since: mark, length: 11700)
+        f.page.words = "other words, laid out where his page was"
+        f.page.screen = ScreenNow(path: "/" + drag.chapter.href.string, scrollLeft: 4500, scrollWidth: 11700, viewportWidth: 900)
+        try await Task.sleep(for: .milliseconds(800))
+        let stands = try await drag.saved(0.502)
+        #expect(stands != nil, "the page the longer chapter brought was saved as his")
+    }
+
     /// A jump from the page his hand left offers the way back with that page's words, which find it in another layout.
     @Test func theWayBackToThePageHisHandLeftHasItsWords() async throws {
         let drag = try await Self.namedMidway(rests: 0.4)
