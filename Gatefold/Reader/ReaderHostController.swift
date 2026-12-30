@@ -4283,7 +4283,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var pageAsHeTouched: PageAlong?
     /// His last drags in slide and Scroll, numbered, each with the page as it found it. Each look asks for those since it
     /// began, so no look answers for another's.
-    private var hisDrags: [(number: Int, page: PageAlong?)] = []
+    private var hisDrags: [HisDrag] = []
+    /// `went`: how far his hand took the page, apart from where a new layout did; nil once it is another page, or none was
+    /// there to measure.
+    private final class HisDrag {
+        let number: Int
+        var went: Double?, measured = false
+        init(number: Int, went: Double?) { self.number = number; self.went = went }
+    }
     private(set) var dragMark = 0
     var dragMarkForALook: Int { isMovingUnderHisHand ? max(0, dragMark - 1) : dragMark }
 
@@ -4297,7 +4304,37 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let now = pageAlong()
         let touched = pageAsHeTouched.flatMap { was in now.map { $0.isWithinHalfAScreen(of: was) } ?? true ? was : nil }
         dragMark += 1
-        hisDrags = hisDrags.suffix(19) + [(dragMark, touched ?? now)]
+        let drag = HisDrag(number: dragMark, went: 0)
+        hisDrags = hisDrags.suffix(19) + [drag]
+        guard var seen = touched ?? now else {
+            drag.went = nil
+            drag.measured = true
+            return
+        }
+        // Measured as it goes, for a look can hear of it long after: a step counts while his hand moves the page.
+        Task { [weak self] in
+            var moving = true, since: ContinuousClock.Instant?
+            while let self, self.dragMark == drag.number || moving {
+                let wasMoving = moving
+                moving = self.isMovingUnderHisHand && self.dragMark == drag.number
+                if let now = self.pageAlong() {
+                    since = nil
+                    guard let step = now.went(from: seen) else { drag.went = nil; break }
+                    if moving || wasMoving { drag.went? += step }
+                    seen = now
+                } else if !moving {
+                    // A chapter he swiped into can be long in loading: the page is his all the same.
+                    let gone = since ?? .now
+                    since = gone
+                    guard ContinuousClock.now - gone < .seconds(5) else { drag.went = nil; break }
+                    try? await Task.sleep(for: .milliseconds(50))
+                    continue
+                }
+                if !moving, !wasMoving { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            drag.measured = true
+        }
     }
 
     private func hisHandCame(since mark: Int) -> Bool { hisHandHoldsThePage || dragMark > mark }
@@ -4311,20 +4348,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Scroll), or nothing says it didn't.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         var last: PageAlong?, off: ContinuousClock.Instant?, heard = false
-        // How far his hand took the page, apart from where a new layout did: a step counts while his hand moves it, and the
-        // first counts from where his drag found it.
-        var seen: PageAlong?, went = 0.0, moving = false
         while true {
             guard stillWanted(), !Task.isCancelled else { return true }
-            let wasMoving = moving
-            moving = isMovingUnderHisHand
-            if dragMark > mark, let now = pageAlong() {
-                if let from = seen ?? hisDrags.first(where: { $0.number > mark })?.page, seen == nil || moving || wasMoving {
-                    guard let step = now.went(from: from) else { return true }
-                    went += step
-                }
-                seen = now
-            }
             if hisHandHoldsThePage {
                 last = nil
                 off = nil
@@ -4336,16 +4361,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     // The turn a tap asks for starts a moment after the finger is up, and only once the page has told of
                     // the tap: a page that answers this has told of it.
                     if ContinuousClock.now - since >= .milliseconds(600) {
-                        if heard { return false }
-                        _ = await liveVisibleRange()
-                        heard = true
+                        if heard || ContinuousClock.now - since >= .seconds(5) { return false }
+                        heard = await liveVisibleRange() != nil
                     }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                guard hisDrags.first(where: { $0.number > mark })?.page != nil else { return true }
+                let drags = hisDrags.filter { $0.number > mark }
+                guard !drags.isEmpty, drags.allSatisfy({ $0.went != nil }) else { return true }
                 let now = pageAlong()
-                if let now, let last, now.isStill(since: last) { return abs(went) >= (now.runsAcross ? now.screen / 2 : 1) }
+                if let now, let last, now.isStill(since: last), drags.allSatisfy(\.measured) {
+                    return abs(drags.reduce(0) { $0 + ($1.went ?? 0) }) >= (now.runsAcross ? now.screen / 2 : 1)
+                }
                 // A chapter he swiped into can be long in loading: the page is his all the same.
                 guard ContinuousClock.now - since < .seconds(5) else { return true }
                 last = now
