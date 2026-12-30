@@ -5098,6 +5098,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    func spot(ofFragment id: String) async -> Double? {
+        if isFixedLayout || pagesRunAcross { return await progression(ofFragment: id) }
+        return await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            return try await navigator.answer(ReaderJS.placeDownOfId(id)) as? Double
+        }
+    }
+
     func place(of picked: PickedWhat, near: Double) async -> PickedFound? {
         return await Self.onSpread {
             let navigator = self.navigator // the one on screen now, on each try

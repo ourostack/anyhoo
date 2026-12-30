@@ -250,4 +250,30 @@ struct LayoutSettledScriptTests {
         #expect(ReaderJS.settleAnswer(["ended": "settled", "ms": 3] as [String: Any])?.settled == true)
         #expect(ReaderJS.settleAnswer("settled") == nil)
     }
+
+    /// In Scroll a link's spot is found by how far down the chapter it is, and never while the chapter is still in columns
+    /// (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1))) func aSpotDownAChapterIsFoundOnceItIsOutOfColumns() async throws {
+        let server = Server()
+        let head = "<html><head><meta name='viewport' content='width=device-width'><style>body, p { margin: 0 }"
+        let text = "</style></head><body><div style='height: 1000px'></div><p id='spot' style='height: 100px'>Here</p><i id='gone' style='display: none'>x</i><div style='height: 900px'></div></body></html>"
+        server.files = ["/down.html": head + text, "/columns.html": head + "body { height: 200px; column-width: 300px }" + text]
+        func place(_ path: String, _ id: String, scrolledTo top: Int = 0) async throws -> Double? {
+            let (web, window) = try await show(path, server: server)
+            defer { window?.isHidden = true }
+            for _ in 0..<200 where (try? await web.evaluateJavaScript("document.readyState")) as? String != "complete" {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            _ = try await web.evaluateJavaScript(ReaderJS.install)
+            _ = try await web.evaluateJavaScript("window.scrollTo(0, \(top)); 0")
+            return (try await web.evaluateJavaScript(ReaderJS.placeDownOfId(id)) as? NSNumber)?.doubleValue
+        }
+        for top in [0, 700] {
+            let at = try #require(try await place("/down.html", "spot", scrolledTo: top))
+            #expect(abs(at - 0.5) < 0.002, "found at \(at), scrolled to \(top)")
+        }
+        #expect(try await place("/down.html", "missing") == -1)
+        #expect(try await place("/down.html", "gone") == -1)
+        #expect(try await place("/columns.html", "spot") == nil)
+    }
 }

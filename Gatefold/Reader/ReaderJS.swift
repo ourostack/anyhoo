@@ -458,6 +458,14 @@ enum ReaderJS {
           }
           return Math.max(0, Math.min(1, alongColumns((brokenOff(el) || el).getBoundingClientRect()) / se.scrollWidth));
         },
+        // `progressionOfId` in Scroll: how far down the chapter the element is. Null while it is still laid out in columns.
+        placeDownOfId: function (id) {
+          const se = document.scrollingElement;
+          if (document.readyState !== "complete" || se.scrollWidth > window.innerWidth + 1 || !se.scrollHeight) { return null; }
+          const el = document.getElementById(id) || document.getElementsByName(id)[0];
+          if (!el || !el.getClientRects().length) { return -1; }
+          return Math.max(0, Math.min(1, (el.getBoundingClientRect().top + se.scrollTop) / se.scrollHeight));
+        },
         // `progressionOfId`, only when a column break parts the element from its first words, and the file it is in.
         placeAtBreak: function (id) {
           const el = document.getElementById(id) || document.getElementsByName(id)[0];
@@ -1048,6 +1056,11 @@ enum ReaderJS {
     static func progressionOfId(_ id: String) -> String {
         let q = (try? JSONEncoder().encode(id)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
         return "window.gatefold ? window.gatefold.progressionOfId(\(q)) : null"
+    }
+
+    static func placeDownOfId(_ id: String) -> String {
+        let q = (try? JSONEncoder().encode(id)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+        return "window.gatefold ? window.gatefold.placeDownOfId(\(q)) : null"
     }
 
     /// The body of an async function that takes `id`.
