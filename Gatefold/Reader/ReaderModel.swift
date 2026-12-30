@@ -2146,9 +2146,24 @@ final class ReaderModel {
                                   turnedOneAway: (same ?? open)?.turnedOneAway == true,
                                   overtookAReport: same?.overtookAReport ?? (overtakesAReport || open?.overtookAReport == true),
                                   turnedSwipeAway: (same ?? open)?.turnedSwipeAway == true,
-                                  from: from, fromWasShown: same?.fromWasShown ?? (from.map(screenShows) == true),
+                                  from: from, fromWasShown: same?.fromWasShown ?? (from.map { screenShows($0) || isOnAsTheLayoutChanges($0) } == true),
                                   followsTurn: same?.followsTurn ?? (open?.followsTurn == true || (lastTurnMove == moves - 1 && recordedMoves < moves - 1)),
                                   reflows: same?.reflows ?? reflowSerial, underReflow: same?.underReflow ?? (keeper.reflowing != nil))
+    }
+
+    /// The screen can't be read while a layout change runs: `place` is his page if his words were read on it and he hasn't
+    /// dragged since.
+    private func isOnAsTheLayoutChanges(_ place: Locator) -> Bool {
+        keeper.reflowing != nil && dragsSinceLocation == 0 && anchorLocator.map { Self.samePage($0, place) } == true
+    }
+
+    /// He followed a link to a spot in the chapter he is in, and the layout has changed since: Readium can go on naming the
+    /// page he left, at its place in the old layout or the new one, even once the link is back (anyhoo#1502).
+    private var linkCrossedALayoutChange: Bool {
+        guard isReflowable, let jump = awaitedJump, jump.move == moves, linkInsideFile?.move == moves, linkInsideFile?.isEntry == false,
+              !jump.namesItsPage, jump.fromWasShown, isRelaid(since: jump), placeInItsFile(of: jump) == nil,
+              let href = jump.href, let from = jump.from else { return false }
+        return ContentsIndex.sameResource(from.href.string, href)
     }
 
     private func placeInItsFile(of jump: AwaitedJump) -> Double? {
@@ -2171,7 +2186,7 @@ final class ReaderModel {
     private func isReportOfAnEarlierMove(_ l: Locator) -> Bool {
         guard let jump = awaitedJump, jump.move == moves, newestMoveIsOpen else { return false }
         // Back, and Readium names this page now: it is where the jump ended.
-        if jump.isBack, !sharesItsFileUnplaced, page?.currentLocation.map({ Self.samePage($0, l) }) != false { return false }
+        if jump.isBack, !sharesItsFileUnplaced, !linkCrossedALayoutChange, page?.currentLocation.map({ Self.samePage($0, l) }) != false { return false }
         guard let href = jump.href else { return true }
         guard ContentsIndex.sameResource(l.href.string, href) else {
             // Of two facing pages, the one the page names now is his: a report of the other is an earlier jump's.
@@ -2192,14 +2207,17 @@ final class ReaderModel {
     }
 
     /// `l` is the page he followed a link from, laid out anew at another boundary (anyhoo#1502): the place he left is on the
-    /// screen that starts there. The link's spot, when read from the file's text, can only say it isn't: that can be far off.
-    /// The link's own page fits only within a screen before the place he left, and is looked at again once the link is back.
+    /// screen that starts there. The same words can be pages away by progression in the new layout, so with the link's spot
+    /// read from the file's text, `l` is the page he left when it is nearer that than the spot. The spot can be far off: a
+    /// page turned away here is looked at again once the link is back.
     private func holds(_ l: Locator, thePlaceHeLeft from: Locator) -> Bool {
         guard ContentsIndex.sameResource(l.href.string, from.href.string), let at = l.locations.progression,
-              let left = from.locations.progression, at <= left,
-              let screen = screenInItsFile(l.href.string), left < at + screen else { return false }
-        guard let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression else { return true }
-        return left - at < abs(spot - at)
+              let left = from.locations.progression else { return false }
+        if let link = linkInsideFile, link.move == moves, let spot = link.target?.locations.progression {
+            return abs(left - at) < abs(spot - at)
+        }
+        guard at <= left, let screen = screenInItsFile(l.href.string) else { return false }
+        return left < at + screen
     }
 
     /// How much of `href` one screen shows, when it is the file on screen.
@@ -2234,7 +2252,7 @@ final class ReaderModel {
         let touches = touchesMade
         guard let jump = awaitedJump, jump.move == move, moves == move, !isClosed else { return }
         if went { awaitedJump?.isBack = true } else { awaitedJump = nil }
-        if went, jump.turnedOneAway || jump.turnedSwipeAway, sharesItsFileUnplaced, let href = jump.href {
+        if went, linkCrossedALayoutChange || ((jump.turnedOneAway || jump.turnedSwipeAway) && sharesItsFileUnplaced), let href = jump.href {
             Task { await keepPageOnceShown(move: move, href: href) }
             return
         }
@@ -2338,6 +2356,8 @@ final class ReaderModel {
                // Nor one refused: the page is the one he asked from, and his words on it stand (anyhoo#1504).
                self.moveOfAJumpRefused != movesAtStart,
                // Nor a link's file start: the spot may still be on its way (`keepLinksPageOnceShown`, #1561).
+               // Nor a link's that crossed a layout change: Readium can still name the page he left.
+               !self.linkCrossedALayoutChange,
                let here, !self.isLinksFileStart(here), self.recordedMoves < self.moves || self.keptPage.map({ !Self.samePage($0, here) }) == true {
                 readerLog.notice("veil: jump \(jump, privacy: .public) back past its veil; its page is his place")
                 await self.locationDidChange(here, hisMove: true)
@@ -2434,6 +2454,11 @@ final class ReaderModel {
         guard placeAsShown(naming: scripts) != nil else {
             readerLog.notice("jump \(jump, privacy: .public): the scroll view shows the page's own \(Self.placeTag(scripts), privacy: .public), off Readium's \(Self.placeTag(here), privacy: .public); the screen stands, and its place is the jump's")
             return scripts
+        }
+        // Readium's place is still the page he left: put there, the screen went from the link's page back to it.
+        if linkCrossedALayoutChange, let from = awaitedJump?.from, Self.samePage(here, from) || holds(here, thePlaceHeLeft: from) {
+            readerLog.notice("jump \(jump, privacy: .public): Readium still names the page he left (\(Self.placeTag(here), privacy: .public)); the screen is not put there")
+            return placeAsShown(naming: here)
         }
         _ = await landingOnScreen(here, move: move, his: his)
         return nil
@@ -4471,6 +4496,26 @@ final class ReaderModel {
         }
     }
 
+    /// A link's page was saved by Readium's boundary, as reports just after a layout change are: a reopen in columns of
+    /// another count takes that for the spread before (anyhoo#1502). Saved again with its first words once it stands.
+    private func keepWordsOfTheLinksPage(_ kept: Locator, move: Int) async {
+        let swipes = swipesSeen, layouts = reflowSerial
+        func over() -> Bool {
+            moves != move || swipesSeen != swipes || reflowSerial != layouts || isClosed || page?.isUnderHisHand == true
+        }
+        for _ in 0..<Self.linksWordsLooks {
+            try? await Task.sleep(for: .milliseconds(50))
+            if over() { return }
+            await host?.waitForSettledPage(why: "a link's page saved without its words")
+            if over() { return }
+            let taken = await captureAnchor { !over() }
+            if over() { return }
+            guard taken != nil, let words = anchorLocator, words.text.highlight != nil, Self.samePage(words, kept) else { continue }
+            return await locationDidChange(words, hisMove: true)
+        }
+    }
+    private static let linksWordsLooks = 40
+
     /// `keepPlaceNeverReported` for a file's start named after its jump was back: once the page has loaded and
     /// painted, and the place's own report, which on a slow load comes a second or so behind the start's
     /// (gatefold#450), has had `placeReportGraceLooks` more to come and keep the move itself. A touch or a
@@ -4700,6 +4745,9 @@ final class ReaderModel {
                 // this page is kept would put that one back.
                 let move = moves
                 Task { await captureAnchor { self.moves == move } }
+                Task { await keepPageOnceShown(move: move, href: href) }
+            } else if let jump = awaitedJump, jump.isBack, linkCrossedALayoutChange, let href = jump.href {
+                let move = moves
                 Task { await keepPageOnceShown(move: move, href: href) }
             }
             return
@@ -5066,6 +5114,10 @@ final class ReaderModel {
             readerLog.notice("place: Readium names a page that isn't on the screen (\(Self.placeTag(locator), privacy: .public)); the page shown is kept (\(Self.placeTag(here), privacy: .public))")
         }
         keptPage = reported
+        if here.text.highlight == nil, !asGiven, !leaving, linkCrossedALayoutChange {
+            let page = reported
+            Task { await keepWordsOfTheLinksPage(page, move: keeping) }
+        }
         if let json = try? here.jsonString() {
             let now = Date()
             let recordsBefore = placeRecords

@@ -74,7 +74,20 @@ private final class HeldJumpPage: ReaderPage {
     func screenNow() -> ScreenNow? { screen }
     func show(_ file: Locator) { screen = ScreenNow(path: file.href.string, scrollLeft: 0, scrollWidth: 1000, viewportWidth: 100) }
     /// As Readium's go returns: its location still names the page he left.
-    func landUnnamed() { held.removeFirst().resume(returning: true) }
+    func landUnnamed(showing here: Locator? = nil) {
+        shown = here ?? shown
+        held.removeFirst().resume(returning: true)
+    }
+    /// Every place the scroll view was put on again.
+    private(set) var screenPlacements: [Locator] = []
+    func bringScreen(to place: Locator) async -> Bool {
+        screenPlacements.append(place)
+        if let screen, let at = place.locations.progression {
+            self.screen = ScreenNow(path: place.href.string, scrollLeft: at * screen.scrollWidth, scrollWidth: screen.scrollWidth, viewportWidth: screen.viewportWidth)
+            shown = nil
+        }
+        return true
+    }
     func refuse() { held.removeFirst().resume(returning: false) }
 
     /// The number first: words are found on a page by their opening ones, so two pages opening alike pass for one.
@@ -86,7 +99,13 @@ private final class HeldJumpPage: ReaderPage {
     }
     /// The page he left still answers, though Readium names the new one.
     var leftPageAnswers = false
-    func pageRange() async -> VisibleRange? { leftPageAnswers ? nil : await visibleRange() }
+    /// The page's script still answers for the page Readium names, not the one the scroll view shows.
+    var scriptLags = false
+    func pageRange() async -> VisibleRange? {
+        if leftPageAnswers { return nil }
+        guard scriptLags, let named = currentLocation, let at = named.locations.progression else { return await visibleRange() }
+        return VisibleRange(href: named.href.string, start: at, end: min(1, at + 0.03), text: words(named))
+    }
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
     /// Reads of the page's first words.
     private(set) var wordReads = 0
@@ -307,6 +326,80 @@ private final class HeldJumpPage: ReaderPage {
             #expect(saved?.locations.progression == before?.locations.progression && saved?.text.highlight == before?.text.highlight,
                     "a refused jump changed his place from \(before?.locations.progression ?? -1) to \(saved?.locations.progression ?? -1)")
         }
+    }
+
+    /// He taps a link to a heading in his chapter as the layout changes, so his page can't be read off the screen. The new
+    /// layout has that page's words well before their old place, further than a screen.
+    private func tapALinkAsTheLayoutChanges() async throws -> (model: ReaderModel, page: HeldJumpPage, app: AppModel, jump: Task<Void, Never>, left: Locator, heading: Locator) {
+        let (model, page, app) = try await open(at: 0.21)
+        let here = try #require(page.currentLocation)
+        let at = try #require(here.locations.progression)
+        try #require(at > 0.3 && at < 0.9, "setup: the middle of his chapter")
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        beginReflow(model)
+        let jump = Task { await model.follow(ReadiumShared.Link(href: "\(here.href.string)#chap05", mediaType: .xhtml)) }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the link is out")
+        await model.chosenEntryRead?.value
+        page.landsAtOnce = true
+        let left = here.copy(locations: { $0.progression = at - 0.07; $0.position = nil })
+        let heading = here.copy(locations: { $0.progression = 0.05; $0.position = nil })
+        page.element = 0.05
+        page.currentLocation = left
+        show(left, on: page)
+        return (model, page, app, jump, left, heading)
+    }
+
+    private func show(_ place: Locator, on page: HeldJumpPage) {
+        page.screen = ScreenNow(path: place.href.string, scrollLeft: (place.locations.progression ?? 0) * 10_000, scrollWidth: 10_000, viewportWidth: 300)
+    }
+
+    /// The page he left is named at its place in the new layout, before the link is back or after: it is never saved as the
+    /// link's, and the screen isn't put back on it (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkTappedAsTheLayoutChangesIsSavedOnItsOwnPage(namedOnceBack: Bool) async throws {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges()
+        defer { model.close() }
+        let before = savedPlace(app)
+        _ = startRestore(model)
+        if !namedOnceBack {
+            await model.locationDidChange(left)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(savedPlace(app)?.locations.progression == before?.locations.progression, "the page he left was saved with the link still out")
+        }
+        show(heading, on: page)
+        page.scriptLags = true
+        page.landUnnamed(showing: heading)
+        if namedOnceBack { await model.locationDidChange(left) }
+        await jump.value
+        page.scriptLags = false
+        try await until { savedPlace(app)?.locations.progression == 0.05 }
+        #expect(page.screenPlacements.isEmpty, "the screen was put back on the page he left")
+        #expect(savedPlace(app)?.locations.progression == 0.05, "the page he left was saved as the link's")
+        // Readium catches up.
+        page.name()
+        await model.locationDidChange(heading)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(savedPlace(app)?.locations.progression == 0.05)
+    }
+
+    /// The link's page is named before its words can be read, so it is saved by its boundary alone, which columns of another
+    /// count can put a spread early: it is saved again with its words (anyhoo#1502).
+    @Test(.timeLimit(.minutes(1))) func aLinksPageSavedAsTheLayoutChangesGetsItsWords() async throws {
+        let (model, page, app, jump, _, heading) = try await tapALinkAsTheLayoutChanges()
+        defer { model.close() }
+        _ = startRestore(model)
+        show(heading, on: page)
+        page.holdWords = true
+        page.land(naming: heading)
+        await model.locationDidChange(heading)
+        try await until { savedPlace(app)?.locations.progression == 0.05 }
+        try #require(savedPlace(app)?.locations.progression == 0.05, "setup: the link's page is saved")
+        page.answerWords()
+        await jump.value
+        try await until { savedPlace(app)?.text.highlight != nil }
+        #expect(savedPlace(app)?.text.highlight?.hasPrefix("0.05 ") == true, "the link's page was left with no words of its own")
+        #expect(savedPlace(app)?.locations.progression == 0.05)
     }
 
     /// Readium still names a page he has left as he follows a link, and the link goes to just before that page: the link's
