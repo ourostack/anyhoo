@@ -4895,7 +4895,8 @@ final class ReaderModel {
                                             recheck: !touchedAtReport)
             } else {
                 readerLog.notice("location after reflow; anchor kept (reported \(Self.placeTag(locator), privacy: .public))")
-                recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn), counts: landingCheckCounts)
+                let lostAsAJumpHangs = isTheLayoutsWithAJumpHung(locator) && isLayoutAfterLostReflow(hisMove: hisMove, duringTurn: duringTurn)
+                recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn) || lostAsAJumpHangs, counts: landingCheckCounts)
             }
         } else if !readerMoved, keeper.anchor != nil {
             let afterRestore = isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn)
@@ -6100,10 +6101,9 @@ final class ReaderModel {
     /// A report naming the place a hung jump was sent to, before its go returns: it has landed.
     private func isAHungJumpLanding(_ l: Locator) -> Bool {
         // In another chapter, any page but its start, a step on the way: Readium names the page that holds the place, by its start.
-        // A Contents entry still looking for its heading (`land(on:inside:)`) is also only passing its chapter's start.
+        // A Contents entry still looking for its heading (`land(on:inside:)`) has landed on none of its chapter's pages yet.
         if isInAHungJumpsChapter(l) {
-            let isEntrysFileStart = fragmentJumpMove == moves && (l.locations.progression ?? 1) == 0
-            return recordedMoves < moves && !isEntrysFileStart && !isJumpsFileStart(l) && !isLinksFileStart(l)
+            return recordedMoves < moves && fragmentJumpMove != moves && !isJumpsFileStart(l) && !isLinksFileStart(l)
         }
         // A link's spot goes by where the text puts it, near enough to tell its page from the one he left (#1561).
         let link = linkInsideFile.flatMap { link in link.target.map { (target: $0, move: link.move, from: link.from) } }

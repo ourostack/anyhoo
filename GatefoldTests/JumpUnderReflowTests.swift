@@ -1547,9 +1547,11 @@ private final class HeldJumpPage: ReaderPage {
         #expect(next?.href == target.href.string && next?.progression == target.locations.progression, "the next layout change would undo the late jump")
     }
 
-    /// A Contents entry partway into another chapter hangs, and then its chapter comes, named by its start with the heading
-    /// still to be found. That start is never put back or kept, and the heading's page is his once it is reached.
-    @Test(.timeLimit(.minutes(1))) func aHungContentsEntrysChapterStartIsNotItsPlace() async throws {
+    /// A Contents entry partway into another chapter hangs, and then its chapter comes, named by its start or by a page of
+    /// its old columns, with the heading still to be found. That page is never put back or kept, and the heading's page is
+    /// his once it is reached.
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 0.1])
+    func aHungContentsEntrysPageBeforeItsHeadingIsFoundIsNotItsPlace(named: Double) async throws {
         let (model, page, app) = try await open(jumpBeat: { await Task.yield() })
         defer { model.close() }
         model.reflowReportWindow = 0
@@ -1563,14 +1565,14 @@ private final class HeldJumpPage: ReaderPage {
         model.keeper.restoreDidComplete()
         model.reflowDidFinish(visible: await page.visibleRange())
         page.chapterInView = file.href.string
-        let start = file.copy(locations: { $0.progression = 0 })
-        page.currentLocation = start
-        await model.locationDidChange(start)
+        let passing = file.copy(locations: { $0.progression = named })
+        page.currentLocation = passing
+        await model.locationDidChange(passing)
         beginReflow(model)
-        #expect(startRestore(model) == nil, "a layout change put back the chapter's start before the heading was found")
-        #expect(savedPlace(app)?.href != file.href, "the chapter's start was kept")
+        #expect(startRestore(model) == nil, "a layout change put back a page of the chapter before the heading was found")
+        #expect(savedPlace(app)?.href != file.href, "a page before the heading was found was kept")
         (page.element, page.landsAtOnce) = (0.2, true)
-        page.land(naming: start)
+        page.land(naming: passing)
         await jump.value
         try await until { savedPlace(app)?.locations.progression == 0.2 }
         #expect(savedPlace(app)?.locations.progression == 0.2, "the heading's page wasn't kept")
