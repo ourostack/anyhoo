@@ -354,7 +354,7 @@ import WebKit
         while !host.failedSpreads.contains(id), ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
         try #require(host.failedSpreads.contains(id) && frontID() == id, "setup: the chapter's load never failed with it in front")
         // Its laid-out page is wider than the screen, so Readium's own turn waited on it for good, and every turn after
-        // that was dropped as one under way (ourostack/swift-toolkit).
+        // that was dropped as one under way (ourostack/swift-toolkit#62).
         _ = host.turn(forward: true)
         guardEnds = ContinuousClock.now + .seconds(20)
         while frontID() == id || host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
