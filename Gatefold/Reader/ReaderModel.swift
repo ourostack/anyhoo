@@ -3793,6 +3793,7 @@ final class ReaderModel {
     @ObservationIgnored private var looksUnderWay = 0
     @ObservationIgnored private var judgingTheSettledPage = false
     @ObservationIgnored private var swipesAsReflowSettled = 0
+    @ObservationIgnored private var restoreReadNothing = false
 
     /// The latest reflow has ended, there are words to look for, and the page isn't being laid out for a newer one. One
     /// that ended with nothing read ("no-anchor") is judged once there is something to read.
@@ -3800,8 +3801,9 @@ final class ReaderModel {
         !isClosed && keeper.reflowing == nil && keeper.anchor != nil && anchorCheck.hasSuffix(" \(reflowCount)")
             && (anchorCheck.hasPrefix("anchor-") || anchorCheck.hasPrefix("no-anchor"))
     }
-    private var heMovedSinceTheReflow: Bool {
-        moves != movesAsReflowSettled || swipesSeen != swipesAsReflowSettled || draggedSinceReflow || dragsSinceLocation > 0
+    /// A restore that read nothing may have been one his own move overtook.
+    private var heMayHaveMovedSinceTheReflow: Bool {
+        restoreReadNothing || moves != movesAsReflowSettled || swipesSeen != swipesAsReflowSettled || draggedSinceReflow || dragsSinceLocation > 0
     }
 
     /// The page may have changed since the reflow's check read it: once it has settled, the check is made again
@@ -3828,7 +3830,7 @@ final class ReaderModel {
             var found = await page?.verdictOnScreen(anchor) ?? .unread
             guard reflowHasItsCheck, looksUnderWay == 0 else { return }
             guard seen == layoutsSeen, move == moves, anchor == keeper.anchor else { lostOnce = false; continue }
-            let moved = heMovedSinceTheReflow
+            let moved = heMayHaveMovedSinceTheReflow
             // Words he left himself, before those of his new page are taken, aren't lost.
             if found == .lost, moved { found = .unread }
             let verdict = "\(found.rawValue) \(reflowCount)"
@@ -3925,6 +3927,7 @@ final class ReaderModel {
         dragOwesItsPage = false
         movesAsReflowSettled = moves
         swipesAsReflowSettled = swipesSeen
+        restoreReadNothing = visible == nil
         wordsAsReflowSettled = keeper.anchor?.text
         if LaunchOptions.isUITest { reflowProbe = "\(reflowCount) placed" }
         // A reflow throws away the page loading behind this one; the catch-up still on offer gets a new one.
