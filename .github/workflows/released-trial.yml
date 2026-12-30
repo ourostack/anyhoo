@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, sha: 3c098b7ff8fa35658110cefda30d710498990ec3 }
-          - { build: after, sha: 3c098b7ff8fa35658110cefda30d710498990ec3 }
+          - { build: before, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59 }
+          - { build: after, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -74,10 +74,10 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: before, sha: 3c098b7ff8fa35658110cefda30d710498990ec3, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
-          - { build: after, sha: 3c098b7ff8fa35658110cefda30d710498990ec3, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
-          - { build: before, sha: 3c098b7ff8fa35658110cefda30d710498990ec3, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
-          - { build: after, sha: 3c098b7ff8fa35658110cefda30d710498990ec3, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
+          - { build: before, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
+          - { build: after, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests GatefoldTests/JumpUnderReflowHostTests", device: "iPhone Duo" }
+          - { build: before, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
+          - { build: after, sha: ca63c99e6f2aa3e01ba8f7d2f896a9c6dce05e59, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
