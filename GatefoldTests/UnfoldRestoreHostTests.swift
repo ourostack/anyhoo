@@ -469,13 +469,13 @@ import WebKit
     }
 
     /// His place half way down Chapter XXXVII in Scroll, and its words.
-    private static func halfWayDown(_ rig: LastResortHostTests.Rig) async throws -> String {
+    private static func halfWayDown(_ rig: LastResortHostTests.Rig, to progression: Double = 0.5) async throws -> String {
         let model = rig.model, host = rig.host
         await model.go(to: rig.entry)
         let inChapter = await Self.waitFor(30) { host.screenNow()?.path.hasSuffix("1342-h-9.htm.html") == true && !host.isLoadingChapter }
         try #require(inChapter, "Chapter XXXVII's file is on screen")
         let chapter = try #require(host.navigator.currentLocation)
-        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
+        await model.go(to: chapter.copy(locations: { $0.progression = progression }, text: { $0 = Locator.Text() }), rememberBack: false)
         let along = await Self.waitFor(30) { (host.screenNow()?.down?.top ?? 0) > 2000 }
         try #require(along, "the page went half way down the chapter; screen \(String(describing: host.screenNow()))")
         try await Task.sleep(for: .seconds(1))
@@ -525,7 +525,10 @@ import WebKit
         #expect(abs(now.x - left.x) < 1 && abs(now.y - left.y) < 1, "he left the page at \(left), and it is at \(now)")
         let shows = inScroll ? await Self.showsDown(words, host) : await Self.screenShows(words, host)
         #expect(shows == false, "he swiped away from his words, and stays there")
-        #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) of a page he swiped to")
+        // The page he went to can be his place by now, and is then rightly on the screen.
+        if model.keeper.anchor?.text?.contains(words) == true {
+            #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) of a page he swiped to")
+        }
     }
 
     enum Hand: String, CaseIterable {
@@ -597,6 +600,7 @@ import WebKit
         #expect(!movedUnderIt, "the page moved under his hand")
         let holds = await Self.waitFor(10) { await Self.screenShows(words, host) == true }
         #expect(holds, "his words are on the scroll view's spread")
+        _ = await Self.waitFor(10) { model.anchorCheck.hasPrefix("anchor-visible") }
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
     }
 
@@ -640,8 +644,9 @@ import WebKit
         }
     }
 
-    /// The look made in columns that landed late waits for a finger that only rests on the page, and goes on once it is gone (#1690).
-    @Test(.timeLimit(.minutes(4)), .noPageCount) func aTouchDuringTheLookInLateColumnsDoesNotEndIt() async throws {
+    /// A finger that only rests on the page ends the look made in columns that landed late; once it is gone his words are put
+    /// back, and that move isn't taken for his (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aTouchDuringTheLookInLateColumnsStillEndsOnHisWords() async throws {
         let rig = try await LastResortHostTests.rig("unfold-late-touch", inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
@@ -664,7 +669,120 @@ import WebKit
         defer { host.beforeLateLookLooksForTest = nil }
         await model.lookAgainInNewColumns()
         try #require(off, "setup: the look found the scroll view a spread before his, his finger on the page")
-        let holds = try await Self.screenHolds(words, host)
+        let holds = await Self.waitFor(15) { await Self.screenShows(words, host) == true }
         #expect(holds, "his words are on the scroll view's spread")
+        try await Task.sleep(for: .seconds(2))
+        let stays = await Self.screenShows(words, host)
+        #expect(stays == true, "his words stay there")
+        #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
+    }
+
+    /// His finger stays down on a page off his words: the unfold ends and its cover lifts without waiting for it, nothing
+    /// moves the page under it, and once it is gone his words come back (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aFingerHeldDownDoesNotKeepTheUnfoldCovered() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-held", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+
+        var down: CGFloat?
+        host.afterLateLookMoveForTest = { _ in
+            guard down == nil, Self.scrollBackASpread(host) else { return }
+            host.fingerDownForTest()
+            down = try? Self.scrollView(host).contentOffset.x
+        }
+        defer { host.afterLateLookMoveForTest = nil; host.fingerLiftsForTest() }
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false)
+
+        let touched = await Self.waitFor(90) { down != nil }
+        try #require(touched, "setup: his finger came down on the spread before his")
+        let shown = await Self.waitFor(15) { model.keeper.reflowing == nil && !host.pageCoveredForTest }
+        #expect(shown, "the unfold ended and the page is uncovered with his finger still down")
+        try await Task.sleep(for: .seconds(2))
+        let now = try Self.scrollView(host).contentOffset.x
+        #expect(abs(now - (down ?? 0)) < 1, "the page moved under his finger, from \(down ?? -1) to \(now)")
+        #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) with his words off the screen")
+
+        host.fingerLiftsForTest()
+        let holds = await Self.waitFor(15) { await Self.screenShows(words, host) == true }
+        #expect(holds, "his words are back once he lets go")
+        _ = await Self.waitFor(10) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+        #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
+    }
+
+    /// Another look starts and ends after his swipe, while the first still runs: the first still knows he swiped, and leaves
+    /// the page where he went (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aSecondLookDoesNotMakeTheFirstForgetHisSwipe() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-two-looks", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        _ = try await Self.halfWayIn(rig)
+        let anchor = try #require(model.keeper.anchor)
+        let mark = host.dragMark
+
+        var his: CGFloat?
+        host.beforeLateLookLooksForTest = {
+            guard his == nil, let scroll = try? Self.scrollView(host) else { return }
+            host.fingerDownForTest()
+            host.fingerDragsForTest(across: scroll.bounds.width)
+            host.fingerLiftsForTest()
+            his = scroll.contentOffset.x
+            _ = await host.wordsOnScreen(anchor, stillWanted: { false })
+        }
+        defer { host.beforeLateLookLooksForTest = nil }
+        _ = await host.wordsOnScreen(anchor, stillWanted: { true })
+        let left = try #require(his, "setup: he swiped while the first look ran")
+        let now = try Self.scrollView(host).contentOffset.x
+        #expect(abs(now - left) < 1, "he left the page at \(left), and it is at \(now)")
+        #expect(host.lookEnd == .leftToHisHand(since: mark), "the first look ended \(host.lookEnd)")
+        let moved = await host.hisHandMovedThePage(since: mark, stillWanted: { true })
+        #expect(moved, "his swipe moved the page")
+    }
+
+    /// The page answers nothing all through the late look, so his words aren't said to be on the screen. The layout then
+    /// moves the page off them: they are put back, and his place is still theirs (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageSilentThroughTheLookKeepsHisPlace() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-silent", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+
+        var silent = false
+        host.lateLookStartsForTest = {
+            guard !silent else { return }
+            silent = true
+            host.scriptsDeadForTest = true
+        }
+        defer { host.lateLookStartsForTest = nil; host.scriptsDeadForTest = false }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done && silent, "the unfold's restore placed the page within 90 s, silent \(silent)")
+        #expect(!model.anchorCheck.hasPrefix("anchor-visible") && !model.anchorCheck.hasPrefix("anchor-lost"),
+                "the check says \(model.anchorCheck) of a page that never answered")
+
+        host.scriptsDeadForTest = false
+        try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back")
+        let holds = await Self.waitFor(20) { await Self.screenShows(words, host) == true }
+        #expect(holds, "his words are back on the scroll view's spread")
+        #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
+    }
+
+    /// His place is a chapter's last screen in Scroll, where the page's own scroll and the scroll view's can end apart: his
+    /// words are on it, are said to be, and nothing moves (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aChaptersLastScreenInScrollIsHisPlace() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-scroll-end", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayDown(rig, to: 1)
+        let before = host.lateLookMovesForTest, placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        let shows = await Self.showsDown(words, host)
+        #expect(shows == true, "his words are on the screen")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+        #expect(host.lateLookMovesForTest == before, "the late look moved a page that held his words")
     }
 }
