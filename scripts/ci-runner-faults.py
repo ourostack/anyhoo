@@ -122,6 +122,16 @@ def starved(messages):
         names.append(name)
     return sorted(set(names)) or None
 
+# scripts/ci-stop-failed-run.py's words for a shard it never ran, because its main run had already failed.
+STOPPED_SAYS = "Not run: this main run had already failed"
+
+
+def stopped(annotations):
+    """`annotations` of one failed job. True when it is a shard ci-stop-failed-run.py ended before its tests: it judged
+    nothing, so it is neither a pass nor a failure of the app's."""
+    return any(a.get("annotation_level") == "failure" and str(a.get("message", "")).startswith(STOPPED_SAYS) for a in annotations)
+
+
 # A test of the app that ran and failed: XCTest's case line or an assertion's error line.
 TEST_FAILED = re.compile(r"Test Case '-\[\S+ \S+\]' failed|: error: -\[\S+ \S+\] : (XCT\w+|failed)")
 
