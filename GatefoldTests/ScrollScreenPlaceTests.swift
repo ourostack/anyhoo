@@ -125,6 +125,15 @@ import WebKit
                     "at the chapter's \(place) the scroll view is at \(scroll.contentOffset.y), asked for \(offset), the page at \(page); insets \(scroll.adjustedContentInset)")
         }
 
+        // From the top, the screen is put on a place down the chapter and back at its start, clear of the status bar (anyhoo#1608).
+        let resting = -scroll.adjustedContentInset.top
+        for (at, offset) in [(there, CGFloat(page)), (here, resting)] {
+            #expect(await host.bringScreen(to: at), "the screen never came to \(at.locations.progression ?? -1)")
+            #expect(abs(scroll.contentOffset.y - offset) <= 1, "the screen was put at \(scroll.contentOffset.y) pt, not \(offset)")
+            let agreed = await host.scrollsAgreeForTest(web)
+            #expect(agreed.heardByThePage == true && agreed.heardByTheScrollView == true, "the page didn't follow the screen to \(offset) pt")
+        }
+
         // The last resort's look and move bring his words between the insets, never under the status bar or the bottom one
         // (gatefold#1497): his words already there, 10 pt from the screen's top and so under the bar, in the last 40 pt of a
         // whole screen from the chapter's top, and the chapter's first and last.

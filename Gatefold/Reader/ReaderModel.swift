@@ -2423,7 +2423,8 @@ final class ReaderModel {
     /// names the page an earlier jump went to. The scroll view is put on the script's page, never on that one: two jumps in
     /// one chapter left him at the first one's place (anyhoo#1608). The scroll view can still be on that page too, so its
     /// agreeing with Readium isn't taken unless it also holds the place he asked for, or, with that not known (a link to a
-    /// spot inside a file), he overtook no jump in this file.
+    /// spot inside a file), he overtook no jump in this file. A place known by its words or a fragment is only an estimate,
+    /// which can fall on the page beside, so it settles nothing either once he has overtaken a jump in this file.
     /// The jump's page when it isn't Readium's place; nil when Readium's place is the screen's, or the scroll view was put on it.
     private func jumpOnScreen(_ here: Locator, jump: Int) async -> Locator? {
         let move = moves, his = hisSteps
@@ -2433,7 +2434,8 @@ final class ReaderModel {
         guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
         let target = jumpOnItsWay.flatMap { $0.move == move ? $0.target : nil }
         let shown = placeAsShown(naming: here) == nil
-        let isDoubted = target.map { !screenHolds($0) } ?? overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) }
+        let hasOvertaken = overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) }
+        let isDoubted = target.map { !screenHolds($0) || (hasOvertaken && Self.isEstimated($0)) } ?? hasOvertaken
         guard !shown || isDoubted, let page else { return nil }
         guard let range = await page.pageRange(), range.href == here.href.string, moves == move, hisSteps == his,
               steps == jump, !isClosed else { return nil }
@@ -2446,7 +2448,7 @@ final class ReaderModel {
         }
         guard onReadiums else {
             readerLog.notice("jump \(jump, privacy: .public): the page's own \(Self.placeTag(scripts), privacy: .public) is off Readium's \(Self.placeTag(here), privacy: .public), and the scroll view isn't there yet; it is put there")
-            return await landingOnScreen(scripts, move: move, his: his) ?? scripts
+            return await landingOnScreen(scripts, move: move, his: his, downToo: true) ?? scripts
         }
         _ = await landingOnScreen(here, move: move, his: his)
         return nil
@@ -2458,6 +2460,11 @@ final class ReaderModel {
         guard range.start > 0, let screen = page?.screenNow() else { return range.start }
         let length = screen.down?.length ?? screen.scrollWidth
         return length > 0 ? min(range.end, range.start + ReaderJS.pageRangeLead / length) : range.start
+    }
+
+    /// The page finds `place` by its words or a fragment, so its progression is a guess at where they are.
+    private static func isEstimated(_ place: Locator) -> Bool {
+        place.text.highlight?.isEmpty == false || !place.locations.fragments.isEmpty
     }
 
     /// The scroll view's screen holds `place`; true when it can't be read, or `place` says no more than its file.
@@ -2767,15 +2774,16 @@ final class ReaderModel {
     /// back a spread later than the page he left. Judged off the scroll view (`placeAsShown`): when it doesn't show
     /// Readium's place, it is put there and waited for (`ReaderPage.bringScreen`). Nil when the screen shows the landing,
     /// at once or once put there; the screen's own place when it never came, which is what he sees and what is kept.
-    private func landingOnScreen(_ named: Locator, move: Int, his: Int) async -> Locator? {
+    /// Down a chapter the screen is moved only when asked (`downToo`): for a place read off the page's own script.
+    private func landingOnScreen(_ named: Locator, move: Int, his: Int, downToo: Bool = false) async -> Locator? {
         // As `jumpOnScreen`: once the scroll view has the document's length, so "it already shows the landing" isn't
         // read off the page before's size, which would skip `bringScreen` and its wait (gatefold#1097).
         _ = await page?.screenWhenSized(within: nil)
         guard moves == move, hisSteps == his, !isClosed else { return nil }
         guard let lagging = placeAsShown(naming: named), let page else { return nil }
-        // Down a chapter Readium scrolls the page itself: `bringScreen` puts the screen on a page across.
-        // Readium scrolls under VoiceOver too, whatever the page turn.
-        if pageTurn == .scroll || page.screenNow()?.down != nil, lagging.href == named.href { return nil }
+        // Down a chapter Readium scrolls the page itself. It scrolls under VoiceOver too, whatever the page turn.
+        let runsDown = page.screenNow()?.down != nil
+        if pageTurn == .scroll || runsDown, !(downToo && runsDown), lagging.href == named.href { return nil }
         let started = ContinuousClock.now
         let came = await page.bringScreen(to: named)
         guard moves == move, hisSteps == his, !isClosed else { return nil }

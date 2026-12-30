@@ -1459,14 +1459,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // His words' spread is the one that holds them, on its left page or its right (`ScreenPageGeometry.holds`).
         let shows: @MainActor () -> Bool = { [weak self] in
             guard let self, let now = self.screenNow() else { return false }
+            if let down = now.down { return down.shows(progression) }
             return ScreenPageGeometry.holds(progression: progression, scrollWidth: now.scrollWidth,
                                             scrollLeft: now.scrollLeft, viewportWidth: now.viewportWidth)
         }
         if shows() { return true }
-        let width = scroll.bounds.width, content = scroll.contentSize.width
-        guard width > 0, content > width else { return false }
-        let x = fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
-                                                                  viewportWidth: Double(width)), in: scroll)
+        let offset: CGPoint
+        if let down = screen.down {
+            // His finger on the page, or its glide after it, has the page.
+            guard !scroll.isTracking, !scroll.isDecelerating else { return false }
+            let y = down.top(for: progression)
+            offset = CGPoint(x: scroll.contentOffset.x, y: y > 0 ? y : -scroll.adjustedContentInset.top)
+        } else {
+            let width = scroll.bounds.width, content = scroll.contentSize.width
+            guard width > 0, content > width else { return false }
+            offset = CGPoint(x: fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
+                                                                                  viewportWidth: Double(width)), in: scroll),
+                             y: scroll.contentOffset.y)
+        }
         var picture: UIView?
         let seen = !pageCovered && settlePicture == nil
         if seen, holdSettlePicture() { picture = settlePicture }
@@ -1479,7 +1489,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             try? await Task.sleep(for: Self.landingScreenWait)
             once.resume(shows())
         }
-        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+        scroll.setContentOffset(offset, animated: false)
         if shows() { once.resume(true) }
         let came = await withCheckedContinuation { once.wait($0) } ?? false
         watch.invalidate()

@@ -98,7 +98,7 @@ final class ScriptedPage: ReaderPage {
             // report comes (main run 46790996619, duo-position-rest: a launch jump's page at 4660 of 32154 pt, Readium
             // still on the cover's file). The scroll view shows the jump's page unless it stays put too.
             let before = pageStartsBefore
-            shownLocation = locator.copy(locations: {
+            shownLocation = (locator.text.highlight == nil ? nil : wordsAt) ?? locator.copy(locations: {
                 $0.progression = max(0, ($0.progression ?? 0) - before); $0.position = nil
             }, text: { $0 = Locator.Text() })
             if !screenStaysPut { screen = screenShowing(locator) }
@@ -127,6 +127,8 @@ final class ScriptedPage: ReaderPage {
     var screenFollowsJumps = false
     /// A jump moves the page and its script, but Readium never reports it: its report stays on the page before.
     var readiumStaysPut = false
+    /// With `readiumStaysPut`, where a jump's words are, when its progression is only a guess at them.
+    var wordsAt: Locator?
     /// With `readiumStaysPut`, the scroll view stays put too: only the page's script reads the jump's page.
     var screenStaysPut = false
 
@@ -306,7 +308,7 @@ final class ScriptedPage: ReaderPage {
         if let screen, Self.shows(place, on: screen) { return true }
         screenPlacements.append(place)
         guard screenComesWhenPlacedAgain else { return false }
-        screen = screenShowing(place)
+        screen = screenShowing(place, down: screen?.down != nil)
         return true
     }
     /// Times the page was asked, as an open's cover lifted, to check Readium's place against the page shown.
@@ -315,7 +317,12 @@ final class ScriptedPage: ReaderPage {
     static let chapterWidth = 36_000.0
     static let viewport = 900.0
     /// The scroll view on the spread `place` is on.
-    func screenShowing(_ place: Locator) -> ScreenNow {
+    func screenShowing(_ place: Locator, down: Bool = false) -> ScreenNow {
+        if down {
+            let top = (place.locations.progression ?? 0) * Self.chapterWidth
+            return ScreenNow(path: "/" + place.href.string, scrollLeft: 0, scrollWidth: Self.viewport, viewportWidth: Self.viewport,
+                             down: .init(length: Self.chapterWidth, top: top, viewport: Self.viewport))
+        }
         let left = ((place.locations.progression ?? 0) * Self.chapterWidth / Self.viewport).rounded() * Self.viewport
         return ScreenNow(path: "/" + place.href.string, scrollLeft: left, scrollWidth: Self.chapterWidth, viewportWidth: Self.viewport)
     }
@@ -323,6 +330,7 @@ final class ScriptedPage: ReaderPage {
     static func shows(_ place: Locator?, on screen: ScreenNow) -> Bool {
         guard let place, let progression = place.locations.progression,
               ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        if let down = screen.down { return down.shows(progression) }
         return ScreenPageGeometry.shows(progression: progression, scrollWidth: screen.scrollWidth,
                                         scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth)
     }
@@ -728,19 +736,23 @@ final class ScriptedPage: ReaderPage {
         f.model.close()
     }
 
+    enum SecondJump { case screenOnTheFirsts, screenBeforeBoth, scrolling, guessedOnTheFirsts }
+
     /// Two jumps in one chapter, the second as the first lands (anyhoo#1608). As the second comes back Readium still names
     /// the first's page, and the scroll view is on that page or on the one before both, while the page's script is on the
-    /// second's. He ends on the second's page, and it is kept.
-    @Test(arguments: [true, false])
-    func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(screenOnTheFirsts: Bool) async throws {
+    /// second's. He ends on the second's page, and it is kept: in Scroll too, and when the second is known by its words,
+    /// with a progression that is only a guess and falls on the first's page.
+    @Test(arguments: [SecondJump.screenOnTheFirsts, .screenBeforeBoth, .scrolling, .guessedOnTheFirsts])
+    func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(_ setup: SecondJump) async throws {
         let f = try await Self.make(remote: { _, _ in nil })
         await f.model.load()
         let opened = try #require(f.page.currentLocation)
         func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
         let before = place(0.5), first = place(0.2), second = place(0.8)
+        let down = setup == .scrolling
         f.page.pageStartsBefore = 0
         f.page.currentLocation = before
-        f.page.screen = f.page.screenShowing(before)
+        f.page.screen = f.page.screenShowing(before, down: down)
         await f.model.locationDidChange(before)
         f.page.holdsJumps = true
         let overtaken = Task { await f.model.go(to: first, rememberBack: true) }
@@ -750,8 +762,13 @@ final class ScriptedPage: ReaderPage {
         f.page.readiumStaysPut = true
         f.page.screenStaysPut = true
         f.page.currentLocation = first
-        if screenOnTheFirsts { f.page.screen = f.page.screenShowing(first) }
-        await f.model.go(to: second, rememberBack: true)
+        if setup != .screenBeforeBoth { f.page.screen = f.page.screenShowing(first, down: down) }
+        if setup == .guessedOnTheFirsts {
+            f.page.wordsAt = second
+            await f.model.go(to: place(0.21).copy(text: { $0 = .init(highlight: "stand-in words of the second place") }), rememberBack: true)
+        } else {
+            await f.model.go(to: second, rememberBack: true)
+        }
         func expectTheSeconds(_ when: String) throws {
             let screen = try #require(f.page.screen)
             #expect(ScriptedPage.shows(second, on: screen), "\(when): the scroll view is at \(screen.scrollLeft) pt, put on \(f.page.screenPlacements.map(ReaderModel.placeTag))")
