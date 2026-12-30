@@ -4689,13 +4689,13 @@ final class ReaderModel {
         return here < there
     }
 
-    /// The words just read are those of `page`, which still rests on the screen: they take its place. Readium's, a few points off
-    /// it, had the page saved without them (anyhoo#1677).
-    private func wordsAreOf(_ page: Locator) {
-        guard let words = anchorLocator, words.href == page.href, let at = page.locations.progression,
-              let now = wholePageOnScreen(), Self.samePage(now, page) else { return }
-        anchorLocator = page.copy(text: { $0 = words.text })
-        keeper.userSettled(on: ReadingAnchor(href: page.href.string, progression: at, text: keeper.anchor?.text))
+    /// `page` with the words just read on it: nil if it has moved, or they are another page's. Readium can place them a few points
+    /// off the page, which had it saved without them (anyhoo#1677).
+    private func withItsWords(_ page: Locator) -> Locator? {
+        guard let words = anchorLocator, words.href == page.href, words.text.highlight != nil, let at = page.locations.progression,
+              self.page?.isUnderHisHand != true, let screen = self.page?.screenNow(), screen.down == nil,
+              abs(at * screen.scrollWidth - abs(screen.scrollLeft)) < 1, placeAsShown(on: screen, naming: words) == nil else { return nil }
+        return page.copy(text: { $0 = words.text })
     }
 
     /// The whole page nearest the screen, in the file on screen; nil down a chapter, and when the screen can't be read.
@@ -4948,6 +4948,7 @@ final class ReaderModel {
         // the second look of a turn made since the reflow settled.
         let turnedOrJumped = (hasMoved && !isWarming && moves != recordedMoves && !owedByAReflow)
             || (hisMove && moves != movesAsReflowSettled)
+        var readAtRest: Locator?
         // A location that arrives as a reflow lands is the restore, not the reader moving: keep the
         // anchor, or repeated reflows would walk it backward a page at a time.
         if recordingOwed, !swipeReported {
@@ -5004,7 +5005,8 @@ final class ReaderModel {
             recheckLanding(afterRestore: afterRestore || afterLostReflow || relaid, counts: landingCheckCounts)
         } else {
             let held = keeper.anchor, heldLocator = anchorLocator
-            if await captureAnchor() != nil, atRest { wordsAreOf(locator) }
+            let dragsBefore = drags
+            if await captureAnchor() != nil, atRest, drags == dragsBefore { readAtRest = withItsWords(locator) }
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.
             guard moves == judgedMove else { return noteOvertaken(locator) }
@@ -5093,7 +5095,7 @@ final class ReaderModel {
         // Only words captured on this very page count; a capture a reflow cut short leaves the last page's.
         let fresh = anchorLocator.flatMap { a in
             a.href == locator.href && a.locations.progression == locator.locations.progression ? a : nil
-        }
+        } ?? readAtRest
         // A place given to be kept (`asGiven`; unless told, a move of his whose page the caller names) stands as it is.
         let asGiven = asGiven ?? hisMove
         // Kept as of now, before any further wait.
