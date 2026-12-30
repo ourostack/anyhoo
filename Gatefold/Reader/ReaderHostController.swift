@@ -5700,7 +5700,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             turnInput = .tap
             isTurning = true
             Task {
-                let moved = await arrivalTurn { forward ? await self.navigator.goForward(options: .init(animated: true)) : await self.navigator.goBackward(options: .init(animated: true)) }
+                let moved = await arrivalTurn { await self.slideTurn(forward: forward) }
                 isTurning = false
                 if moved { weakModel?.userTurnedPage() } else { turnNotMade(forward: forward) }
                 if moved, Self.probesLanding { let drawn = liveWebFrames(); Task { await reportLanding(drawn: drawn) } }
@@ -5716,6 +5716,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             Task { await animatedTurn(forward: forward, from: nil) }
         }
         return true
+    }
+
+    /// Slide's move. Readium's own turn asks the page's script where the page is, and waits for the chapter to load first: on
+    /// one that failed it never came back, and every turn after it was dropped as one under way (anyhoo#1663). A chapter
+    /// with no pages has only the one beside it to go to, so he is sent there.
+    private func slideTurn(forward: Bool) async -> Bool {
+        let options = NavigatorGoOptions(animated: true), web = Self.webViewOnScreen(in: navigator.view)
+        guard !isFixedLayout, navigator.spreadLoads.contains(where: { $0.webView === web && !$0.isLoaded }),
+              let here = navigator.currentLocation.map({ Self.fileName($0.href.string) }),
+              let index = publication.readingOrder.firstIndex(where: { Self.fileName($0.href) == here }) else {
+            return forward ? await navigator.goForward(options: options) : await navigator.goBackward(options: options)
+        }
+        let beside = index + (forward ? 1 : -1)
+        guard publication.readingOrder.indices.contains(beside) else { return false }
+        nonisolated(unsafe) let publication = self.publication
+        guard let start = await publication.locate(publication.readingOrder[beside]) else { return false }
+        readerLog.notice("turn: past a chapter that didn't load, to the one \(forward ? "after" : "before", privacy: .public)")
+        return await navigator.go(to: forward ? start : start.copy(locations: { $0.progression = 1 }), options: options)
     }
 
     /// A whole turn without a finger: lift from the lower corner and sweep across.

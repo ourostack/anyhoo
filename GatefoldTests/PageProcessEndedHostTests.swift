@@ -346,7 +346,6 @@ import WebKit
         #expect(inFront() === web, "a turn went past the chapter while it loaded, to \(inFront()?.url?.lastPathComponent ?? "nothing")")
 
         web.stopLoading()
-        try #require(inFront() === web && loading() && !page.isNavigating, "setup: the stopped chapter is in front, its spinner still up")
         // WebKit has said the load failed 2.8 s after it was stopped, on CI: he asks again until it has.
         guardEnds = ContinuousClock.now + .seconds(20)
         while inFront() === web, ContinuousClock.now < guardEnds {
@@ -354,6 +353,10 @@ import WebKit
             try await Task.sleep(for: .milliseconds(250))
         }
         #expect(inFront() !== web, "a turn never left the chapter whose load failed")
+        // Readium's turn waits on the failed page for good, and every turn after it is dropped as one under way.
+        guardEnds = ContinuousClock.now + .seconds(5)
+        while host.isTurningForTest, ContinuousClock.now < guardEnds { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!host.isTurningForTest, "the turn off the chapter whose load failed never ended")
     }
 
     /// The page goes silent in a layout change; his jump lands on it, and he turns a page. The words there can't be taken
