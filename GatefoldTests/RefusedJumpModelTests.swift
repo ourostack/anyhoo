@@ -29,6 +29,8 @@ final class RefusingPage: ReaderPage {
     private(set) var holdsHisJump = false
     /// Holds Back: its chapter is slow to load.
     var backWait: (@MainActor () async -> Void)?
+    /// The page Readium names for a place it is sent to: the start of the page that holds it.
+    var names: (Locator) -> Locator = { $0 }
     /// Whether Readium takes Back.
     var takesBack = true
 
@@ -37,7 +39,7 @@ final class RefusingPage: ReaderPage {
     @discardableResult func go(to locator: Locator) async -> Bool {
         await backWait?()
         guard takesBack else { return false }
-        currentLocation = locator
+        currentLocation = names(locator)
         return true
     }
     func go(to link: ReadiumShared.Link) async {}
@@ -1017,6 +1019,8 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
     func aSwipeDuringASlowBackEndsIt(_ startNamed: Bool, _ backIsInAtOnce: Bool) async throws {
         let o = try await open()
         o.model.setPreferences { $0.pageTurn = .slide }
+        // Turned since he left it, Back's page starts a little before his place.
+        if backIsInAtOnce { o.page.names = { $0.locations.progression == 0.4 ? $0.copy(locations: { $0.progression = 0.385 }) : $0 } }
         // The watch looks once as Back goes out, and not again before the test is over.
         if backIsInAtOnce { o.model.backBeat = { try? await Task.sleep(for: .seconds(20)) } }
         let (going, held) = try await goBackSlowly(o)

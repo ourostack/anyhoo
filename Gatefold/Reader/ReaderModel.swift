@@ -7477,11 +7477,9 @@ final class ReaderModel {
             layoutOnly = false
         }
         // His swipe (a step, not a move) came just before Back did, and the watch hasn't seen it: Back's jump took the page
-        // off the one he swiped to, so it goes back there (anyhoo#1699). A page that is neither Back's nor his newest
-        // landing is a further swipe of his, still to be reported.
-        if !freed, moves == move, steps != jump, swipedInMove == move, newestHasLanded, !isClosed, let newest = lastLanded,
-           let here = page?.currentLocation, !Self.samePage(here, newest),
-           Self.samePage(here, back) || (ContentsIndex.sameResource(here.href.string, back.href.string) && (here.locations.progression ?? 0) == 0) {
+        // off the one he swiped to, so it goes back there (anyhoo#1699).
+        if !freed, moves == move, steps != jump, swipedInMove == move, let newest = await swipedPageBackCovers(back),
+           moves == move, newestHasLanded, !isClosed, let still = lastLanded, Self.samePage(still, newest) {
             readerLog.notice("back: trip \(trip, privacy: .public) came in just after a swipe of his; page put back")
             keepsUndo = false
             if pendingBack?.jump == undo { pendingBack = nil }
@@ -7562,6 +7560,20 @@ final class ReaderModel {
             if keeper.reflowing == nil { await keepPlaceNeverReported() }
         }
         await awaitedJumpEnded(move)
+    }
+    /// The page he swiped to, when Back's own page is up over it. Readium names the start of the page it stands on, so the
+    /// page is Back's when it holds `back`, or is that chapter's start, named on the way. Any other page is a further swipe
+    /// of his, still to be reported.
+    private func swipedPageBackCovers(_ back: Locator) async -> Locator? {
+        func isBacksStart(_ l: Locator) -> Bool {
+            ContentsIndex.sameResource(l.href.string, back.href.string) && (l.locations.progression ?? 0) == 0
+        }
+        func holds(_ range: VisibleRange, _ l: Locator) -> Bool {
+            range.contains(ReadingAnchor(href: l.href.string, progression: l.locations.progression ?? 0, text: nil))
+        }
+        guard newestHasLanded, let newest = lastLanded, let here = page?.currentLocation, !Self.samePage(here, newest) else { return nil }
+        guard let range = await page?.pageRange() else { return Self.samePage(here, back) || isBacksStart(here) ? newest : nil }
+        return !holds(range, newest) && (holds(range, back) || isBacksStart(here)) ? newest : nil
     }
     /// The Back trip whose jump is out now (sent, not come back): only such a trip is ended by a move of his.
     @ObservationIgnored private var backGoOut: Int?
