@@ -4262,14 +4262,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isWhereItWas(_ other: PageAlong) -> Bool {
             moved(from: other) < (runsAcross ? screen / 2 : abs(length - other.length) >= 1 ? 4 : 1)
         }
-        /// How far the page went from `other`, back being less than nothing. Laid out again meanwhile, only what the layout
-        /// doesn't account for; nil on another page.
+        /// How far the page went from `other`, back being less than nothing; nil on another page. Laid out again meanwhile,
+        /// a page put where its place now is went nowhere, and one put most of a screen or more away went only as far as
+        /// it is from that place.
         func went(from other: PageAlong) -> Double? {
             guard web == other.web, runsAcross == other.runsAcross else { return nil }
             let was = runsAcross ? other.across : other.down, now = runsAcross ? across : down
             guard abs(length - other.length) >= 1, other.length > 0 else { return now - was }
-            let along = now - was / other.length * length, least = abs(now - was) < abs(along) ? now - was : along
-            return abs(least) < 4 ? 0 : least
+            let along = now - was / other.length * length
+            if abs(along) < 4 { return 0 }
+            if abs(now - was) < screen { return now - was }
+            return abs(along) < screen / 2 ? 0 : along
         }
         func isWithinHalfAScreen(of other: PageAlong) -> Bool { abs(length - other.length) < 1 && moved(from: other) < screen / 2 }
     }
@@ -4294,7 +4297,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         init(number: Int, went: Double?) { self.number = number; self.went = went }
     }
     private(set) var dragMark = 0
-    var dragMarkForALook: Int { isMovingUnderHisHand ? max(0, dragMark - 1) : dragMark }
+    /// A drag still being measured is under way, though the page may not follow it yet.
+    var dragMarkForALook: Int { isMovingUnderHisHand || hisDrags.last?.measured == false ? max(0, dragMark - 1) : dragMark }
 
     private func noteThePageHeTouched() {
         if !isMovingUnderHisHand { pageAsHeTouched = pageAlong() }
@@ -4315,7 +4319,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         // Measured as it goes, for a look can hear of it long after: a step counts while his hand moves the page.
         Task { [weak self] in
-            var moving = true, since: ContinuousClock.Instant?
+            var moving = true, since: ContinuousClock.Instant?, held = ContinuousClock.now
             while let self, self.dragMark == drag.number || moving {
                 let wasMoving = moving
                 moving = self.isMovingUnderHisHand && self.dragMark == drag.number
@@ -4332,9 +4336,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                // A busy page can be slow to follow a finger that has already travelled.
-                let held = self.dragMark == drag.number && (self.isUnderHisHand || self.fingerWatch.isDown)
-                if !moving, !wasMoving, !held { break }
+                // A busy page can be slow to follow a finger that has already travelled, and follow it once it is up.
+                if self.isUnderHisHand || self.fingerWatch.isDown { held = .now }
+                if !moving, !wasMoving, self.dragMark != drag.number || ContinuousClock.now - held > .milliseconds(300) { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             drag.measured = true
@@ -4621,7 +4625,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// His drag of the page or his turn is under way, or his finger is on the page's own scroll view (a slide's swipe).
     private func hisHandOnThePage(_ web: WKWebView?, resting: Bool = true) -> Bool {
         if dragging || isTurning { return true }
-        if let finger = fingerForTest, weakModel?.pageTurn == .slide || weakModel?.pageTurn == .scroll { return resting || (finger.travelled && !pageIsSlowToFollowForTest) }
+        if let finger = fingerForTest, weakModel?.pageTurn == .slide || weakModel?.pageTurn == .scroll { return (resting && fingerWatch.isDown) || (finger.travelled && !pageIsSlowToFollowForTest) }
         // The web view's own scroll view, and Readium's around it, which a slide's swipe into another chapter moves.
         var view: UIView? = web?.scrollView
         while let now = view {
@@ -8568,8 +8572,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     /// Tests: Readium's reports of the page don't come.
     var losesReportsForTest = false
-    func fingerLiftsForTest() {
-        fingerForTest = nil
+    /// `pageStillFollows`: the scroll view has yet to go where the finger took it.
+    func fingerLiftsForTest(pageStillFollows: Bool = false) {
+        if !pageStillFollows { fingerForTest = nil }
         fingerWatch.isDown = false
     }
     /// Once, when `pageTakesBackTheMoveForTest`: the page scrolls itself back to `from` once it agrees with its scroll

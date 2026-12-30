@@ -876,9 +876,11 @@ import WebKit
 
     /// Columns land late in the middle of his swipe, and the page he swipes to is slow to be reported: it stays, though the
     /// page was slow to follow his finger (#1690).
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
-    func aSwipeUnderWayAsColumnsLandLateKeepsItsPage(slowToFollow: Bool) async throws {
-        let rig = try await LastResortHostTests.rig("unfold-late-swipe-\(slowToFollow)", inSlide: true)
+    enum Follows: CaseIterable { case atOnce, late, onceHeLetsGo, asTheChapterGrows }
+
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: Follows.allCases)
+    func aSwipeUnderWayAsColumnsLandLateKeepsItsPage(_ follows: Follows) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-late-swipe-\(follows)", inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         let words = try await Self.halfWayIn(rig)
@@ -893,14 +895,29 @@ import WebKit
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
         host.fingerDownForTest()
-        host.pageIsSlowToFollowForTest = slowToFollow
-        host.fingerDragsForTest(across: slowToFollow ? 0 : 40)
+        let slow = follows == .late || follows == .onceHeLetsGo
+        host.pageIsSlowToFollowForTest = slow
+        host.fingerDragsForTest(across: slow ? 0 : 40)
         await model.lookAgainInNewColumns()
-        if slowToFollow {
+        if slow {
             try await Task.sleep(for: .milliseconds(400))
+            if follows == .onceHeLetsGo {
+                host.fingerLiftsForTest(pageStillFollows: true)
+                try await Task.sleep(for: .milliseconds(100))
+            }
             host.pageIsSlowToFollowForTest = false
         }
-        host.fingerDragsForTest(across: slowToFollow ? width : width - 40)
+        if follows == .asTheChapterGrows {
+            // The page keeps its offset, and its old place moves on by more than the drag does meanwhile.
+            for _ in 0..<3 {
+                try await Task.sleep(for: .milliseconds(150))
+                let length = scroll.contentSize.width
+                scroll.contentSize.width = length * (1 + width * 0.4 / max(scroll.contentOffset.x, width))
+                host.fingerDragsForTest(across: (width - 40) / 3)
+            }
+        } else {
+            host.fingerDragsForTest(across: slow ? width : width - 40)
+        }
         // Long enough for the drag to be seen under way.
         try await Task.sleep(for: .milliseconds(150))
         let his = scroll.contentOffset.x
