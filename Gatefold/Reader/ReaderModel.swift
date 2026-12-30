@@ -4235,6 +4235,14 @@ final class ReaderModel {
         return shownLocator(Locator(href: link.url().removingFragment(), mediaType: link.mediaType ?? .xhtml), at: at)
     }
 
+    /// Whether `place`, in the file on screen, starts between two of its pages. False when the screen can't be read.
+    private func isBetweenPages(_ place: Locator) -> Bool {
+        guard let screen = page?.screenNow(), screen.down == nil, screen.viewportWidth > 0, let at = place.locations.progression,
+              ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        let left = at * screen.scrollWidth
+        return abs(left - (left / screen.viewportWidth).rounded() * screen.viewportWidth) > 1
+    }
+
     /// `placeAsShown` while his hand moves the page: the whole page nearest the screen, which is the one he set off from or
     /// the one beside it. Nil while Readium's place is within a page and a half of the screen: that is the page he set off
     /// from, and it stands. Under a leaf of his, or one laid back whose page isn't back yet, the web view shows the page
@@ -4636,7 +4644,27 @@ final class ReaderModel {
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
-                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false) async {
+                           leavesTouchesSince givenTouchesBefore: Int? = nil, leavesTouches givenLeavesTouches: Bool = false) async {
+        var touchesBefore = givenTouchesBefore, leavesTouches = givenLeavesTouches
+        var dragsBefore: Int?
+        // A chapter loading beside the page has Readium name the page while a slide is still under his hand (anyhoo#1677).
+        // That report used up his swipe's touch, and the page the swipe then landed on was never saved.
+        if pageTurn == .slide, !hisMove, !duringTurn, !leaving, !placeOnly, !isClosed, keeper.reflowing == nil,
+           page?.isUnderHisHand == true, let last = lastReported {
+            // Readium names the page again once it rests, so a place between two pages is never one to keep.
+            if isBetweenPages(locator) {
+                readerLog.notice("place: named between two pages while his hand has the page (\(Self.placeTag(locator), privacy: .public)); not a place, nothing kept")
+                return
+            }
+            if !Self.pageMoved(last, locator) {
+                leavesTouches = true
+            } else if page?.isFingerOnThePage == true, touchesSinceLocation > 0, touchesBefore == nil {
+                // The page an earlier swipe landed on: the finger down now has brought no page yet.
+                touchesBefore = touchesMade - 1
+                dragsBefore = dragsAtTouch
+                namedUnderHisFinger = (touchesMade, locator)
+            }
+        }
         locationReports += 1
         let report = locationReports
         guard !isClosed || leaving else { return }
@@ -4956,6 +4984,7 @@ final class ReaderModel {
         let noMoveOfOurs = moves == movesAtLastReport
         // A page of ours saved with his next swipe already begun: that swipe's own report, perhaps during this save, needs it.
         if !leavesTouches { touchesSinceLocation = laterTouches(than: touchesBefore) }
+        if let dragsBefore { dragsSinceLocation = min(dragsSinceLocation, drags - dragsBefore) }
         touchedBeforeJump = nil
         movesAtLastReport = moves
         // A report that isn't his move leaves "where he is" on his words: the running head, the
@@ -5147,6 +5176,7 @@ final class ReaderModel {
     /// only shows the controls changes no location, so it moves nothing.
     func noteInteraction() {
         touchesSinceLocation += 1
+        dragsAtTouch = drags
         touchedSinceOpen = true
         touchLetGo = false
         touchedAsItSettled = isJustAfterAReflow
@@ -5201,6 +5231,10 @@ final class ReaderModel {
     /// Every drag on the page, and their count when the last reflow began (`scrollUnreported`).
     @ObservationIgnored private var drags = 0
     @ObservationIgnored private var dragsAtReflow = 0
+    /// Their count when his last finger went down.
+    @ObservationIgnored private var dragsAtTouch = 0
+    /// The page Readium named with a finger of his down on it, and that finger's touch (`touchesMade`).
+    @ObservationIgnored private var namedUnderHisFinger: (touch: Int, page: Locator)?
     /// A drag since the last reflow began and his last move could have moved the page, and the words of the page it brought
     /// aren't taken yet (`takeWordsOfThePageHeMovedTo`).
     @ObservationIgnored private var draggedSinceReflow = false
@@ -5255,13 +5289,13 @@ final class ReaderModel {
 
     /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
     struct DragMark {
-        fileprivate let drags: Int, reflow: Int, move: Int
+        fileprivate let drags: Int, reflow: Int, move: Int, touch: Int
         fileprivate let reported: Locator?
         fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
         fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
     }
     func markBeforeADrag() -> DragMark {
-        DragMark(drags: drags, reflow: reflowCount, move: moves, reported: lastReported, sinceReflow: draggedSinceReflow,
+        DragMark(drags: drags, reflow: reflowCount, move: moves, touch: touchesMade, reported: lastReported, sinceReflow: draggedSinceReflow,
                  owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage)
     }
 
@@ -5271,8 +5305,10 @@ final class ReaderModel {
     /// the way back is still to be named), or if a layout or a move of his came between.
     func dragsSprangBack(since mark: DragMark) {
         let sprang = drags - mark.drags
+        // Named only once the finger was down, the page the drag began on is no page it went to.
+        let began = namedUnderHisFinger.flatMap { $0.touch == mark.touch ? $0.page : nil } ?? mark.reported
         guard !isClosed, pageTurn == .slide, sprang > 0, reflowCount == mark.reflow, moves == mark.move,
-              lastReported.map({ Self.pageMoved(mark.reported, $0) }) != true else { return }
+              lastReported.map({ Self.pageMoved(began, $0) }) != true else { return }
         dragsSinceLocation = max(0, dragsSinceLocation - sprang)
         reflowTouches = max(0, reflowTouches - sprang)
         draggedSinceReflow = draggedSinceReflow && mark.sinceReflow

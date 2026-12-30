@@ -21,6 +21,7 @@ final class DriftingPage: ReaderPage {
     /// His finger is on the page, or its slide is still coasting.
     var underHisHand = false
     var isUnderHisHand: Bool { underHisHand }
+    var isFingerOnThePage = false
     /// Runs before the page's own range is answered, as a slow page's would be.
     var beforeRange: (() async -> Void)?
     /// The page really on screen, when it isn't the one Readium names.
@@ -1245,6 +1246,90 @@ final class DriftingPage: ReaderPage {
             #expect(saved() == his.locations.progression, "\(slides): the page the layout brought was saved as his: \(saved() ?? -1)")
         }
         f.model.close()
+    }
+
+    enum NamedMidSwipe: String, CaseIterable {
+        case betweenPages, thePageHeIsOn
+        /// The page his swipe before landed on, named only once his next finger is down.
+        case thePageOfHisSwipeBefore
+    }
+
+    /// Readium can name the page while a slide is under his finger, as a chapter beside it loads. The swipe's own page is
+    /// saved all the same, and one that springs back leaves him on the page he was on, whatever the iPad's next turn lays
+    /// out (anyhoo#1677).
+    @Test(arguments: NamedMidSwipe.allCases, [true, false])
+    func aReportWithHisFingerOnThePageDoesNotUseUpHisSwipe(_ named: NamedMidSwipe, lands: Bool) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Double? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON
+                .flatMap { try? Locator(jsonString: $0) }?.locations.progression
+        }
+        func saves(_ place: Locator) async throws -> Bool {
+            for _ in 0..<200 where saved() != place.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+            return saved() == place.locations.progression
+        }
+        let chapter = try Self.nextChapter(f)
+        func at(_ progression: Double) -> Locator {
+            Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+        }
+        func shows(_ place: Locator, _ words: String) {
+            f.page.words = words
+            f.page.currentLocation = place
+            f.page.screen = ScreenNow(path: "/" + place.href.string, scrollLeft: (place.locations.progression ?? 0) * 9000,
+                                      scrollWidth: 9000, viewportWidth: 900)
+        }
+        func fingerDown() -> ReaderModel.DragMark {
+            f.model.noteInteraction()
+            let mark = f.model.markBeforeADrag()
+            f.model.noteDrag()
+            f.page.underHisHand = true
+            f.page.isFingerOnThePage = true
+            return mark
+        }
+        func fingerUp() { f.page.underHisHand = false; f.page.isFingerOnThePage = false }
+
+        _ = fingerDown()
+        fingerUp()
+        shows(at(0.4), Self.nextWords)
+        await f.model.locationDidChange(at(0.4))
+        let first = try await saves(at(0.4))
+        try #require(first, "setup: his first swipe kept no place")
+        var his = at(0.4)
+        if named == .thePageOfHisSwipeBefore {
+            _ = fingerDown()
+            fingerUp()
+            his = at(0.5)
+            shows(his, "words on the page his second swipe brought")
+        }
+
+        let mark = fingerDown()
+        let midway = named == .betweenPages ? at(0.408) : his
+        if named == .betweenPages { shows(midway, "words read between two pages") }
+        await f.model.locationDidChange(midway)
+        let kept = try await saves(his)
+        #expect(kept, "\(named): saved at \(saved() ?? -1) with his finger down, not the page he is on")
+
+        fingerUp()
+        if lands {
+            shows(at(0.6), "words on the page he swiped to")
+            await f.model.locationDidChange(at(0.6))
+            let landed = try await saves(at(0.6))
+            #expect(landed, "\(named): the page he swiped to was never saved: \(saved() ?? -1)")
+        } else {
+            shows(his, "words on the page he is still on")
+            f.model.dragsSprangBack(since: mark)
+            f.model.reflowReportWindow = 60
+            f.model.keeper.reflowWillBegin(.rotation)
+            f.model.reflowDidBegin()
+            f.model.keeper.restoreDidComplete()
+            f.model.reflowDidFinish(visible: await f.page.visibleRange())
+            shows(at(0.2), "words the turned layout brought")
+            await f.model.locationDidChange(at(0.2))
+            for _ in 0..<40 where saved() == his.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(saved() == his.locations.progression, "\(named): the page the layout brought was saved as his: \(saved() ?? -1)")
+        }
     }
 
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While

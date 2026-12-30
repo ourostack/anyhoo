@@ -4357,13 +4357,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var handSeen = isUnderHisHand
         springBackWatch = Task { [weak self] in
             var last: PageStand?
+            var dragged: CGFloat = 0
             while true {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard let self, !Task.isCancelled else { return }
                 self.watchedDrag?.fingerOff = self.isFingerOnThePage ? nil : self.pageStand()
+                if self.isFingerOnThePage, let now = self.pageStand(), now.web == rest.stand.web { dragged = now.distance(from: rest.stand) }
                 if self.isUnderHisHand { handSeen = true; last = nil; continue }
                 guard handSeen, let model = self.weakModel, let stand = self.pageStand() else { break }
                 guard let before = last, before.isSame(as: stand) else { last = stand; continue }
+                readerLog.notice("touch: a drag last seen \(Int(dragged), privacy: .public) pt from where the page had rested \(stand.isSame(as: rest.stand) ? "sprang back" : "moved the page", privacy: .public)")
                 if stand.isSame(as: rest.stand) { model.dragsSprangBack(since: rest.mark) }
                 break
             }
@@ -4384,7 +4387,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         weakModel?.dragsSprangBack(since: watched.mark)
     }
 
-    private var isFingerOnThePage: Bool {
+    var isFingerOnThePage: Bool {
         var view: UIView? = viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)?.scrollView
         while let now = view {
             if let scroll = now as? UIScrollView, scroll.isTracking { return true }
