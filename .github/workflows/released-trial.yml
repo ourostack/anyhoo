@@ -1,9 +1,9 @@
 name: Released fixes trial (scratch, never merged)
-# For anyhoo#1502: the fix, and the same commit with main's ReaderModel.swift ("before"). Always ends green; the verdict
+# For anyhoo#1504: the fix, and the same commit with main's ReaderModel.swift ("before"). Always ends green; the verdict
 # is in each job's step summary and artifact.
 on:
   push:
-    branches: ["probe/link-mid-turn-1502"]
+    branches: ["probe/hung-jump-1504"]
 permissions:
   contents: read
   actions: read
@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4 }
-          - { build: after, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4 }
+          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9 }
+          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9 }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
@@ -72,10 +72,10 @@ jobs:
       max-parallel: 6 # leaves room for the repository's own checks
       matrix:
         include:
-          - { build: before, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests", device: "iPhone Duo" }
-          - { build: after, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/TwoQuickJumpsTests", device: "iPhone Duo" }
-          - { build: after, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4, group: ipad, tests: "GatefoldUITests/TrialUITests/test1502", device: "iPad Pro 13-inch" }
-          - { build: after, sha: 332b74fa5d376c77335ac39939075f6c7369a2f4, group: duo, tests: "GatefoldUITests/TrialUITests/test1502Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests", device: "iPhone Duo" }
+          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: units, tests: "GatefoldTests/JumpUnderReflowTests GatefoldTests/OwedPlaceOnLeavingTests GatefoldTests/OvertakenJumpTests GatefoldTests/TwoQuickJumpsTests GatefoldTests/PlaceInvariantTests GatefoldTests/PageProcessEndedHostTests", device: "iPhone Duo" }
+          - { build: before, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
+          - { build: after, sha: 7998db6854915b54fc0b0b76a9aae780b63c18d9, group: ipad, tests: "GatefoldUITests/TrialUITests/testGivenUp", device: "iPad Pro 13-inch" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.sha }}" }
