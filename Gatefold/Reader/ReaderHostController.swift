@@ -4266,8 +4266,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// doesn't account for; nil on another page.
         func went(from other: PageAlong) -> Double? {
             guard web == other.web, runsAcross == other.runsAcross else { return nil }
-            guard abs(length - other.length) < 1 || !isWhereItWas(other) else { return 0 }
-            return runsAcross ? across - other.across : down - other.down
+            let was = runsAcross ? other.across : other.down, now = runsAcross ? across : down
+            guard abs(length - other.length) >= 1, other.length > 0 else { return now - was }
+            let along = now - was / other.length * length, least = abs(now - was) < abs(along) ? now - was : along
+            return abs(least) < 4 ? 0 : least
         }
         func isWithinHalfAScreen(of other: PageAlong) -> Bool { abs(length - other.length) < 1 && moved(from: other) < screen / 2 }
     }
@@ -4330,7 +4332,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                if !moving, !wasMoving { break }
+                // A busy page can be slow to follow a finger that has already travelled.
+                let held = self.dragMark == drag.number && (self.isUnderHisHand || self.fingerWatch.isDown)
+                if !moving, !wasMoving, !held { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             drag.measured = true
@@ -4617,7 +4621,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// His drag of the page or his turn is under way, or his finger is on the page's own scroll view (a slide's swipe).
     private func hisHandOnThePage(_ web: WKWebView?, resting: Bool = true) -> Bool {
         if dragging || isTurning { return true }
-        if let finger = fingerForTest, weakModel?.pageTurn == .slide || weakModel?.pageTurn == .scroll { return resting || finger.travelled }
+        if let finger = fingerForTest, weakModel?.pageTurn == .slide || weakModel?.pageTurn == .scroll { return resting || (finger.travelled && !pageIsSlowToFollowForTest) }
         // The web view's own scroll view, and Readium's around it, which a slide's swipe into another chapter moves.
         var view: UIView? = web?.scrollView
         while let now = view {
@@ -8542,6 +8546,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     /// Tests: his finger on the page, as the touch noticer tells of it. In slide and Scroll it holds the scroll view too.
     private var fingerForTest: (travelled: Bool, model: Bool)?
+    /// Tests: the scroll view doesn't follow the finger yet, though it has travelled.
+    var pageIsSlowToFollowForTest = false
     /// `tellsTheModel`: the model hears of the touch too, as of any on the page.
     func fingerDownForTest(tellsTheModel: Bool = false) {
         if tellsTheModel { weakModel?.noteInteraction(); noteWhereThePageRests() }

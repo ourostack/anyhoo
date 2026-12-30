@@ -874,9 +874,11 @@ import WebKit
         #expect(shows == false, "the page he turned to stays")
     }
 
-    /// Columns land late in the middle of his swipe, and the page he swipes to is slow to be reported: it stays (#1690).
-    @Test(.timeLimit(.minutes(4)), .noPageCount) func aSwipeUnderWayAsColumnsLandLateKeepsItsPage() async throws {
-        let rig = try await LastResortHostTests.rig("unfold-late-swipe", inSlide: true)
+    /// Columns land late in the middle of his swipe, and the page he swipes to is slow to be reported: it stays, though the
+    /// page was slow to follow his finger (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
+    func aSwipeUnderWayAsColumnsLandLateKeepsItsPage(slowToFollow: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-late-swipe-\(slowToFollow)", inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         let words = try await Self.halfWayIn(rig)
@@ -891,9 +893,16 @@ import WebKit
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
         host.fingerDownForTest()
-        host.fingerDragsForTest(across: 40)
+        host.pageIsSlowToFollowForTest = slowToFollow
+        host.fingerDragsForTest(across: slowToFollow ? 0 : 40)
         await model.lookAgainInNewColumns()
-        host.fingerDragsForTest(across: width - 40)
+        if slowToFollow {
+            try await Task.sleep(for: .milliseconds(400))
+            host.pageIsSlowToFollowForTest = false
+        }
+        host.fingerDragsForTest(across: slowToFollow ? width : width - 40)
+        // Long enough for the drag to be seen under way.
+        try await Task.sleep(for: .milliseconds(150))
         let his = scroll.contentOffset.x
         host.fingerLiftsForTest()
         try await Task.sleep(for: .seconds(4))

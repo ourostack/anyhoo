@@ -3883,7 +3883,9 @@ final class ReaderModel {
         let found = visible.verdict(for: anchor)
         let verdict = "\(found.rawValue) \(reflowCount)"
         // Not known to be on the screen, they are looked for as lost ones are: a report of the page is no move of his.
-        if found == .lost || visible.screenUnknown { reflowLostHisWords = moves } else if visible.contains(anchor) { reflowLostHisWords = nil }
+        // Never read at all, or with a place still owed, the words held may not be his (a slow launch: gatefold#143).
+        let notKnown = visible.screenUnknown && visible.text != nil && !placeOwed
+        if found == .lost || notKnown { reflowLostHisWords = moves } else if visible.contains(anchor) { reflowLostHisWords = nil }
         if probe {
             anchorCheck = verdict
             anchorDetail = "anchor \(anchor.href)@\(anchor.progression) [\(anchor.text?.prefix(40) ?? "-")] visible \(visible.href) \(visible.start)..\(visible.end) [\(visible.text?.prefix(60) ?? "nil")]"
