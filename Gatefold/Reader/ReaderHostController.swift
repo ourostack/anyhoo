@@ -4296,8 +4296,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             (read, holds, at) = await readOnceThePageHears(anchor, text: text, at: at, stillWanted: stillWanted)
             guard stillWanted() else { return visible }
         }
-        let last = read ?? visible
-        guard !holds, let last, last.contains(anchor), let now = screenNow() else { return last }
+        guard let last = read ?? visible else { return nil }
+        guard !holds, last.contains(anchor), let now = screenNow() else { return last }
         // The page's script still reads his words, but the scroll view shows another spread: what he sees is judged, and
         // his words aren't on it.
         readerLog.notice("late look: his words are read on the page, but not on the screen, \(self.screenForLog, privacy: .public)")

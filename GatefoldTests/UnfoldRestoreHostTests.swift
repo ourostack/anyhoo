@@ -233,8 +233,9 @@ import WebKit
         host.liftDragForTest()
         let settled = await Self.waitFor(30) { !host.isTurningForTest && model.keeper.reflowing == nil }
         try #require(settled, "his drag let go and the reflow ended")
-        let holds = try await Self.screenHolds(words, host)
-        #expect(holds, "his words are on the scroll view's spread")
+        // The page is laid back after the turn is over, up to 650 ms later on CI's iPad (`remeasureLaidBack`).
+        let holds = await Self.waitFor(10) { (try? await Self.screenHolds(words, host)) == true }
+        #expect(holds, "his words are back on the scroll view's spread")
         #expect(!model.anchorCheck.hasPrefix("anchor-lost"), "his words are on the screen: \(model.anchorCheck)")
     }
 
