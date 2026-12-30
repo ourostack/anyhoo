@@ -4657,8 +4657,8 @@ final class ReaderModel {
                 guard let now = self.wholePageOnScreen() else { continue }
                 if let taken, Self.samePage(taken.place, now) { return }
                 guard let screen = self.page?.screenNow(), abs(screen.scrollWidth - length) < 1 else { return }
-                // One page may be all that is laid out yet of a chapter he swiped back into, whose end he is owed.
-                if screen.scrollWidth < screen.viewportWidth * 1.5, look < 45 { continue }
+                // Readium takes a swipe back to the chapter's end, and there again for up to 4 s as more of it is laid out.
+                if end == .turned, look < 45, let from = mark.reported, self.isEarlierChapter(now, than: from) { continue }
                 self.pagesHisHandLeft += 1
                 self.touchesSinceLocation = max(self.touchesSinceLocation, 1)
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
@@ -4666,6 +4666,14 @@ final class ReaderModel {
                 return await self.locationDidChange(now)
             }
         }
+    }
+
+    private func isEarlierChapter(_ place: Locator, than other: Locator) -> Bool {
+        func index(_ place: Locator) -> Int? {
+            publication.readingOrder.firstIndex { ContentsIndex.sameResource($0.url().removingFragment().string, place.href.string) }
+        }
+        guard let here = index(place), let there = index(other) else { return false }
+        return here < there
     }
 
     /// The whole page nearest the screen, in the file on screen; nil down a chapter, and when the screen can't be read.
