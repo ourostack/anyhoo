@@ -4309,6 +4309,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func isSamePlace(as other: PageStand) -> Bool {
             web == other.web && zip(numbers.prefix(6), other.numbers.prefix(6)).allSatisfy { abs($0 - $1) < 0.5 }
         }
+        /// Whether they are at least half a page apart, whatever the chapter's length.
+        func isAnotherPage(than other: PageStand) -> Bool {
+            web != other.web || zip(numbers.prefix(6), other.numbers.prefix(6)).contains { abs($0 - $1) >= numbers[2] / 2 }
+        }
         /// The chapter's length.
         var length: CGFloat { numbers[6] }
         /// How far the page has moved from `other`; infinite when another page is on screen.
@@ -4338,7 +4342,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// `drags`: his drags so far, for one begun and ended between two looks.
         mutating func look(at stand: PageStand, hand: Hand, drags: Int) {
             if let last, last.stand.isSamePlace(as: stand), abs(last.stand.length - stand.length) >= 1 { grew = stand }
-            if hand != .moving, !rested.isSamePlace(as: stand) { rested = stand }
+            // A page he only caught on its way back is not another page.
+            if hand != .moving, rested.isAnotherPage(than: stand) { rested = stand }
             defer { last = (stand, hand, drags) }
             guard hand != .moving, let last, last.drags == drags else {
                 layoutMovedIt = false

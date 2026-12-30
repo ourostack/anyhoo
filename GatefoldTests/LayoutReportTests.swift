@@ -1443,6 +1443,53 @@ final class DriftingPage: ReaderPage {
         #expect(abs((saved() ?? -1) - expected) < 0.000_1, "saved at \(saved() ?? -1)")
     }
 
+    enum GrowsUnread: String, CaseIterable { case hisChapter, notAtAll, theNextChapterHeSwipedInto }
+
+    /// As above, with the page named under his finger before he dragged it, so that no place was taken on the way. A chapter he
+    /// swiped into has no place of his to keep, and is saved however it grows as it loads.
+    @Test(arguments: GrowsUnread.allCases)
+    func aPageNamedBeforeHisDragIsSavedUnlessItsChapterGrows(_ grows: GrowsUnread) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Locator? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+        let chapter = try Self.nextChapter(f)
+        let after = try #require(AnyURL(string: f.publication.readingOrder[12].url().string))
+        func shows(_ left: Double, of length: Double, inTheNext: Bool = false, _ words: String) -> Locator {
+            let place = Locator(href: inTheNext ? after : chapter.href, mediaType: .xhtml,
+                                locations: .init(progression: left / length, totalProgression: (inTheNext ? 0.36 : 0.33) + left / length / 100))
+            f.page.words = words
+            f.page.currentLocation = place
+            f.page.screen = ScreenNow(path: "/" + place.href.string, scrollLeft: left, scrollWidth: length, viewportWidth: 900)
+            return place
+        }
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        let his = shows(3600, of: 9000, Self.nextWords)
+        await f.model.locationDidChange(his)
+        for _ in 0..<200 where saved()?.locations.progression != 0.4 { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(saved()?.locations.progression == 0.4, "setup: his swipe kept no place")
+
+        let mark = f.model.markBeforeADrag()
+        f.model.noteInteraction()
+        f.page.underHisHand = true
+        await f.model.locationDidChange(his)
+        f.model.noteDrag()
+        f.page.underHisHand = false
+        f.page.screen = nil
+        f.model.dragRested(.turned, since: mark, length: 9000)
+        try await Task.sleep(for: .milliseconds(200))
+        let crosses = grows == .theNextChapterHeSwipedInto
+        let page = shows(crosses ? 0 : 4500, of: grows == .notAtAll ? 9000 : 11700, inTheNext: crosses, "words on the screen once it could be read")
+        try await Task.sleep(for: .milliseconds(1500))
+        let expected = grows == .hisChapter ? his : page
+        #expect(saved()?.href == expected.href)
+        #expect(abs((saved()?.locations.progression ?? -1) - (expected.locations.progression ?? 0)) < 0.000_1,
+                "saved at \(saved()?.locations.progression ?? -1)")
+    }
+
     /// Whose page a drag in slide ended on: his only when his hand moved it there (anyhoo#1677).
     @Test func aDragIsJudgedByWhatMovedThePage() {
         final class Web {}
@@ -1479,6 +1526,10 @@ final class DriftingPage: ReaderPage {
         #expect(grown([(1000, 9900, .moving, 1), (900, 9900, .off, 1)]) == nil, "it grew, and his drag sprang back to other words")
         #expect(grown([(900, 9450, .resting, 0), (900, 9900, .resting, 0), (950, 9900, .moving, 1), (900, 9900, .off, 1)]) == nil,
                 "it grew twice under his finger before that")
+        #expect(grown([(800, 9000, .moving, 1), (820, 9900, .moving, 1), (850, 9900, .resting, 1), (900, 9900, .off, 1), (900, 9900, .off, 1)]) == nil,
+                "it grew, and he caught the page as it sprang back")
+        #expect(grown([(800, 9000, .moving, 1), (820, 9900, .moving, 1), (850, 9900, .resting, 1), (1800, 9900, .off, 1)]) == .turned,
+                "he caught it, then turned")
         #expect(grown([(1300, 9900, .moving, 1), (1800, 9900, .off, 1), (1800, 9900, .off, 1)]) == .turned, "it grew as he turned")
         #expect(grown([(1300, 9000, .moving, 1), (1300, 9900, .moving, 1), (1800, 9900, .off, 1)]) == .turned, "it grew as he held it midway")
         #expect(grown([(1300, 9000, .moving, 1), (1800, 9000, .resting, 1), (1800, 11700, .resting, 1), (1800, 11700, .off, 1)]) == nil,
