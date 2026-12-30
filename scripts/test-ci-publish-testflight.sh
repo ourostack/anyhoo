@@ -116,8 +116,10 @@ printf '#!/usr/bin/env bash\ntrue\n' > "$work/bin/xcodegen"
 printf '#!/usr/bin/env bash\necho fake-plist\n' > "$work/bin/unzip"
 cat > "$work/bin/plutil" <<'FAKE'
 #!/usr/bin/env bash
-# Fake plutil: the IPA's CFBundleVersion.
-cat > /dev/null; echo "$FAKE_BUILD"
+# Fake plutil: the IPA's CFBundleVersion, or its mark: YES when the archive was asked for it.
+cat > /dev/null
+if [ "$2" = GatefoldPublished ]; then grep -q "^archive .* GATEFOLD_PUBLISHED=YES" "$FAKE/xcodebuild-calls" && [ -z "${FAKE_UNMARKED:-}" ] && echo YES
+else echo "$FAKE_BUILD"; fi
 FAKE
 chmod +x "$work/bin/"*
 
@@ -167,6 +169,10 @@ expect delivered-exit-1 "UPLOAD SUCCEEDED and a delivery UUID, then exit 1: goes
 grep -q "FAKE: reached step 5" "$work/delivered-exit-1" || bad "  ...and reaches step 5" delivered-exit-1
 grep -qx 1ff41b62-e50a-4179-a851-cbd916ff509d "$work/delivered-exit-1.out/delivery-uuid.txt" 2>/dev/null \
   || bad "  ...and keeps the delivery UUID" delivered-exit-1
+
+FAKE_UNMARKED=1 run unmarked 0 VALID ""
+expect unmarked "an app without the published mark, whose copies would report nothing: never uploaded" \
+  "the IPA isn't marked as published" "is processed"
 
 run delivered-exit-1-invalid 1 INVALID "$delivered"
 expect delivered-exit-1-invalid "UPLOAD SUCCEEDED, then exit 1, then processing INVALID: fails at the poll" \

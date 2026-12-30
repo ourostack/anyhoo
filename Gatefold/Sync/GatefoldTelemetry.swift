@@ -12,8 +12,8 @@ import UIKit
 /// foldable sent it. Never a title, author, file name, hash, link, email, error message or device model. Every copy of Gatefold sends the same client ID, so no report can be
 /// told apart by phone (App Privacy then has no Device ID, as for Drift Remote), and PostHog is told not to place the
 /// event by IP or build a profile.
-/// Off in DEBUG builds, UI tests, the fake Cloud, simulators and builds CI never numbered; on in the builds CI
-/// publishes to TestFlight and the App Store.
+/// Off in DEBUG builds, UI tests, the fake Cloud and any build made without the publishing scripts; on in the builds
+/// they send to TestFlight and the App Store.
 final class GatefoldTelemetry: @unchecked Sendable {
     static let shared = GatefoldTelemetry()
     /// The one ID every copy sends as PostHog's `distinct_id`. It names the app, never a phone or a person.
@@ -73,35 +73,22 @@ final class GatefoldTelemetry: @unchecked Sendable {
         defaults.removeObject(forKey: Self.retiredInstallIDKey)
     }
 
-    /// project.yml's CURRENT_PROJECT_VERSION, which a build keeps unless CI numbers it to publish it. CI's numbers are
-    /// always higher (BUILD_FLOOR in scripts/ci-publish-testflight.sh).
-    static let unnumberedBuild = 20
-
-    /// Whether a Release build is one people get. One made for a test isn't, and its slow launches read as theirs (#1703).
-    static func isPublished(build: String?, inSimulator: Bool) -> Bool {
-        guard !inSimulator, let number = build.flatMap({ Int($0) }) else { return false }
-        return number > unnumberedBuild
-    }
-
-    private static var inSimulator: Bool {
-        #if targetEnvironment(simulator)
-        true
-        #else
-        false
-        #endif
-    }
-
     static func loadConfiguration(bundle: Bundle = .main) -> Configuration? {
         #if DEBUG
         return nil
         #else
         if LaunchOptions.isUITest || LaunchOptions.fakeCloud { return nil }
-        guard isPublished(build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-                          inSimulator: inSimulator) else { return nil }
-        guard let key = (bundle.object(forInfoDictionaryKey: "GatefoldPostHogKey") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
-        return Configuration(apiKey: key, captureURL: URL(string: "https://us.i.posthog.com/i/v0/e/")!)
+        return configuration(info: bundle.infoDictionary ?? [:])
         #endif
+    }
+
+    /// Nil unless the publishing scripts marked this build (GATEFOLD_PUBLISHED): a Release build made for a test
+    /// would report its launches as people's (#1703).
+    static func configuration(info: [String: Any]) -> Configuration? {
+        guard info["GatefoldPublished"] as? String == "YES",
+              let key = (info["GatefoldPostHogKey"] as? String)?
+              .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
+        return Configuration(apiKey: key, captureURL: URL(string: "https://us.i.posthog.com/i/v0/e/")!)
     }
 
     /// Sends a request with its own background time: a place sent as the app leaves reports from the
