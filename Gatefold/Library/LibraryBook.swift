@@ -56,9 +56,11 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     /// When he first turned a page here, and in how many opens he turned one: what the lines about a finished book count.
     var readingBegan: Date?
     var sittings: Int?
-    /// Whether `readingBegan` and `sittings` tell the whole read here. Nil until the book is first opened; false for one
-    /// already being read before they were kept, or on another device of his: the day that began isn't known.
+    /// Whether `readingBegan` and `sittings` tell the whole read. Nil until the book is first opened; false for one already
+    /// being read before they were kept, or read in Anyhoo on another device of his, whose days and sittings aren't known.
     var countsReading: Bool?
+    /// The furthest place kept here, on the Cloud's scale: this app's own place further on than that was kept elsewhere.
+    var furthest: Double?
     /// The earliest sign that another device (the InkPad) was reading this book, and which, for the
     /// end leaf's "Started on your e-reader, finished here…" line.
     var otherSince: Date?
@@ -108,7 +110,11 @@ struct LibraryBook: Identifiable, Codable, Equatable {
 
     /// Remembers the earliest place another device left, so the end leaf can tell where the read began.
     mutating func noteOtherDevice(_ position: ReadingPosition?) {
-        guard let position, position.source != .gatefold, position.totalProgression > 0.005 else { return }
+        guard let position, position.totalProgression > 0.005 else { return }
+        guard position.source != .gatefold else {
+            if isFromAnotherOfOurs(position) { noteReadElsewhere(at: position.updated) }
+            return
+        }
         if otherSince.map({ position.updated < $0 }) ?? true {
             otherSince = position.updated
             otherDevice = position.source == .pocketBookWeb ? "web reader" : "e-reader"
@@ -118,10 +124,27 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     /// Decides, once, whether this book's reading is counted from its start (`countsReading`).
     mutating func decideCountsReading() {
         guard countsReading == nil else { return }
-        let readBefore = started != nil && lastOpened != nil
-        let readOnAnotherOfOurs = started == nil && remote?.source == .gatefold && (remote?.totalProgression ?? 0) > 0.005
-        countsReading = !readBefore && !readOnAnotherOfOurs
+        countsReading = lastOpened == nil
+        noteOtherDevice(remote)
     }
+
+    /// He read it in Anyhoo on another device: what is counted here isn't the whole read. A book finished by then was being
+    /// read again.
+    mutating func noteReadElsewhere(at time: Date) {
+        if let finished, time >= finished.addingTimeInterval(-Self.clockSlack) { return }
+        countsReading = false
+    }
+
+    /// This app's own place from the Cloud that isn't one this device sent.
+    private func isFromAnotherOfOurs(_ position: ReadingPosition) -> Bool {
+        guard let lastOpened else { return true }
+        let own = cloudScale?.onCloudScale(totalProgression) ?? totalProgression
+        let there = ReadingPercent.whole(position.totalProgression)
+        if there > ReadingPercent.whole(max(own, furthest ?? 0)) + 1 { return true }
+        return position.updated > lastOpened.addingTimeInterval(Self.clockSlack) && abs(there - ReadingPercent.whole(own)) > 1
+    }
+    /// How far apart the Cloud's time for a place and the time it was kept here can be.
+    private static let clockSlack: TimeInterval = 120
 
     /// When reading began here, as far as is known: the first page turned, or the first open of a book whose reading isn't
     /// counted, which can only be early.
@@ -130,7 +153,8 @@ struct LibraryBook: Identifiable, Codable, Equatable {
 
     /// The end leaf's line about the read, without the other device.
     func finishLine(at now: Date) -> String {
-        FinishLine.text(started: countsReading == true ? readingBegan : nil, finished: finished ?? now, sessions: sittings ?? 0)
+        FinishLine.text(started: countsReading == true ? readingBegan : nil, finished: finished ?? now,
+                        sessions: ReadStory.wasReadElsewhere(since: otherSince, by: finished ?? now) ? nil : sittings ?? 0)
     }
 
     /// The end leaf's line about the read, and the Finished shelf's: one story, from one count.

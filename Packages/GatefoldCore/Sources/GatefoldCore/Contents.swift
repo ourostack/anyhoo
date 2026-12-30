@@ -107,22 +107,30 @@ public enum FragmentPlace {
         return nil
     }
 
-    /// Whether no words come before the element in its file, so the file's first page is the element's too. A printed
-    /// book's page number ("[Pg 41]") isn't words.
-    public static func opensFile(_ fragment: String, in data: Data) -> Bool {
-        guard let fraction = fraction(of: fragment, in: data) else { return false }
-        let end = data.startIndex + Int((fraction * Double(data.count)).rounded())
-        let before = data[data.startIndex..<end]
-        guard let body = before.range(of: Data("<body".utf8)) else { return before.range(of: Data("<html".utf8)) != nil || before.isEmpty }
-        let markup = String(decoding: before[body.lowerBound...], as: UTF8.self)
-        // A picture can take a page or more of its own.
-        guard markup.range(of: #"(?i)<(img|svg|image|object)\b"#, options: .regularExpression) == nil else { return false }
-        let words = markup
+    /// The one of a file's anchors that starts on the file's first page: the earliest, with nothing before it but what
+    /// belongs to a chapter's opening (a label, an epigraph, a picture, a printed page's number). Nil when the file starts
+    /// with more than that, or partway through a sentence: the end of the chapter before.
+    public static func opener(of fragments: [String], in data: Data) -> String? {
+        guard let first = fragments.compactMap({ id in fraction(of: id, in: data).map { (id, $0) } }).min(by: { $0.1 < $1.1 }) else { return nil }
+        let end = data.startIndex + Int((first.1 * Double(data.count)).rounded())
+        var before = data[data.startIndex..<end]
+        if let body = before.range(of: Data("<body".utf8)) { before = before[body.lowerBound...] }
+        // Past this there are more words than an opening has, whatever the markup.
+        guard before.count < 1_000_000 else { return nil }
+        let words = String(decoding: before, as: UTF8.self)
             .replacingOccurrences(of: #"(?s)<!--.*?-->|<[^>]*>"#, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"&(nbsp|#160|#xa0);"#, with: " ", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"(?i)[\[({]?\s*(pg|page|p)?\.?\s*\d+\s*[\])}]?"#, with: " ", options: .regularExpression)
-        return words.allSatisfy(\.isWhitespace)
+            // An accented letter keeps its letter; any other entity (a curly quote, a space) is no letter of the words'.
+            .replacingOccurrences(of: #"&([A-Za-z])(acute|grave|circ|uml|cedil|tilde|ring);"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"&#?\w+;"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)[\[({]\s*(pg|page|p)?\.?\s*\d+\s*[\])}]|\b(pg|page|p)\.?\s*\d+\b"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard words.count <= openingLength, words.first(where: \.isLetter)?.isLowercase != true else { return nil }
+        return first.0
     }
+
+    /// The most letters a chapter's opening has before its anchor: a label and an epigraph, not a page of text.
+    /// `ReaderJS.chapterStarts` uses it for a chapter partway through a file.
+    public static let openingLength = 400
 
     /// Whether an element's `id` is `fragment`: Readium goes to a spot by its `id` alone, never by an old-style `name`.
     public static func isID(_ fragment: String, in data: Data) -> Bool {

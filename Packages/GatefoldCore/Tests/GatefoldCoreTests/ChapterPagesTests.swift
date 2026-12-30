@@ -28,13 +28,13 @@ struct ChapterPagesTests {
         ScreenPageGeometry(scrollWidth: Double(columns) * Self.width, scrollLeft: Double(column) * Self.width,
                            viewportWidth: Double(per) * Self.width, columnsPerScreen: per, verso: verso,
                            starts: starts.mapValues { at, partway in
-                               Start(at: Double(at) * Self.width + 12, after: Double(partway ? at : at - 1) * Self.width + 30)
+                               Start(at: Double(at) * Self.width + 12, after: at == 0 && !partway ? nil : Double(partway ? at : at - 1) * Self.width + 30)
                            })
     }
 
-    private func left(_ map: ScreenPageMap, _ href: String, _ geometry: ScreenPageGeometry, _ entries: [Entry], opens: Set<Int> = []) -> Int? {
+    private func left(_ map: ScreenPageMap, _ href: String, _ geometry: ScreenPageGeometry, _ entries: [Entry], opens: Set<Int>? = []) -> Int? {
         map.pagesLeftInChapter(href: href, geometry: geometry, contents: ContentsIndex(entries: entries, readingOrder: map.readingOrder),
-                               opensFile: opens.contains)
+                               opensFile: { opens?.contains($0) })
     }
 
     /// The book in the issue: page 546, the next chapter on page 556, in a file that runs on past it.
@@ -120,14 +120,59 @@ struct ChapterPagesTests {
         #expect(left(book, "1.xhtml", page(2, of: 5), []) == 2)
     }
 
-    @Test func anAnchorOpensItsFileOnlyWithNothingBeforeIt() {
-        func opens(_ body: String) -> Bool {
-            FragmentPlace.opensFile("c2", in: Data("<html><head><title>T</title></head><body>\(body)</body></html>".utf8))
+    @Test func aFileOpensOnTheChapterWhoseOpeningIsAllThatComesFirst() {
+        func opener(_ body: String, _ ids: [String] = ["c2"]) -> String? {
+            FragmentPlace.opener(of: ids, in: Data("<html><head><title>a title</title></head><body>\(body)</body></html>".utf8))
         }
-        #expect(opens(#"<div class="chapter"><h2><a id="c2"></a>Chapter 2</h2></div>"#))
-        #expect(opens(#"<span class="pagenum">[Pg 41]</span><!-- end --><h2 id="c2">Chapter 2</h2>"#))
-        #expect(!opens(#"<p>the last of Chapter 1</p><h2 id="c2">Chapter 2</h2>"#))
-        #expect(!opens(#"<img src="plate.jpg"/><h2 id="c2">Chapter 2</h2>"#))
-        #expect(!opens("<h2>Chapter 2</h2>"))
+        #expect(opener(#"<div class="chapter"><h2><a id="c2"></a>Chapter 2</h2></div>"#) == "c2")
+        #expect(opener(#"<span class="pagenum">[Pg 41]</span><!-- end --><h2 id="c2">Chapter 2</h2>"#) == "c2")
+        #expect(opener(#"<span class="pagenum">p. 41</span><h2 id="c2">Chapter 2</h2>"#) == "c2")
+        #expect(opener(#"<p>CHAPTER II</p><h2 id="c2">The Storm</h2>"#) == "c2")
+        #expect(opener(#"<p>&ldquo;All the world&rsquo;s a stage.&rdquo;</p><h2 id="c2">The Storm</h2>"#) == "c2")
+        #expect(opener(#"<img src="plate.jpg" alt=""/><h2 id="c2">Chapter 2</h2>"#) == "c2")
+        #expect(opener(#"<p>and so he died.</p><h2 id="c2">Chapter 2</h2>"#) == nil, "the end of Chapter 1's last sentence")
+        #expect(opener("<p>\(String(repeating: "The last of Chapter 1. ", count: 30))</p><h2 id=\"c2\">Chapter 2</h2>") == nil)
+        #expect(opener("<h2>Chapter 2</h2>") == nil, "no such anchor")
+        #expect(opener(#"<h2 id="c2">2</h2><p>Words.</p><h2 id="c3">3</h2>"#, ["c3", "c2"]) == "c2", "only the first of them opens it")
+    }
+
+    /// The chapter's label can stand above its anchor: the file's first page is the chapter's all the same.
+    @Test func aChapterThatOpensTheFileInViewStartsOnItsFirstPage() {
+        let book = map([("1.xhtml", 5), ("2.xhtml", 9)])
+        let entries = [Entry(title: "Chapter 1", href: "1.xhtml", fragment: "c1", level: 0),
+                       Entry(title: "Chapter 2", href: "2.xhtml", fragment: "c2", level: 0),
+                       Entry(title: "Chapter 3", href: "2.xhtml", fragment: "c3", level: 0)]
+        #expect(left(book, "2.xhtml", page(0, of: 9, ["c2": (1, false), "c3": (6, false)]), entries, opens: [0, 1]) == 5)
+    }
+
+    @Test func nothingIsSaidUntilTheFilesHaveBeenRead() {
+        let book = map([("1.xhtml", 5), ("2.xhtml", 9)])
+        let entries = [Entry(title: "Chapter 1", href: "1.xhtml", fragment: "c1", level: 0),
+                       Entry(title: "Chapter 2", href: "2.xhtml", fragment: "c2", level: 0)]
+        let opening = page(0, of: 5, ["c1": (0, false)])
+        #expect(left(book, "1.xhtml", opening, entries, opens: nil) == nil)
+        #expect(left(book, "1.xhtml", opening, entries, opens: [0, 1]) == 4)
+    }
+
+    /// Pages left on the first page of each entry of a book in one file, ten pages to an entry.
+    private func leftAtEach(_ levels: [(String, Int)]) -> [Int?] {
+        let entries = levels.enumerated().map { Entry(title: $1.0, href: "all.xhtml", fragment: "e\($0)", level: $1.1) }
+        let starts = Dictionary(uniqueKeysWithValues: entries.indices.map { ("e\($0)", ($0 * 10, false)) })
+        let book = map([("all.xhtml", entries.count * 10)])
+        return entries.indices.map { left(book, "all.xhtml", page($0 * 10, of: entries.count * 10, starts), entries) }
+    }
+
+    @Test func aChapterWithAPlainTitleKeepsItsSections() {
+        #expect(leftAtEach([("The Storm", 0), ("Morning", 1), ("Evening", 1), ("The Calm", 0), ("Noon", 1), ("Home", 0)])
+            == [29, 19, 9, 19, 9, 9])
+    }
+
+    @Test func aPartOrTheBookIsNoChapter() {
+        #expect(leftAtEach([("The Sea", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("The Land", 0), ("Chapter 3", 1)]) == [9, 9, 9, 9, 9])
+        #expect(leftAtEach([("I", 0), ("Chapter 1", 1), ("Chapter 2", 1), ("II", 0), ("Chapter 3", 1)]) == [9, 9, 9, 9, 9])
+        #expect(leftAtEach([("PART ONE", 0), ("The Storm", 1), ("Morning", 2), ("The Calm", 1), ("PART TWO", 0), ("Home", 1)])
+            == [9, 19, 9, 9, 9, 9])
+        // One entry over all the others is the book.
+        #expect(leftAtEach([("1984", 0), ("The Storm", 1), ("The Calm", 1), ("Home", 1)]) == [9, 9, 9, 9])
     }
 }

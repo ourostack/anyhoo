@@ -205,6 +205,7 @@ struct SyncSlipTests {
     @Test func theFoldedTabSaysWhoAndHowFar() {
         #expect(SyncSlip.tab(device: "PocketBook InkPad", pagesAhead: 23) == "E-reader +23")
         #expect(SyncSlip.tab(device: "Web reader", pagesAhead: nil) == "Web reader")
+        #expect(SyncSlip.tab(device: "PocketBook InkPad", pagesAhead: 23, approximate: true) == "E-reader ~23", "from a whole percent")
     }
 }
 
@@ -267,9 +268,15 @@ struct FinishLineTests {
         // Begun here: the days-and-sessions line.
         #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 9, here: "phone", calendar: cal)
             == "Finished · 11 days, 9 sessions")
-        // The InkPad's first sign came after the first open here: it began here.
+        // The InkPad's first sign came after the first page here: it began here, but was read there too, where nobody
+        // counts the sittings (anyhoo#1712).
         #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end, started: start, finished: end, sessions: 9, here: "phone", calendar: cal)
-            == "Finished · 11 days, 9 sessions")
+            == "Finished · 11 days")
+        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start.addingTimeInterval(60), started: start,
+                               finished: start.addingTimeInterval(3600), sessions: 1, here: "phone", calendar: cal) == "Finished · in a day")
+        // Opened there only once it was finished here: another reading.
+        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end.addingTimeInterval(60), started: start, finished: end, sessions: 9,
+                               here: "phone", calendar: cal) == "Finished · 11 days, 9 sessions")
         #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: nil, finished: end, sessions: 0, here: "phone", calendar: cal)
             == "Closed on the very last page")
     }
@@ -297,10 +304,10 @@ struct FinishLineTests {
                                     sessions: 1, here: "phone", calendar: cal) == "Read in a single day")
         #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: start.addingTimeInterval(11 * 86400),
                                     sessions: 9, here: "iPad", calendar: cal) == "Read over 12 days, in 9 sittings")
-        // The InkPad's first sign came after the first open here: it began here.
+        // The InkPad's first sign came after the first page here: it began here, but not every sitting was here.
         #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start.addingTimeInterval(86400), started: start,
                                     finished: start.addingTimeInterval(3600 * 30), sessions: 2, here: "phone", calendar: cal)
-            == "Read over 2 days, in 2 sittings")
+            == "Read over 2 days")
         #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: nil, finished: start,
                                     sessions: 1, here: "phone", calendar: cal) == nil)
     }

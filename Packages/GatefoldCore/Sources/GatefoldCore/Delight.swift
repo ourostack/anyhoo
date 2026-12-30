@@ -225,9 +225,10 @@ public struct SyncSlip: Equatable, Sendable {
     public static let ownPlaceName = "Your place"
 
     /// The slip folded away into a tab at the page's edge: who, and how far.
-    public static func tab(device: String, pagesAhead: Int?) -> String {
+    /// "~40" where the place came as a whole percent, which can be pages from where he stopped.
+    public static func tab(device: String, pagesAhead: Int?, approximate: Bool = false) -> String {
         let word = deviceWord(device).prefix(1).uppercased() + deviceWord(device).dropFirst()
-        if let pages = pagesAhead, pages > 0 { return "\(word) +\(pages)" }
+        if let pages = pagesAhead, pages > 0 { return "\(word) \(approximate ? "~" : "+")\(pages)" }
         return word
     }
 
@@ -284,9 +285,11 @@ public enum SyncHealth: Equatable, Sendable {
 
 /// "Finished · 11 days, 9 sessions".
 public enum FinishLine {
-    public static func text(started: Date?, finished: Date, sessions: Int, calendar: Calendar = .current) -> String {
+    /// - Parameter sessions: nil when some of the read was on another device, which counts none.
+    public static func text(started: Date?, finished: Date, sessions: Int?, calendar: Calendar = .current) -> String {
         guard let started else { return fallback }
         let days = dayCount(from: started, to: finished, calendar: calendar)
+        guard let sessions else { return days <= 1 ? "Finished · in a day" : "Finished · \(days) days" }
         if sessions <= 1 { return days <= 1 ? "Devoured in one sitting" : "Finished · \(days) days" }
         let span = days <= 1 ? "in a day" : "\(days) days"
         return "Finished · \(span), \(sessions) sessions"
@@ -321,12 +324,13 @@ public enum ReadStory {
             let span = days <= 1 ? "Read in a single day" : "Read over \(days) days"
             return "Started on your \(device), finished here on your \(here)\n\(span)"
         }
-        return FinishLine.text(started: counted ? started : nil, finished: finished, sessions: sessions, calendar: calendar)
+        return FinishLine.text(started: counted ? started : nil, finished: finished,
+                               sessions: wasReadElsewhere(since: otherSince, by: finished) ? nil : sessions, calendar: calendar)
     }
 
     /// The Finished shelf's line, the same story as the end leaf: counted from the other device's start when
     /// the read began there ("Read over 6 days, e-reader to phone"), else "Read over 12 days, in 9 sittings".
-    /// Sittings are counted only here, so a read begun elsewhere doesn't claim them. Nil when too little is known.
+    /// Sittings are counted only here, so a read begun or carried on elsewhere doesn't claim them. Nil when too little is known.
     public static func shelfLine(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
                                  here: String, counted: Bool = true, calendar: Calendar = .current) -> String? {
         if let device = otherDevice.map(JumpSuggestion.deviceKind), let since = otherSince, since <= (started ?? finished), since <= finished {
@@ -336,8 +340,11 @@ public enum ReadStory {
         guard counted, let started, finished >= started else { return nil }
         let days = max(1, FinishLine.dayCount(from: started, to: finished, calendar: calendar))
         let span = days == 1 ? "Read in a single day" : "Read over \(days) days"
-        return sessions > 1 ? "\(span), in \(sessions) sittings" : span
+        return sessions > 1 && !wasReadElsewhere(since: otherSince, by: finished) ? "\(span), in \(sessions) sittings" : span
     }
+
+    /// Whether another device was in on a read that began here: its days are still the read's, but not all its sittings.
+    public static func wasReadElsewhere(since: Date?, by finished: Date) -> Bool { since.map { $0 <= finished } ?? false }
 }
 
 /// Cover sizes for the shelf, scaled to the screen so an iPad shelf is as full as a phone's.

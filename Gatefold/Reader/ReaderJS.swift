@@ -386,18 +386,24 @@ enum ReaderJS {
         // `ids`: the contents' anchors in this chapter, to say where each starts (`chapterStarts`).
         geometry: function (ids) {
           const se = document.scrollingElement;
-          return JSON.stringify({ w: se.scrollWidth, l: se.scrollLeft, v: window.innerWidth,
+          return JSON.stringify({ w: se.scrollWidth, l: Math.abs(se.scrollLeft), v: window.innerWidth,
             verso: !!document.getElementById("gatefold-verso"), pinned: !!document.getElementById("gatefold-pin"),
             // Which chapter these columns are: the navigator's location can move on before its web view does.
             doc: location.pathname, starts: ids ? this.chapterStarts(ids) : undefined });
         },
         // How far along the columns each of `ids` starts, and how far the last words before it are (null when none are):
-        // `{id: [at, after]}`. It starts at its first words or picture, wherever its own element is: an empty anchor can
-        // stand at the foot of the page before its heading. An id that isn't here is left out.
+        // `{id: [at, after]}`. A chapter starts at the first of its opening (a label, a number, an epigraph, a picture),
+        // wherever its own anchor is: that can be an empty one at the foot of the page before, or stand on the title under
+        // the label. An id that isn't here is left out.
         chapterStarts: function (ids) {
           const apart = "figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum";
+          const pictures = "img, svg, video, canvas, object, math";
+          const openingLength = 400, labelLength = 80, labels = 3;
           const range = document.createRange(), found = {};
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+          const drawn = function (what) {
+            return Array.from(what.getClientRects()).find(function (r) { return r.width || r.height; }) || null;
+          };
           const letter = function (node, last) {
             const at = node.data.search(last ? /\S\s*$/ : /\S/);
             if (at < 0) { return null; }
@@ -405,31 +411,84 @@ enum ReaderJS {
             range.setEnd(node, at + 1);
             return drawn(range);
           };
-          const drawn = function (what) {
-            return Array.from(what.getClientRects()).find(function (r) { return r.width || r.height; }) || null;
+          const isText = function (node) { return node.nodeType === Node.TEXT_NODE; };
+          // Where a node's words or picture are drawn; null for a printed page's number and anything else.
+          const place = function (node, last) {
+            if (isText(node)) { return node.parentElement.closest(".pagenum") ? null : letter(node, last); }
+            return node.matches(pictures) && !(node.parentElement && node.parentElement.closest("svg")) ? drawn(node) : null;
           };
-          ids.forEach(function (id) {
-            const el = document.getElementById(id) || document.getElementsByName(id)[0];
-            if (!el || !document.body.contains(el)) { return; }
+          const follows = function (node, other) { return !!(other.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING); };
+          const blockOf = function (node) {
+            let block = node.parentElement;
+            while (block.parentElement && block !== document.body && /^(inline|contents|ruby)/.test(getComputedStyle(block).display)) { block = block.parentElement; }
+            return block;
+          };
+          const isLabel = function (block) {
+            const words = norm(block.textContent);
+            if (block === document.body || words.length > labelLength) { return false; }
+            if (block.closest("h1, h2, h3, h4, h5, h6")) { return true; }
+            if (/^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$/i.test(words) || /^chapter\b.{0,30}$/i.test(words)) { return true; }
+            // "Part of him knew it." is a sentence: prose ends its sentences, and a label in small letters doesn't.
+            if (/[.!?…,;:"”'’]$/.test(words) && /\p{Ll}/u.test(words)) { return false; }
+            return /^(letter|book|part|volume|stave|canto)\b/i.test(words) || /center/.test(getComputedStyle(block).textAlign);
+          };
+
+          const places = ids.map(function (id) { return { id: id, el: document.getElementById(id) || document.getElementsByName(id)[0] }; })
+            .filter(function (p) { return p.el && document.body.contains(p.el); })
+            .sort(function (a, b) { return a.el === b.el ? 0 : follows(b.el, a.el) ? -1 : 1; });
+          let last = null;
+          places.forEach(function (p) {
+            const el = p.el;
             walker.currentNode = el;
             let node = el, at = null;
-            do {
-              if (node.nodeType === Node.TEXT_NODE) {
-                if (!node.parentElement.closest(".pagenum")) { at = letter(node, false); }
-              } else if (node.matches("img, svg, video, canvas, object, math")) { at = drawn(node); }
-            } while (!at && (node = walker.nextNode()));
+            do { at = place(node, false); } while (!at && (node = walker.nextNode()));
             if (!at) {
-              if (drawn(el)) { found[id] = [alongColumns(drawn(el)), null]; }
+              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null]; }
               return;
             }
-            // Only running text: a picture over a chapter's title is that chapter's.
-            let before = null;
-            const first = node;
+            // Two anchors with nothing between them start together.
+            if (last && last.node === node) { found[p.id] = found[last.id]; return; }
+            const own = node;
+            let first = node;
+
+            // All of the box the chapter is in, when no other chapter is in it and it has no more than an opening above the
+            // anchor. One that starts in lower case is the end of a sentence of the chapter before.
+            for (let box = el; box && box !== document.body; box = box.parentElement) {
+              if (last && (box.contains(last.el) || box.contains(last.node))) { break; }
+              let length = 0, words = "", start = null;
+              walker.currentNode = own;
+              for (let n = walker.previousNode(); n && box.contains(n) && length <= openingLength; n = walker.previousNode()) {
+                if (!place(n, false)) { continue; }
+                start = n;
+                if (isText(n)) { length += norm(n.data).length; words = n.data + words; }
+              }
+              if (length > openingLength) { break; }
+              const opening = /\p{L}/u.exec(words);
+              if (start && !(opening && /\p{Ll}/u.test(opening[0]))) { first = start; }
+            }
+
+            // Then the labels and pictures right above that, up to the running text before.
+            let before = null, taken = 0;
             walker.currentNode = first;
             while (!before && (node = walker.previousNode())) {
-              if (node.nodeType === Node.TEXT_NODE && !node.parentElement.closest(apart)) { before = letter(node, true); }
+              if (!place(node, true)) { continue; }
+              const passed = last && !follows(node, last.node);
+              if (!isText(node) || node.parentElement.closest(apart)) {
+                if (!passed) { first = node; }
+                continue;
+              }
+              const block = blockOf(node);
+              if (passed || taken === labels || block.contains(own) || (last && block.contains(last.node)) || !isLabel(block)) {
+                before = place(node, true);
+                continue;
+              }
+              taken += 1;
+              first = node;
+              for (let n = walker.previousNode(); n && block.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
+              walker.currentNode = first;
             }
-            found[id] = [alongColumns(at), before ? alongColumns(before) : null];
+            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null];
+            last = { id: p.id, el: el, node: own };
           });
           return found;
         },

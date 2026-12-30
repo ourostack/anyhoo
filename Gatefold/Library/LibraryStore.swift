@@ -781,6 +781,7 @@ final class LibraryStore {
             $0.locatorJSON = locatorJSON
             if let picked = $0.picked, !picked.isBeside(locatorJSON) { $0.picked = nil }
             $0.totalProgression = readium
+            $0.furthest = max($0.furthest ?? 0, totalProgression)
             $0.lastOpened = now
         }
         onPlaceRecorded?(bookID)
@@ -812,9 +813,19 @@ final class LibraryStore {
             $0.picked = nil
             $0.totalProgression = totalProgression
             $0.lastOpened = updated
-            // Reading that began there isn't this device's to count.
-            if $0.readingBegan == nil { $0.countsReading = false }
         }
+    }
+
+    /// Another device has a place for a book from the watched folder, newer than this one's or not.
+    func noteReadElsewhere(_ id: String, at time: Date) {
+        guard book(id)?.countsReading != false else { return }
+        update(id, beneath: true) { $0.noteReadElsewhere(at: time) }
+    }
+
+    /// The book is opening: whether its reading is counted from its start is known only before a place is kept.
+    func decideCountsReading(_ id: String) {
+        guard book(id)?.countsReading == nil else { return }
+        update(id, beneath: true) { $0.decideCountsReading() }
     }
 
     /// The reader landed on another device's Cloud place: `cloud` is the Cloud's progress there and

@@ -53,8 +53,9 @@ final class ReaderModel {
     private(set) var contents = ContentsIndex(entries: [], readingOrder: [])
     /// Where each chapter starts: the contents, and the back matter they leave out, where the last chapter ends.
     private(set) var chapterMarks = ContentsIndex(entries: [], readingOrder: [])
-    /// The `chapterMarks` entries inside a file that start on its first page; empty until the files are read.
-    private var fileOpeners: Set<Int> = []
+    /// The `chapterMarks` entries inside a file that start on its first page (`FragmentPlace.opener`); nil until the files
+    /// are read.
+    private var fileOpeners: Set<Int>?
     /// Where back matter (a Project Gutenberg licence) begins; turning past it closes the book.
     private(set) var storyEnd: ContentsIndex.Entry?
     private(set) var readingOrderHrefs: [String] = []
@@ -563,7 +564,8 @@ final class ReaderModel {
     var pagesLeftLabel: String? {
         // A fixed-layout book's file is one page, always the last in its file.
         guard isReflowable, let (href, geometry) = lastGeometry,
-              let left = screenPages?.pagesLeftInChapter(href: href, geometry: geometry, contents: chapterMarks, opensFile: fileOpeners.contains) else { return nil }
+              let left = screenPages?.pagesLeftInChapter(href: href, geometry: geometry, contents: chapterMarks,
+                                                           opensFile: { fileOpeners?.contains($0) }) else { return nil }
         switch left {
         case 0: return "Last page in chapter"
         case 1: return "1 page left in chapter"
@@ -831,6 +833,8 @@ final class ReaderModel {
     func load() async {
         guard !loadStarted else { activate(); return }
         loadStarted = true
+        // Before a first open can keep a place: a book with one was being read before its reading was counted.
+        app.library.decideCountsReading(bookID)
         if !isWarming { OpenHoldWatch.asked() }
         // Everything below reads the page: it starts with the host, as when the host came with the reader.
         if makeHost != nil {
@@ -1513,13 +1517,17 @@ final class ReaderModel {
             placed[i] = TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: progression, placedInFile: true)
         }
         var openers: Set<Int> = []
-        for (i, entry) in chapterMarks.entries.enumerated() {
-            guard let fragment = entry.fragment,
-                  let file = publication.readingOrder.first(where: { ContentsIndex.sameResource($0.url().string, entry.href) })?.url().removingFragment() else { continue }
-            if files[file.string] == nil {
-                files[file.string] = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() })
-            }
-            if let data = files[file.string], FragmentPlace.opensFile(fragment, in: data) { openers.insert(i) }
+        let byFile = Dictionary(grouping: chapterMarks.entries.indices.filter { chapterMarks.entries[$0].fragment != nil }) { chapterMarks.entries[$0].href }
+        for (href, marks) in byFile {
+            guard !isClosed else { return }
+            guard let file = publication.readingOrder.first(where: { ContentsIndex.sameResource($0.url().string, href) })?.url().removingFragment() else { continue }
+            var data = files[file.string]
+            if data == nil { data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }) }
+            guard let data else { continue }
+            let fragments = marks.compactMap { chapterMarks.entries[$0].fragment }
+            // A book's one file can be megabytes: read off the main thread, where his page turns.
+            guard let opener = await Task.detached(operation: { FragmentPlace.opener(of: fragments, in: data) }).value else { continue }
+            openers.formUnion(marks.filter { chapterMarks.entries[$0].fragment == opener })
         }
         guard !isClosed else { return }
         fileOpeners = openers
@@ -1654,7 +1662,7 @@ final class ReaderModel {
         let pages = counted ?? pagesBetween(totalProgression, target.totalProgression)
         aheadPagesCounted = counted != nil
         aheadSlipParts = (remote.deviceName, percentOnly, percent, remote.updated, passage, pages)
-        aheadTab = SyncSlip.tab(device: remote.deviceName, pagesAhead: pages)
+        aheadTab = SyncSlip.tab(device: remote.deviceName, pagesAhead: pages, approximate: percentOnly)
         aheadTarget = (target.totalProgression, remote.deviceName)
         slipFolded = false
         showSlip(.ahead(
@@ -1814,7 +1822,7 @@ final class ReaderModel {
             dismissSuggestion()
             return
         }
-        let label = SyncSlip.tab(device: aim.device, pagesAhead: pages)
+        let label = SyncSlip.tab(device: aim.device, pagesAhead: pages, approximate: aheadSlipParts?.approximate ?? false)
         if label != aheadTab { aheadTab = label }
     }
 

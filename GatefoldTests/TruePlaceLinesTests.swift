@@ -144,6 +144,65 @@ import WebKit
         #expect(f.app.library.book(id)?.readingBegan != nil)
         f.model.close()
     }
+
+    // MARK: Days read, with another device of his
+
+    private func open(_ store: LibraryStore, _ id: String, at now: Date, to progression: Double) {
+        store.decideCountsReading(id)
+        store.recordPlace(bookID: id, locatorJSON: "{}", totalProgression: progression, progression: 0, at: now)
+        store.noteSession(id, at: now)
+        store.noteReading(id, at: now)
+    }
+
+    /// The shelf's line and the end leaf's, once the book is finished on Friday.
+    private func finish(_ store: LibraryStore, _ id: String) -> [String?] {
+        store.markFinished(id, at: Self.friday)
+        return [store.book(id)?.shelfStory, store.book(id)?.endLeafStory(at: Self.friday)]
+    }
+    private static let untold: [String?] = [nil, FinishLine.fallback]
+
+    @Test func aBookReadOnlyHereKeepsItsLine() async throws {
+        let (store, id) = try await shelf()
+        open(store, id, at: Self.monday, to: 0.4)
+        // Its own places, back from the Cloud: the last one, and later an old one.
+        store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday.addingTimeInterval(1), from: .gatefold)) }
+        open(store, id, at: Self.friday, to: 0.99)
+        store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, from: .gatefold)) }
+        let told: [String?] = ["Read over 5 days, in 2 sittings", "Finished · 5 days, 2 sessions"]
+        #expect(finish(store, id) == told)
+        // Read again on another device since: the line is about the read that finished it.
+        store.update(id) { $0.noteOtherDevice(place(0.3, at: Self.friday.addingTimeInterval(86400), from: .gatefold)) }
+        #expect(finish(store, id) == told)
+    }
+
+    @Test func aBookAlsoReadInAnyhooElsewhereClaimsNoDays() async throws {
+        let (before, a) = try await shelf()
+        before.update(a) { $0.noteOtherDevice(place(0.4, at: Self.monday, from: .gatefold)) }
+        open(before, a, at: Self.friday, to: 0.9)
+        #expect(finish(before, a) == Self.untold, "read there before he opened it here")
+
+        let (since, b) = try await shelf()
+        open(since, b, at: Self.monday, to: 0.4)
+        since.update(b) { $0.noteOtherDevice(place(0.2, at: Self.monday.addingTimeInterval(86400), from: .gatefold)) }
+        #expect(finish(since, b) == Self.untold, "read there since")
+
+        let (offline, c) = try await shelf()
+        open(offline, c, at: Self.friday, to: 0.1)
+        offline.update(c) { $0.noteOtherDevice(place(0.6, at: Self.monday, from: .gatefold)) }
+        #expect(finish(offline, c) == Self.untold, "read there before, but heard of only after he began here offline")
+    }
+
+    @Test func aPlaceKeptBeforeReadingWasCountedClaimsNoDays() async throws {
+        // A book from the watched folder: a place taken from there, and never a first open noted.
+        let (store, id) = try await shelf { $0.lastOpened = Self.monday; $0.locatorJSON = "{}" }
+        open(store, id, at: Self.friday, to: 0.4)
+        #expect(finish(store, id) == Self.untold)
+        // Finished before this version: its days were counted from the first open.
+        let (old, done) = try await shelf {
+            $0.started = Self.monday; $0.lastOpened = Self.friday; $0.sessions = 4; $0.finished = Self.friday
+        }
+        #expect(finish(old, done) == Self.untold)
+    }
 }
 
 /// "Pages left in chapter" against real pages: where the web view says each chapter starts, and what the reader makes of it.
@@ -155,25 +214,29 @@ struct ChapterStartsOnThePageTests {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
     }
 
-    private static let html = """
-    <!doctype html><html><head><meta name="viewport" content="width=400, height=400, initial-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no">
-    <style>
-    :root { height: 100vh; column-width: 100vw; column-gap: 0; column-fill: auto; overflow: hidden; }
-    body { margin: 0; padding: 0 12px; font: 14px/18px Menlo, monospace; }
-    h2, p { margin: 0; } .next { break-before: column; } .figcenter { height: 60px; } .plate { width: 40px; height: 40px; }
-    </style></head><body>
-    <h2 id="c1">One</h2><p>the words of the first</p><a id="c2"></a>
-    <h2 class="next">Two</h2><p>the words of the second</p>
-    <h2 id="c3">Three</h2><p>the words of the third</p>
+    private static let body = """
+    <h2 id="c1">One</h2><p>The words of the first.</p><a id="c2"></a>
+    <h2 class="next">Two</h2><p>The words of the second.</p>
+    <h2 id="c3">Three</h2><p>The words of the third.</p>
     <div class="next figcenter"><svg class="plate"><rect width="40" height="40"/></svg><span class="caption">a plate</span></div>
-    <h2 id="c4">Four</h2><p>the words of the fourth</p>
-    </body></html>
+    <h2 id="c4">Four</h2><p>The words of the fourth.</p>
     """
 
-    @Test func eachChapterStartsWhereItsFirstWordsAre() async throws {
+    /// `body` laid out in 400-point columns, `per` of them on screen and scrolled `column` along, and where the script says
+    /// each of `ids` starts.
+    private func measure(_ body: String, _ ids: [String], per: Int = 1, rightToLeft: Bool = false, at column: Int = 0) async throws -> (ScreenPageGeometry, String) {
+        let screen = 400 * per
+        let html = """
+        <!doctype html><html\(rightToLeft ? " dir=\"rtl\"" : "")><head><meta name="viewport" content="width=\(screen), height=400, initial-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no">
+        <style>
+        :root { height: 100vh; column-width: 400px; column-gap: 0; column-fill: auto; overflow: hidden; }
+        body { margin: 0; padding: 0 12px; font: 14px/18px Menlo, monospace; }
+        h2, p { margin: 0; } .next { break-before: column; } .figcenter { height: 60px; } .plate { width: 40px; height: 40px; }
+        </style></head><body>\(body)</body></html>
+        """
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 100, width: 400, height: 400)
+        window.frame = CGRect(x: 0, y: 100, width: screen, height: 400)
         let web = WKWebView(frame: window.bounds)
         web.scrollView.contentInsetAdjustmentBehavior = .never
         window.addSubview(web)
@@ -183,24 +246,30 @@ struct ChapterStartsOnThePageTests {
         web.navigationDelegate = loaded
         await withCheckedContinuation { continuation in
             loaded.done = continuation
-            web.loadHTMLString(Self.html, baseURL: nil)
+            web.loadHTMLString(html, baseURL: nil)
         }
         var width = 0
-        for _ in 0..<50 where width != 400 {
+        for _ in 0..<50 where width != screen {
             width = (try? await web.evaluateJavaScript("window.innerWidth")) as? Int ?? 0
-            if width != 400 { try await Task.sleep(for: .milliseconds(100)) }
+            if width != screen { try await Task.sleep(for: .milliseconds(100)) }
         }
-        try #require(width == 400, "the page never laid out 400 wide (\(width))")
+        try #require(width == screen, "the page never laid out \(screen) wide (\(width))")
         _ = try? await web.evaluateJavaScript(ReaderJS.install)
-        let answer = try await web.evaluateJavaScript(ReaderJS.geometry(startsOf: ["c1", "c2", "c3", "c4", "gone"]))
-        let json = try #require(answer as? String)
-        struct Found: Decodable { var w: Double; var starts: [String: [Double?]]? }
+        if column > 0 {
+            _ = try await web.evaluateJavaScript("document.scrollingElement.scrollLeft = \((rightToLeft ? -400 : 400) * column); 0")
+        }
+        let json = try #require(try await web.evaluateJavaScript(ReaderJS.geometry(startsOf: ids)) as? String)
+        struct Found: Decodable { var w: Double; var l: Double; var starts: [String: [Double?]]? }
         let found = try JSONDecoder().decode(Found.self, from: Data(json.utf8))
         let measured = (found.starts ?? [:]).compactMapValues { at -> ScreenPageGeometry.MeasuredStart? in
             at.first.flatMap { $0 }.map { .init(at: $0, after: at.last.flatMap { $0 }) }
         }
-        let geometry = ScreenPageGeometry(scrollWidth: found.w, scrollLeft: 0, viewportWidth: 400, columnsPerScreen: 1, starts: measured)
-        #expect(geometry.columns == 3, "\(json)")
+        return (ScreenPageGeometry(scrollWidth: found.w, scrollLeft: found.l, viewportWidth: Double(screen), columnsPerScreen: per, starts: measured), json)
+    }
+
+    @Test(arguments: [1, 2]) func eachChapterStartsWhereItsFirstWordsAre(per: Int) async throws {
+        let (geometry, json) = try await measure(Self.body, ["c1", "c2", "c3", "c4", "gone"], per: per)
+        if per == 1 { #expect(geometry.columns == 3, "\(json)") }
         #expect(geometry.starts["c1"] == .init(column: 0, isPartway: false), "\(json)")
         #expect(geometry.starts["c2"] == .init(column: 1, isPartway: false), "an empty anchor at the foot of the page before: \(json)")
         #expect(geometry.starts["c3"] == .init(column: 1, isPartway: true), "\(json)")
@@ -208,7 +277,32 @@ struct ChapterStartsOnThePageTests {
         #expect(geometry.starts["gone"] == nil)
     }
 
-    /// Frankenstein, a file to a chapter, each anchored at its heading; then the same page with a chapter that ends inside it.
+    /// Each anchor stands on its chapter's title, with a page before it for what opens the chapter.
+    @Test func aChapterStartsAtItsOpeningAboveItsAnchor() async throws {
+        let (geometry, json) = try await measure("""
+        <h2 id="c1">One</h2><p>The words of the first.</p>
+        <p class="next">Chapter Two</p><p class="next"><b id="c2">The Storm</b></p><p>The words of the second.</p>
+        <div class="next"><p>All the world's a stage, and all the men and women merely players.</p><h2 id="c3" class="next">Three</h2></div><p>The words of the third.</p>
+        <div class="next figcenter"><svg class="plate"><rect width="40" height="40"/></svg></div><h2 id="c4" class="next">Four</h2><p>The words of the fourth.</p>
+        <p class="next">Part of him knew it.</p><h2 id="c5" class="next">Five</h2><p>The words of the fifth.</p>
+        """, ["c5", "c3", "c1", "c4", "c2"])
+        #expect(geometry.starts["c2"] == .init(column: 1, isPartway: false), "its label: \(json)")
+        #expect(geometry.starts["c3"] == .init(column: 3, isPartway: false), "its epigraph: \(json)")
+        #expect(geometry.starts["c4"] == .init(column: 5, isPartway: false), "its plate: \(json)")
+        #expect(geometry.starts["c5"] == .init(column: 8, isPartway: false), "the page before is the last chapter's: \(json)")
+    }
+
+    @Test(arguments: [1, 2]) func aRightToLeftBookCountsFromItsOwnFirstPage(per: Int) async throws {
+        let (geometry, json) = try await measure("""
+        <h2 id="c1">אחד</h2><p>המילים של הראשון.</p><p class="next">עוד מילים.</p><p class="next">עוד מילים.</p>
+        <h2 id="c2" class="next">שניים</h2><p>המילים של השני.</p>
+        """, ["c1", "c2"], per: per, rightToLeft: true, at: per)
+        #expect(geometry.column == per, "\(json)")
+        #expect(geometry.starts["c1"] == .init(column: 0, isPartway: false), "\(json)")
+        #expect(geometry.starts["c2"] == .init(column: 3, isPartway: false), "\(json)")
+    }
+
+    /// Frankenstein, a file to a chapter, each anchored at its heading.
     @Test func theLabelCountsToTheNextChapter() async throws {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
@@ -237,10 +331,6 @@ struct ChapterStartsOnThePageTests {
         page.column = 13
         await model.refreshScreenNumbers()
         #expect(model.pagesLeftLabel == "Last page in chapter")
-        // An anchor the page doesn't have: where the chapter is can't be told, so nothing is said.
-        page.starts = [:]
-        await model.refreshScreenNumbers()
-        #expect(model.pagesLeftLabel == nil)
         model.close()
     }
 }
