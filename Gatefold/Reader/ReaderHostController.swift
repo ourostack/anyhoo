@@ -1414,6 +1414,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
               let web = Self.webViewOnScreen(in: page), let path = web.url?.path else { return nil }
         let scroll = web.scrollView
         guard scroll.contentSize.width > 0, scroll.bounds.width > 0 else { return nil }
+        if sized, screenUnreadableForTest { return nil }
         if sized, !scrollViewHasItsDocumentsSize(web) { return nil }
         // Down the page, the page's own scroll is the scroll view's offset as it is, its top inset never added (measured in
         // `ScrollScreenPlaceTests`: 14000 pt by both, under a 44 pt inset). At its end the page scrolls on until its last
@@ -4236,6 +4237,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         await screenTakesThePagesWidth()
         guard stillWanted() else { return visible }
         screenLagsForTest()
+        await beforeLateLookLooksForTest?()
+        guard stillWanted() else { return visible }
         // In Scroll the width just waited on isn't the length the screen is read by: a web view fresh from a reopen
         // hadn't had its height asked yet, and the read was nil, costing the look its 1 s move (run 47756497090). There
         // it waits for its own length too, within 1 s.
@@ -8270,6 +8273,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Tests: asked at each read of the page the late look ends on, with the read and how many it has made since its last
     /// move; what it answers is taken as the read.
     var lateLookReadForTest: (@MainActor (VisibleRange?, Int) async -> VisibleRange?)?
+    /// Tests: asked once the late look has read the page, just before it first looks at the screen.
+    var beforeLateLookLooksForTest: (@MainActor () async -> Void)?
+    /// Tests: the scroll view never has its page's length, so the screen can't be read (`screenNow`).
+    var screenUnreadableForTest = false
     /// Tests: his finger goes down on the page and drags it, `forward`, from the page's middle, and stays there.
     func beginDragForTest(forward: Bool) {
         let point = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
@@ -8278,6 +8285,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Tests: his finger lifts without turning, and the page springs back.
     func liftDragForTest() {
         dragLifted(complete: false, velocity: 0)
+    }
+    /// Tests: his finger lifts with the page dragged far enough to turn.
+    func turnByDragForTest() {
+        dragLifted(complete: true, velocity: 0)
     }
     /// Once, when `pageTakesBackTheMoveForTest`: the page scrolls itself back to `from` once it agrees with its scroll
     /// view where it is, so its scroll is a move the scroll view follows (asked before the page has heard of the
@@ -8334,6 +8345,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var tapHeldForTest: Bool { tappedWarmAt != nil }
     /// Tests: a turn is under way.
     var isTurningForTest: Bool { isTurning }
+    /// Tests: his drag's leaf is up and the page beneath it is ready.
+    var isLeafReadyForTest: Bool { isTurning && curl.isActive && curl.beneath != nil }
     /// Tests: the counters this host has made, each a web view with its own web content process.
     private(set) var countersMadeForTest = 0
     /// Tests: chapters counted, and each counter's web views' content processes as it counted its first chapter.
