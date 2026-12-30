@@ -74,11 +74,12 @@ packages:
     # and a page's first scroll waiting for its scroll view (ourostack/swift-toolkit#57, #1348), and a place held
     # during a jump told as the jump ends (ourostack/swift-toolkit#58, #1179), and a page view taken out making no
     # more pages (ourostack/swift-toolkit#59, #116), and an animated turn ending only once its page is there
-    # (ourostack/swift-toolkit#61, #1551).
+    # (ourostack/swift-toolkit#61, #1551), and a turn leaving a chapter that failed to load
+    # (ourostack/swift-toolkit#62, #1663).
     # Keep Packages/GatefoldCloud/Package.swift on the same revision: both are the package
     # `swift-toolkit`.
     url: https://github.com/ourostack/swift-toolkit
-    revision: 4b90bfc7b90428feb36a24c53ea03e13d7d5b568
+    revision: a2ba3119f9114697a658d6830f16f91073618fa1
   # Ouro UI for Apple: the shelf's empty states, the sync banner, Fine-Tune's rows and their buttons are its OuroHX;
   # the UI tests' Ouro Feel checks are its OuroFeel (Feel's reader checks shipped in 0.11.0,
   # ourostack/ouro-ui-apple#200).
@@ -169,7 +170,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: bot.ouro.gatefold.uitests
         GENERATE_INFOPLIST_FILE: YES
-        # Installs `LogMirrorOff` before any test (GatefoldUITests/LogMirrorOff.swift, gatefold#28).
+        # Installs `LaunchHook` before any test (GatefoldUITests/LaunchHook.swift).
         INFOPLIST_KEY_NSPrincipalClass: GatefoldUITestsPrincipal
         TEST_TARGET_NAME: Gatefold
   # The App Store screenshots' scenes (screenshots/spec.json). Its own scheme, so App's build and shards never see it.
