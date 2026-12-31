@@ -1155,7 +1155,7 @@ import Testing
     }
 
     /// What comes between the start and the last page of a slow chapter takes nothing from him.
-    enum OnTheWay: CaseIterable { case aTapForTheControls, aTouchThatMovedNothing, aPageOfTheLayouts, aTurnOfTheIPad }
+    enum OnTheWay: CaseIterable { case aTapForTheControls, aTouchThatMovedNothing, aPageOfTheLayouts, aTurnOfTheIPad, aTurnThatNamesTheStart }
 
     @Test(arguments: OnTheWay.allCases) func theLastPageIsKeptWhateverComesFirst(between: OnTheWay) async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
@@ -1166,22 +1166,29 @@ import Testing
         case .aTapForTheControls:
             f.model.noteInteraction()
             f.model.controlsTapped(visible: true)
+            await name(at(0.5), on: f)
+            #expect(saved(f) == before, "a page the layout brought was kept as his")
         case .aTouchThatMovedNothing:
             f.model.noteInteraction()
+            await name(at(0.5), on: f)
+            #expect(saved(f) == before, "a page the layout brought was kept as his")
         case .aPageOfTheLayouts:
             await name(at(0.5), on: f)
             #expect(saved(f) == before, "a page the layout brought was kept as his")
-        case .aTurnOfTheIPad:
+        case .aTurnOfTheIPad, .aTurnThatNamesTheStart:
             f.model.keeper.reflowWillBegin(.rotation)
             f.model.reflowDidBegin()
             #expect((f.model.keeper.anchor?.progression ?? 0) >= 0.975, "the turn would lay out another page than the one he is on")
+            if between == .aTurnThatNamesTheStart { await name(at(0), on: f) }
             f.model.reflowDidFinish(visible: await f.page.visibleRange())
             f.model.keeper.restoreDidComplete()
+            if between == .aTurnThatNamesTheStart { await name(at(0), on: f, showing: at(0.975)) }
         }
         await name(at(0.975), on: f)
         await waitWhile { saved(f) == before }
         #expect(place(f)?.href.string == at(0).href.string)
         #expect(place(f)?.locations.progression == 0.975, "the place kept is \(place(f)?.locations.progression ?? -1) in the chapter, not its last page")
+        #expect(place(f)?.text.highlight == Self.lastPagesWords, "the place kept has no words")
         await name(at(0), on: f)
         #expect(place(f)?.locations.progression == 0.975, "the layout's report moved his place")
     }
@@ -1199,6 +1206,101 @@ import Testing
         await name(at(0.95), on: f)
         await waitWhile { saved(f) == before }
         #expect(place(f)?.locations.progression == 0.95, "his second swipe was lost: \(place(f)?.locations.progression ?? -1)")
+    }
+
+    /// Both swipes came before anything was named: the second's page is his as soon as it is.
+    @Test func twoQuickSwipesIntoASlowChapterKeepTheSecondsPage() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        let at = try await swipeBackIntoTheChapterBefore(f)
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await f.model.locationDidChange(at(0))
+        await name(at(0.95), on: f)
+        #expect(place(f)?.locations.progression == 0.95, "his second swipe was lost: \(place(f)?.locations.progression ?? -1)")
+    }
+
+    /// He swipes back and straight on again to the page he came from, and closes the book as its words are read: he is on
+    /// that page, not at the end of the chapter he only passed through.
+    @Test func swipingStraightBackOutOfASlowChapterKeepsThePageHeCameFrom() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        let at = try await swipeBackIntoTheChapterBefore(f), from = try #require(place(f))
+        await f.model.locationDidChange(at(0))
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.holdNextAnchor = true
+        f.page.anchorReadsAt = from
+        f.page.currentLocation = from
+        f.page.screen = f.page.screenShowing(from)
+        let report = Task { await f.model.locationDidChange(from) }
+        await waitWhile { !f.page.isHoldingAnchor }
+        f.model.close()
+        f.page.releaseAnchor()
+        await report.value
+        #expect(place(f)?.href.string == from.href.string, "closing kept a page of the chapter he had swiped out of")
+    }
+
+    /// The words of the page he left are slow to be read, and come once he has swiped back: a turn of the iPad brings the page
+    /// he swiped to all the same.
+    @Test func lateWordsOfThePageHeLeftDontTakeHimBack() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        let at = try await swipeBackIntoTheChapterBefore(f), from = try #require(place(f))
+        f.page.anchorReadsAt = from
+        f.page.holdNextAnchor = true
+        let read = Task { await f.model.captureAnchor() }
+        await waitWhile { !f.page.isHoldingAnchor }
+        await f.model.locationDidChange(at(0))
+        f.page.releaseAnchor()
+        _ = await read.value
+        #expect(f.model.keeper.anchor?.href == at(0).href.string, "a turn of the iPad would lay out the page he left")
+        #expect((f.model.keeper.anchor?.progression ?? 0) >= 0.975)
+    }
+
+    /// The book opened at a chapter's start, and this swipe is his first move in it: a turn of the iPad before the last page
+    /// is named doesn't lose it.
+    @Test func hisFirstSwipeIsKeptThroughATurnOfTheIPad() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        f.model.setPreferences { $0.pageTurn = .slide }
+        let chapters = f.publication.readingOrder
+        let opened = try await placesIn(chapters[14], of: f)(0), at = try await placesIn(chapters[13], of: f)
+        f.page.currentLocation = opened
+        await f.model.load()
+        await f.model.locationDidChange(opened)
+        let before = saved(f)
+        f.page.namesAnchorWords = true
+        f.page.currentLocation = at(0)
+        f.page.screen = f.page.screenShowing(at(0))
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await f.model.locationDidChange(at(0))
+        f.model.keeper.reflowWillBegin(.rotation)
+        f.model.reflowDidBegin()
+        f.model.reflowDidFinish(visible: await f.page.visibleRange())
+        f.model.keeper.restoreDidComplete()
+        await name(at(0.975), on: f)
+        f.model.close()
+        await waitWhile { saved(f) == before }
+        #expect(place(f)?.href.string == at(0).href.string, "his swipe was lost")
+        #expect((place(f)?.locations.progression ?? 0) >= 0.975, "closing kept \(place(f)?.locations.progression ?? -1) in the chapter")
+    }
+
+    /// With no screen to read, a page the layout names for a moment is not his.
+    @Test func aPageOfTheLayoutsIsNotKeptWhileTheScreenCantBeRead() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        let at = try await swipeBackIntoTheChapterBefore(f), before = saved(f)
+        f.page.screen = nil
+        for page in [at(0), at(0.5)] {
+            f.page.currentLocation = page
+            await f.model.locationDidChange(page)
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(saved(f) == before, "a page the layout brought was kept as his")
+        f.page.currentLocation = at(0.975)
+        await f.model.locationDidChange(at(0.975))
+        await waitWhile { saved(f) == before }
+        #expect(place(f)?.locations.progression == 0.975)
     }
 
     /// Two swipes back, each into a chapter slow to load.
