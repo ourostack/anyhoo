@@ -58,10 +58,14 @@ final class PagesUITests: XCTestCase {
         let feel = OuroFeel(app)
         let shelf = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES",
                      "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES"]
+        // From Files: a Cloud that can't be reached lists no books, and the shelf's line about it shows only over books.
+        let books = ["-GatefoldArrive", "emma,dracula", "-GatefoldHoldNotes", "YES"]
         let states: [(page: String, arguments: [String], sign: String, words: String)] = [
             ("No books yet", ["-GatefoldFakeScenario", "empty"], "library.empty", ""),
-            ("No signal: The shelf", ["-GatefoldFakeScenario", "offline"], "library.syncHealth", "offline"),
-            ("Signed out by the Cloud: The shelf", ["-GatefoldFakeScenario", "expired"], "library.reconnect", ""),
+            ("No signal: No books yet", ["-GatefoldFakeScenario", "offline"], "library.unreachable", ""),
+            ("No signal: The shelf", books + ["-GatefoldFakeScenario", "offline"], "library.syncHealth", "offline"),
+            ("Signed out by the Cloud: No books yet", ["-GatefoldFakeScenario", "expired"], "library.unreachable.signIn", ""),
+            ("Signed out by the Cloud: The shelf", books + ["-GatefoldFakeScenario", "expired"], "library.reconnect", ""),
             ("Still checking: The shelf", ["-GatefoldHoldSyncCheck", "YES"], "library.syncHealth", ""),
             ("A book that's slow to open", ["-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "curl", "-GatefoldOpenBook", "gutenberg-pride-and-prejudice",
                                             "-GatefoldHoldOpeningLoad", "24000"], "reader.loadingHeld", ""),
