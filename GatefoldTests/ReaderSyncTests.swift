@@ -825,6 +825,50 @@ final class ScriptedPage: ReaderPage {
         f.model.close()
     }
 
+    /// He swipes to another page of the chapter just before Back lands, and is put back on that page. Readium and the
+    /// scroll view are both still on Back's page as the put-back ends: he ends on the page he swiped to, and it is kept.
+    @Test(.timeLimit(.minutes(1))) func aPutBackAfterBackEndsOnThePageHeSwipedTo() async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        // Back's watch looks once as Back goes out, and not again before the test is over.
+        f.model.backBeat = { try? await Task.sleep(for: .seconds(20)) }
+        f.page.reportsOnGo = false
+        f.page.screenFollowsJumps = true
+        f.page.pageStartsBefore = 0
+        let opened = try #require(f.page.currentLocation)
+        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        let left = place(0.8), swiped = place(0.2)
+        f.page.currentLocation = left
+        f.page.screen = f.page.screenShowing(left)
+        await f.model.locationDidChange(left)
+        await f.model.go(to: place(0.5), rememberBack: true)
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        f.page.holdsJumps = true
+        let going = Task { await f.model.goBack() }
+        while f.page.heldJumps == 0 { await Task.yield() }
+        try #require(f.page.jumps.last?.locations.progression == 0.8, "setup: Back was sent somewhere else")
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.currentLocation = swiped
+        f.page.screen = f.page.screenShowing(swiped)
+        await f.model.locationDidChange(swiped)
+        try #require(f.model.isGoingBack, "setup: Back's watch saw the swipe first")
+        f.page.holdsJumps = false
+        let page = f.page
+        page.onGo = {
+            page.readiumStaysPut = true
+            page.screenStaysPut = true
+        }
+        page.releaseJumps()
+        await going.value
+        try #require(page.jumps.last?.locations.progression == 0.2, "setup: he was never put back")
+        #expect(page.screen.map { ScriptedPage.shows(swiped, on: $0) } == true, "the screen stayed on Back's page")
+        let saved = f.app.library.book(Self.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        #expect(abs((saved?.locations.progression ?? 0) - 0.2) < 0.001, "saved \(saved.map(ReaderModel.placeTag) ?? "nothing"), not the page he swiped to")
+        f.model.close()
+    }
+
     /// The common case costs nothing: a scroll view already on the jump's page is never put there or waited for.
     @Test func aJumpWhoseScreenFollowsIsLeftAlone() async throws {
         let f = try await Self.make(remote: { _, _ in nil })

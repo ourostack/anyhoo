@@ -2274,11 +2274,12 @@ final class ReaderModel {
 
     /// A jump keeps the old page on screen, dimmed, until the new one has painted, then cross-fades.
     /// Returns the jump's step; `step` is one the caller took for it beforehand.
+    /// `aim`: where the page is sent, when that isn't where his newest jump asked to go.
     @discardableResult
     private func veiled(riffle: Bool = false, forward: Bool = true, step: Int? = nil, toward: AnyURL? = nil,
                         from: ChapterArrival.From = .other,
                         keepsItsOwnWatch: Bool = false, recheck: (() async -> Bool)? = nil, unveiled: Bool = false,
-                        _ body: @escaping () async -> Void) async -> Int {
+                        aim: Locator? = nil, _ body: @escaping () async -> Void) async -> Int {
         let jump = step ?? takeStep()
         // The outermost veil holds the thumb on the page it keeps up, until it lifts.
         let holdsThumb = veiledFrom == nil
@@ -2320,7 +2321,7 @@ final class ReaderModel {
             // The jump's page on the screen before its veil lifts (gatefold#793's path). A screen that stands off Readium's
             // stale place is the jump's page: that is where it landed, and the place kept below (App run 47455350788:
             // the page at h-11 @0.41855, Readium still at the file's start, and the file's start was written as his place).
-            if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump) {
+            if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump, aim: aim) {
                 here = shown
             }
             // Landed by a page swapped in at its place: that place stands. Readium's new navigator names its file's start
@@ -2427,13 +2428,13 @@ final class ReaderModel {
     /// spot inside a file), he overtook no jump in this file. A place known by its words or a fragment is only an estimate,
     /// which can fall on the page beside, so it settles nothing either once he has overtaken a jump in this file.
     /// The jump's page when it isn't Readium's place; nil when Readium's place is the screen's, or the scroll view was put on it.
-    private func jumpOnScreen(_ here: Locator, jump: Int) async -> Locator? {
+    private func jumpOnScreen(_ here: Locator, jump: Int, aim: Locator?) async -> Locator? {
         let move = moves, his = hisSteps
         // Read once the scroll view has the document's length: read off a size from the page before, the screen would
         // name the wrong place, and unread it would let a lagging screen stand (gatefold#1097).
         _ = await page?.screenWhenSized(within: nil)
         guard moves == move, hisSteps == his, steps == jump, !isClosed else { return nil }
-        let target = jumpOnItsWay.flatMap { $0.move == move ? $0.target : nil }
+        let target = aim ?? jumpOnItsWay.flatMap { $0.move == move ? $0.target : nil }
         let shown = placeAsShown(naming: here) == nil
         let hasOvertaken = overtakenTargets.contains { ContentsIndex.sameResource($0.href, here.href.string) }
         let isDoubted = target.map { !screenHolds($0) || (hasOvertaken && Self.isEstimated($0)) } ?? hasOvertaken
@@ -2481,10 +2482,13 @@ final class ReaderModel {
     /// Sends the page to `place` under its own veil, for his move `move`, and keeps where it lands as his.
     private func putBack(to place: Locator, forMove move: Int) async {
         jumpsPutBack += 1
-        let restore = await veiled { _ = await self.send(place, forMove: move, "a put-back") }
+        let restore = await veiled(aim: place) { _ = await self.send(place, forMove: move, "a put-back") }
         overtakenJumps.remove(restore)
         // A link's file start can be a step on the way: `linkIsBack` waits past it.
-        if steps == restore, !isClosed, let here = page?.currentLocation, !isLinksFileStart(here) { await locationDidChange(here, hisMove: true) }
+        // Readium can still name the page he was put back from: the one on screen is kept.
+        if steps == restore, !isClosed, let here = page?.currentLocation, !isLinksFileStart(here) {
+            await locationDidChange(placeAsShown(naming: here) ?? here, hisMove: true)
+        }
     }
     /// Where to send his newest jump again, back with Readium naming `late`. A place known only from the file's text can be a
     /// page off, so within its chapter it is good enough only over a page more than a screen away.
@@ -7722,10 +7726,7 @@ final class ReaderModel {
             keepsUndo = false
             if pendingBack?.jump == undo { pendingBack = nil }
             guard newestHasLanded, host?.isTurning != true, !isClosed, let newest = lastLanded else { return }
-            let restore = await veiled { _ = await self.page?.go(to: newest) }
-            overtakenJumps.remove(restore)
-            if steps == restore, !isClosed, let here = page?.currentLocation { await locationDidChange(here, hisMove: true) }
-            return
+            return await putBack(to: newest, forMove: moves)
         }
         // Given up (freed by its count) or out of reads, and his page isn't what the page shows: Back didn't
         // go. The pill keeps its way back and says so, and nothing here is taken as his (gatefold#170: the
