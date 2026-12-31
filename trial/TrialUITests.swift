@@ -82,7 +82,7 @@ final class TrialUITests: XCTestCase {
         try? FileManager.default.removeItem(atPath: cmd + ".out")
         try? word.write(toFile: cmd, atomically: false, encoding: .utf8)
         var out = ""
-        _ = wait(10) { out = (try? String(contentsOfFile: cmd + ".out", encoding: .utf8)) ?? ""; return !out.isEmpty }
+        _ = wait(25) { out = (try? String(contentsOfFile: cmd + ".out", encoding: .utf8)) ?? ""; return !out.isEmpty }
         return out.isEmpty ? "no answer" : out
     }
     /// A made-up book, brought in as if from Files and opened from the shelf.
@@ -151,7 +151,7 @@ final class TrialUITests: XCTestCase {
 
     // MARK: Shared by the goes below
 
-    private func now() -> (Int, Int)? { span(command("seen")) ?? span(words) }
+    private func now() -> (Int, Int)? { span(command("seen")) }
     private func chapter(_ at: Int) -> Int { at / 2700 + 1 }
     private func at(_ c: Int, _ p: Int) -> Int { (c - 1) * 2700 + (p - 1) * 45 }
     /// Goes to a paragraph and waits until it is there: where each go begins.
@@ -214,7 +214,7 @@ final class TrialUITests: XCTestCase {
             let way = "\(issue) \(go.start), then \(go.how)\(go.back ? " back" : ""), \(go.style)"
             guard !openMade(own, ownTitle, turnedOn(go.style) + slow + ["45"]).isEmpty else { return none(issue, n, way, "not opened") }
             // His own chapter, 3; the chapter he is headed for when the turns come: 3 by Back, 8 by a jump, 4 off 3's end.
-            _ = command(go.start == "a swipe off a chapter's end" ? "do place 3 60 end" : "do place 3 20")
+            _ = command(go.start == "a turn off a chapter's end" ? "do place 3 60 end" : "do place 3 20")
             guard wait(150, { now().map { chapter($0.0) == 3 } ?? false }) else { return none(issue, n, way, "never reached chapter 3, at \(shown)") }
             pause(2); _ = settled(40); down()
             var want = 3
@@ -225,10 +225,10 @@ final class TrialUITests: XCTestCase {
                 pause(2); _ = settled(40)
                 guard controls(), app.buttons["reader.back"].firstMatch.exists else { return none(issue, n, way, "no Back button") }
                 app.buttons["reader.back"].firstMatch.tap(); pause(1); down()
-            case "a swipe off a chapter's end":
+            case "a turn off a chapter's end":
                 want = 4
                 var turns = 0
-                while turns < 4, !loading, now().map({ chapter($0.0) == 3 }) ?? false { swipe(); turns += 1; _ = wait(4) { loading } }
+                while turns < 4, !loading, now().map({ chapter($0.0) == 3 }) ?? false { turn(go.how); turns += 1; _ = wait(4) { loading } }
             default: want = 8; _ = command("do place 8 20")
             }
             guard wait(12, { loading }) else { return none(issue, n, way, "no loading sign was seen, at \(shown)") }
@@ -238,18 +238,19 @@ final class TrialUITests: XCTestCase {
             for i in 0..<5 {
                 guard loading else { break }
                 turn(go.how, back: go.back); if loading { under += 1 }
-                pause(0.7); log.append("\(since(began)) s \(shown)")
+                pause(0.7); log.append("\(since(began)) s \(shown)\(loading ? "" : " not loading")\(app.staticTexts["This page didn't load."].exists ? " SAID IT DIDN'T LOAD" : "")")
                 if go.how == "swipe", go.start == "Back", i == 2, n % 2 == 0 { flip(); pause(3); log.append("turned the screen") }
             }
             _ = wait(140) { !loading && now() != nil }; pause(3); _ = settled(90)
             let on = now(), at = on.map { chapter($0.0) }, kept = saved
             shot("\(issue.dropFirst())-\(n)-loaded")
             let moved = at.map { $0 - want }
-            count(way, under == 0 ? "NO TURN MADE WHILE IT LOADED" : moved == 0 ? "stayed in its chapter" : moved.map { "\($0 > 0 ? "+" : "")\($0) CHAPTERS OFF" } ?? "NO WORDS")
+            let target = self.at(want, want == 4 ? 1 : 20), right = on.map { holds($0, target, 60) } ?? false
+            count(way, moved == nil ? "NO WORDS" : moved != 0 ? "\(moved! > 0 ? "+" : "")\(moved!) CHAPTERS OFF" : under == 0 ? "NO TURN MADE WHILE IT LOADED" : right ? "stayed on its page" : "ITS CHAPTER, ANOTHER PAGE")
             // The turn after the load still turns one page.
             var after = "not tried"
             if at == want, let on {
-                turn(go.how == "trackpad" ? "trackpad" : "swipe"); pause(3); _ = settled(40)
+                turn(go.how); pause(3); _ = settled(40)
                 let next = now(); after = "\(spot(next))\(next.map { $0.0 > on.0 && chapter($0.0) == want } ?? false ? "" : " NOT THE NEXT PAGE")"
             }
             let left = now()
@@ -265,7 +266,8 @@ final class TrialUITests: XCTestCase {
             for how in ["swipe", "swipe", "key", "tap", "fling"] { list.append(Loading(how: how, start: "Back", style: "slide", back: false)) }
             list.append(Loading(how: "swipe", start: "Back", style: "slide", back: true))
             list.append(Loading(how: "swipe", start: "a jump", style: "slide", back: false))
-            list.append(Loading(how: "swipe", start: "a swipe off a chapter's end", style: "slide", back: false))
+            list.append(Loading(how: "swipe", start: "a turn off a chapter's end", style: "slide", back: false))
+            list.append(Loading(how: "key", start: "a turn off a chapter's end", style: "slide", back: false))
             list.append(Loading(how: "swipe", start: "Back", style: "curl", back: false))
         }
         return list
@@ -273,24 +275,26 @@ final class TrialUITests: XCTestCase {
     func test1663() { loadings("#1663", slideLoadings(), minutes: 105) }
     func test1663Folded() { if useHinge() { loadings("#1663", slideLoadings(), minutes: 105) } }
 
-    /// A chapter whose load is lost: his next turn has to be able to leave it.
+    /// A chapter that is never answered: once it is let go, his next turn has to be able to leave it.
     func test1663Failed() {
-        run("#1663", ["swipe", "key", "swipe"], minutes: 30) { n, how in
+        run("#1663", ["swipe", "key", "swipe"], minutes: 35) { n, how in
             let way = "#1663 a chapter that never loads, then \(how)"
-            guard !openMade(own, ownTitle, turnedOn("slide") + slow + ["600"]).isEmpty else { return none("#1663", n, way, "not opened") }
-            down(); _ = command("do place 5 20")
-            guard wait(20, { loading }) else { return none("#1663", n, way, "no loading sign") }
-            let began = Date(); var trail: [String] = [], left: String?
-            let first = fileOf(shown)
-            while Date().timeIntervalSince(began) < 100, left == nil {
-                turn(how); pause(4)
-                let said = app.staticTexts["This page didn't load."].exists
-                trail.append("\(since(began)) s \(shown) loading \(loading) said \(said)")
-                if !fileOf(shown).isEmpty, fileOf(shown) != first, Date().timeIntervalSince(began) > 6 { left = since(began) }
+            guard !openMade(own, ownTitle, turnedOn("slide") + ["-GatefoldHoldNextChapterSeconds", "900"]).isEmpty else { return none("#1663", n, way, "not opened") }
+            down(); _ = command("do place 1 60 end")
+            guard wait(60, { now().map { $0.1 >= 2600 && chapter($0.0) == 1 } ?? false }) else { return none("#1663", n, way, "not at chapter 1's end, at \(shown)") }
+            pause(2); _ = settled(40)
+            var turns = 0
+            while turns < 4, !loading { turn(how); turns += 1; _ = wait(6) { loading } }
+            guard loading else { return none("#1663", n, way, "chapter 2 was never seen loading, at \(shown) \(spot(now()))") }
+            let began = Date(); var trail: [String] = [], left: String?, on: (Int, Int)?
+            while Date().timeIntervalSince(began) < 150, left == nil {
+                turn(how); pause(4); on = now()
+                trail.append("\(since(began)) s \(spot(on)) \(shown) loading \(loading) said \(app.staticTexts["This page didn't load."].exists)")
+                if let on, chapter(on.0) != 2 { left = since(began) }
             }
             shot("1663f-\(n)")
-            count(way, left == nil ? "STILL HELD after 100 s" : "left it")
-            say("#1663 \(n) \(way): from \(first), left after \(left ?? "never") s; \(trail.joined(separator: " | "))")
+            count(way, left == nil ? "STILL HELD after 150 s" : "left it for chapter \(chapter(on!.0))")
+            say("#1663 \(n) \(way): left after \(left ?? "never") s; \(trail.joined(separator: " | "))")
         }
     }
 
@@ -312,10 +316,10 @@ final class TrialUITests: XCTestCase {
             // A small drag that springs back brings nothing.
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: go.back ? 40 : -40, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            let sprang = wait(3) { ended }
+            let sprang = wait(7) { ended }
             shot("\(issue.dropFirst())e-\(n)-last")
             var turns = 0
-            if !sprang { while turns < 8, !ended { turn(go.how, back: go.back); turns += 1; _ = wait(4) { ended } } }
+            if !sprang { while turns < 8, !ended { turn(go.how, back: go.back); turns += 1; _ = wait(8) { ended } } }
             shot("\(issue.dropFirst())e-\(n)-end")
             let came = ended
             count(way, sprang ? "A SMALL DRAG BROUGHT IT" : came ? "end page after \(turns)" : "NO END PAGE after \(turns)")
@@ -323,9 +327,9 @@ final class TrialUITests: XCTestCase {
             var again = "not tried"
             if came, el("endLeaf.back").exists {
                 el("endLeaf.back").tap(); pause(2); _ = settled(40)
-                let returned = now(); let gone = !ended
+                let returned = now(); let gone = !ended && (returned?.1 ?? 0) >= last
                 turn(go.how, back: go.back); let second = wait(5) { ended }
-                again = "back on \(spot(returned))\(gone ? "" : " BUT THE END PAGE STAYED"), again \(second ? "end page" : "NO END PAGE")"
+                again = "back on \(spot(returned))\(gone ? "" : " NOT THE LAST PAGE"), again \(second ? "end page" : "NO END PAGE")"
                 count(way + ", back then again", gone && second ? "end page" : "NOT")
             }
             say("\(issue) \(n) \(way): \(sprang ? "a small drag brought the end page" : "end page \(came) after \(turns)"); on \(spot(onLast)); \(again); saved \(saved)")
@@ -334,7 +338,7 @@ final class TrialUITests: XCTestCase {
     private func ends() -> [Ending] {
         let own_ = { (how: String, style: String) in Ending(how: how, style: style, file: self.own, title: self.ownTitle, back: false) }
         return (0..<2).flatMap { _ in
-            [own_("swipe", "slide"), own_("fling", "slide"), own_("tap", "slide"), own_("key", "slide"), own_("swipe", "curl"),
+            [own_("swipe", "slide"), own_("fling", "slide"), own_("tap", "slide"), own_("key", "slide"), own_("tap", "curl"),
              Ending(how: "swipe", style: "slide", file: "trial-rtl-own", title: "Own Hebrew", back: true)]
         }
     }
@@ -344,16 +348,21 @@ final class TrialUITests: XCTestCase {
     // MARK: #1670: a trackpad's two fingers
 
     func test1670() {
-        let load = ["Back", "a jump", "a swipe off a chapter's end"].map { Loading(how: "trackpad", start: $0, style: "slide", back: false) } + [Loading(how: "trackpad", start: "Back", style: "slide", back: true)]
+        let load = ["Back", "a jump", "a turn off a chapter's end"].map { Loading(how: "trackpad", start: $0, style: "slide", back: false) } + [Loading(how: "trackpad", start: "Back", style: "slide", back: true)]
         loadings("#1670", load + load, minutes: 50)
         endings("#1670", (0..<3).map { _ in Ending(how: "trackpad", style: "slide", file: own, title: ownTitle, back: false) }, minutes: 20)
-        run("#1670", ["slide", "curl", "slide", "curl"], minutes: 25) { n, style in
+        run("#1670", ["slide", "curl", "fade", "slide", "curl", "fade"], minutes: 35) { n, style in
             let way = "#1670 trackpad on a loaded page, \(style)"
-            guard !openMade(own, ownTitle, turnedOn(style)).isEmpty, let first = home(4, 20) else { return none("#1670", n, way, "not at its start") }
-            down(); var trail = [spot(first)], pages = [first.0]
-            for back in [false, false, false, true, true] { turn("trackpad", back: back); pause(3); _ = settled(30); let s = now(); trail.append("\(back ? "back" : "on") \(spot(s))"); pages.append(s?.0 ?? -1) }
-            let moved = pages[1] > pages[0] && pages[2] > pages[1] && pages[3] > pages[2] && pages[4] < pages[3] && pages[5] < pages[4]
-            count(way, moved ? "one page each way" : Set(pages).count == 1 ? "never moved" : "UNEVEN")
+            guard !openMade(own, ownTitle, turnedOn(style)).isEmpty, var last = home(4, 20) else { return none("#1670", n, way, "not at its start") }
+            down(); var trail = [spot(last)], results: Set<String> = []
+            for back in [false, false, false, true, true] {
+                turn("trackpad", back: back); pause(3); _ = settled(30)
+                guard let s = now() else { results.insert("NO WORDS"); trail.append("no words"); continue }
+                let gap = back ? last.0 - s.1 : s.0 - last.1
+                let what = s.0 == last.0 ? "never moved" : (-3...12).contains(gap) ? "one page each" : "NOT ONE PAGE"
+                results.insert(what); trail.append("\(back ? "back" : "on") \(spot(s)) \(what)"); last = s
+            }
+            count(way, results.sorted().joined(separator: " and "))
             say("#1670 \(n) \(way): \(trail.joined(separator: " > "))")
         }
     }
@@ -380,23 +389,24 @@ final class TrialUITests: XCTestCase {
             var trail: [String] = [], lost = 0, turned = false
             for _ in 0..<4 {
                 let was = now(); pull(go.2, back: go.3)
-                if go.1 > 0 { pause(go.1); if let was, let after = now(), after.0 != was.0 { turned = true } }
+                pause(go.1); let after = go.4 && go.1 == 0 ? nil : now()
+                if let was, let after, after.0 != was.0 { turned = true }
                 if go.4 { flip(); pause(4); _ = settled(40) }
-                if savedWords != words { lost += 1 }
+                if savedWords != words || (!go.4 && saved != kept) { lost += 1 }
                 trail.append("\(spot(now())) saved \(saved) [\(brief(savedWords))]")
             }
             if side { flip(); pause(4); _ = settled(40) }
-            // A real swipe afterwards still counts as his.
-            let before = now(); swipe(); pause(2); _ = settled(40)
-            let next = now(), counted = savedWords != words
-            swipe(back: true); pause(2); _ = settled(40)
             let last = now()
             leave(); _ = reopenMade(turnedOn("curl")); let back = now()
-            let ok = last.flatMap { l in back.map { holds($0, l.0, 3) } } ?? false
+            let ok = back.map { holds($0, his.0, 3) } ?? false
+            // A real swipe afterwards still counts as his.
+            pull(go.2, back: go.3); pause(3)
+            let before = now(), beforeWords = savedWords; swipe(); pause(2); _ = settled(40)
+            let next = now(), counted = savedWords != beforeWords
             count(way, turned ? "THE DRAG TURNED A PAGE" : "saved words \(lost == 0 ? "kept" : "CHANGED")")
             count(way + ", then a real swipe", next.flatMap { a in before.map { a.0 > $0.0 } } ?? false ? (counted ? "saved" : "NOT SAVED") : "TURNED NO PAGE")
             count(way + ", reopened", ok ? "on his page" : "ELSEWHERE")
-            say("#1698 \(n) \(way): saved words changed after \(lost) of 4, a drag turned a page \(turned); on \(spot(his)) saved \(kept) [\(brief(words))]; \(trail.joined(separator: " > ")); a swipe to \(spot(next)), back to \(spot(last)); reopened on \(spot(back))")
+            say("#1698 \(n) \(way): saved words changed after \(lost) of 4, a drag turned a page \(turned); on \(spot(his)) saved \(kept) [\(brief(words))]; \(trail.joined(separator: " > ")); left on \(spot(last)), reopened on \(spot(back)); then a swipe to \(spot(next))")
         }
     }
     func test1698() { springs() }
@@ -416,21 +426,25 @@ final class TrialUITests: XCTestCase {
                    "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"])
             guard !settled().isEmpty else { return none("#1682", n, way, "not opened") }
             pause(early ? 0 : 5)
+            let began = shown, narrow = app.frame.width
             for (what, to) in [("unfolded", OuroDuoHinge.Posture.open), ("folded again", .closed)] {
                 let was = el("reader.anchorCheck").label
                 fold(to)
-                guard wait(40, { let c = el("reader.anchorCheck").label; return c != was && c.hasPrefix("anchor-") }) else { count("\(way), \(what)", "NO VERDICT"); say("#1682 \(n) \(way), \(what): NO VERDICT, \(el("reader.anchorCheck").label)"); continue }
-                let first = el("reader.anchorCheck").label
-                pause(5); let shownWords = settled(40), last = el("reader.anchorCheck").label, detail = probe("reader.anchorCheck")
+                let label = "\(way), \(what)"
+                guard wait(40, { let c = el("reader.anchorCheck").label; return c != was && c.hasPrefix("anchor-") }) else { count(label, "NO VERDICT"); say("#1682 \(n) \(label): NO VERDICT, \(el("reader.anchorCheck").label)"); continue }
+                // The page itself is read beside the app's first word on it, and again once all is still.
+                let first = el("reader.anchorCheck").label, early = command("words")
+                pause(5); _ = settled(40)
+                let last = el("reader.anchorCheck").label, detail = probe("reader.anchorCheck"), late = command("words"), wide = app.frame.width
+                guard to == .closed || wide > narrow + 50 else { count(label, "NOT UNFOLDED"); say("#1682 \(n) \(label): NOT UNFOLDED, \(narrow) to \(wide)"); continue }
                 let his = detail.split(separator: "[", maxSplits: 1).dropFirst().first.map { String($0.prefix { $0 != "]" }) } ?? ""
-                // The first and last words of the app's 40 letters may be cut.
-                let key = plain(his.split(whereSeparator: \.isWhitespace).dropFirst().dropLast().joined(separator: " "))
-                let there = key.count >= 8 ? plain(shownWords).contains(key) : nil
-                let lost = first.hasPrefix("anchor-lost") || last.hasPrefix("anchor-lost")
-                let verdict = there == nil ? "NOT JUDGED" : lost ? (there! ? "SAID LOST, WORDS ON SCREEN" : "SAID LOST, WORDS GONE") : (there! ? "said visible, words on screen" : "SAID VISIBLE, WORDS NOT SEEN")
-                count("\(way), \(what)", verdict)
-                if verdict != "said visible, words on screen" { shot("1682-\(n)-\(to == .open ? "open" : "shut")") }
-                say("#1682 \(n) \(way), \(what): \(verdict); \(first) then \(last); his [\(his)]; on screen [\(brief(shownWords))] \(shown)")
+                // The app's 40 letters may be cut at the end, and his first words are what the page has to hold.
+                let key = plain(his.split(whereSeparator: \.isWhitespace).dropLast().prefix(4).joined(separator: " "))
+                let on = { (page: String) in key.count < 8 || self.plain(page).count < 20 ? "not judged" : self.plain(page).contains(key) ? "on the screen" : "NOT ON THE SCREEN" }
+                let kind = { (c: String) in String(c.split(separator: " ").first ?? "") }
+                count(label, "said \(kind(first))\(kind(last) == kind(first) ? "" : " then \(kind(last))"), his words \(on(late))")
+                if kind(first) != "anchor-visible" || kind(last) != "anchor-visible" || on(late) != "on the screen" { shot("1682-\(n)-\(to == .open ? "open" : "shut")") }
+                say("#1682 \(n) \(label): \(first), his words \(on(early)); then \(last), his words \(on(late)); his [\(his)]; page [\(brief(late))]; from \(began) to \(shown)")
             }
         }
     }

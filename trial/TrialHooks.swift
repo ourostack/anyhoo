@@ -91,6 +91,7 @@ import WebKit
                     case let word where word.hasPrefix("side "): answer = await side(String(word.dropFirst(5)))
                     case let word where word.hasPrefix("seq "): answer = sequence(String(word.dropFirst(4)))
                     case "seen": answer = await seen()
+                    case "words": answer = await wordsShown()
                     case "loc": answer = where_()
                     case let word where word.hasPrefix("refuse "): answer = refuse(String(word.dropFirst(7)))
                     case let word where word.hasPrefix("text "): answer = await heading(String(word.dropFirst(5)))
@@ -300,6 +301,12 @@ import WebKit
     private static func stale() async -> String {
         guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
         return await js(web, "(()=>{window.webkit.messageHandlers.progressionChanged.postMessage({first:0,last:0.05});return 'told the start, page at '+Math.round(window.scrollY)})()")
+    }
+    /// The words drawn on the screen, read from the page itself, for a book without numbers.
+    private static func wordsShown() async -> String {
+        guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
+        let h = Int(web.bounds.height)
+        return await js(web, "(()=>{const h=\(h),out=[],w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let t;while(t=w.nextNode()){if(!t.data.trim())continue;const a=document.createRange();a.selectNodeContents(t);if(![...a.getClientRects()].some(q=>q.bottom>0&&q.top<h&&q.right>0&&q.left<innerWidth))continue;for(const m of t.data.matchAll(/\\S+/g)){const r=document.createRange();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);const q=r.getClientRects()[0];if(q&&q.bottom>0&&q.top<h&&q.right>0&&q.left<innerWidth)out.push(m[0])}}return out.join(' ')||'none'})()")
     }
     private static func tops() async -> String {
         guard let web = alive.allObjects.first(where: onScreen) else { return "none" }
