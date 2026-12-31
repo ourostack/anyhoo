@@ -2121,7 +2121,7 @@ final class DriftingPage: ReaderPage {
         if then != .neverNamed, then != .readsOnFromAJump { await f.model.locationDidChange(last) }
         if then == .tapsMeanwhile { f.model.noteInteraction() }
         if then == .springsBackOnceSaved {
-            f.app.library.recordPlace(bookID: ReaderSyncTests.frankenstein.fastHash, locatorJSON: try #require(try last.jsonString()),
+            f.app.library.recordPlace(bookID: ReaderSyncTests.frankenstein.fastHash, locatorJSON: try last.jsonString(),
                                       totalProgression: 0.3, progression: 0.9, at: Date())
         }
         try await Task.sleep(for: .milliseconds(500))
