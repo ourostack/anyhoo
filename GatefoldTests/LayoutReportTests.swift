@@ -2064,7 +2064,7 @@ final class DriftingPage: ReaderPage {
     }
 
     enum AfterASwipeBack: String, CaseIterable {
-        case readsOn, namedUnderHisHand, neverNamed, laidOutInParts, closes, swipesOnAgain, tapsMeanwhile, springsBackAsItGrows, leavesTheAppAndReturns, readsOnFromAJump
+        case readsOn, namedUnderHisHand, neverNamed, laidOutInParts, closes, swipesOnAgain, tapsMeanwhile, springsBackOnceItGrew, springsBackAsItGrows, leavesTheAppAndReturns, leavesTheAppForLong, readsOnFromAJump
     }
 
     /// Readium names a chapter slow to load at its start, then takes the page to its end, where a swipe back always lands. His
@@ -2110,25 +2110,43 @@ final class DriftingPage: ReaderPage {
             try #require(isSaved(target) && f.model.showJumpBack && f.model.turnsSinceJump == 0, "setup: the jump left no way back")
         }
         let mark = swipes()
-        let length = then == .laidOutInParts || then == .springsBackAsItGrows ? 2700.0 : 9000
+        let length = [.laidOutInParts, .springsBackOnceItGrew, .springsBackAsItGrows].contains(then) ? 2700.0 : 9000
         f.page.underHisHand = then == .namedUnderHisHand
         await f.model.locationDidChange(try shows(0, of: length, in: 10, "words at the start of the chapter before"))
         f.page.underHisHand = false
         f.model.dragRested(.turned, since: mark, length: length)
         try await Task.sleep(for: .milliseconds(300))
-        let last = try shows(8100, in: 10, "words on the last page of the chapter before")
-        if then != .neverNamed { await f.model.locationDidChange(last) }
+        var last = then == .springsBackAsItGrows ? try shows(1800, of: 2700, in: 10, "words on the last page laid out")
+            : try shows(8100, in: 10, "words on the last page of the chapter before")
+        if then != .neverNamed, then != .readsOnFromAJump { await f.model.locationDidChange(last) }
         if then == .tapsMeanwhile { f.model.noteInteraction() }
         try await Task.sleep(for: .milliseconds(500))
         if then == .closes { f.model.close() }
-        if then == .leavesTheAppAndReturns {
+        var written = 0
+        if then == .leavesTheAppAndReturns || then == .leavesTheAppForLong {
             _ = f.model.owedPlaceOnLeaving()
             #expect(isSaved(last), "saved at \(saved()?.locations.progression ?? -1) as he left the app")
+            if then == .leavesTheAppForLong { f.model.awayTime = 0 }
+            f.app.library.onPlaceRecorded = { _ in written += 1 }
         }
-        if then == .springsBackAsItGrows {
+        if then == .springsBackOnceItGrew {
             let again = swipes()
             f.model.dragsSprangBack(since: again)
             f.model.dragRested(.sprangBack, since: again, length: 9000)
+        }
+        if then == .springsBackAsItGrows {
+            final class Web {}
+            let web = Web()
+            func stand(_ x: CGFloat, of length: CGFloat) -> ReaderHostController.PageStand {
+                .init(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, x, 0, length, 900])
+            }
+            let again = swipes()
+            var judge = ReaderHostController.DragJudge(rest: stand(1800, of: 2700))
+            judge.look(at: stand(1750, of: 2700), hand: .moving, drags: 1)
+            for _ in 0..<2 { judge.look(at: stand(1800, of: 9000), hand: .off, drags: 1) }
+            // Readium stops taking the page to the chapter's end once he touches it.
+            last = try shows(1800, in: 10, "words on the last page laid out")
+            ReaderHostController.dragCameToRest(judge, at: stand(1800, of: 9000), rest: stand(1800, of: 2700), since: again, in: f.model)
         }
         if then == .swipesOnAgain {
             _ = swipes()
@@ -2138,8 +2156,13 @@ final class DriftingPage: ReaderPage {
         for _ in 0..<400 where !isSaved(expected) { try await Task.sleep(for: .milliseconds(25)) }
         #expect(isSaved(expected), "saved at \(saved()?.locations.progression ?? -1) of \(saved()?.href.string ?? "nothing")")
         if then == .leavesTheAppAndReturns {
-            for _ in 0..<240 where saved()?.text.highlight == nil { try await Task.sleep(for: .milliseconds(25)) }
+            for _ in 0..<240 where written == 0 { try await Task.sleep(for: .milliseconds(25)) }
             #expect(saved()?.text.highlight == "words on the last page of the chapter before", "his page was saved without its words")
+            #expect(written > 0, "the page written as he left was never saved again with its exact position")
+        }
+        if then == .leavesTheAppForLong {
+            try await Task.sleep(for: .seconds(6))
+            #expect(written == 0, "his page was written again when he came back, over what he read elsewhere")
         }
         if then == .readsOnFromAJump {
             #expect(f.model.turnsSinceJump == 1, "one swipe counted as \(f.model.turnsSinceJump) towards hiding Back")

@@ -3154,6 +3154,7 @@ final class ReaderModel {
         }
         swipeUnkept = nil
         turnUnkept = nil
+        savedInHaste = swipe.place
         // A swipe back to the page saved beside his pick writes nothing below, and still leaves the pick.
         if swipe.move == moves { leavePicked() }
         let place = anchorLocator.flatMap { Self.samePage($0, swipe.place) && $0.text.highlight != nil ? $0 : nil } ?? swipe.place
@@ -3166,6 +3167,9 @@ final class ReaderModel {
         guard let json = try? place.jsonString() else { return }
         writeAtOnce(place, json, as: "his swipe or turn, on leaving")
     }
+
+    /// The page `keepSwipeNow` wrote, perhaps without its words and always without its exact position.
+    @ObservationIgnored private var savedInHaste: Locator?
 
     /// The page of his last swipe not yet written, or of a turn whose write a jump since has ended.
     private var moveUnkept: (place: Locator, move: Int)? {
@@ -4656,7 +4660,8 @@ final class ReaderModel {
     /// The page his hand left, until `dragRested` has saved it. A drag begun meanwhile that springs back leaves it his.
     @ObservationIgnored private var pageHisHandLeft: PageHisHandLeft?
     private struct PageHisHandLeft {
-        let end: DragEnd, mark: DragMark, report: Int, restedAt: Date, length: Double
+        let end: DragEnd, mark: DragMark, report: Int, restedAt: Date
+        var length: Double
         var taken: Locator?
         var drags: Int, touches: Int
         /// His only if it is in a chapter before the one he had.
@@ -4669,16 +4674,19 @@ final class ReaderModel {
     /// A swipe back into the chapter before is watched whatever was named: Readium first names a slow one at its start, then takes
     /// him to its end, with his touch spent on the start (gatefold#128). `grewMeanwhile`: that chapter was still being laid out.
     func dragRested(_ end: DragEnd, since mark: DragMark, length: Double, grewMeanwhile: Bool = false) {
+        // A page the layout moved in the same chapter is nobody's, unless he had just swiped back to it.
+        if end == .sprangBack, grewMeanwhile, pageHisHandLeft?.drags != mark.drags { return }
         let before = pageHisHandLeft, named = namedUnderHisHand
         pageHisHandLeft = nil
         namedUnderHisHand = nil
         let taken = named?.his.flatMap { $0.report > mark.report ? $0.place : nil }
         if end == .sprangBack, var before, before.drags == mark.drags {
-            // One he swiped back to is told by its place at the chapter's end, however long that has grown.
+            // One he swiped back to is the page on screen as his hand leaves it again, however long its chapter has grown.
             let isSwipedBackTo = before.end == .turned && before.mark.reported.map { from in
                 (wholePageOnScreen() ?? page?.currentLocation).map { isEarlierChapter($0, than: from) } == true
             } == true
             if abs(before.length - length) < 1 || isSwipedBackTo {
+                before.length = length
                 (before.drags, before.touches) = (drags, touchesMade)
                 before.taken = taken ?? before.taken
                 return keepPageHisHandLeft(before)
@@ -4696,19 +4704,32 @@ final class ReaderModel {
                                             drags: drags, touches: touchesMade))
     }
 
+    /// Longer than this between two looks of that watch, iOS had Gatefold suspended: he may have read on elsewhere since.
+    @ObservationIgnored var awayTime: TimeInterval = 10
+
     private func keepPageHisHandLeft(_ left: PageHisHandLeft) {
         pageHisHandLeft = left
         let mark = left.mark
         Task { [weak self] in
+            var lookedAt = Date()
             // The screen can't be read until a chapter just loaded has its length.
             for look in 0..<50 {
                 if look > 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == left.drags,
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
+                let wasAway = Date().timeIntervalSince(lookedAt) > self.awayTime
+                lookedAt = Date()
                 guard let now = self.wholePageOnScreen(), let screen = self.page?.screenNow() else { continue }
+                // Written as he left, and never again with the date he came back.
+                if wasAway, self.keptPlace.map({ Self.samePage($0, now) }) == true {
+                    self.pageHisHandLeft = nil
+                    if self.swipeUnkept?.report == left.report { self.swipeUnkept = nil }
+                    return
+                }
                 let isBack = left.end == .turned && mark.reported.map { self.isEarlierChapter(now, than: $0) } == true
-                // Written without words as he left the app and came back, it is still to be saved with them.
-                let isTaken = (isBack ? self.keptPlace.flatMap { $0.text.highlight == nil ? nil : $0 } : left.taken).map { Self.samePage($0, now) } == true
+                // Written in haste as he left the app and came back, it is still to be saved with its words and exact position.
+                let isTaken = (isBack ? self.keptPlace : left.taken).map { Self.samePage($0, now) } == true
+                    && !(isBack && self.savedInHaste.map { Self.samePage($0, now) } == true)
                 // A swipe back ends on the chapter's last page, however long the chapter has grown.
                 let isHis = !isTaken && (isBack || !left.onlyIfBack) && (abs(screen.scrollWidth - left.length) < 1
                     || (isBack && abs(screen.scrollLeft) + screen.viewportWidth >= screen.scrollWidth - 1))
@@ -4724,6 +4745,7 @@ final class ReaderModel {
                     return
                 }
                 self.pageHisHandLeft = nil
+                self.savedInHaste = nil
                 self.pagesHisHandLeft += 1
                 // A touch or a drag made since the page came to rest is his next swipe's.
                 var touches = left.touches

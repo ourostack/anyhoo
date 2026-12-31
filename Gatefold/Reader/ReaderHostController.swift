@@ -4609,14 +4609,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
     private func dragCameToRest(_ watched: WatchedDrag, at stand: PageStand, in model: ReaderModel) {
-        let end = watched.judge.end(at: stand)
-        readerLog.notice("touch: a drag last seen \(Int(watched.dragged), privacy: .public) pt from where the page had rested \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
-        Self.takeBackADragThatSprangBack(watched.judge, at: stand, rest: watched.rest, since: watched.mark, in: model)
-        if let end {
-            model.dragRested(end, since: watched.mark, length: stand.length)
-        } else if stand.web != watched.rest.web {
-            model.dragRested(.turned, since: watched.mark, length: stand.length, grewMeanwhile: true)
-        }
+        readerLog.notice("touch: a drag last seen \(Int(watched.dragged), privacy: .public) pt from where the page had rested")
+        Self.dragCameToRest(watched.judge, at: stand, rest: watched.rest, since: watched.mark, in: model)
+    }
+    static func dragCameToRest(_ judge: DragJudge, at stand: PageStand, rest: PageStand, since mark: ReaderModel.DragMark, in model: ReaderModel) {
+        let end = judge.end(at: stand)
+        readerLog.notice("touch: the drag \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
+        takeBackADragThatSprangBack(judge, at: stand, rest: rest, since: mark, in: model)
+        model.dragRested(end ?? (stand.web == rest.web ? .sprangBack : .turned), since: mark, length: stand.length, grewMeanwhile: end == nil)
     }
 
     /// Readium names a page before the watch above has seen the page rest twice: a drag that has sprung back by now is taken
