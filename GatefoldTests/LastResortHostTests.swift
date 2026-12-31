@@ -26,8 +26,10 @@ import WebKit
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
     /// `reopening`: the library of an earlier rig of this name, for its book opened again. `savedAt`: his kept place in
-    /// the book, which it opens at. `beforeLoad` is run once the host is made, before its page loads. `open` opens it.
+    /// the book, which it opens at. `beforeReader` is run just before the reader is made, and `beforeLoad` once its host
+    /// is, before its page loads. `open` opens it.
     static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil, savedAt: Locator? = nil,
+                    beforeReader: @MainActor () async -> Void = {},
                     beforeLoad: (ReaderHostController) -> Void = { _ in },
                     open: @escaping @MainActor (ReaderModel) async -> Void = { await $0.load() }) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
@@ -49,6 +51,7 @@ import WebKit
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
+        await beforeReader()
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
         beforeLoad(host)
