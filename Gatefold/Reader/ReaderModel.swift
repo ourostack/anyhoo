@@ -3943,8 +3943,10 @@ final class ReaderModel {
                 var movesRead: Int
                 repeat {
                     // So is a jump of his the restore gave way to: until it is back, Readium still names the page he is
-                    // leaving (anyhoo#1476). One he left on its way has its target owed already, and that is written.
-                    while self.hisJumpIsOut, self.owedJumpTarget?.1 != self.moves, self.placeOwed, !self.isClosed,
+                    // leaving (anyhoo#1476). One he left the app on has its target owed already, and that is written; to another
+                    // chapter, only once it is back, or the write would pass for its landing (anyhoo#1504).
+                    while self.hisJumpIsOut, self.owedJumpTarget?.1 != self.moves || (self.hisJumpGoesToAnotherChapter && !self.touchedSinceLocation),
+                          self.placeOwed, !self.isClosed,
                           self.keeper.reflowing == nil { try? await Task.sleep(for: .milliseconds(100)) }
                     guard self.placeOwed, !self.isClosed, self.keeper.reflowing == nil else { return }
                     movesRead = self.moves
@@ -4955,8 +4957,7 @@ final class ReaderModel {
         let swipePastVeil = landing && touchedSinceLocation && (strayJump.map { $0.jump >= landingStep } ?? false)
             && Self.pageMoved(reportedBefore, locator) && !isLandingsOwnPage(locator, after: reportedBefore)
         // While one hangs in another chapter, the layout's report of his own is no step of it: his words are looked for again.
-        if landing || fragmentJumpMove == moves, isTheLayoutsWithAJumpHung(locator),
-           isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn) || isLayoutAfterLostReflow(hisMove: hisMove, duringTurn: duringTurn) {
+        if landing || fragmentJumpMove == moves, !hisMove, !duringTurn, !leaving, hisWordsStandAsAJumpHangs(locator) {
             recheckLanding(afterRestore: true, counts: landingCheckCounts)
             return
         }
@@ -5081,8 +5082,8 @@ final class ReaderModel {
                                             recheck: !touchedAtReport)
             } else {
                 readerLog.notice("location after reflow; anchor kept (reported \(Self.placeTag(locator), privacy: .public))")
-                let lostAsAJumpHangs = isTheLayoutsWithAJumpHung(locator) && isLayoutAfterLostReflow(hisMove: hisMove, duringTurn: duringTurn)
-                recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn) || lostAsAJumpHangs, counts: landingCheckCounts)
+                let asAJumpHangs = !hisMove && !duringTurn && hisWordsStandAsAJumpHangs(locator)
+                recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn) || asAJumpHangs, counts: landingCheckCounts)
             }
         } else if !readerMoved, keeper.anchor != nil {
             let afterRestore = isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn)
@@ -5097,6 +5098,7 @@ final class ReaderModel {
             // way a restore places them (gatefold#1079).
             let afterLostReflow = !afterRestore && isLayoutAfterLostReflow(hisMove: hisMove, duringTurn: duringTurn)
             let relaid = !afterRestore && !afterLostReflow && laidOutSinceWordsRead
+            let asAJumpHangs = !afterRestore && !afterLostReflow && !relaid && !hisMove && !duringTurn && hisWordsStandAsAJumpHangs(locator)
             if afterRestore {
                 readerLog.notice("location without a move, after a restore put his words on screen; anchor kept, his words looked for again (reported \(Self.placeTag(locator), privacy: .public))")
             } else if afterLostReflow {
@@ -5108,6 +5110,8 @@ final class ReaderModel {
                     wordsInNewLayout = words.copy(locations: { $0.progression = at; $0.position = nil })
                 }
                 readerLog.notice("location without a move, the page laid out again since his words were read; anchor kept, his words put back (reported \(Self.placeTag(locator), privacy: .public))")
+            } else if asAJumpHangs {
+                readerLog.notice("location without a move, as his jump hangs; anchor kept, his words put back (reported \(Self.placeTag(locator), privacy: .public))")
             } else if keeper.reflowing == nil, !openSettling, let words = anchorLocator, Self.lies(words, before: locator) {
                 await captureAnchor()
                 let taken = anchorLocator.map { !Self.lies($0, before: locator) } == true
@@ -5115,7 +5119,7 @@ final class ReaderModel {
             } else {
                 readerLog.notice("location without a move; anchor and place kept, anchor at \(self.anchorLocator.map(Self.placeTag) ?? "none", privacy: .public) (reported \(Self.placeTag(locator), privacy: .public))")
             }
-            recheckLanding(afterRestore: afterRestore || afterLostReflow || relaid, counts: landingCheckCounts)
+            recheckLanding(afterRestore: afterRestore || afterLostReflow || relaid || asAJumpHangs, counts: landingCheckCounts)
         } else {
             let held = keeper.anchor, heldLocator = anchorLocator
             let dragsBefore = drags
@@ -6221,6 +6225,11 @@ final class ReaderModel {
         }
         touchedBeforeJump = nil
         swipeReportedInJump = nil
+        // One to another chapter is taken to hang only at a layout change. With that over, reports are the layout's again.
+        if hisJumpGoesToAnotherChapter, keeper.reflowing == nil {
+            aHungJumpOwesNothing()
+            jump.reflowEnded = true
+        }
         hisWordsStand(after: jump)
         Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() }
     }
@@ -6278,6 +6287,19 @@ final class ReaderModel {
     private func aHungJumpsChapterIsNamed(_ l: Locator) {
         guard let jump = hisNewestJump, jump.hangs, isInAHungJumpsChapter(l) else { return }
         hangsNoLonger(jump)
+    }
+
+    private var hisJumpGoesToAnotherChapter: Bool {
+        guard let from = hisNewestJump?.from, let toward = hisNewestJump?.toward else { return false }
+        return !ContentsIndex.sameResource(from, toward)
+    }
+
+    /// `l` is the layout's, with a jump to another chapter hung, and the words kept are those of the page he is on: they are
+    /// put back, however the last layout change ended, and the layout's page never takes their place (anyhoo#1504). Not with
+    /// a page of his whose words are still to be read.
+    private func hisWordsStandAsAJumpHangs(_ l: Locator) -> Bool {
+        guard isTheLayoutsWithAJumpHung(l), let jump = hisNewestJump, keeper.anchor?.text != nil, !touchedSinceLocation else { return false }
+        return !leftAPageUnread(jump) && anchorSwipes >= swipesReported && !(draggedSinceReflow && dragMovesThePage)
     }
 
     /// A jump to another chapter hangs, so it leaves nothing: once a layout change is over, a report of the chapter he is
@@ -6563,6 +6585,12 @@ final class ReaderModel {
         // Not once he touches that page: a swipe on it, the jump never arrived, is his page, with its words.
         if !touchedSinceLocation, isOfAFileHisJumpLeftUnderAReflow(anchorLoc) {
             readerLog.notice("anchor: the page is still one his jump left (\(Self.placeTag(anchorLoc), privacy: .public)); its words not taken")
+            return nil
+        }
+        // Kept at once, a page's place can still be waiting for its words (`keepTheWordsAHungJumpLeft`), and they are taken.
+        if hisWordsStandAsAJumpHangs(anchorLoc), let kept = keeper.anchor, anchorLocator?.href.string == kept.href,
+           anchorLocator?.locations.progression == kept.progression {
+            readerLog.notice("anchor: his jump hangs, and the page is the layout's (\(Self.placeTag(anchorLoc), privacy: .public)); his words stand")
             return nil
         }
         if await readOffThePlaceTheGuardHolds(anchor) { return nil }

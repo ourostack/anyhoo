@@ -1582,6 +1582,120 @@ private final class HeldJumpPage: ReaderPage {
     }
     @MainActor private final class HeldBeats { var on = true }
 
+    enum WayToAnotherChapter: CaseIterable { case jump, link, entry, offer }
+    /// The layout names its page `off` from his, with the veil still up or after it let go, while a report still counts as
+    /// the restore's own (`atOnce`) or later.
+    struct LayoutsReport: Sendable { var off: Double, veilUp = false, atOnce = false }
+
+    /// The restore gave way under the veil, so none has put his words on screen since. Every page the layout then names
+    /// is its own: his words are put back, and nothing else becomes his (anyhoo#1504).
+    @Test(.timeLimit(.minutes(2)), arguments: WayToAnotherChapter.allCases, [
+        LayoutsReport(off: -0.01), LayoutsReport(off: 0.01), LayoutsReport(off: -0.01, atOnce: true), LayoutsReport(off: 0.01, atOnce: true),
+        LayoutsReport(off: 0.01, veilUp: true)
+    ])
+    func hisWordsComeBackWhenTheLayoutMovesOnceTheVeilHasLetGoOfAHungJump(_ way: WayToAnotherChapter, _ report: LayoutsReport) async throws {
+        let held = HeldBeats(), sync = StubSync()
+        let (model, page, _) = try await open(jumpBeat: { while held.on { try? await Task.sleep(for: .milliseconds(5)) }; await Task.yield() }, sync: sync)
+        defer { held.on = false; model.close() }
+        model.reflowReportWindow = report.atOnce ? 60 : 0
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        page.chapterInView = old.href.string
+        let jump: Task<Void, Never>
+        switch way {
+        case .offer:
+            jump = try await takeAnOfferInAnotherChapter(model, page, sync, exact: true, pastItsVeil: false).0
+        case .entry:
+            let (entry, _) = try await entry(model, page)
+            jump = Task { await model.go(to: entry) }
+        case .jump, .link:
+            let found = await ReaderSyncTests.locate(model.publication, 0.6)
+            let target = try #require(found)
+            jump = Task {
+                if way == .link {
+                    await model.follow(ReadiumShared.Link(href: target.href.string, mediaType: .xhtml))
+                } else {
+                    await model.go(to: target, rememberBack: true)
+                }
+            }
+        }
+        try await until { page.out == 1 }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == before, "setup: the jump is out, its veil still up")
+        beginReflow(model)
+        try #require(startRestore(model) == nil, "setup: the restore gives way to the jump")
+        let moved = old.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) + report.off) })
+        var looks = page.lookedForWords.count
+        if report.veilUp {
+            page.currentLocation = moved
+            await model.locationDidChange(moved)
+        }
+        held.on = false
+        try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+        try #require(page.lookedForWords.dropFirst(looks).contains(words), "his words weren't looked for as the veil let go")
+        try await Task.sleep(for: .milliseconds(100))
+        if !report.veilUp {
+            looks = page.lookedForWords.count
+            page.currentLocation = moved
+            await model.locationDidChange(moved)
+            try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+            #expect(page.lookedForWords.dropFirst(looks).contains(words), "the layout moved once more and his words weren't looked for")
+        }
+        await model.captureAnchor()
+        #expect(model.keeper.anchor == words, "the layout's page took his words")
+        beginReflow(model)
+        #expect(startRestore(model) == words, "the next layout change didn't put his words back")
+        page.landsAtOnce = true
+        page.refuse()
+        await jump.value
+    }
+
+    /// He leaves the app with the veil still up, comes back and turns the iPad. What he left owed waits for the jump: the veil
+    /// lets go with his page slow to answer, and the jump, hung, neither counts as landed nor costs him his words. Landing
+    /// late, it is his place (anyhoo#1504).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func leavingWithTheVeilUpNeverLandsAHungJump(slowToAnswer: Bool) async throws {
+        let held = HeldBeats()
+        let (model, page, app) = try await open(jumpBeat: { while held.on { try? await Task.sleep(for: .milliseconds(5)) }; await Task.yield() })
+        defer { held.on = false; page.answerWords(); model.close() }
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        let found = await ReaderSyncTests.locate(model.publication, 0.6)
+        let target = try #require(found)
+        page.chapterInView = old.href.string
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "setup: leaving owed no place"))
+        #expect(savedPlace(app)?.href == target.href, "leaving didn't write where he was going")
+        try #require(model.jumpsPastTheVeil == before, "setup: the veil is still up")
+        page.holdWords = slowToAnswer
+        beginReflow(model)
+        try #require(startRestore(model) == nil, "setup: the restore gives way to the jump")
+        page.currentLocation = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.01 })
+        // Time for what he left owed to be settled too soon.
+        try await Task.sleep(for: .milliseconds(300))
+        held.on = false
+        try await until { model.jumpsPastTheVeil == before + 1 }
+        page.answerWords()
+        await model.locationDidChange(try #require(page.currentLocation))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.keeper.anchor == words, "the layout's page took his words")
+        #expect(!model.placeOwed, "a jump that hangs still owes its place")
+        beginReflow(model)
+        #expect(startRestore(model) == words, "the next layout change didn't put his words back")
+        if model.keeper.reflowing != nil {
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
+        page.chapterInView = target.href.string
+        page.currentLocation = target
+        await model.locationDidChange(target)
+        page.land(naming: target)
+        await jump.value
+        try await until { model.keeper.anchor?.href == target.href.string }
+        beginReflow(model)
+        let next = startRestore(model)
+        #expect(next?.href == target.href.string && next?.progression == target.locations.progression, "the next layout change would undo the late jump")
+    }
+
     /// A Contents entry with a heading, or another device's place, hangs on its way to another chapter. After a layout change
     /// the layout moves the page once more: his words are looked for, as for any jump that hangs.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
@@ -1655,7 +1769,7 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// Another device's place, 0.6 into the book and so in another chapter, is offered and taken, and is past its veil.
-    private func takeAnOfferInAnotherChapter(_ model: ReaderModel, _ page: HeldJumpPage, _ sync: StubSync, exact: Bool) async throws -> (Task<Void, Never>, Locator) {
+    private func takeAnOfferInAnotherChapter(_ model: ReaderModel, _ page: HeldJumpPage, _ sync: StubSync, exact: Bool, pastItsVeil: Bool = true) async throws -> (Task<Void, Never>, Locator) {
         let old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
         let publication = try await ReaderSyncTests.publication()
         let mapping = await ReaderSyncTests.mapper(publication)
@@ -1669,8 +1783,9 @@ private final class HeldJumpPage: ReaderPage {
         await model.checkRemote()
         try #require(model.suggestion != nil, "setup: the other device's place is offered")
         let taking = Task { await model.acceptSuggestion() }
-        try await until { page.out == 1 && model.jumpsPastTheVeil == before + 1 }
-        try #require(page.out == 1 && model.jumpsPastTheVeil == before + 1, "setup: the landing is past its veil")
+        let veils = before + (pastItsVeil ? 1 : 0)
+        try await until { page.out == 1 && model.jumpsPastTheVeil == veils }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == veils, "setup: the landing is out, its veil \(pastItsVeil ? "past" : "up")")
         let target = try #require(page.sent.last)
         try #require(target.href != old.href && (target.locations.progression ?? 0) > 0, "setup: the offer is partway into another chapter")
         return (taking, target)
