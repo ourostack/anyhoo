@@ -565,7 +565,8 @@ import WebKit
     ///
     /// So a book that took the web view within 0.4 s of its being made shows its first page, in that web view, as soon as
     /// one that took it once its own page was up. Both are timed from the web view being made to the cover lifting: its
-    /// page process starts then, and no first page can come before it has.
+    /// page process starts then, and no first page can come before it has. Each early open is judged against the later
+    /// one made right after it, so a machine that changes speed isn't read as a fault.
     @Test(.timeLimit(.minutes(15)), .noPageCount) func aBookOpenedDuringTheWarmUpKeepsItsWebView() async throws {
         let opening = WebWarmup.bookIsOpening, observe = OwnLaunchWork.observe
         let piece = "web warm-up: web view", standIn = OwnLaunchWork.standIn[piece]
@@ -580,13 +581,9 @@ import WebKit
             var inAPage = false, pieces: [String] = [], warmUp: Task<Void, Never>?
             var takenAt: Duration?, shownAt: Duration?, watch: Task<Void, Never>?
         }
-        /// When each open showed its first page in the web view it took; nil for one that never did.
-        var shown: [Taken: [Duration?]] = [.duringTheWarmUp: [], .onceUp: []]
-        var tooLate: [Duration] = []
-        // Early again, up to 6 times, for one a busy machine opened later than that.
-        var left: [Taken] = [.duringTheWarmUp, .duringTheWarmUp, .onceUp, .onceUp], n = 0
-        while let taken = left.first {
-            left.removeFirst()
+        var n = 0
+        /// Opens a book, and says when it took the web view, and when its first page showed there; nil if it never did.
+        func open(_ taken: Taken) async throws -> (taken: Duration, shown: Duration?) {
             n += 1
             // Set first: none of an earlier warm-up's pieces may make or move the web view meanwhile.
             WebWarmup.bookIsOpening = true
@@ -654,25 +651,34 @@ import WebKit
             if taken == .duringTheWarmUp {
                 try #require(seen.inAPage, "premise: a book held the warm-up's web view in its page before the trip into the window")
                 #expect(!seen.pieces.contains { $0 == "web warm-up: window" || $0 == "web warm-up: out of the window" }, "the warm-up moved a web view a book had taken: \(seen.pieces)")
-                guard takenAt <= .milliseconds(400) else {
-                    tooLate.append(takenAt)
-                    try #require(tooLate.count <= 4, "premise: the machine opens a book within 0.4 s of the web view being made; it took \(tooLate)")
-                    left.insert(taken, at: 0)
-                    continue
-                }
             }
-            shown[taken]?.append(seen.shownAt)
+            return (takenAt, seen.shownAt)
         }
-        let early = try #require(shown[.duringTheWarmUp]), later = try #require(shown[.onceUp])
-        // A busy machine can hold any chapter until it gets a fresh page: the later ones too, then.
-        #expect(early.count { $0 == nil } <= later.count { $0 == nil }, "opened within 0.4 s, a first page never came in the web view the book took: \(early); opened later: \(later)")
-        let earlyTimes = early.compactMap(\.self), laterTimes = later.compactMap(\.self)
-        let soonest = try #require(earlyTimes.min(), "no book opened early showed its first page in the web view it took")
-        let laterSoonest = try #require(laterTimes.min(), "no book opened later showed its first page in the web view it took")
-        let slowest = try #require(earlyTimes.max()), laterSlowest = try #require(laterTimes.max())
-        // CI's own times for the same open differ by up to 1.6 s.
-        #expect(soonest < laterSoonest + .seconds(2), "opened within 0.4 s, first pages came \(early) after the web view was made; opened later, \(later)")
-        #expect(slowest < laterSlowest + .seconds(5), "opened within 0.4 s, one first page came far later than the others: \(early); opened later, \(later)")
+        var tooLate: [Duration] = []
+        /// Within 0.4 s: opened again when a busy machine was later than that.
+        func openEarly() async throws -> Duration? {
+            while true {
+                let book = try await open(.duringTheWarmUp)
+                if book.taken <= .milliseconds(400) { return book.shown }
+                tooLate.append(book.taken)
+                try #require(tooLate.count <= 4, "premise, too slow a machine to judge: a book opens within 0.4 s of the web view being made; it took \(tooLate)")
+            }
+        }
+        // Two pairs; two more if one of them isn't as it should be, since a slow spell can hold one open alone.
+        var judged = 0, behind = 0, times: [String] = []
+        while times.count < 2 || (times.count < 4 && (behind > 0 || judged < times.count)) {
+            let early = try await openEarly(), later = try await open(.onceUp).shown
+            times.append("\(early.map { "\($0)" } ?? "never") against \(later.map { "\($0)" } ?? "never")")
+            // Held until it got a fresh page, as the later one was too, it says only that the machine is busy.
+            if early == nil, later == nil { continue }
+            judged += 1
+            // CI's own times for the same open differ by up to 1.6 s.
+            if let early, early < (later ?? early) + .seconds(2) { continue }
+            behind += 1
+        }
+        print("WARMTAKEN pairs, opened within 0.4 s against once up: \(times); \(behind) of \(judged) behind")
+        try #require(judged >= 2, "premise, too slow a machine to judge: \(times)")
+        #expect(behind <= 1, "opened within 0.4 s, a book's first page came later in the web view it took than in one that was up: \(times)")
     }
 
     enum StallAsItOpens: CaseIterable {
