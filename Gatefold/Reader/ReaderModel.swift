@@ -5798,10 +5798,16 @@ final class ReaderModel {
         countTheHeldDrag()
         Task { [weak self] in await self?.locationDidChange(self?.page?.currentLocation ?? named) }
     }
-    /// The iPad turned before the drag came to rest, with no page turned.
-    func forgetPageNamedMidDrag() {
-        letGoOfThePageNamedMidDrag()
-        namedUnderHisHand = nil
+    /// The iPad turns, or he leaves, before a drag that turns no page has come to rest. True when the page named meanwhile is of
+    /// his swipe before it, not saved yet: he is back on that page (`swipeEndsNowAsHeTurns`).
+    func dragSprangBackAsHeTurns(since mark: DragMark, afterALayout: Bool) -> Bool {
+        let owes = holdsASwipe && mark.owesASwipe && moves == mark.move && reflowCount == mark.reflow && pageHisHandLeft?.held == nil
+        dragsSprangBack(since: mark, afterALayout: afterALayout)
+        if !owes {
+            letGoOfThePageNamedMidDrag()
+            namedUnderHisHand = nil
+        }
+        return owes
     }
 
     /// The page a drag has brought him to, named and not kept yet; nil when the drag has moved nothing.
@@ -5814,9 +5820,17 @@ final class ReaderModel {
         return place
     }
 
+    /// A page still sliding is brought to rest: while a chapter slides in, the screen can still show the one before it.
+    private func pageHisDragEndsOnNow() -> Locator? {
+        page?.comeToRestNow()
+        if let end = swipeEndsAsHeTurns, end.move == moves, end.reflow == reflowCount { return end.place }
+        return pageNamedMidDragNow()
+    }
+
     /// He leaves with a drag's page named and not kept: the page he leaves is his, as any swipe's not yet written is.
     private func takePageNamedMidDragAsHeLeaves() {
-        let place = pageNamedMidDragNow()
+        guard namedMidDrag != nil else { return }
+        let place = pageHisDragEndsOnNow()
         letGoOfThePageNamedMidDrag()
         if let place { swipeUnkept = (place, moves, locationReports) }
     }
@@ -5824,20 +5838,32 @@ final class ReaderModel {
     /// The app is in the background, where iOS may end it, and his finger is off the page: the page comes to rest now, and is his
     /// place if it is another than he set off from. Its words follow, as any swipe's do.
     func hisHandLeavesWithTheApp() {
-        guard !isClosed, !isWarming, keeper.reflowing == nil, namedMidDrag != nil, handWatchMove == moves else { return }
-        page?.comeToRestNow()
-        let place = pageNamedMidDragNow()
+        guard !isClosed, !isWarming, keeper.reflowing == nil else { return }
+        guard namedMidDrag != nil, handWatchMove == moves else { return keepSwipeSinceInactive() }
+        let place = pageHisDragEndsOnNow()
         letGoOfThePageNamedMidDrag()
         guard let place else {
             // A slide's drag that sprang back is taken back by the reader (`dragsSprangBack`).
             if pageTurn == .scroll { dragMovedNothing(named: nil) }
-            return
+            return keepSwipeSinceInactive()
         }
         namedUnderHisHand = nil
         countTheHeldDrag()
+        let from = lastReported
         swipeUnkept = (place, moves, locationReports)
         keepSwipeNow()
+        if pageTurn == .slide, let from, isEarlierChapter(place, than: from), let screen = page?.screenNow() {
+            // Readium still takes him to that chapter's end as more of it is laid out.
+            return keepPageHisHandLeft(PageHisHandLeft(end: .turned, mark: markBeforeADrag(), report: locationReports, restedAt: Date(),
+                                                       length: screen.scrollWidth, taken: nil, drags: drags, touches: touchesMade, held: place))
+        }
         Task { [weak self] in await self?.locationDidChange(place) }
+    }
+
+    /// The app went inactive before his swipe's page was known, so `owedPlaceOnLeaving` had nothing to write.
+    private func keepSwipeSinceInactive() {
+        guard !placeOwed, targetOnItsWay?.move != moves, moveUnkept.map({ $0.move == moves }) != false else { return }
+        keepSwipeNow()
     }
 
     /// In slide, the page rests again where it did at `mark`: the drags since moved nothing, so they and their touches are taken back.

@@ -4709,21 +4709,23 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
-        model.dragsSprangBack(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest))
-        model.forgetPageNamedMidDrag()
+        if model.dragSprangBackAsHeTurns(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest)) {
+            endTheSwipeAsHeTurns(on: start.web == stand.web ? .page(start.numbers[4]) : .otherChapter, at: stand, held: held)
+        }
         return held
     }
 
     /// He has let go of a swipe that turns the page, and it isn't saved: the page it is going to is put on the screen now, and its
     /// words read, before the new layout. One still sliding out of its chapter has no page here, only the one Readium named.
-    private func endTheSwipeAsHeTurns(on end: SwipeEnd, at stand: PageStand) {
+    /// `held`: his finger still has the page, on a drag that has turned none since that swipe.
+    private func endTheSwipeAsHeTurns(on end: SwipeEnd, at stand: PageStand, held: Bool = false) {
         guard let model = weakModel, model.holdsASwipe, pageShown, let web = Self.webViewOnScreen(in: navigator.view),
               ObjectIdentifier(web) == stand.web else { return }
         guard case .page(let x) = end else {
             model.swipeEndsNowAsHeTurns(inAnotherChapter: true)
             return
         }
-        web.scrollView.setContentOffset(CGPoint(x: x, y: stand.numbers[5]), animated: false)
+        if !held { web.scrollView.setContentOffset(CGPoint(x: x, y: stand.numbers[5]), animated: false) }
         guard let place = model.swipeEndsNowAsHeTurns() else { return }
         readWordsUnderTurn(on: place, in: web, model) { $0.takeSwipeWordsAsHeTurns($1) }
     }
@@ -4776,7 +4778,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return
         }
         guard let scroll = Self.webViewOnScreen(in: navigator.view)?.scrollView, scroll.isDecelerating else { return }
-        scroll.setContentOffset(scroll.contentOffset, animated: false)
+        // Stopped past the chapter's edge, it would stay there.
+        let inset = scroll.adjustedContentInset, at = scroll.contentOffset
+        func within(_ at: CGFloat, _ start: CGFloat, _ end: CGFloat) -> CGFloat { min(max(at, -start), max(-start, end)) }
+        scroll.setContentOffset(CGPoint(x: within(at.x, inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width),
+                                        y: within(at.y, inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)), animated: false)
     }
     var isUnderHisHand: Bool { leafUp != nil || hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)) }
     var isMovingUnderHisHand: Bool {
