@@ -1482,7 +1482,7 @@ import WebKit
         #expect(await Self.saves(words, model), "and the place saved")
     }
 
-    enum ShortScroll: String, CaseIterable { case asItUnfolds, onceUnfolded, byAnotherFinger, reportedTwice, liftingBetween }
+    enum ShortScroll: String, CaseIterable { case asItUnfolds, onceUnfolded, byAnotherFinger, reportedTwice, liftingBetween, namedAfterHeLifts }
 
     /// In Scroll his finger moves the page a line or a few, as the phone unfolds or after, and the layout takes it screens
     /// away. The page it brings isn't his (#1727, #1728).
@@ -1491,7 +1491,7 @@ import WebKit
         let rig = try await LastResortHostTests.rig("unfold-short-scroll-\(scrolls)", inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
-        model.reflowReportWindow = scrolls == .reportedTwice ? 60 : 0
+        model.reflowReportWindow = scrolls == .reportedTwice || scrolls == .namedAfterHeLifts ? 60 : 0
         let words = try await Self.halfWayDown(rig)
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
@@ -1512,7 +1512,7 @@ import WebKit
         switch scrolls {
         case .asItUnfolds: break
         case .onceUnfolded: host.fingerDragsForTest(down: -24)
-        case .byAnotherFinger, .reportedTwice, .liftingBetween:
+        case .byAnotherFinger, .reportedTwice, .liftingBetween, .namedAfterHeLifts:
             try await Task.sleep(for: .seconds(2))
             host.fingerDownForTest(tellsTheModel: true)
             host.fingerDragsForTest(down: -60)
@@ -1521,7 +1521,7 @@ import WebKit
         try Self.layoutMoves(host, down: -2 * (try Self.scrollView(host).bounds.height))
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
-        if scrolls == .reportedTwice || scrolls == .liftingBetween {
+        if [.reportedTwice, .liftingBetween, .namedAfterHeLifts].contains(scrolls) {
             for step in [-8, -20, -20] {
                 if scrolls == .liftingBetween {
                     host.fingerLiftsForTest()
@@ -1535,11 +1535,55 @@ import WebKit
         }
         try await Task.sleep(for: .seconds(1))
         #expect(Self.hisWords(model) == words, "the layout's page isn't his place")
+        if scrolls == .namedAfterHeLifts { host.fingerDragsForTest(down: -20) }
         host.fingerLiftsForTest()
+        if scrolls == .namedAfterHeLifts { try await Self.reports(rig) }
         let holds = await Self.waitFor(20) { await Self.showsDown(words, host) == true }
         #expect(holds, "his words are on the screen")
         #expect(Self.hisWords(model) == words, "and still his place")
         #expect(await Self.saves(words, model), "and the place saved")
+    }
+
+    /// In Scroll the layout takes the page away under a short scroll of his, and his words are put back once he lifts. A short
+    /// scroll he makes from them at once, before the look that put them back has ended, is his.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aShortScrollMadeAsHisWordsComeBackIsHis() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-scroll-as-back", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        model.reflowReportWindow = 0
+        let words = try await Self.halfWayDown(rig)
+        try await Self.unfoldAndSettle(rig)
+        try await Task.sleep(for: .seconds(2))
+        host.losesReportsForTest = true
+        defer { host.losesReportsForTest = false; host.beforeLateLookLooksForTest = nil; host.fingerLiftsForTest() }
+        host.fingerDownForTest(tellsTheModel: true)
+        host.fingerDragsForTest(down: -60)
+        try await Task.sleep(for: .milliseconds(300))
+        try Self.layoutMoves(host, down: -2 * (try Self.scrollView(host).bounds.height))
+        try await Task.sleep(for: .milliseconds(500))
+        try await Self.reports(rig)
+        try #require(Self.hisWords(model) == words, "setup: the layout's page isn't his place")
+        var scrolledTo: CGFloat?, asTheyCameBack = false
+        host.beforeLateLookLooksForTest = {
+            guard scrolledTo == nil, let scroll = try? Self.scrollView(host) else { return }
+            asTheyCameBack = model.hisWordsAreBeingPlaced
+            scrolledTo = scroll.contentOffset.y + 0.4 * scroll.bounds.height
+            host.fingerDownForTest(tellsTheModel: true)
+            host.fingerDragsForTest(down: 0.4 * scroll.bounds.height)
+            try? await Task.sleep(for: .milliseconds(300))
+            try? await Self.reports(rig)
+            host.fingerLiftsForTest()
+        }
+        host.fingerLiftsForTest()
+        let scrolled = await Self.waitFor(20) { scrolledTo != nil }
+        try #require(scrolled && asTheyCameBack, "setup: he scrolls while his words are being put back")
+        let taken = await Self.waitFor(20) { Self.hisWords(model).map { $0 != words } == true }
+        #expect(taken, "the words he scrolled to are his place")
+        try await Task.sleep(for: .seconds(2))
+        let now = try #require(Self.hisWords(model)), at = try Self.scrollView(host).contentOffset.y, his = try #require(scrolledTo)
+        #expect(abs(at - his) < 2, "the page stays where he scrolled it")
+        #expect(await Self.showsDown(now, host) == true, "its words are on the screen")
+        #expect(await Self.saves(now, model), "and are the place saved")
     }
 
     /// In Scroll he drags a screen on as the phone unfolds, and that page is saved. The layout then moves it part of a screen

@@ -4445,6 +4445,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         layoutBroughtThePage = false
     }
 
+    /// In Scroll his words are on the screen again, and no drag has begun since `mark`: a scroll from here is measured from here,
+    /// and not added to the one the layout took elsewhere. (A swipe of a whole page is his wherever it began.)
+    private func hisWordsAreBack(since mark: Int) {
+        guard layoutBroughtThePage, !pagesRunAcross, dragMark <= mark else { return }
+        hisPlaceStandsHere()
+    }
+
     func hisPlaceStandsHere() {
         for drag in hisDrags { measure(drag) }
         aPageOfHisIsNamed(on: pageAlong())
@@ -4683,6 +4690,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     hand = hand || self.hisHandCame(since: mark)
                     return stillWanted() && !hand && !Task.isCancelled
                 })
+            if landing.range?.contains(anchor) == true { hisWordsAreBack(since: mark) }
             if let picture, settlePicture === picture {
                 if stillWanted() { await releaseSettlePicture(current: stillWanted) } else { dropSettlePicture() }
             }
@@ -4692,6 +4700,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if hand || hisHandCame(since: mark), visible?.text == nil || visible?.contains(anchor) != true { return (visible ?? shown, true) }
         }
         guard stillWanted(), let shown = visible, shown.contains(anchor) else { return (visible, false) }
+        hisWordsAreBack(since: mark)
         // A fixed-layout page is a file of its own, drawn whole: read on the screen, its words are on it.
         guard !isFixedLayout else { return (visible, false) }
         // Judged on a scroll view as wide as the page: one still at a layout's width from before took his words' spread
