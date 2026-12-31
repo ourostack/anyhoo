@@ -37,7 +37,7 @@ jobs:
               sub(M,"                return await self.saveTheWords(of: now, left, length: screen.scrollWidth)\n","                return\n")
           if sys.argv[1]=='loose':
               sub(M,"await page?.seesItselfOnScreen() == true, isStillOwed()","isStillOwed()")
-              sub(M,"                && page?.screenNow().map { abs($0.scrollWidth - length) < 1 } != false\n","")
+              sub(M,"                && page?.screenAsItIs().map { abs($0.scrollWidth - length) < 1 } == true\n","")
           PY
           xcodebuild -downloadComponent MetalToolchain
           for _ in 1 2 3 4; do brew list xcodegen >/dev/null 2>&1 && break; brew install xcodegen || sleep 20; done; command -v xcodegen
