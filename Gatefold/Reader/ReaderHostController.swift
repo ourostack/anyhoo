@@ -669,12 +669,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var columns = 1
     var showsTwoPages: Bool { columns == 2 }
 
-    /// Where the book was opened; nil for one never opened before. His place until Readium first reports one.
-    private let openedAt: Locator?
-
     init(model: ReaderModel, publication: Publication, initialLocation: Locator?, preferences: EPUBPreferences) throws {
         self.weakModel = model
-        openedAt = initialLocation
         self.publication = publication
         self.preferences = preferences
         counterLimit = Self.countersInTests ?? LaunchOptions.counters ?? Self.counters
@@ -9291,18 +9287,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         Task { @MainActor [weak self] in
             guard let self else { return }
             // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's start.
-            // Until Readium first reports a place the book is still opening, and the load is its first chapter's, though
-            // no page is in view yet: his place is where the book was opened (gatefold#1733).
-            let opening = self.currentLocation == nil && self.frontPage == 0
-            var target = jumpTarget ?? self.currentLocation ?? (opening ? self.openedAt : nil)
-            if jumpTarget == nil, inView || opening, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
+            var target = jumpTarget ?? self.currentLocation
+            if jumpTarget == nil, inView, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
                let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
                 nonisolated(unsafe) let publication = self.publication
                 target = await publication.locate(link)
-            }
-            if target == nil, opening, let first = self.publication.readingOrder.first {
-                nonisolated(unsafe) let publication = self.publication
-                target = await publication.locate(first)
             }
             let wanted = { [weak self] in
                 guard let self else { return false }
@@ -9311,12 +9300,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return !self.closed && self.navigator === watched && stillHis()
                     && self.stallStandby?.id == id && !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true)
             }
-            guard let target else {
-                readerLog.error("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: there is no place to load")
-                jumpEnded()
-                return
-            }
-            guard !self.closed, self.navigator === watched, stillHis(),
+            guard let target, !self.closed, self.navigator === watched, stillHis(),
                   !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true) else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: it loaded, or he moved on, first")
                 jumpEnded()
