@@ -12,7 +12,8 @@ import UIKit
 /// foldable sent it. Never a title, author, file name, hash, link, email, error message or device model. Every copy of Gatefold sends the same client ID, so no report can be
 /// told apart by phone (App Privacy then has no Device ID, as for Drift Remote), and PostHog is told not to place the
 /// event by IP or build a profile.
-/// Off in DEBUG builds, UI tests and the fake Cloud; on in TestFlight and release builds.
+/// Off in DEBUG builds, UI tests, the fake Cloud and any build made without the publishing scripts; on in the builds
+/// they send to TestFlight and the App Store.
 final class GatefoldTelemetry: @unchecked Sendable {
     static let shared = GatefoldTelemetry()
     /// The one ID every copy sends as PostHog's `distinct_id`. It names the app, never a phone or a person.
@@ -77,10 +78,17 @@ final class GatefoldTelemetry: @unchecked Sendable {
         return nil
         #else
         if LaunchOptions.isUITest || LaunchOptions.fakeCloud { return nil }
-        guard let key = (bundle.object(forInfoDictionaryKey: "GatefoldPostHogKey") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
-        return Configuration(apiKey: key, captureURL: URL(string: "https://us.i.posthog.com/i/v0/e/")!)
+        return configuration(info: bundle.infoDictionary ?? [:])
         #endif
+    }
+
+    /// Nil unless the publishing scripts marked this build (GATEFOLD_PUBLISHED): a Release build made for a test
+    /// would report its launches as people's (#1703).
+    static func configuration(info: [String: Any]) -> Configuration? {
+        guard info["GatefoldPublished"] as? String == "YES",
+              let key = (info["GatefoldPostHogKey"] as? String)?
+              .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
+        return Configuration(apiKey: key, captureURL: URL(string: "https://us.i.posthog.com/i/v0/e/")!)
     }
 
     /// Sends a request with its own background time: a place sent as the app leaves reports from the

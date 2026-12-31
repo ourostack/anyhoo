@@ -45,6 +45,16 @@ struct GatefoldTelemetryTests {
         #expect(sent.count == 0)
     }
 
+    /// A Release build made for a test counted as people's launches (#1703).
+    @Test func onlyABuildMarkedAsPublishedReports() throws {
+        // This test's own app is built as any test's is, from project.yml with nothing added.
+        var info = try #require(Bundle.main.infoDictionary)
+        #expect(info["GatefoldPublished"] as? String == "NO")
+        #expect(GatefoldTelemetry.configuration(info: info) == nil)
+        info["GatefoldPublished"] = "YES"
+        #expect(GatefoldTelemetry.configuration(info: info) != nil)
+    }
+
     /// Every copy sends the same client ID, so no report can be told apart by phone, and App Privacy has no Device ID.
     @Test func everyCopySendsTheSameClientIDAndKeepsNoneOfItsOwn() throws {
         var ids: [String] = []

@@ -92,6 +92,8 @@ fi
 [[ -f "$ipa" ]] || fail "no IPA at $ipa"
 ipa_build="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract CFBundleVersion raw -o - - 2>/dev/null || true)"
 [[ "$ipa_build" == "$build" ]] || fail "the IPA is build ${ipa_build:-unknown}, project.yml says $build"
+ipa_published="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract GatefoldPublished raw -o - - 2>/dev/null || true)"
+[[ "$ipa_published" == YES ]] || fail "the IPA isn't marked as published (GATEFOLD_PUBLISHED), so its copies would report nothing"
 shasum -a 256 "$ipa" | tee "$out/Gatefold.ipa.sha256"
 
 # 4. Upload, unless App Store Connect already has this build or an earlier run uploaded it and it
