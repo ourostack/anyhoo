@@ -530,11 +530,12 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
-    nonisolated enum VerticalReport: String, CaseIterable { case none, beforeItsGoReturns, itsGoNeverReturns }
+    nonisolated enum VerticalReport: String, CaseIterable { case none, beforeItsGoReturns, itsGoNeverReturns, neverReturnsAndNotInTheText }
     /// In vertical text a link's spot is never measured: the page Readium names is kept, with its words, whether it is named
     /// with the link's go still out, or only once that is back. The page he left, laid out anew, is not.
     @Test(.timeLimit(.minutes(1)), arguments: VerticalReport.allCases) func aLinksPageInVerticalTextIsKeptAsReadiumNamesIt(_ report: VerticalReport) async throws {
-        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(inScroll: true, fragment: "chap04")
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(inScroll: true, fragment: report == .neverReturnsAndNotInTheText ? "nowhere-in-the-text" : "chap04")
+        let neverReturns = report == .itsGoNeverReturns || report == .neverReturnsAndNotInTheText
         defer { model.close() }
         page.element = -2
         let before = savedPlace(app)?.locations.progression
@@ -549,13 +550,13 @@ private final class HeldJumpPage: ReaderPage {
             page.currentLocation = heading
             await model.locationDidChange(heading)
         }
-        if report != .itsGoNeverReturns {
+        if !neverReturns {
             page.land(naming: heading)
             await jump.value
         }
         // Its go is given up on only at the veil's limit.
         for _ in 0..<600 where !(isSaved(heading, app) && model.keeper.anchor?.text != nil) { try await Task.sleep(for: .milliseconds(20)) }
-        if report == .itsGoNeverReturns {
+        if neverReturns {
             defer { page.land(naming: heading) }
             try #require(page.out == 1, "setup: the link's go is still out")
         }
@@ -674,6 +675,44 @@ private final class HeldJumpPage: ReaderPage {
         page.land(naming: heading)
         await jump.value
         #expect(isKept())
+    }
+
+    /// The link's go never returned and its page was kept; then it does, Readium still naming the page he left, and the page's
+    /// script saying nothing or answering for that page too. He stays on the link's page, and it stays saved.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinksKeptPageOutlivesItsLateGo(scriptLags: Bool) async throws {
+        let (model, page, app, jump, _, heading) = try await tapALinkAsTheLayoutChanges(jumpBeat: { try? await Task.sleep(for: .milliseconds(1)) })
+        defer { model.close() }
+        _ = startRestore(model)
+        show(heading, on: page)
+        try await until { isSaved(heading, app) }
+        try #require(isSaved(heading, app) && page.out == 1, "setup: the link's page is kept with its go still out")
+        if scriptLags { page.scriptLags = true } else { page.leftPageAnswers = true }
+        page.landUnnamed()
+        await jump.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(isSaved(heading, app), "the late go saved \(savedPlace(app)?.locations.progression ?? -1)")
+        #expect(isShown(heading, on: page), "the late go put him back on the page he left")
+    }
+
+    /// The link's spot is on the page he taps it on, and the link is refused: his place and his words stand.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRefusedLinkToASpotOnHisPageLeavesHisWords(hangsFirst: Bool) async throws {
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(movedBy: -0.01, jumpBeat: hangsFirst ? { try? await Task.sleep(for: .milliseconds(1)) } : nil)
+        defer { model.close() }
+        page.element = (left.locations.progression ?? 0) + 0.015
+        let saved = savedPlace(app)?.locations.progression, words = try #require(model.keeper.anchor)
+        if startRestore(model) != nil {
+            model.keeper.restoreDidComplete()
+            model.reflowDidFinish(visible: await page.visibleRange())
+        }
+        await model.locationDidChange(left)
+        try await until { page.spotReads > 0 }
+        try #require(page.spotReads > 0 && page.out == 1, "setup: the spot was looked for with the link still out")
+        try await Task.sleep(for: .milliseconds(500))
+        page.refuse()
+        await jump.value
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(savedPlace(app)?.locations.progression == saved, "a link that never went changed his saved place")
+        #expect(model.keeper.anchor == words, "a link that never went changed the words put back")
     }
 
     /// He taps the link just after a layout change, whose reports can still come: its page is saved with its words, which

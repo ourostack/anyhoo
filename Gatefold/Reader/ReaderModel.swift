@@ -2269,15 +2269,19 @@ final class ReaderModel {
     @ObservationIgnored private var hungLinkLooks: Int?
     private static let linksSpotLooks = 40
 
-    /// A link can have moved the page with its go still out, and that go may never return: with its spot on the screen, it is
-    /// back. Looked for once a page named meanwhile was turned away, or the link is found to hang, and again after each
-    /// layout change and each page named.
+    /// The move of a link taken as back with its go still out: that go, should it return, changes nothing once its page is kept.
+    @ObservationIgnored private var linkBackBeforeItsGo: Int?
+
+    /// A link that hangs can have moved the page all the same, its go never returning: with its spot on the screen, it is back.
+    /// Looked for as it is found to hang, and again after each layout change and each page named. Once a page named meanwhile
+    /// was turned away it is looked for before that too, only to learn whether the text is vertical: the link can still be refused.
     private func lookForAHungLinksPage() {
-        // No spot is found in vertical text: the page named before the link was found to hang is judged as one named since.
-        if linkInsideFile?.isInVerticalText == true, awaitedJump?.turnedOneAway == true, !touchedSinceLocation, !isClosed,
-           let here = page?.currentLocation, isAHungJumpLanding(here) {
-            Task { await locationDidChange(here) }
-            return
+        // No spot is found in vertical text: the page Readium has named since is the link's, as if it had been taken when named.
+        if let link = linkInsideFile, link.isInVerticalText, link.move == moves, awaitedJump?.turnedOneAway == true, newestMoveIsOpen,
+           let jump = hisNewestJump, jump.hangs, !jump.isBack, !hasMovedThePageByHand, !isClosed, keeper.reflowing == nil,
+           let here = page?.currentLocation, ContentsIndex.sameResource(here.href.string, link.href),
+           !(pagesLeft + [link.from, jump.askedOn].compactMap { $0 }).contains(where: { Self.samePage($0, here) }) {
+            return takeAHungLinkAsBack(jump.count, on: here)
         }
         func hung() -> HisJump? {
             guard let jump = hisNewestJump, jump.hangs || awaitedJump?.turnedOneAway == true, !jump.isBack, linkInsideFile?.move == moves, linkInsideFile?.fragment != nil,
@@ -2293,9 +2297,11 @@ final class ReaderModel {
             defer { hungLinkLooks = nil }
             while let jump = hung(), let looks = hungLinkLooks {
                 hungLinkLooks = looks + 1
-                if let found = await findLinksSpot(), hung()?.count == jump.count {
-                    guard let spot = found.spot else { return }
-                    if screenHolds(spot), !hasMovedThePageByHand { return takeAHungLinkAsBack(jump.count, on: spot) }
+                if let found = await findLinksSpot(), let now = hung(), now.count == jump.count {
+                    guard now.hangs, let spot = found.spot else { return }
+                    // On the page he tapped it on, the spot tells nothing: his words there stand.
+                    let isOnHisPage = (awaitedJump?.from ?? linkInsideFile?.from).map(screenHolds) == true
+                    if screenHolds(spot), !isOnHisPage, !hasMovedThePageByHand { return takeAHungLinkAsBack(jump.count, on: spot) }
                 }
                 if linkInsideFile?.isInVerticalText == true { return lookForAHungLinksPage() }
                 try? await Task.sleep(for: .milliseconds(looks < Self.linksSpotLooks ? 100 : 1000))
@@ -2306,11 +2312,13 @@ final class ReaderModel {
 
     private func takeAHungLinkAsBack(_ count: Int, on spot: Locator) {
         guard let link = linkInsideFile else { return }
-        readerLog.notice("link: its go hasn't returned, but its spot is on the screen (\(Self.placeTag(spot), privacy: .public)); it is back")
+        readerLog.notice("link: its go never returned, but its page is on the screen (\(Self.placeTag(spot), privacy: .public)); it is back")
         layoutOnly = false
         hisJumpIsBack(count, went: true, at: spot, fragment: link.fragment)
         linkInsideFile?.isBack = true
         awaitedJump?.isBack = true
+        // Vertical text can't tell its page from the one he left: a late go is still heard.
+        if !link.isInVerticalText { linkBackBeforeItsGo = link.move }
         Task { await keepPageOnceShown(move: link.move, href: link.href) }
     }
 
@@ -2487,7 +2495,9 @@ final class ReaderModel {
             // The jump's page on the screen before its veil lifts (gatefold#793's path). A screen that stands off Readium's
             // stale place is the jump's page: that is where it landed, and the place kept below (App run 47455350788:
             // the page at h-11 @0.41855, Readium still at the file's start, and the file's start was written as his place).
-            if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump) {
+            if self.linkBackBeforeItsGo == movesAtStart, self.moves == movesAtStart, self.recordedMoves == self.moves, self.linkInsideFile == nil {
+                here = self.keptPage ?? here
+            } else if let named = here, self.steps == jump, !self.isClosed, let shown = await self.jumpOnScreen(named, jump: jump) {
                 here = shown
             }
             // Landed by a page swapped in at its place: that place stands. Readium's new navigator names its file's start
