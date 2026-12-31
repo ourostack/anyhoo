@@ -717,6 +717,38 @@ final class UnreportedJumpPage: ReaderPage {
         model.close()
     }
 
+    enum Touch: String, CaseIterable, Sendable { case tapInCurl, tapInSlide, swipeInSlide }
+
+    /// He taps, or rests a finger on the page, while a link's file loads: the file's start, named next, is still a step on the
+    /// way, and the spot named after it is kept. A swipe to that start is his (anyhoo#1700).
+    @Test(.timeLimit(.minutes(1)), arguments: Touch.allCases) func aTapAsALinksFileLoadsDoesNotKeepItsStart(_ touch: Touch) async throws {
+        let (app, model, page) = try await open("spot-tapped-\(touch.rawValue)")
+        let (file, link) = try linkIntoAFile(model)
+        model.setPreferences { $0.pageTurn = touch == .tapInCurl ? .curl : .slide }
+        model.linksPlaceGraceLooks = .max
+        let gate = LeaveGate()
+        page.linkGate = gate
+        let jump = Task { await model.follow(link) }
+        await gate.arrival()
+        model.noteInteraction()
+        if touch == .swipeInSlide { model.noteDrag() }
+        let start = place(in: file, 0)
+        page.currentLocation = start
+        await model.locationDidChange(start)
+        #expect(isKept(file, app) == (touch == .swipeInSlide), "the file's start: \(savedPlace(app)?.locations.progression ?? -1)")
+        await gate.open()
+        await jump.value
+        if touch != .swipeInSlide {
+            let spot = place(in: file, 0.6)
+            page.currentLocation = spot
+            await model.locationDidChange(spot)
+            for _ in 0..<200 where savedPlace(app)?.locations.progression != 0.6 { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        model.close()
+        #expect(isKept(file, app))
+        #expect(savedPlace(app)?.locations.progression == (touch == .swipeInSlide ? 0 : 0.6))
+    }
+
     /// A link whose spot is on its file's first page has only the start to report: that page is kept once it has settled,
     /// also when a rotation came as it loaded, a touch that moved nothing, or he went inactive for a moment (#1561).
     @Test(arguments: ["left alone", "rotated", "touched", "inactive", "inactive then rotated"], PickedFrom.allCases)

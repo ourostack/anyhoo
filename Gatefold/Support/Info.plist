@@ -72,6 +72,8 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>GatefoldPublished</key>
+	<string>$(GATEFOLD_PUBLISHED)</string>
 	<key>GatefoldPostHogKey</key>
 	<string>phc_b79jp3gz9SekF6X1oEGW4BLFk2FZzzzj88PDHEUgf5a</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

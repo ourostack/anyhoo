@@ -1964,6 +1964,7 @@ final class ReaderModel {
 
     func acceptSuggestion() async {
         guard let s = suggestion, !isClosed else { return }
+        countTurnStillFalling()
         hisMoves += 1
         let asked = hisJumpBegins(toward: nil, counted: false), wordsBefore = keeper.anchor
         defer { hisJumpEnds(asked) }
@@ -3633,7 +3634,7 @@ final class ReaderModel {
         dragsAtReflow = drags
         draggedSinceReflow = false
         dragOwesItsPage = false
-        letGoOfATap("before it")
+        letGoOfATap("before a reflow")
         shownUnsettled = nil
         shownNotes += 1
         reflowCount += 1
@@ -3925,10 +3926,11 @@ final class ReaderModel {
         return true
     }
 
-    /// A touch that moved no page is let go of as a leaf lays back, as a reflow begins, as it ends, and, made just after
-    /// either, at the next report (he taps, or takes hold of the iPad again, as it turns): that report is the layout's own, and would have
-    /// been taken for a swipe of his, his place saved as the page's start (anyhoo#1376). A tap moves no page, and in curl
-    /// and fade no drag does either: a turn there counts itself (`userTurnedPage`).
+    /// A touch that moved no page is let go of as a leaf lays back, as a jump's file names its start on the way (anyhoo#1503),
+    /// as a reflow begins, as it ends, and, made just after one of these, at the next report (he taps, or takes hold of the
+    /// iPad again, as it turns): that report is the layout's own, and would have been taken for a swipe of his, his place saved
+    /// as the page's start (anyhoo#1376). A tap moves no page, and in curl and fade no drag does either: a turn there counts
+    /// itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
         if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
@@ -3941,7 +3943,7 @@ final class ReaderModel {
     private var dragMovesThePage: Bool { pageTurn == .scroll || pageTurn == .slide }
 
     func reflowDidFinish(visible: VisibleRange?) {
-        letGoOfATap("during it")
+        letGoOfATap("during a reflow")
         // A restore landed: the open's bare place is never put back after it.
         openedOnBarePlace = nil
         shownUnsettled = nil
@@ -4428,9 +4430,8 @@ final class ReaderModel {
     /// `locator` is the start of the file his newest jump is bound for, with the jump's place further in and
     /// its move not yet kept: the first of a two-step jump's reports (gatefold#450).
     private func isJumpsFileStart(_ locator: Locator) -> Bool {
-        // A fixed-layout page is whole on screen: its start is where a jump inside it lands. Back settles its own reports
-        // (`goBack`).
-        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, jump.move != backMove, recordedMoves != moves,
+        // A fixed-layout page is whole on screen: its start is where a jump inside it lands.
+        guard isReflowable, let jump = jumpOnItsWay, jump.move == moves, recordedMoves != moves,
               ContentsIndex.sameResource(locator.href.string, jump.target.href.string), (locator.locations.progression ?? 1) == 0,
               (jump.target.locations.progression ?? 0) > 0 else { return false }
         return true
@@ -4980,12 +4981,17 @@ final class ReaderModel {
         // and the reopen showed the file's start (gatefold#450: on CI's starved iPad the start came 7 s
         // after the jump and the place 1.4 s after that, the start's write long done). Left unkept, the
         // place's report keeps the move, and a leave before it keeps the jump's target.
-        if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, isJumpsFileStart(locator) {
+        let namesAJumpsFileStart = !hisMove && !duringTurn && !leaving && isJumpsFileStart(locator)
+        // Nor did a tap, or a finger resting on the page as it loads, take him there.
+        if namesAJumpsFileStart || (!hisMove && !duringTurn && !leaving && isLinksFileStart(locator)) { letGoOfATap("as a jump's file loads") }
+        if namesAJumpsFileStart, !touchedSinceLocation {
             readerLog.notice("place: the file's start on a jump's way to \(Self.placeTag(self.jumpOnItsWay!.target), privacy: .public); not his move, nothing kept")
             // Named only after the jump is back, its check for a place never reported long since run and passed (the
             // veil let go mid-load, 5 s on CI's starved Duo, and the start came 0.3 s later): checked again once the
             // page has loaded and painted, or nothing is ever kept (SingleColumnUITests:126, run 46367440000).
             if placeCheckedForMove == jumpOnItsWay?.move { Task { await keepPlaceNeverReportedOnceLoaded() } }
+            // Should Back stop here, short of his page, this is the page he is on (`awaitedJumpEnded`).
+            if moves == backMove, awaitedJump?.move == moves { awaitedJump?.turnedOneAway = true }
             return
         }
         // A jump that hung has landed, named before its go returns: his place from here on, never the layout's, which would
@@ -5238,7 +5244,9 @@ final class ReaderModel {
         // never call `userTurnedPage`). A jump's own landing brings no touch, nor does a tap that only
         // shows the controls.
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
-        if swiped && noMoveOfOurs { readOnAfterJump() }
+        // With Back still out, nothing need have been reported since its move: a drag that moved the page is a swipe all the same.
+        let swipedDuringBack = swipeReported && goingBack != nil && moves == backMove
+        if swiped && (noMoveOfOurs || swipedDuringBack) { readOnAfterJump() }
         // A stale tap can make the start of Back's own chapter look swiped to. A drag there from further in that chapter is his.
         let draggedInItsFile = swipeReported && reportedBefore.map { ContentsIndex.sameResource($0.href.string, locator.href.string) } == true
         let isBacksOwnStart = moves == backMove && !draggedInItsFile && (locator.locations.progression ?? 0) == 0
@@ -5249,7 +5257,8 @@ final class ReaderModel {
         // but not one on that trip's own page, which may be it landing (Readium reports before the jump
         // returns). Whatever such a report kept, the trip's return writes his place again (`goBack`),
         // unless a newer move still on its way does.
-        if swiped && (noMoveOfOurs || strayBack != nil || strayJump != nil) && !mayBeStrayLanding(locator, after: reportedBefore) {
+        if swiped && (noMoveOfOurs || (swipedDuringBack && !isBacksOwnStart) || strayBack != nil || strayJump != nil),
+           !mayBeStrayLanding(locator, after: reportedBefore) {
             hisSteps += 1
             landed(takeStep(), at: locator)
         }
@@ -5906,6 +5915,8 @@ final class ReaderModel {
 
     /// A turn landed or sprang back: take the place from where the navigator is now.
     func userTurnedPage() {
+        // Counted already, as his jump began with the leaf still falling (`countTurnStillFalling`).
+        guard !fallingTurnCounted else { return fallingTurnCounted = false }
         host?.pairTurned()
         if LaunchOptions.lateLayout != nil || LaunchOptions.lateParagraphs != nil { BookOpener.lateLayoutArmed.withLock { $0 = true } }
         // The turn counts itself; its tap or swipe is no second move under a reflow.
@@ -5996,12 +6007,22 @@ final class ReaderModel {
         }
     }
 
+    /// His jump begins with a turn's leaf still falling: the turn is the older move, so it is counted now, before the jump's.
+    /// Counted as its leaf landed, it passed for a newer move than the jump, and leaving kept its page (anyhoo#1546).
+    private func countTurnStillFalling() {
+        guard !fallingTurnCounted, turnFalling || (beneathOpen && page?.isTurning == true) else { return }
+        userTurnedPage()
+        fallingTurnCounted = true
+    }
+    /// The turn whose leaf is falling is counted, and its landing counts nothing more.
+    @ObservationIgnored private var fallingTurnCounted = false
+
     /// His turn has let go and will land (a tap's turn, or a drag let go past the turn): Readium is already
     /// on the page beneath while the leaf falls, and the turn counts only when it lands (`userTurnedPage`).
     /// His first words on that page are read while the leaf falls, for a leave before it lands.
     func turnCommitted() {
         // A tap's turn commits as it starts and again as its leaf lets go: once is the read.
-        guard !turnFalling else { return }
+        guard !turnFalling, !fallingTurnCounted else { return }
         turnFalling = true
         fallingWords = nil
         turnCommits += 1
@@ -6977,6 +6998,7 @@ final class ReaderModel {
     func go(toProgression progression: Double, rememberBack: Bool, his: Bool = true, path: RefusedJumpCounts.Path = .scrubber,
             words: String? = nil, again: (() async -> Void)? = nil, arrived: (@MainActor () -> Void)? = nil,
             unless overtaken: () -> Bool = { false }) async -> Bool {
+        if his { countTurnStillFalling() }
         reflowTouches = 0
         if his { hisMoves += 1 }
         hasMoved = true
@@ -7059,6 +7081,7 @@ final class ReaderModel {
     }
 
     func go(to entry: TOCEntry) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -7432,6 +7455,7 @@ final class ReaderModel {
     }
 
     func follow(_ link: ReadiumShared.Link) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -7759,6 +7783,7 @@ final class ReaderModel {
     /// `markingTheMatch`: a search result's match is underlined where it landed, as the other device's place is, so
     /// his eye finds it (review panel 2026-11-22: the hit had no mark on the page).
     func go(to locator: Locator, rememberBack: Bool, markingTheMatch: Bool = false) async {
+        countTurnStillFalling()
         reflowTouches = 0
         hisMoves += 1
         hasMoved = true
@@ -7925,6 +7950,7 @@ final class ReaderModel {
     func goBack() async {
         guard let back = backLocator, goingBack == nil else { return }
         backGaveUp = false
+        countTurnStillFalling()
         reflowTouches = 0
         // Back is his newest move: a jump of his still held for Readium never goes after it. Back's is the only move
         // that can come while one is held: Readium takes no touch on the page while it is busy (its pagination view's
@@ -8065,8 +8091,18 @@ final class ReaderModel {
             dragOwesItsPage = false
             layoutOnly = false
         }
+        // His swipe (a step, not a move) came just before Back did, and the watch hasn't seen it: Back's jump took the page
+        // off the one he swiped to, so it goes back there (anyhoo#1699).
+        if !freed, moves == move, steps != jump, swipedInMove == move, let newest = await swipedPageBackCovers(back),
+           moves == move, newestHasLanded, !isClosed, let still = lastLanded, Self.samePage(still, newest) {
+            readerLog.notice("back: trip \(trip, privacy: .public) came in just after a swipe of his; page put back")
+            keepsUndo = false
+            if pendingBack?.jump == undo { pendingBack = nil }
+            if goingBack == trip { goingBack = nil }
+            return await putBack(to: newest, forMove: move)
+        }
         // Overtaken by another move, a Back takes no words: the page is that move's now. One that came
-        // back in time is overtaken only by a jump or turn of his (`moves`) and simply stops there. A
+        // back in time is overtaken only by a jump or turn of his (`moves`), or by the swipe above, and simply stops there. A
         // freed one, back after its reads ran out, is overtaken by any newer step or move (a swipe, a turn) and the
         // page is put back where that move left it.
         guard freed ? steps == jump && moves == move : moves == move else {
@@ -8108,8 +8144,14 @@ final class ReaderModel {
         // Refused, the page he asked from is his place, and may not be kept yet: a link's first page (#1561).
         if refused { await awaitedJumpEnded(move, went: false) }
         await captureAnchor()
+        // The page shows Back's place: Readium still naming its chapter's start is behind, and that start is never his (#1503).
+        func placeReached(_ here: Locator) -> Locator {
+            let isStart = isReflowable && ContentsIndex.sameResource(here.href.string, back.href.string)
+                && (here.locations.progression ?? 1) == 0 && (back.locations.progression ?? 0) > 0
+            return isStart ? back : here
+        }
         // No move since: it is his Back, late, and its place is kept now (its report may have come first).
-        if freed, steps == jump, !isClosed, let here = page?.currentLocation {
+        if freed, steps == jump, !isClosed, let here = page?.currentLocation.map(placeReached) {
             // Late, but there: the pill no longer says it didn't go.
             backGaveUp = false
             await locationDidChange(here, hisMove: true)
@@ -8122,10 +8164,31 @@ final class ReaderModel {
                 ? anchorLocator.flatMap { $0.href == back.href && $0.text.highlight != nil && screenShows($0) ? $0.text : nil } : nil
             await locationDidChange(words.map { text in back.copy(text: { $0 = text }) } ?? back, hisMove: true)
         }
-        // Sent more than once: the dropped try's report (the chapter's start) claimed Back's move and was
-        // kept, and the landing's own report then read as layout. His page is kept here, once.
-        else if !freed, backLanded, sends > 1, steps == jump, !isClosed, let here = page?.currentLocation { await locationDidChange(here, hisMove: true) }
+        // Sent more than once: a dropped try's report can have claimed Back's move and been kept, and the landing's own
+        // report then read as layout. His page is kept here, once.
+        else if !freed, backLanded, sends > 1, steps == jump, !isClosed, let here = page?.currentLocation.map(placeReached) {
+            await locationDidChange(here, hisMove: true)
+        }
+        // Back with only its chapter's start named: checked now, and again should that start be named only later.
+        else if !freed, backLanded, steps == jump, !isClosed {
+            placeCheckedForMove = move
+            if keeper.reflowing == nil { await keepPlaceNeverReported() }
+        }
         await awaitedJumpEnded(move)
+    }
+    /// The page he swiped to, when Back's own page is up over it. Readium names the start of the page it stands on, so the
+    /// page is Back's when it holds `back`, or is that chapter's start, named on the way. Any other page is a further swipe
+    /// of his, still to be reported.
+    private func swipedPageBackCovers(_ back: Locator) async -> Locator? {
+        func isBacksStart(_ l: Locator) -> Bool {
+            ContentsIndex.sameResource(l.href.string, back.href.string) && (l.locations.progression ?? 0) == 0
+        }
+        func holds(_ range: VisibleRange, _ l: Locator) -> Bool {
+            range.contains(ReadingAnchor(href: l.href.string, progression: l.locations.progression ?? 0, text: nil))
+        }
+        guard newestHasLanded, let newest = lastLanded, let here = page?.currentLocation, !Self.samePage(here, newest) else { return nil }
+        guard let range = await page?.pageRange() else { return Self.samePage(here, back) || isBacksStart(here) ? newest : nil }
+        return !holds(range, newest) && (holds(range, back) || isBacksStart(here)) ? newest : nil
     }
     /// The Back trip whose jump is out now (sent, not come back): only such a trip is ended by a move of his.
     @ObservationIgnored private var backGoOut: Int?
