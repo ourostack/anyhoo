@@ -4495,7 +4495,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let turned = judge.turned(endingAt: stand), back = stand.isSame(as: rest)
         // Turned on and back again is a move of nothing, unless the layout had put his page elsewhere: then he turned to this one.
         guard !turned || (back && !judge.layoutChanged) else { return }
-        model.dragsSprangBack(since: mark, afterALayout: !turned && (judge.layoutChanged || !back))
+        model.dragsSprangBack(since: mark, afterALayout: !turned)
     }
     private func pageStand() -> PageStand? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
@@ -4614,6 +4614,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let end = judge.end(at: stand)
         readerLog.notice("touch: the drag \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
         takeBackADragThatSprangBack(judge, at: stand, rest: rest, since: mark, in: model)
+        if !judge.turned(endingAt: stand), model.putBackThePlace(from: mark) { return }
         if let end { model.dragRested(end, since: mark, length: stand.length) }
     }
 
@@ -4646,7 +4647,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
-        model.dragsSprangBack(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest))
+        let turned = judge.turned(endingAt: start)
+        model.dragsSprangBack(since: watched.mark, afterALayout: !turned)
+        if !turned { _ = model.putBackThePlace(from: watched.mark) }
         return held
     }
 
