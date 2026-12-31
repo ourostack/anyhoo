@@ -100,7 +100,7 @@ private final class HeldJumpPage: ReaderPage {
     var screenRefuses = false
     /// Where the spread asked for starts, when its place is further in.
     var screenGoesTo: Double?
-    func bringScreen(to place: Locator) async -> Bool {
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
         screenPlacements.append(place)
         if screenRefuses { return false }
         if let screen, let at = place.locations.progression {
@@ -799,7 +799,7 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(swiped, app), "the link saved \(savedPlace(app)?.locations.progression ?? -1) over the page he swiped to")
     }
 
-    nonisolated enum LinksPageUp: String, CaseIterable { case spotRead, spotReadLate, stillOnThePageHeLeft }
+    nonisolated enum LinksPageUp: String, CaseIterable { case spotRead, spotReadLate, stillOnThePageHeLeft, changesAgain }
     /// The running head and the scrubber name the link's page once it is on the screen, before it is saved, and never the page
     /// he left at its place in the new layout.
     @Test(.timeLimit(.minutes(1)), arguments: LinksPageUp.allCases) func theLinksPageIsNamedOnceItIsUp(_ how: LinksPageUp) async throws {
@@ -807,7 +807,8 @@ private final class HeldJumpPage: ReaderPage {
         defer { model.close() }
         // The screen is put on the spot only after this many looks.
         model.linksPlaceGraceLooks = how == .stillOnThePageHeLeft ? 20 : 1000
-        if how != .spotRead { page.failedLooks = .max }
+        let readsLate = how == .spotReadLate || how == .stillOnThePageHeLeft
+        if readsLate { page.failedLooks = .max }
         let up = how == .stillOnThePageHeLeft ? left : heading
         let before = model.location?.locations.progression
         _ = startRestore(model)
@@ -816,7 +817,7 @@ private final class HeldJumpPage: ReaderPage {
         await model.locationDidChange(up)
         await jump.value
         func names(_ place: Locator) -> Bool { abs((model.location?.locations.progression ?? -1) - (place.locations.progression ?? -2)) < 0.0001 }
-        if how != .spotRead {
+        if readsLate {
             try await until { page.spotReads > 5 }
             #expect(model.location?.locations.progression == before, "a page is named as the link's before its spot is read")
             page.failedLooks = 0
@@ -827,6 +828,20 @@ private final class HeldJumpPage: ReaderPage {
         } else {
             try await until { names(up) }
             #expect(names(up), "still named \(model.location?.locations.progression ?? -1)")
+        }
+        if how == .changesAgain {
+            // Before it is saved.
+            let moved = heading.copy(locations: { $0.progression = 0.08 })
+            beginReflow(model)
+            page.element = 0.08
+            page.currentLocation = moved
+            show(moved, on: page)
+            if startRestore(model) != nil {
+                model.keeper.restoreDidComplete()
+                model.reflowDidFinish(visible: await page.visibleRange())
+            }
+            try await until { names(moved) }
+            #expect(names(moved), "still named by the layout before: \(model.location?.locations.progression ?? -1)")
         }
     }
 
