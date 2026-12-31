@@ -2253,6 +2253,16 @@ final class ReaderModel {
         anchorLocator = nil
     }
 
+    /// The move of a link whose page was kept across a layout change.
+    @ObservationIgnored private var linkKeptAcrossALayoutChange: Int?
+    /// Words read as `place` while the screen shows his link's page: Readium still names the page he left, and taken as his,
+    /// they would bring that page back at the next layout change.
+    private func isOffTheScreenOfALinkAcrossALayoutChange(_ place: Locator) -> Bool {
+        guard linkKeptAcrossALayoutChange == moves || (linkInsideFile?.isBack == true && linkCrossedALayoutChange),
+              !touchedSinceLocation, !hasMovedThePageByHand, page?.screenNow() != nil else { return false }
+        return !screenShows(place)
+    }
+
     /// The page of the link he followed, once the screen has been put on it: as the screen shows it, or, unread, where the
     /// link's spot is. Readium's own place can still be the page he left.
     private var linksPage: Locator? {
@@ -4743,11 +4753,17 @@ final class ReaderModel {
                 return await keepPlaceNeverReported()
             }
             guard ContentsIndex.sameResource(here.href.string, href) else { return }
+            if crossed { linkKeptAcrossALayoutChange = move }
             if linkInsideFile?.move == move { linkInsideFile = nil }
             // A reflow since the link leaves reports to the layout, but this move was never kept.
             layoutOnly = false
             readerLog.notice("place: a jump back with no report known for its page; the page shown kept at \(Self.placeTag(here), privacy: .public)")
             let words = anchorLocator.flatMap { $0.text.highlight != nil && screenShows($0) ? $0 : nil }
+            if crossed, words == nil, anchorLocator != nil, page?.screenNow() != nil, !hasMovedThePageByHand {
+                // The words held are of the page he left.
+                keeper.userSettled(on: ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: nil))
+                anchorLocator = nil
+            }
             await locationDidChange(words ?? here, hisMove: true)
             return
         }
@@ -6720,6 +6736,10 @@ final class ReaderModel {
         // Not once he touches that page: a swipe on it, the jump never arrived, is his page, with its words.
         if !touchedSinceLocation, isOfAFileHisJumpLeftUnderAReflow(anchorLoc) {
             readerLog.notice("anchor: the page is still one his jump left (\(Self.placeTag(anchorLoc), privacy: .public)); its words not taken")
+            return nil
+        }
+        if isOffTheScreenOfALinkAcrossALayoutChange(anchorLoc) {
+            readerLog.notice("anchor: words read for a page the screen isn't on (\(Self.placeTag(anchorLoc), privacy: .public)), his link's page up; not taken")
             return nil
         }
         if await readOffThePlaceTheGuardHolds(anchor) { return nil }

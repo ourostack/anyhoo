@@ -286,7 +286,11 @@ private final class HeldJumpPage: ReaderPage {
     @Test(.timeLimit(.minutes(1)), arguments: Named.allCases, InHisChapter.allCases)
     func aLayoutReportOfThePageAJumpInHisChapterLeavesIsNotItsPlace(_ named: Named, _ kind: InHisChapter) async throws {
         let lands = kind != .placeRefused && kind != .linkRefused
-        let (model, page, app) = try await open()
+        // The link hangs only once let: until then it can still be refused, and its page isn't saved.
+        var held = true
+        let (model, page, app) = try await open(jumpBeat: kind == .linkNamedFirst ? {
+            repeat { try? await Task.sleep(for: .milliseconds(1)) } while held
+        } : nil)
         defer { model.close() }
         let here = try #require(page.currentLocation)
         let at = try #require(here.locations.progression)
@@ -325,6 +329,7 @@ private final class HeldJumpPage: ReaderPage {
                 // The link's page is up and named, and its go may never return: nothing else would save it.
                 page.currentLocation = target
                 await model.locationDidChange(target)
+                held = false
                 try await until { savedPlace(app)?.locations.progression == to }
                 #expect(savedPlace(app)?.locations.progression == to, "the link's own page wasn't saved with its go still out")
             }
@@ -613,6 +618,23 @@ private final class HeldJumpPage: ReaderPage {
         try await until { page.spotReads > 0 }
         await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "leaving owed no place"))
         #expect(isSaved(heading, app), "leaving saved \(savedPlace(app)?.locations.progression ?? -1)")
+    }
+
+    /// The link's page is up and its go still out, not yet taken to hang, as he leaves: the book reopens on the link's page.
+    @Test(.timeLimit(.minutes(1))) func leavingWithTheLinksPageUpAndItsGoStillOutSavesTheLinksPage() async throws {
+        let (model, page, app, jump, _, heading) = try await tapALinkAsTheLayoutChanges(fragment: "nowhere-in-the-text")
+        defer { model.close() }
+        _ = startRestore(model)
+        show(heading, on: page)
+        page.currentLocation = heading
+        await model.locationDidChange(heading)
+        try await until { page.spotReads > 0 }
+        try await Task.sleep(for: .milliseconds(100))
+        try #require(page.out == 1 && !isSaved(heading, app), "setup: the link isn't taken as back yet")
+        await model.keepOwedPlace(try #require(model.owedPlaceOnLeaving(), "leaving owed no place"))
+        #expect(isSaved(heading, app), "leaving saved \(savedPlace(app)?.locations.progression ?? -1)")
+        page.land(naming: heading)
+        await jump.value
     }
 
     /// He leaves with the link back and nothing yet to say where it goes: the place saved before stands, and the page he left,
