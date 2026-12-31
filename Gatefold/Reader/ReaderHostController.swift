@@ -4712,7 +4712,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             springBackWatch?.cancel()
             springBackWatch = nil
             watchedDrag = nil
-            model.swipeEndsNowAsHeTurns(asNamed: true)
+            model.swipeEndsNowAsHeTurns(asNamed: true, dragged: howFarAlong(stand, from: start))
             return true
         }
         springBackWatch?.cancel()
@@ -4741,6 +4741,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if !held { web.scrollView.setContentOffset(CGPoint(x: x, y: stand.numbers[5]), animated: false) }
         guard let place = model.swipeEndsNowAsHeTurns() else { return }
         readWordsUnderTurn(on: place, in: web, model) { $0.takeSwipeWordsAsHeTurns($1) }
+    }
+    /// How much further into its chapter the page is than at `start`; nil in another chapter.
+    private func howFarAlong(_ stand: PageStand, from start: PageStand) -> Double? {
+        guard start.web == stand.web, let web = Self.webViewOnScreen(in: navigator.view), ObjectIdentifier(web) == stand.web else { return nil }
+        func along(_ stand: PageStand) -> Double { fromChapterStart(Double(stand.numbers[4]), in: web.scrollView) }
+        return along(stand) - along(start)
     }
     private func isShown(_ web: ObjectIdentifier) -> Bool {
         guard let page = navigator.viewIfLoaded else { return false }
