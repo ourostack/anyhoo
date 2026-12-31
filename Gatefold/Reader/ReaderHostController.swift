@@ -4301,8 +4301,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     private func pageAlong() -> PageAlong? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
-        // Vertical text scrolls freely, as Scroll does, but sideways.
-        let scroll = web.scrollView, across = scrollsAcross
+        // Vertical text scrolls freely, as Scroll does, but sideways; a chapter of such a book can still run down.
+        let scroll = web.scrollView
+        let across = pagesRunAcross || navigator.settings.verticalText && scroll.contentSize.width > scroll.bounds.width + 1
         return PageAlong(web: ObjectIdentifier(web), across: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
                          down: Double(scroll.contentOffset.y),
                          length: Double(across ? scroll.contentSize.width : scroll.contentSize.height),
@@ -8277,10 +8278,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// second, nil if the script doesn't answer at all. Each waits on its own event, as a laid-back page does (`remeasureLaidBack`), with nothing polled: after
     /// a native scroll, the script on its scroll events (`ReaderJS.scrollReaches`), since WebKit tells the page later;
     /// after the script's, the scroll view on its `contentOffset` (KVO), since the scroll view hears of it later.
+    ///
+    /// A book of vertical text scrolls sideways, but a chapter in it can be set to run down: both ways are asked.
     private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover) async -> Bool? {
+        let sideways = await scrollsAgree(web, after: moved, across: scrollsAcross)
+        guard sideways == true, scrollsAcross, !pagesRunAcross else { return sideways }
+        return await scrollsAgree(web, after: moved, across: false)
+    }
+
+    private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover, across: Bool) async -> Bool? {
         if scriptsDeadForTest { return nil }
         let scroll = web.scrollView
-        let across = scrollsAcross, rtl = navigator.settings.readingProgression == .rtl
+        let rtl = navigator.settings.readingProgression == .rtl
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
@@ -8303,15 +8312,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .page:
             guard let json = await ask(web, across ? "window.scrollX" : "window.scrollY", within: .seconds(1)),
                   let to = Double(json) else { return nil }
-            return await scrollViewReaches(web, pageScroll: to)
+            return await scrollViewReaches(web, pageScroll: to, across: across)
         }
     }
 
     /// True once the scroll view shows the page at `to`, the page's own scroll (`window.scrollX` or `scrollY`, as its
     /// pages run), heard on its `contentOffset` (KVO); false if it doesn't within a second.
-    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double) async -> Bool {
+    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double, across: Bool? = nil) async -> Bool {
         let scroll = web.scrollView
-        let across = scrollsAcross, rtl = navigator.settings.readingProgression == .rtl
+        let across = across ?? scrollsAcross, rtl = navigator.settings.readingProgression == .rtl
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
@@ -8340,7 +8349,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// 4218).
     private var pagesRunAcross: Bool { !navigator.settings.scroll }
 
-    /// Whether the chapter's length is its width: in pages, and in vertical text, which scrolls freely sideways.
+    /// Whether a chapter's length is its width: in pages, and in a book of vertical text, which scrolls freely sideways.
     private var scrollsAcross: Bool { pagesRunAcross || navigator.settings.verticalText }
 
     /// The path of the document on the screen, once it has loaded.

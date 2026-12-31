@@ -1277,57 +1277,171 @@ import WebKit
         #expect(shows == true, "the page he swiped to is on the screen")
     }
 
+    enum InVerticalText: String, CaseIterable { case slides, stays, folds, slidesUnspaced }
+
     /// Vertical text scrolls sideways, and its words are read there as anywhere: a page that slides two screens on before
     /// the late look looks at it gets his words back, and one that stays is left where it is (#1709).
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])
-    func anUnfoldKeepsHisWordsOnScreenInVerticalText(_ slides: Bool) async throws {
-        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical())
-        let rig = try await LastResortHostTests.rig("vertical-unfold-\(slides)", of: book, inScroll: true)
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: InVerticalText.allCases)
+    func anUnfoldKeepsHisWordsOnScreenInVerticalText(_ page: InVerticalText) async throws {
+        let small = CGSize(width: 466, height: 678), large = CGSize(width: 951, height: 607)
+        let slides = page == .slides || page == .slidesUnspaced
+        let (rig, words) = try await Self.halfWayAcross("vertical-\(page.rawValue)", spaced: page != .slidesUnspaced)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
-        try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
-        let chapter = try #require(host.navigator.currentLocation)
-        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
-        /// How far the screen's right side, where he starts reading, is into the chapter.
-        func into(_ scroll: UIScrollView) -> CGFloat { scroll.contentSize.width - scroll.bounds.width - scroll.contentOffset.x }
-        let along = await Self.waitFor(30) { (try? Self.scrollView(host)).map { into($0) > 2 * 466 } == true }
-        try #require(along, "setup: the page went half way into the chapter")
-        try await Task.sleep(for: .seconds(1))
-        let captured = await model.captureAnchor()
-        let words = try #require(captured?.text?.trimmingCharacters(in: .whitespacesAndNewlines), "his anchor has words")
-
-        /// How far his words start from the screen's right side, by the scroll view itself.
-        func across() async -> CGFloat? {
-            guard let at = await host.progression(of: words), let scroll = try? Self.scrollView(host) else { return nil }
-            return at * scroll.contentSize.width - into(scroll)
+        if page == .folds {
+            let placed = host.restoresPlacedForTest
+            Self.unfold(rig, to: large, pageTakesBack: false, screenLags: false)
+            let open = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+            try #require(open, "setup: the unfold's restore placed the page within 90 s")
+            try await Task.sleep(for: .seconds(1))
         }
+
         var lookedAt: CGFloat?, left: CGFloat?
         host.beforeLateLookLooksForTest = {
             guard lookedAt == nil, let scroll = try? Self.scrollView(host) else { return }
             if slides {
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x - 2 * scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
             }
-            left = scroll.contentOffset.x
-            lookedAt = await across()
+            left = Self.into(scroll)
+            lookedAt = await Self.across(words, host)
         }
         defer { host.beforeLateLookLooksForTest = nil }
         let placed = host.restoresPlacedForTest
-        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        Self.unfold(rig, to: page == .folds ? small : large, pageTakesBack: false, screenLags: false)
 
         let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
-        try #require(done, "the unfold's restore placed the page within 90 s")
+        try #require(done, "the restore placed the page within 90 s")
         let off = try #require(lookedAt, "setup: the late look looked at the screen")
         let scroll = try Self.scrollView(host)
         if slides {
             try #require(off < -scroll.bounds.width, "setup: the page slid until his words were \(off) pt across the screen")
         } else {
-            #expect(scroll.contentOffset.x == left, "a page already on his words moved from \(left ?? 0) to \(scroll.contentOffset.x)")
+            let stood = try #require(left)
+            #expect(abs(Self.into(scroll) - stood) < 2, "a page already on his words moved from \(stood) to \(Self.into(scroll)) pt in")
         }
-        let measured = await across()
+        let measured = await Self.across(words, host)
         let start = try #require(measured)
-        // A line his place starts on can begin a little past the screen's side.
-        #expect(start > -60 && start < scroll.bounds.width, "his words start \(start) pt across the screen, of \(scroll.bounds.width)")
+        #expect(start > -20 && start < scroll.bounds.width, "his words start \(start) pt across the screen, of \(scroll.bounds.width)")
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+    }
+
+    /// The page slides off his words as his thumb comes to rest on vertical text: it stays where it is under the thumb, and
+    /// his words are back once he lifts it (#1709).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aThumbRestingOnVerticalTextHoldsThePageAndThenHasHisWords() async throws {
+        let (rig, words) = try await Self.halfWayAcross("vertical-thumb")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        var held: CGFloat?
+        host.beforeLateLookLooksForTest = {
+            guard held == nil, let scroll = try? Self.scrollView(host) else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x - 2 * scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
+            host.fingerDownForTest(tellsTheModel: true)
+            held = Self.into(scroll)
+        }
+        defer { host.beforeLateLookLooksForTest = nil; host.fingerLiftsForTest() }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore ended within 90 s with his thumb down")
+        let stood = try #require(held, "setup: his thumb came down in the late look")
+        try await Task.sleep(for: .seconds(2))
+        let scroll = try Self.scrollView(host)
+        #expect(abs(Self.into(scroll) - stood) < 2, "the page moved under his thumb, from \(stood) to \(Self.into(scroll)) pt in")
+        #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) with his words off the screen")
+
+        host.fingerLiftsForTest()
+        let back = await Self.waitFor(20) {
+            guard let start = await Self.across(words, host) else { return false }
+            return start > -20 && start < scroll.bounds.width
+        }
+        let start = await Self.across(words, host)
+        #expect(back, "his words start \(String(describing: start)) pt across the screen, of \(scroll.bounds.width)")
+        _ = await Self.waitFor(10) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+    }
+
+    /// The scroll view is elsewhere and the page never hears of it: it still reads his words, and they aren't said to be on
+    /// the screen (#1709).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aVerticalPageThatNeverHearsOfAMoveIsNotCalledHisPlace() async throws {
+        let (rig, words) = try await Self.halfWayAcross("vertical-deaf")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        var slid = false
+        host.beforeLateLookLooksForTest = {
+            guard !slid, let scroll = try? Self.scrollView(host) else { return }
+            slid = true
+            _ = await host.navigator.evaluateJavaScript(Self.deaf("scrollX"))
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x - 2 * scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
+        }
+        defer { host.beforeLateLookLooksForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        try #require(slid, "setup: the late look looked at the screen")
+        let measured = await Self.across(words, host)
+        let start = try #require(measured), shows = start > -20 && start < (try Self.scrollView(host)).bounds.width
+        #expect(shows || !model.anchorCheck.hasPrefix("anchor-visible"), "his words are \(start) pt across the screen: \(model.anchorCheck)")
+    }
+
+    /// A chapter set to run down in a book of vertical text is judged down the page, as the book's others are across it.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
+    func aVerticalBooksPageAgreesTheWayItScrolls(runsDown: Bool) async throws {
+        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical(runsDown: runsDown))
+        let rig = try await LastResortHostTests.rig("vertical-agrees-\(runsDown)", of: book, inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let host = rig.host
+        try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
+        let scroll = try Self.scrollView(host)
+        let long = await Self.waitFor(30) {
+            runsDown ? scroll.contentSize.height > 3 * scroll.bounds.height : scroll.contentSize.width > 3 * scroll.bounds.width
+        }
+        try #require(long, "setup: the chapter is \(scroll.contentSize) on a screen of \(scroll.bounds.size)")
+        let web = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view))
+
+        let axis = runsDown ? "scrollY" : "scrollX"
+        _ = try await web.evaluateJavaScript(Self.deaf(axis))
+        let by = runsDown ? CGPoint(x: 0, y: scroll.bounds.height) : CGPoint(x: -scroll.bounds.width, y: 0)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + by.x, y: scroll.contentOffset.y + by.y), animated: false)
+        let apart = await host.scrollsAgreeForTest(web)
+        #expect(apart.heardByThePage == false, "a page a screen off its scroll view was said to agree")
+        _ = try await web.evaluateJavaScript("delete window.\(axis); true")
+        let together = await host.scrollsAgreeForTest(web)
+        #expect(together.heardByThePage == true)
+        #expect(together.heardByTheScrollView == true)
+    }
+
+    /// The page goes on answering `axis` as it is now, as a page does that has yet to hear of its scroll view's move.
+    private static func deaf(_ axis: String) -> String {
+        "(() => { const was = window.\(axis); Object.defineProperty(window, '\(axis)', { get: () => was, configurable: true }); return true; })()"
+    }
+
+    /// A book of vertical text half way into its chapter, and his words there.
+    private static func halfWayAcross(_ name: String, spaced: Bool = true) async throws -> (LastResortHostTests.Rig, String) {
+        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical(spaced: spaced))
+        let rig = try await LastResortHostTests.rig(name, of: book, inScroll: true)
+        let model = rig.model, host = rig.host
+        try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
+        let chapter = try #require(host.navigator.currentLocation)
+        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
+        let along = await waitFor(30) { (try? scrollView(host)).map { into($0) > 2 * 466 } == true }
+        try #require(along, "setup: the page went half way into the chapter")
+        try await Task.sleep(for: .seconds(1))
+        let captured = await model.captureAnchor()
+        let words = try #require(captured?.text?.trimmingCharacters(in: .whitespacesAndNewlines), "his anchor has words")
+        let measured = await across(words, host)
+        let start = try #require(measured)
+        try #require(start > -20 && start < 60, "his place is on the first line he sees, not \(start) pt across the screen")
+        return (rig, words)
+    }
+
+    /// How far the screen's right side, where he starts reading, is into a chapter of vertical text.
+    private static func into(_ scroll: UIScrollView) -> CGFloat { scroll.contentSize.width - scroll.bounds.width - scroll.contentOffset.x }
+
+    /// How far his words start from the screen's right side, by the scroll view itself.
+    private static func across(_ words: String, _ host: ReaderHostController) async -> CGFloat? {
+        guard let at = await host.progression(of: words), let scroll = try? scrollView(host) else { return nil }
+        return at * scroll.contentSize.width - into(scroll)
     }
 
     /// A page of vertical text scrolls freely sideways, whatever turns his pages. A drag of less than half a screen takes

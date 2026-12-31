@@ -151,11 +151,18 @@ enum ReaderJS {
     (function () {
       if (window.gatefold) { return true; }
       const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
-      // Vertical text, "rl" or "lr" for the side its lines follow each other to, or null: the way the page itself is set, as
+      // Vertical text that scrolls, "rl" or "lr" for the side it goes on to, or null: the way the page itself is set, as
       // Readium reads it. Such a page scrolls freely sideways and is one page, however many columns the reader's pages have.
+      // Vertical text in pages, or on fixed ones, isn't.
       function vertical() {
-        const mode = getComputedStyle(document.documentElement).writingMode;
+        const root = document.documentElement;
+        if (root.style.getPropertyValue("--USER__view").trim() !== "readium-scroll-on") { return null; }
+        const mode = getComputedStyle(root).writingMode;
         return mode === "vertical-rl" ? "rl" : mode === "vertical-lr" ? "lr" : null;
+      }
+      // Whether its lines run down too: a page that scrolls sideways can still hold lines that run across.
+      function linesRunDown() {
+        return vertical() !== null && getComputedStyle(document.body).writingMode.startsWith("vertical");
       }
       function rightToLeft() {
         const lines = vertical();
@@ -210,6 +217,15 @@ enum ReaderJS {
         if (!isNaN(count)) { return count === 2; }
         return width > 0 && width <= window.innerWidth / 2 + 1;
       }
+      // A point between two lines can name a letter of one that is off the screen.
+      function isOnScreen(r) {
+        const letter = document.createRange(), node = r.startContainer;
+        const at = Math.min(r.startOffset, node.data.length - 1);
+        letter.setStart(node, at);
+        letter.setEnd(node, at + 1);
+        const box = letter.getBoundingClientRect();
+        return box.right > 0 && box.left < window.innerWidth;
+      }
       // Scan a page of vertical text for its first character, or its last: line by line from the side they start at, each
       // from its top.
       function inVertical(fromEnd) {
@@ -217,14 +233,14 @@ enum ReaderJS {
         for (let i = 4; i < w - 4; i += 10) {
           for (let j = 6; j < h - 6; j += 14) {
             const r = caret(fromRight ? w - i : i, fromEnd ? h - j : j);
-            if (r) { return r; }
+            if (r && isOnScreen(r)) { return r; }
           }
         }
         return null;
       }
       // Scan a column from its top-left for the first character.
       function first(x0, x1) {
-        if (vertical()) { return inVertical(false); }
+        if (linesRunDown()) { return inVertical(false); }
         const h = window.innerHeight;
         for (let y = 6; y < h - 6; y += 10) {
           for (let x = x0 + 4; x < x1 - 4; x += 14) {
@@ -236,7 +252,7 @@ enum ReaderJS {
       }
       // And from the bottom-right for the last.
       function last(x0, x1) {
-        if (vertical()) { return inVertical(true); }
+        if (linesRunDown()) { return inVertical(true); }
         const h = window.innerHeight;
         for (let y = h - 6; y > 6; y -= 10) {
           for (let x = x1 - 4; x > x0 + 4; x -= 14) {
@@ -280,16 +296,21 @@ enum ReaderJS {
         // A word hyphenated across the page turn ("her Lady-" | "ship would"): its start is on the
         // page before, and a place there reopens a page early. The place is the page's first whole word.
         if (start < offset) {
-          const head = document.createRange();
-          head.setStart(node, start);
-          head.setEnd(node, start + 1);
-          const at = head.getBoundingClientRect();
-          const gone = vertical() === "rl" ? x0 > -Infinity && at.left >= window.innerWidth - 1 : at.right <= x0 + 1;
+          const box = function (i) {
+            const letter = document.createRange();
+            letter.setStart(node, i);
+            letter.setEnd(node, i + 1);
+            return letter.getBoundingClientRect();
+          };
+          const at = box(start), down = linesRunDown();
+          const gone = down && vertical() === "rl" ? x0 > -Infinity && at.left >= window.innerWidth - 1 : at.right <= x0 + 1;
           if (gone || at.bottom <= 0) {
             let next = offset;
             while (next < text.length && !/\s/.test(text[next])) { next++; }
             while (next < text.length && /\s/.test(text[next])) { next++; }
             start = next < text.length ? next : offset;
+            // Japanese has few spaces: the next can be a page on, and the place is on the first line he sees.
+            if (down && Math.abs(box(start).right - box(offset).right) > 2) { start = offset; }
           }
         }
         let highlight = text.substr(start, 64);
@@ -520,7 +541,7 @@ enum ReaderJS {
             return JSON.stringify({ p: p, words: i < 0 ? null : firstWords(i) });
           }
           const se = document.scrollingElement;
-          if (document.readyState !== "complete" || se.scrollWidth <= window.innerWidth + 1 && se.scrollHeight > window.innerHeight + 1) { return null; }
+          if (document.readyState !== "complete" || !vertical() && se.scrollWidth <= window.innerWidth + 1 && se.scrollHeight > window.innerHeight + 1) { return null; }
           const tokens = function (s) { return norm(s).split(" ").filter(Boolean); };
           const picked = tokens(spec.highlight).slice(0, 12);
           if (!picked.length) { return JSON.stringify({ p: -1, words: null }); }
@@ -535,7 +556,7 @@ enum ReaderJS {
               range.setStart(node, offset);
               range.setEnd(node, offset + 1);
               if (!range.getClientRects().length) { continue; }
-              const p = se.scrollWidth > window.innerWidth + 1 ? alongColumns(range.getBoundingClientRect()) / se.scrollWidth : 0;
+              const p = vertical() || se.scrollWidth > window.innerWidth + 1 ? alongColumns(range.getBoundingClientRect()) / se.scrollWidth : 0;
               found.push({ p: Math.max(0, Math.min(1, p)), node: node, offset: offset, at: at });
             }
             return found;
@@ -1207,7 +1228,7 @@ enum ReaderJS {
     /// paragraphs aren't measured.
     static let columnsLaidOut = """
         (function(){var s=getComputedStyle(document.documentElement),n=parseInt(s.columnCount,10),W=window.innerWidth;
-        if(s.writingMode.indexOf('vertical')===0)return [isNaN(n)?0:n,0,0,W];var
+        if(s.writingMode.indexOf('vertical')===0&&document.documentElement.style.getPropertyValue('--USER__view').trim()==='readium-scroll-on')return [isNaN(n)?0:n,0,0,W];var
         wide=0,right=0,k=0,ps=document.querySelectorAll('p');
         for(var i=0;i<ps.length&&k<20;i++){if((ps[i].textContent||'').length<=200)continue;k++;
         var rs=ps[i].getClientRects();for(var j=0;j<rs.length;j++){var r=rs[j];if(r.width>wide)wide=r.width;
