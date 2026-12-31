@@ -3665,12 +3665,18 @@ final class ReaderModel {
         wordsMayNotBeHis.map { $0.reflow == reflowCount && $0.words == keeper.anchor } ?? false
     }
 
-    /// The words held, when they were read with the page part way through a swipe (`isBetweenPages`), and the reflow then.
-    @ObservationIgnored private var wordsReadBetweenPages: (words: ReadingAnchor, reflow: Int)?
+    /// The words held, when they were read with the page part way through a swipe (`isBetweenPages`), and the layout then.
+    @ObservationIgnored private var wordsReadBetweenPages: (words: ReadingAnchor, reflow: Int, screen: ScreenNow?)?
     /// Read part way through a swipe that sprang back, his words can start on a spread's right page: he let go of that
-    /// spread, so they stay on their side and are only looked for on the screen. A new layout places them as ever.
+    /// spread, so they stay on their side and are only looked for on the screen. A new layout places them as ever, one
+    /// that lands late with no reflow of its own included.
     private func staysOnTheSideHeLeft(_ anchor: ReadingAnchor) -> Bool {
-        wordsReadBetweenPages.map { $0.words == anchor && $0.reflow == reflowCount } ?? false
+        guard let read = wordsReadBetweenPages, read.words == anchor, read.reflow == reflowCount else { return false }
+        return Self.isOneLayout(read.screen, page?.screenAsItIs())
+    }
+    private static func isOneLayout(_ then: ScreenNow?, _ now: ScreenNow?) -> Bool {
+        guard let then, let now else { return true }
+        return then.path == now.path && abs(then.scrollWidth - now.scrollWidth) < 1 && abs(then.viewportWidth - now.viewportWidth) < 1
     }
 
     private var hisWordsWaitForHisHand: Bool { waitsForHisHand && handWatch?.placing == true }
@@ -6395,7 +6401,7 @@ final class ReaderModel {
     func captureAnchor(ifStill: () -> Bool = { true }) async -> ReadingAnchor? {
         guard keeper.reflowing == nil, !deferAnchorWhileBareOwed() else { return nil }
         let move = moves, swipes = swipesReported, lateHeadings = lateHeadingsShown
-        let dragsReachedIt = page?.hisPlaceIsBeingRead(), betweenPages = page?.isBetweenPages == true
+        let dragsReachedIt = page?.hisPlaceIsBeingRead(), betweenPages = page?.isBetweenPages == true, screen = page?.screenAsItIs()
         guard let (anchor, anchorLoc) = await page?.currentAnchor(), keeper.reflowing == nil,
               !deferAnchorWhileBareOwed() else { return nil }
         // Kept, the words of the page his jump left would pass for the jump's own, and the next layout change put them back.
@@ -6417,7 +6423,8 @@ final class ReaderModel {
             anchorLocator = anchorLoc
             anchorReflow = reflowCount
             // He can start to drag while the page answers.
-            wordsReadBetweenPages = betweenPages || page?.isBetweenPages == true ? (anchor, reflowCount) : nil
+            wordsReadBetweenPages = (betweenPages || page?.isBetweenPages == true) && Self.isOneLayout(screen, page?.screenAsItIs())
+                ? (anchor, reflowCount, screen) : nil
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
             dragsReachedIt?(true)

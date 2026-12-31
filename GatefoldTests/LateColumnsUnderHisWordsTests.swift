@@ -28,6 +28,8 @@ final class RelaidPage: ReaderPage {
     var lookEnd = LateLookEnd.judged
     var canReadItsWords = true
     var isBetweenPages = false
+    /// Runs as the page is asked for its first words.
+    var onRead: (() -> Void)?
     /// The late look's own read of the page, once it has put his words back.
     var lookReads: VisibleRange?
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { lookReads }
@@ -69,6 +71,7 @@ final class RelaidPage: ReaderPage {
 
 
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        onRead?()
         guard let here = currentLocation else { return nil }
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words))
         return (anchor, here.copy(text: { $0 = Locator.Text(highlight: self.words) }))
@@ -208,6 +211,30 @@ final class RelaidPage: ReaderPage {
         page.hisHandHoldsThePage = false
         for _ in 0..<200 where page.wordsPutBack.count == before { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.wordsPutBack.dropFirst(before).first == ReaderJS.normalize(Self.startWords), "his words were not looked for once he let go")
+        model.close()
+    }
+
+    /// Words read part way through a swipe that sprang back stay on the side of the spread he left them on when that page is
+    /// reported late. A layout that lands late, with no reflow, places them as a restore does (#1690).
+    @Test(arguments: [false, true], [false, true])
+    func wordsReadPartWayThroughASwipeStayUntilANewLayout(laidOutAgain: Bool, dragsAsThePageAnswers: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("part-way")
+        let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
+        page.lookReads = shown
+        _ = await model.finishRestore(visible: shown) { true }
+        // Past the time in which a report is the reflow's own.
+        try await Task.sleep(for: .milliseconds(1300))
+        if dragsAsThePageAnswers { page.onRead = { page.isBetweenPages = true } } else { page.isBetweenPages = true }
+        try #require(await model.captureAnchor() != nil, "setup: his words were read")
+        page.onRead = nil
+        page.isBetweenPages = false
+        try #require(model.landingChecks < 3, "setup: a report still has his words looked for")
+        let before = page.putBacks.count
+        if laidOutAgain { page.width = 41280 }
+        await model.locationDidChange(try #require(page.currentLocation))
+        for _ in 0..<(laidOutAgain ? 500 : 50) where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Array(page.putBacks.dropFirst(before)) == (laidOutAgain ? [true] : []))
+        #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.startWords), "his place is still his words")
         model.close()
     }
 

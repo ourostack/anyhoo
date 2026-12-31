@@ -1034,6 +1034,7 @@ import WebKit
             if after == .springsBackAndIsReported {
                 // Told late, once the look after he let go is over.
                 host.losesReportsForTest = false
+                try #require(model.landingChecks < 3, "setup: a report still has his words looked for")
                 await model.locationDidChange(try #require(host.navigator.currentLocation))
                 try await Task.sleep(for: .seconds(3))
                 #expect(abs(scroll.contentOffset.x - start) < 2, "the page he let go of stays once it is reported")
