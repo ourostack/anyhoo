@@ -4371,6 +4371,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var toldAt: PageAlong?
     /// A page of his was named while its chapter was still loading: the way there, measured once it is up, is told already.
     private var toldAsItLoads = false
+    /// Since a page of his was last named, a layout has brought one under his hand: till he takes that a page or half a
+    /// screen on, he has moved to none, however often it is named.
+    private var layoutBroughtThePage = false
     private(set) var dragMark = 0
     /// `dragMark` as the last reflow began: the place it puts back has every drag up to here in it.
     private var dragMarkAtReflow = 0
@@ -4439,6 +4442,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         for drag in hisDrags { drag.told = drag.way }
         toldAt = page
         toldAsItLoads = page == nil
+        layoutBroughtThePage = false
     }
 
     func hisPlaceStandsHere() {
@@ -4483,13 +4487,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let layouts = abs(went - way)
         // A page he pulls can spring back until he lets go of it, and a short way down a chapter is no page of its own.
         let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
-        if his ? canComeToNothing && layouts >= page.screen / 2 : layouts >= page.leastMove {
-            // Where pages turn, the rest of his swipe can still make this way a page of his.
-            if page.turnsPages { toldAt = page.before(way) } else {
-                aPageOfHisIsNamed(on: page)
-                // Nor does it keep his words from being looked for once he lets go (`hisHandMovedThePage`).
-                for drag in hisDrags { drag.place = drag.way }
-            }
+        if his ? canComeToNothing && (layoutBroughtThePage || layouts >= page.screen / 2) : layouts >= page.leastMove {
+            // The rest of his swipe or scroll can still make this way a page of his.
+            toldAt = page.before(way)
+            layoutBroughtThePage = true
+            // Down a chapter, this little way doesn't keep his words from being looked for once he lets go (`hisHandMovedThePage`).
+            if !page.turnsPages { for drag in hisDrags { drag.place = drag.way } }
             return .layout
         }
         if his || hisDragIsUnreported { aPageOfHisIsNamed(on: page) } else { toldAt = page.before(way) }
@@ -5112,7 +5115,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             self?.watchedDrag = nil
         }
     }
+    /// The page rests elsewhere than it began, and his hand's own way in the drags since `mark` came to nothing: a layout
+    /// moved it while he dragged, which the looks at the page alone take for his (#1728).
+    private func onlyTheLayoutMovedIt(_ watched: WatchedDrag, to stand: PageStand, drags: Int) -> Bool {
+        let his = hisDrags.suffix(max(0, drags - watched.mark.drags)), start = watched.judge.start, half = Double(stand.numbers[2]) / 2
+        guard !his.isEmpty, start.web == stand.web, half > 0 else { return false }
+        var way = 0.0
+        for drag in his.reversed() {
+            measure(drag)
+            way += drag.way.along
+            guard drag.way.leaps == 0, abs(way) < half else { return false }
+        }
+        return Double(stand.shift(from: start)) - abs(way) >= half
+    }
     private func dragCameToRest(_ watched: WatchedDrag, at stand: PageStand, in model: ReaderModel) {
+        if onlyTheLayoutMovedIt(watched, to: stand, drags: model.drags) {
+            readerLog.notice("touch: a drag sprang back on a page the layout moved under it")
+            return model.dragsSprangBack(since: watched.mark, afterALayout: true)
+        }
         let end = watched.judge.end(at: stand)
         readerLog.notice("touch: a drag last seen \(Int(watched.dragged), privacy: .public) pt from where the page had rested \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
         Self.takeBackADragThatSprangBack(watched.judge, at: stand, rest: watched.rest, since: watched.mark, in: model)

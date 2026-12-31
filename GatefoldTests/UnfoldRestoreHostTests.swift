@@ -1522,9 +1522,11 @@ import WebKit
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
         if scrolls == .reportedTwice {
-            host.fingerDragsForTest(down: -8)
-            try await Task.sleep(for: .milliseconds(300))
-            try await Self.reports(rig)
+            for step in [-8, -8, -20] {
+                host.fingerDragsForTest(down: CGFloat(step))
+                try await Task.sleep(for: .milliseconds(300))
+                try await Self.reports(rig)
+            }
         }
         try await Task.sleep(for: .seconds(1))
         #expect(Self.hisWords(model) == words, "the layout's page isn't his place")
@@ -1594,6 +1596,8 @@ import WebKit
             host.fingerDragsForTest(across: -0.1 * width)
             try await Task.sleep(for: .milliseconds(200))
             try await Self.reports(rig)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(Self.hisWords(model) == words, "the layout's page isn't his place, named twice")
             host.fingerDragsForTest(across: 0.1 * width)
         }
         host.fingerDragsForTest(across: pull.ofAPage * width)
@@ -1712,5 +1716,40 @@ import WebKit
         #expect(holds, "his words are on the screen")
         #expect(Self.hisWords(model) == words, "and still his place")
         #expect(await Self.saves(words, model), "and the place saved")
+    }
+
+    /// The layout brings a page under his finger, and he drags on to one of his own without lifting it: that one is his place.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])
+    func aPageHeDragsToAfterALayoutsPageIsHis(inSlide: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-on-from-layouts-\(inSlide)", inScroll: !inSlide, inSlide: inSlide)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        model.reflowReportWindow = 0
+        let words = inSlide ? try await Self.halfWayIn(rig) : try await Self.halfWayDown(rig)
+        try await Self.unfoldAndSettle(rig)
+        try await Task.sleep(for: .seconds(2))
+        host.losesReportsForTest = true
+        defer { host.losesReportsForTest = false }
+        let bounds = try Self.scrollView(host).bounds
+        func drags(_ part: CGFloat) async throws {
+            host.fingerDragsForTest(across: inSlide ? part * bounds.width : 0, down: inSlide ? 0 : part * bounds.height)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        host.fingerDownForTest(tellsTheModel: true)
+        defer { host.fingerLiftsForTest() }
+        try await drags(0.3)
+        try Self.layoutMoves(host, across: inSlide ? 2 * bounds.width : 0, down: inSlide ? 0 : 2 * bounds.height)
+        try await Task.sleep(for: .milliseconds(500))
+        try await Self.reports(rig)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(Self.hisWords(model) == words, "the layout's page isn't his place")
+        try await drags(0.7)
+        try await Self.reports(rig)
+        host.fingerLiftsForTest()
+        let taken = await Self.waitFor(20) { Self.hisWords(model).map { $0 != words } == true }
+        #expect(taken, "the page he dragged to is his place")
+        let now = try #require(Self.hisWords(model))
+        #expect((inSlide ? await Self.screenShows(now, host) : await Self.showsDown(now, host)) == true, "its words are on the screen")
+        #expect(await Self.saves(now, model), "and are the place saved")
     }
 }

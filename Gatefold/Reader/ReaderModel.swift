@@ -5522,8 +5522,9 @@ final class ReaderModel {
         case .layout:
             // Its later reports aren't his either, till his drag brings a page of its own (`countDrag`).
             draggedSinceReflow = false
-            dragOwesItsPage = false
             if unreported {
+                // Already named, a page of his is still being saved (`lookForThePageHisDragBrought`).
+                dragOwesItsPage = false
                 readerLog.notice("place: a page the layout brought under his hand (\(Self.placeTag(locator), privacy: .public)); not his")
                 touchesSinceLocation = 0
             }
@@ -5638,7 +5639,8 @@ final class ReaderModel {
 
     /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
     struct DragMark {
-        fileprivate let drags: Int, touches: Int, reflow: Int, move: Int, report: Int
+        let drags: Int
+        fileprivate let touches: Int, reflow: Int, move: Int, report: Int
         fileprivate let reported: Locator?
         fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
         fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
