@@ -3652,6 +3652,8 @@ final class ReaderModel {
     /// puts back, by its words if they were read and else by where it is in its chapter.
     private func keepSwipeUnderReflow() {
         swipeKeptUnderReflow = nil
+        let end = swipeEndsAsHeTurns.flatMap { $0.move == moves && $0.reflow == reflowCount ? $0.place : nil }
+        swipeEndsAsHeTurns = nil
         guard pageTurn == .slide, !isClosed, !isWarming else { return }
         let place: Locator
         if let left = pageHisHandLeft, let held = left.held, left.mark.move == moves {
@@ -3659,8 +3661,8 @@ final class ReaderModel {
             let later = laterTouches(than: left.touches), laterDrags = max(0, drags - left.drags)
             touchesSinceLocation = later
             dragsSinceLocation = min(dragsSinceLocation, laterDrags)
-        } else if let named = namedMidDrag, isHeldPageDragged, page?.isUnderHisHand != true, Self.pageMoved(lastReported, named),
-                  lastReported.map({ Self.samePage($0, named) }) != true {
+        } else if let named = end ?? namedMidDrag, namedMidDrag != nil, isHeldPageDragged, end != nil || page?.isUnderHisHand != true,
+                  Self.pageMoved(lastReported, named), lastReported.map({ Self.samePage($0, named) }) != true {
             letGoOfThePageNamedMidDrag()
             place = named
             touchesSinceLocation = 0
@@ -3684,6 +3686,33 @@ final class ReaderModel {
         keepSwipeNow()
         swipeKeptUnderReflow = moves
         readerLog.notice("reflow: his swipe's page, not yet saved, is the place the restore puts back (\(Self.placeTag(place), privacy: .public))")
+    }
+
+    /// The page a finished swipe was going to as the iPad turned, until the turn's reflow begins (`keepSwipeUnderReflow`).
+    @ObservationIgnored private var swipeEndsAsHeTurns: (place: Locator, move: Int, reflow: Int)?
+    /// A swipe he has let go of has its page named and not saved.
+    var holdsASwipe: Bool { pageTurn == .slide && namedMidDrag != nil && isHeldPageDragged }
+
+    /// The iPad turns with his swipe over and its page not saved. The reader has put the page it was going to on the screen,
+    /// before the new layout. Returns that page, whose words are still to be read (`takeSwipeWordsAsHeTurns`).
+    func swipeEndsNowAsHeTurns() -> Locator? {
+        guard holdsASwipe, !isClosed, let place = wholePageOnScreen() else { return nil }
+        swipeEndsAsHeTurns = (place, moves, reflowCount)
+        return place
+    }
+
+    /// Its words, which find it in the new layout. Words of any other page are left.
+    func takeSwipeWordsAsHeTurns(_ words: Locator) {
+        guard !isClosed, let text = words.text.highlight, !text.isEmpty else { return }
+        let placed = words.copy(locations: { $0.totalProgression = self.totalProgression(of: words) ?? $0.totalProgression })
+        if let end = swipeEndsAsHeTurns {
+            if end.move == moves, Self.samePage(end.place, words) { swipeEndsAsHeTurns?.place = placed }
+            return
+        }
+        guard swipeKeptUnderReflow == moves, !touchedSinceLocation, keeper.reflowing != nil, let place = anchorLocator,
+              place.text.highlight == nil, Self.samePage(place, words) else { return }
+        keeper.turnUnderReflow(ReadingAnchor(href: words.href.string, progression: words.locations.progression ?? 0, text: ReaderJS.normalize(text)))
+        anchorLocator = placed
     }
 
     /// Its layout has ended: the page is saved again, with its words.
@@ -5709,6 +5738,7 @@ final class ReaderModel {
         if touchedSinceLocation { touchesSinceLocation = 0 }
         reflowTouches = 0
         dragOwesItsPage = false
+        putBackThePlaceBeforeTheBackground()
         if let start = scrollStart { draggedSinceReflow = draggedSinceReflow && start.sinceReflow }
         readerLog.notice("touch: a drag that moved no page is no move of his; his place stands")
         if let named { leaveToTheLayout(named, atRest: atRest) }
@@ -5737,6 +5767,7 @@ final class ReaderModel {
         let owes = mark.owesASwipe && (reflowCount == mark.reflow || owesASwipeFromBefore)
         guard turned || owes, moves == mark.move else {
             namedUnderHisHand = nil
+            putBackThePlaceBeforeTheBackground()
             return leaveToTheLayout(named, atRest: namedAtRest)
         }
         // Sprung back with his last swipe's page not saved: that is the page he is back on. The wait for a chapter Readium is
@@ -5759,6 +5790,7 @@ final class ReaderModel {
     /// The iPad turned before the drag came to rest, with no page turned.
     func forgetPageNamedMidDrag() {
         letGoOfThePageNamedMidDrag()
+        putBackThePlaceBeforeTheBackground()
         namedUnderHisHand = nil
     }
 
@@ -5774,8 +5806,9 @@ final class ReaderModel {
 
     /// He leaves with a drag's page named and not kept: the page he leaves is his, as any swipe's not yet written is.
     private func takePageNamedMidDragAsHeLeaves() {
-        let place = pageNamedMidDragNow()
+        let place = pageNamedMidDragNow(), isHeld = namedMidDrag != nil
         letGoOfThePageNamedMidDrag()
+        if isHeld, place == nil { putBackThePlaceBeforeTheBackground() }
         if let place { swipeUnkept = (place, moves, locationReports) }
     }
 
@@ -5783,8 +5816,23 @@ final class ReaderModel {
     /// live, the page is saved again with its words once it rests.
     func keepHeldPageInBackground() {
         guard !isClosed, !isWarming, keeper.reflowing == nil, namedMidDrag != nil, handWatchMove == moves, let place = pageNamedMidDragNow() else { return }
+        let had = moveUnkept?.place ?? writeStillToCome ?? keptPlace, picked = app.library.book(bookID)?.picked
         swipeUnkept = (place, moves, locationReports)
         keepSwipeNow()
+        guard let had, let kept = app.library.book(bookID)?.locatorJSON, !Self.samePage(had, place) else { return }
+        placeBeforeTheBackground = (had, picked, kept, moves)
+    }
+
+    /// His place before `keepHeldPageInBackground` wrote the page under his drag over it, and what that wrote.
+    @ObservationIgnored private var placeBeforeTheBackground: (place: Locator, picked: PickedOnSpread?, kept: String, move: Int)?
+    /// The drag moved nothing after all: his place is the one before it, unless another has been kept since.
+    private func putBackThePlaceBeforeTheBackground() {
+        guard let before = placeBeforeTheBackground else { return }
+        placeBeforeTheBackground = nil
+        guard before.kept == app.library.book(bookID)?.locatorJSON, let json = try? before.place.jsonString() else { return }
+        placeWrites += 1
+        writeAtOnce(before.place, json, as: "his place before a drag that moved nothing")
+        app.library.keepPicked(before.picked, bookID: bookID)
     }
 
     /// In slide, the page rests again where it did at `mark`: the drags since moved nothing, so they and their touches are taken back.
@@ -6328,10 +6376,20 @@ final class ReaderModel {
     private func hisJumpBegins(toward: String?, counted: Bool = true) -> Int {
         if counted { noteJumpFiles(toward: toward) }
         // A page of his still held as he asks is the one he asks from, reported only now.
-        let isHeld = namedMidDrag != nil, held = pageNamedMidDragNow()
+        let before = counted ? moves - 1 : moves
+        let isHeld = namedMidDrag != nil
+        var held = pageNamedMidDragNow()
         if isHeld { namedUnderHisHand = nil }
         letGoOfThePageNamedMidDrag()
-        if isHeld, held == nil { touchesSinceLocation = 0 }
+        if isHeld, held == nil {
+            touchesSinceLocation = 0
+            putBackThePlaceBeforeTheBackground()
+        }
+        // So is the page a finished swipe left him on, not saved yet: this jump ends the wait for it (`isStillLeft`).
+        if let left = pageHisHandLeft, left.mark.move == before {
+            held = held ?? left.words ?? swipeUnkept.flatMap { $0.report == left.report ? $0.place : nil } ?? left.held
+            pageHisHandLeft = nil
+        }
         // A jump of his still out, which this one takes the place of: a swipe from before it is still owed its page.
         let replaced = hisJump.flatMap { !$0.isBack && $0.count == hisSteps - 1 ? $0.count : nil }
         let landedUnreported = lastJumpBack == hisSteps - 1 && recordedMoves < moves - 1
@@ -6339,7 +6397,6 @@ final class ReaderModel {
         // An offer's landing waits for the page to open, whose reports are taken in as ever.
         hisJump = HisJump(count: hisSteps, turns: beneathTurns, from: (page?.currentLocation ?? lastReported)?.href.string, toward: toward,
                           sent: !counted)
-        let before = counted ? moves - 1 : moves
         // A jump before it that never left his page left the move before that one as his page's.
         let his = (jumpThatStayed?.move == before ? jumpThatStayed?.pageMove : before) ?? 0
         let swipeUnread = anchorSwipes < swipesReported
@@ -6362,6 +6419,8 @@ final class ReaderModel {
         if let held {
             swipeUnkept = (held, before, locationReports)
             swipeReportedInJump = SwipeInJump(place: page?.currentLocation ?? held, jump: hisSteps, touched: true)
+            // A jump that lands on that very page gets no report of its own.
+            if awaitedJump?.move == moves { awaitedJump?.turnedSwipeAway = true }
             Task { await takeWordsOfTheSwipeInHisJump() }
         }
         return hisSteps

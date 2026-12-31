@@ -2674,9 +2674,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let model = weakModel, model.scrollUnreported, pageShown, !curl.isActive,
               let here = navigator.currentLocation, let web = Self.webViewOnScreen(in: navigator.view) else { return }
         web.scrollView.setContentOffset(web.scrollView.contentOffset, animated: false)
+        let jumpsBack = model.hisJumpsBack
+        readWordsUnderTurn(on: here, in: web, model) { $0.takeScrollUnderTurn($1, jumpsBack: jumpsBack) }
+    }
+
+    /// The first words on the screen, read before the window's new size reaches the page.
+    private func readWordsUnderTurn(on here: Locator, in web: WKWebView, _ model: ReaderModel, take: @escaping @MainActor (ReaderModel, Locator) -> Void) {
         let href = here.href.string
         let anchors = model.contents.fragments(in: href)
-        let answer = ScriptAnswer(), jumpsBack = model.hisJumpsBack
+        let answer = ScriptAnswer()
         web.evaluateJavaScript(ReaderJS.install) { _, _ in }
         web.evaluateJavaScript("JSON.stringify([\(ReaderJS.anchor(column: 0, contentsAnchors: anchors)), \(ReaderJS.pageRange)])") { value, _ in
             answer.give(value as? String)
@@ -2691,12 +2697,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                   let words = try? JSONDecoder().decode(Words.self, from: Data(wordsJSON.utf8)),
                   let range = try? JSONDecoder().decode(Range.self, from: Data(rangeJSON.utf8)),
                   ScreenPageGeometry.document(range.doc, isChapter: href) else {
-                readerLog.notice("reflow: his scroll as the device turned could not be read; the restore keeps the anchor it had")
+                readerLog.notice("reflow: the page as the device turned could not be read; the restore keeps the anchor it had")
                 return
             }
-            model.takeScrollUnderTurn(here.copy(
+            take(model, here.copy(
                 locations: { $0.fragments = []; $0.progression = range.s },
-                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }), jumpsBack: jumpsBack)
+                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }))
         }
     }
 
@@ -4642,13 +4648,32 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let start = judge.start.web == stand.web ? judge.start.grown(as: stand) : judge.start
         let back = held ? !judge.turned(endingAt: stand) : stand.isGoingBack(to: start, last: watched.touchedAgain ? nil : watched.fingerOff)
             || (watched.handSeen && model.drags == watched.drags && !isUnderHisHand && judge.restsUnturned(at: stand, lastOff: watched.fingerOff))
-        guard back else { return false }
+        guard back else {
+            if !held { endTheSwipeAsHeTurns(from: start, at: stand) }
+            return false
+        }
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
         model.dragsSprangBack(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest))
         model.forgetPageNamedMidDrag()
         return held
+    }
+
+    /// He has let go of a swipe that turns the page, and it isn't saved: the page it is going to is put on the screen now, and its
+    /// words read, before the new layout. One still sliding out of its chapter has no page here yet.
+    private func endTheSwipeAsHeTurns(from start: PageStand, at stand: PageStand) {
+        guard let model = weakModel, model.holdsASwipe, pageShown, let web = Self.webViewOnScreen(in: navigator.view),
+              ObjectIdentifier(web) == stand.web else { return }
+        let sameChapter = start.web == stand.web, width = stand.numbers[2], x = stand.numbers[4]
+        guard width > 0, !sameChapter || abs(stand.numbers[0] - start.numbers[0]) < 0.5 else { return }
+        let went = sameChapter ? x - start.numbers[4] : 0, pages = x / width
+        let whole = went > 0.5 ? (pages - 0.01).rounded(.up) : went < -0.5 ? (pages + 0.01).rounded(.down) : pages.rounded()
+        // Never past the chapter's end, where a swipe can bounce.
+        let end = CGFloat(signOf: whole, magnitudeOf: min(abs(whole) * width, max(0, stand.length - width)))
+        web.scrollView.setContentOffset(CGPoint(x: end, y: stand.numbers[5]), animated: false)
+        guard let place = model.swipeEndsNowAsHeTurns() else { return }
+        readWordsUnderTurn(on: place, in: web, model) { $0.takeSwipeWordsAsHeTurns($1) }
     }
 
     /// His finger had the page as the iPad turned: its drag counts once he lets go of it past half a page in the new layout, and never if it springs back.

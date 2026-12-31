@@ -1606,10 +1606,20 @@ final class DriftingPage: ReaderPage {
         func layoutMovesIt(to progression: Double) {
             drag?.judge.look(at: stand(progression), hand: .resting, drags: f.model.drags)
         }
-        func turnsTheIPad(_ during: () -> Void = {}) async {
+        /// `goingTo`: the page a swipe still sliding is put on, as the reader does before the new layout, and its words.
+        func turnsTheIPad(goingTo end: (Double, String)? = nil, readLate: Bool = false, _ during: () -> Void = {}) async {
             f.model.reflowReportWindow = 0
+            var words: Locator?
+            if let end {
+                let named = f.page.currentLocation
+                shows(end.0, end.1)
+                f.page.currentLocation = named
+                words = f.model.swipeEndsNowAsHeTurns()?.copy(text: { $0 = Locator.Text(highlight: end.1) })
+            }
+            if let words, !readLate { f.model.takeSwipeWordsAsHeTurns(words) }
             f.model.keeper.reflowWillBegin(.rotation)
             f.model.reflowDidBegin()
+            if let words, readLate { f.model.takeSwipeWordsAsHeTurns(words) }
             during()
             f.model.keeper.restoreDidComplete()
             f.model.reflowDidFinish(visible: await f.page.visibleRange())
@@ -2230,6 +2240,89 @@ final class DriftingPage: ReaderPage {
             #expect(d.saved == 0.8, "his place is \(d.saved ?? -1)")
             #expect(f.model.backLocator?.locations.progression == 0.6, "Back leads to \(f.model.backLocator?.locations.progression ?? -1)")
         }
+    }
+
+    /// The jump goes to the very page he is holding, which gets no report of its own.
+    @Test func aJumpToThePageHeHoldsIsKept() async throws {
+        let d = try await DragPages(.scroll), f = d.f
+        defer { f.model.close() }
+        let stoppedAt = "words where he stopped"
+        d.rest(at: 0.5)
+        d.move(to: 0.58)
+        await f.model.locationDidChange(d.shows(0.6, stoppedAt))
+        d.letGo()
+        await f.model.go(to: d.chapter.copy(locations: { $0.progression = 0.6; $0.totalProgression = 0.336 }), rememberBack: true)
+        try await Task.sleep(for: .milliseconds(2000))
+        #expect(d.saved == 0.6 && d.kept?.text.highlight == stoppedAt, "his place is \(d.saved ?? -1)")
+    }
+
+    /// The app goes to the background with the page on its way back to where his drag began.
+    @Test(arguments: [PageTurnStyle.slide, .scroll])
+    func aDragThatSpringsBackInTheBackgroundLeavesHisPlace(_ pageTurn: PageTurnStyle) async throws {
+        let d = try await DragPages(pageTurn), f = d.f
+        defer { f.model.close() }
+        let picked = PickedOnSpread(href: d.chapter.href.string, words: ReaderJS.normalize(Self.nextWords), progression: 0.5, locatorJSON: try d.chapter.jsonString() ?? "")
+        f.app.library.keepPicked(picked, bookID: ReaderSyncTests.frankenstein.fastHash)
+        d.rest(at: 0.5)
+        d.move(to: 0.58)
+        await f.model.locationDidChange(d.shows(0.6, "words on the way"))
+        d.letGo()
+        f.model.keepHeldPageInBackground()
+        try #require(d.saved == 0.6, "setup: the page he had reached wasn't kept")
+        d.shows(0.5, Self.nextWords)
+        d.comesToRest(at: 0.5)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(d.saved == 0.5 && d.kept?.text.highlight == Self.nextWords, "his place is \(d.saved ?? -1)")
+        #expect(f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.picked == picked, "what he picked is gone")
+    }
+
+    /// The iPad turns before Readium names the page his swipe ends on, with that page still sliding or just at rest.
+    @Test(arguments: [false, true], [false, true])
+    func aSwipeStillOnItsWayAsTheIPadTurnsIsKept(sliding: Bool, readLate: Bool) async throws {
+        let d = try await DragPages(), f = d.f
+        defer { f.model.close() }
+        let swipedTo = "words on the page he swiped to"
+        d.rest(at: 0.5)
+        d.move(to: 0.58)
+        await f.model.locationDidChange(d.shows(0.58, "words between two pages"))
+        d.letGo()
+        f.page.underHisHand = sliding
+        await d.turnsTheIPad(goingTo: (0.6, swipedTo), readLate: readLate)
+        f.page.underHisHand = false
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(swipedTo), "the restore puts back \(f.model.keeper.anchor?.text ?? "nothing")")
+        d.shows(0.6, swipedTo)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(d.saved == 0.6 && d.kept?.text.highlight == swipedTo, "his place is \(d.saved ?? -1)")
+    }
+
+    /// He swipes to a page whose chapter is still being laid out, and asks for a jump that never goes before it is saved.
+    @Test(arguments: [false, true]) func aSwipeNotSavedAsAJumpIsRefusedIsKept(earlier: Bool) async throws {
+        let d = try await DragPages(), f = d.f
+        defer { f.model.close() }
+        let swipedTo = "words on the page he swiped to", end = earlier ? 0.9 : 0.6
+        d.rest(at: 0.5)
+        d.move(to: earlier ? 0.45 : 0.58)
+        if earlier {
+            let before = try #require(AnyURL(string: f.publication.readingOrder[10].url().string))
+            d.chapter = Locator(href: before, mediaType: .xhtml, locations: .init(progression: 0.9, totalProgression: 0.32))
+            d.web = DragPages.Web()
+        }
+        let place = d.shows(end, swipedTo)
+        if !earlier {
+            f.page.screen = nil
+            f.page.loadingChapter = true
+        }
+        await f.model.locationDidChange(place)
+        d.comesToRest(at: end)
+        try await Task.sleep(for: .milliseconds(200))
+        try #require(d.saved == 0.5, "setup: his page is saved already")
+        f.page.refusesJumps = true
+        await f.model.go(to: d.chapter.copy(locations: { $0.progression = 0.2; $0.totalProgression = 0.3 }), rememberBack: true)
+        f.page.loadingChapter = false
+        d.shows(end, swipedTo)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(d.saved == end && d.kept?.text.highlight == swipedTo, "his place is \(d.saved ?? -1)")
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(swipedTo), "a turn of the iPad would take him back")
     }
 
     /// Whether a drag turned a page, when the layout moves pages too (anyhoo#1688). When it can't be told, it did.
