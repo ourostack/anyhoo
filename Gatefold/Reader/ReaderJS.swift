@@ -494,7 +494,7 @@ enum ReaderJS {
 
             // Then the labels and pictures right above that, up to the running text before.
             // `sure`: the first of what is surely its own, once a picture or a centred line above it is taken too.
-            let before = null, above = null, taken = 0, sure = null, centred = false;
+            let before = null, above = null, taken = 0, sure = null;
             walker.currentNode = first;
             while (!before && (node = walker.previousNode())) {
               if (!place(node, true)) { continue; }
@@ -513,7 +513,7 @@ enum ReaderJS {
                 continue;
               }
               taken += 1;
-              if (isLabel(block) === 2) { sure = null; } else { sure = sure || first; centred = true; }
+              if (isLabel(block) === 2) { sure = null; } else { sure = sure || first; }
               first = node;
               for (let n = walker.previousNode(); n && block.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
               walker.currentNode = first;
@@ -528,8 +528,8 @@ enum ReaderJS {
             // The earliest it can start, up to the last chapter's own first words.
             let early = null, afterEarly = null, quoted = false;
             const top = first;
-            // A picture or a centred line can end the last chapter, unless it starts the page the title is on, or the file.
-            if (sure && (above ? breaksBetween(sure, first) || !breaksBetween(first, above) : centred && breaksBetween(sure, first))) {
+            // A picture or a centred line can end the last chapter, unless the file starts with it on the title's own page.
+            if (sure && (above || last || breaksBetween(sure, first))) {
               early = first;
               first = sure;
               before = null;
