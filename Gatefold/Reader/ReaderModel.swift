@@ -3933,6 +3933,9 @@ final class ReaderModel {
     private func recheckLanding(afterRestore: Bool = false, counts: Bool = true, owed: Bool = false) {
         guard !hasMoved || afterRestore, !touchedSinceLocation, !isClosed, !isWarming, keeper.reflowing == nil,
               let anchor = keeper.anchor, anchor.text != nil, owed || landingChecks < 3 else { return }
+        // They are looked for once he lets go of the page (`lookAgainOnceHeLetsGo`), and it doesn't move under his finger
+        // until then. `owed` comes as he lets go.
+        guard owed || wordsLeftLook == nil else { return }
         wordsOwed = nil
         guard !givesWayToHisHand(anchor, afterRestore: afterRestore) else { return }
         if counts { landingChecks += 1 }
