@@ -3771,7 +3771,7 @@ final class ReaderModel {
             guard let self, !stillWanted() else { return false }
             if self.touchesMade != touches, self.moves == movesNow, self.reflowCount == reflow {
                 self.wordsNotKnownOnScreen(reflow: reflow)
-                if !self.holdsWordsThatMayNotBeHis, self.page?.canReadItsWords != false { self.lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark) }
+                if !self.holdsWordsThatMayNotBeHis { self.lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: mark) }
             }
             return true
         }
@@ -3783,7 +3783,7 @@ final class ReaderModel {
         guard !ended() else { return }
         if case let .leftToHisHand(since) = page?.lookEnd { lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: since) }
         // A page read without words (a picture fills it) doesn't show his, whatever the columns before these did.
-        let wordless = shown != nil && shown?.text == nil && isReflowable && page?.canReadItsWords != false
+        let wordless = shown != nil && shown?.text == nil && isReflowable
         if wordless || page.map({ $0.lookEnd != .judged }) == true { wordsNotKnownOnScreen(reflow: reflow) } else { rejudgeReflow(shown, reflow: reflow) }
         refreshBookmarkState(shown)
     }
@@ -3819,7 +3819,7 @@ final class ReaderModel {
                 guard !stillWanted() else { return false }
                 if self.touchesMade != touches, self.moves == movesNow {
                     if afterRestore { self.wordsNotKnownOnScreen(reflow: reflow) }
-                    if self.page?.canReadItsWords != false { self.lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: mark) }
+                    self.lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: mark)
                 }
                 return true
             }
@@ -3885,7 +3885,7 @@ final class ReaderModel {
     /// A report that comes with his finger on the page while his words are being put back: a touch that dragged nothing
     /// brought no page, so it doesn't make this one his. They are looked for once he lets go (#1690).
     private func letGoOfATouchAsHisWordsArePlaced() {
-        guard hisWordsAreBeingPlaced, waitsForHisHand || page?.canReadItsWords != false, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
+        guard hisWordsAreBeingPlaced, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
               let anchor = keeper.anchor, anchor.text != nil else { return }
         lookAgainOnceHeLetsGo(of: anchor, placing: true, since: page?.dragMarkForALook ?? 0)
         letGoOfATap("as his words were put back")
@@ -3923,7 +3923,7 @@ final class ReaderModel {
     /// A late look in columns that landed late ended before it knew: what the restore read was the page before them.
     private func wordsNotKnownOnScreen(reflow: Int) {
         guard keeper.anchor != nil, keeper.reflowing == nil, reflow == reflowCount else { return }
-        if !holdsWordsThatMayNotBeHis, page?.canReadItsWords != false { reflowLostHisWords = moves }
+        if !holdsWordsThatMayNotBeHis { reflowLostHisWords = moves }
         let stale = [AnchorVerdict.visible, .lost].map { "\($0.rawValue) \(reflow)" }
         if stale.contains(anchorCheck) { anchorCheck = "\(AnchorVerdict.unread.rawValue) \(reflow)" }
     }

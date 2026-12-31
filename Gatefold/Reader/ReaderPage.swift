@@ -32,9 +32,6 @@ protocol ReaderPage: AnyObject {
     var hisHandHoldsThePage: Bool { get }
     /// How the last `wordsOnScreen` ended.
     var lookEnd: LateLookEnd { get }
-    /// False in vertical text, whose words can be on the screen and not be read there (#1709): such a page is neither his
-    /// words lost nor a picture.
-    var canReadItsWords: Bool { get }
     /// Where pages turn, the scroll view stands part way from one to the next: the words read first are at its left edge,
     /// and can be half way through the page he is leaving.
     var isBetweenPages: Bool { get }
@@ -176,7 +173,6 @@ extension ReaderPage {
         return .taken
     }
     var holdsHisJump: Bool { false }
-    var canReadItsWords: Bool { true }
     var isBetweenPages: Bool { false }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }

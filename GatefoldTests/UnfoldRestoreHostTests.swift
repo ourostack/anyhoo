@@ -1277,6 +1277,59 @@ import WebKit
         #expect(shows == true, "the page he swiped to is on the screen")
     }
 
+    /// Vertical text scrolls sideways, and its words are read there as anywhere: a page that slides two screens on before
+    /// the late look looks at it gets his words back, and one that stays is left where it is (#1709).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])
+    func anUnfoldKeepsHisWordsOnScreenInVerticalText(_ slides: Bool) async throws {
+        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical())
+        let rig = try await LastResortHostTests.rig("vertical-unfold-\(slides)", of: book, inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
+        let chapter = try #require(host.navigator.currentLocation)
+        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
+        /// How far the screen's right side, where he starts reading, is into the chapter.
+        func into(_ scroll: UIScrollView) -> CGFloat { scroll.contentSize.width - scroll.bounds.width - scroll.contentOffset.x }
+        let along = await Self.waitFor(30) { (try? Self.scrollView(host)).map { into($0) > 2 * 466 } == true }
+        try #require(along, "setup: the page went half way into the chapter")
+        try await Task.sleep(for: .seconds(1))
+        let captured = await model.captureAnchor()
+        let words = try #require(captured?.text?.trimmingCharacters(in: .whitespacesAndNewlines), "his anchor has words")
+
+        /// How far his words start from the screen's right side, by the scroll view itself.
+        func across() async -> CGFloat? {
+            guard let at = await host.progression(of: words), let scroll = try? Self.scrollView(host) else { return nil }
+            return at * scroll.contentSize.width - into(scroll)
+        }
+        var lookedAt: CGFloat?, left: CGFloat?
+        host.beforeLateLookLooksForTest = {
+            guard lookedAt == nil, let scroll = try? Self.scrollView(host) else { return }
+            if slides {
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x - 2 * scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
+            }
+            left = scroll.contentOffset.x
+            lookedAt = await across()
+        }
+        defer { host.beforeLateLookLooksForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
+
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        let off = try #require(lookedAt, "setup: the late look looked at the screen")
+        let scroll = try Self.scrollView(host)
+        if slides {
+            try #require(off < -scroll.bounds.width, "setup: the page slid until his words were \(off) pt across the screen")
+        } else {
+            #expect(scroll.contentOffset.x == left, "a page already on his words moved from \(left ?? 0) to \(scroll.contentOffset.x)")
+        }
+        let measured = await across()
+        let start = try #require(measured)
+        // A line his place starts on can begin a little past the screen's side.
+        #expect(start > -60 && start < scroll.bounds.width, "his words start \(start) pt across the screen, of \(scroll.bounds.width)")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+    }
+
     /// A page of vertical text scrolls freely sideways, whatever turns his pages. A drag of less than half a screen takes
     /// it to another place, and a finger that only rests there doesn't (#1690).
     @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [true, false])

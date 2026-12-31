@@ -26,7 +26,6 @@ final class RelaidPage: ReaderPage {
         return false
     }
     var lookEnd = LateLookEnd.judged
-    var canReadItsWords = true
     var isBetweenPages = false
     /// Runs as the page is asked for its first words.
     var onRead: (() -> Void)?
@@ -239,12 +238,11 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    /// Vertical text's words can be on the screen and not be read there. After a late look that read none, a report of the
-    /// page as it is, or a touch that ended the look, has them placed anew only in a page whose words can be read (#1690).
-    @Test(arguments: [false, true], [false, true])
-    func aPageWhoseWordsCantBeReadIsLeftAsItIs(canRead: Bool, touchedDuringTheLook: Bool) async throws {
-        let (model, page, his) = try await Self.openAtTheStart("cant-read")
-        page.canReadItsWords = canRead
+    /// After a late look that read no words, a report of the page as it is, or a touch that ended the look, has his words
+    /// placed anew (#1690).
+    @Test(arguments: [false, true])
+    func aLookThatReadNoWordsHasHisPlacedAnew(touchedDuringTheLook: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("read-none")
         page.lookReads = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: nil)
         if touchedDuringTheLook { page.onPutBack = { page.hisHandHoldsThePage = true; model.noteInteraction() } }
         // The restore read no words either, and not on his page: what it read says nothing for the late look.
@@ -262,26 +260,9 @@ final class RelaidPage: ReaderPage {
             try await Task.sleep(for: .milliseconds(1300))
             await model.locationDidChange(try #require(page.currentLocation))
         }
-        for _ in 0..<(canRead ? 500 : 100) where placed() == before { try await Task.sleep(for: .milliseconds(10)) }
-        #expect((placed() > before) == canRead, "his words were placed anew \(placed() - before) times after the look")
+        for _ in 0..<500 where placed() == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(placed() > before, "his words were not placed anew after the look")
         #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.startWords), "his place is still his words")
-        model.close()
-    }
-
-    /// His thumb rests on a page of vertical text as its columns land late: nothing moves it until he lifts, and then his
-    /// words are placed, as they are with no thumb there (#1690).
-    @Test func aThumbLiftedFromVerticalTextHasHisWordsPlaced() async throws {
-        let (model, page, his) = try await Self.openAtTheStart("vertical-thumb")
-        page.canReadItsWords = false
-        page.hisHandHoldsThePage = true
-        let before = page.putBacks.count
-        let restored = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
-        _ = await model.finishRestore(visible: restored) { true }
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(page.putBacks.count == before, "the page was moved under his thumb")
-        page.hisHandHoldsThePage = false
-        for _ in 0..<500 where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(page.putBacks.dropFirst(before).first == true, "his words were not placed once he let go")
         model.close()
     }
 
