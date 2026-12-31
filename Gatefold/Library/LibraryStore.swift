@@ -770,10 +770,9 @@ final class LibraryStore {
     }
 
     /// Saves the place here and queues it for the Cloud. `position` carries the exact CFI when the
-    /// reader could make one; without it the Cloud gets a percent. `held`: his finger still drags the page, so no other
-    /// device hears of it until `sendHeldPlace`.
+    /// reader could make one; without it the Cloud gets a percent.
     func recordPlace(bookID: String, locatorJSON: String, totalProgression readium: Double, progression: Double,
-                     position exact: ReadingPosition? = nil, at now: Date = Date(), held: Bool = false) {
+                     position exact: ReadingPosition? = nil, at now: Date = Date()) {
         // The place is kept on Readium's scale, the one this reader compares places on. After landing on
         // a Cloud place, what we send is on the Cloud's scale (and the shelf shows it, `displayProgression`),
         // so a difference in how two readers count never shows as lost progress.
@@ -784,40 +783,15 @@ final class LibraryStore {
             $0.totalProgression = readium
             $0.lastOpened = now
         }
-        heldPlaces[bookID] = held ? .some(nil) : nil
-        if !held { onPlaceRecorded?(bookID) }
+        onPlaceRecorded?(bookID)
         guard let cloud = book(bookID)?.cloud else { return }
         var position = exact ?? ReadingPosition(cfi: nil, progression: progression, totalProgression: totalProgression, updated: now)
         position.totalProgression = totalProgression
         position.updated = now
         position.source = .gatefold
-        // Beside a push still waiting, which is of the place before.
-        if held { return heldPlaces[bookID] = .some((position, cloud)) }
         // One push per book at a time, latest wins: rapid turns settle on the last page, in order.
         pending[bookID] = (position, cloud)
         schedulePush(bookID, after: .milliseconds(400))
-    }
-
-    /// Places kept under his finger, each with its push if the book is the Cloud's.
-    @ObservationIgnored private var heldPlaces: [String: (ReadingPosition, CloudBook)?] = [:]
-    func sendHeldPlace(bookID: String) {
-        guard let held = heldPlaces.removeValue(forKey: bookID) else { return }
-        onPlaceRecorded?(bookID)
-        guard let push = held else { return }
-        pending[bookID] = push
-        schedulePush(bookID, after: .milliseconds(400))
-    }
-
-    /// A book with no place is without one again: what was kept since `before` was never his, and isn't sent.
-    func forgetPlace(bookID: String, before: LibraryBook) {
-        heldPlaces[bookID] = nil
-        pending[bookID] = nil
-        update(bookID, place: true, beneath: true) {
-            $0.locatorJSON = before.locatorJSON
-            $0.picked = before.picked
-            $0.totalProgression = before.totalProgression
-            $0.lastOpened = before.lastOpened
-        }
     }
 
     /// He picked a place on the spread his place begins (`PickedOnSpread`), or, with nil, moved on from it. Any other place
@@ -876,7 +850,6 @@ final class LibraryStore {
 
     /// Sends waiting places now (the app is going to the background).
     func flushPushes() {
-        for id in Array(heldPlaces.keys) { sendHeldPlace(bookID: id) }
         for id in pending.keys { schedulePush(id, after: .zero) }
     }
 

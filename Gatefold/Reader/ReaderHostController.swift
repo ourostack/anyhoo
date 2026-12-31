@@ -4495,7 +4495,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let turned = judge.turned(endingAt: stand), back = stand.isSame(as: rest)
         // Turned on and back again is a move of nothing, unless the layout had put his page elsewhere: then he turned to this one.
         guard !turned || (back && !judge.layoutChanged) else { return }
-        model.dragsSprangBack(since: mark, afterALayout: !turned)
+        model.dragsSprangBack(since: mark, afterALayout: !turned && (judge.layoutChanged || !back))
     }
     private func pageStand() -> PageStand? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
@@ -4546,7 +4546,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         judge.look(at: stand, hand: .resting, drags: model.drags)
         restBeforeDrag = (stand, model.markBeforeADrag(), judge)
         var reflow = model.reflowNumber
-        var markedInAReflow = model.keeper.reflowing != nil
         restingWatch = Task { [weak self] in
             var fingerSeen = false
             for look in 0... {
@@ -4560,11 +4559,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 fingerSeen = true
                 guard !self.isMovingUnderHisHand, let now = self.pageStand() else { continue }
                 // The iPad turned under his finger: a drag from here on is judged in the layout it brought.
-                // Again once it has settled: only then is there a place for the drag to go back to.
-                let reflowing = model.keeper.reflowing != nil
-                if model.reflowNumber != reflow || (markedInAReflow && !reflowing) {
+                if model.reflowNumber != reflow {
                     reflow = model.reflowNumber
-                    markedInAReflow = reflowing
                     self.restBeforeDrag = (now, model.markBeforeADrag(), DragJudge(rest: now))
                 }
                 self.restBeforeDrag?.judge.look(at: now, hand: .resting, drags: model.drags)
@@ -4618,8 +4614,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let end = judge.end(at: stand)
         readerLog.notice("touch: the drag \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
         takeBackADragThatSprangBack(judge, at: stand, rest: rest, since: mark, in: model)
-        if !judge.turned(endingAt: stand), model.putBackThePlace(from: mark) { return }
-        if let end { model.dragRested(end, since: mark, length: stand.length) }
+        model.dragCameToRest(turned: judge.turned(endingAt: stand), end: end, since: mark, length: stand.length)
     }
 
     /// Readium names a page before the watch above has seen the page rest twice: a drag that has sprung back by now is taken
@@ -4651,9 +4646,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
-        let turned = judge.turned(endingAt: start)
-        model.dragsSprangBack(since: watched.mark, afterALayout: !turned)
-        if !turned { _ = model.putBackThePlace(from: watched.mark) }
+        model.dragsSprangBack(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest))
+        model.forgetPageNamedMidDrag()
         return held
     }
 
