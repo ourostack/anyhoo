@@ -585,7 +585,7 @@ import WebKit
         let seen = Seen()
         let rig = try await Self.rig("stalls-opening-\(how)", savedAt: neverOpened ? nil : start) { seen.first = $0.navigator } open: { model in
             guard inTheZoom, let host = model.hostController else { return await model.load() }
-            func until(_ limit: Duration, _ done: () -> Bool) async {
+            @MainActor func until(_ limit: Duration, _ done: () -> Bool) async {
                 let end = ContinuousClock.now + limit
                 while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
             }
