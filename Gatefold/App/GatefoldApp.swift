@@ -450,7 +450,6 @@ struct RootView: View {
     @State private var reopenLooked = false
     /// The reopen failed: iOS's clock is back, and the picture stands until the shelf beneath it has moved down for it.
     @State private var clockReturns = false
-    @State private var shelfTop = ShelfTop()
     private var clockHidden: Bool { reopenPicture != nil && !clockReturns }
     /// Reopening, the first frame is his page's picture, not the shelf beneath it: the shelf is built
     /// just after, so the app's own first frame (in the book's paper) replaces iOS's launch screen sooner.
@@ -463,10 +462,10 @@ struct RootView: View {
     /// close's zoom lands on the cover where the screen shows it.
     @State private var shelfSize = SizeHeldUnderCover()
     /// A book covers the shelf and won't zoom back onto a cover in it: a reopened book, its picture before the reader
-    /// is up, or a book opened with its cover out of view.
+    /// is up (but not once the reopen has failed, so the shelf is laid out for the window before it shows), or a book opened with its cover out of view.
     private var shelfCovered: Bool {
         if let reader { return !(reader.zoomsFromCover && !reader.reopened) }
-        return reopenPicture != nil
+        return clockHidden
     }
 
     var body: some View {
@@ -487,6 +486,7 @@ struct RootView: View {
                         LibraryView(namespace: covers) { book in open(book) }
                             .equatable()
                             .environment(\.shelfInView, reader == nil && scenePhase == .active)
+                            .environment(\.clockHiddenOverShelf, clockHidden)
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                                 if LaunchOptions.isUITest { app.shelfSizeProbe = "\(Int(size.width))x\(Int(size.height))" }
                             }
@@ -521,9 +521,6 @@ struct RootView: View {
         // once the reader hides the bar and a Dynamic Island leaves the safe area.
         .onGeometryChange(for: [CGFloat].self) { [$0.safeAreaInsets.top, $0.size.width, $0.size.height] } action: { v in
             ReaderChrome.StatusRoom.note(EdgeInsets(top: v[0], leading: 0, bottom: 0, trailing: 0), size: CGSize(width: v[1], height: v[2]))
-            shelfTop.now = v[0]
-            shelfTop.clear = max(shelfTop.clear, v[0])
-            if LaunchOptions.isUITest, reopenPicture == nil, reader == nil, !app.shelfTopProbe.isEmpty { app.shelfTopProbe.append(Int(v[0])) }
         }
         .animation(Motion.open, value: app.hasOnboarded)
         // Under the shelf's own paper: never seen, but laid out and painted like the real page. A
@@ -544,14 +541,15 @@ struct RootView: View {
                     .allowsHitTesting(false)
             }
         }
-        // UI tests only: the shelf's top as a failed reopen's picture went, then each it had after: one means it never moved in view (anyhoo#1732).
+        // UI tests only: iOS's clock and the top of the shelf's title as a failed reopen's picture went, then each top after:
+        // one means it never moved in view (anyhoo#1732).
         .overlay(alignment: .topLeading) {
             if LaunchOptions.isUITest, reader == nil {
                 Text("shelf top")
                     .font(.system(size: 1))
                     .opacity(0.01)
                     .accessibilityIdentifier("library.tops")
-                    .accessibilityValue(app.shelfTopProbe.map(String.init).joined(separator: " "))
+                    .accessibilityValue(([app.clockShownProbe ? "clock" : "no-clock"] + app.shelfTopProbe.map(String.init)).joined(separator: " "))
                     .allowsHitTesting(false)
             }
         }
@@ -716,17 +714,32 @@ struct RootView: View {
         readerLog.notice("reopen: the window turned to \(Int(full.width), privacy: .public)x\(Int(full.height), privacy: .public) under the picture; set into it, adapted \(fitted.adapted, privacy: .public)")
     }
 
-    /// Before the picture of his page gives way to the shelf: iOS's clock again, and the shelf moved down for it out of
-    /// sight. Lifted at once, the picture would show the shelf's title where the clock goes, then dropping. At most a third
-    /// of a second, for a window turned since has another top.
+    /// Before the picture of his page gives way to the shelf: iOS's clock again, and the shelf in its place below it, out
+    /// of sight. Lifted at once, the picture would show the shelf's title where the clock goes, then dropping. The clock's
+    /// room, the camera's and a turned window's size each reach the shelf in their own time, so this waits until iOS says
+    /// its clock is shown and the title has stood still for a quarter of a second. A phone on its side has no clock to
+    /// wait for: half a second then, and never more than one.
     private func bringClockBack() async {
         guard reopenPicture != nil else { return }
         clockReturns = true
-        for _ in 0..<20 {
+        var top = app.shelfTitleTop
+        var still = 0
+        var looks = 0
+        while looks < 60, still < 15 || (looks < 30 && !Self.clockShown) {
             try? await Task.sleep(for: .milliseconds(17))
-            if shelfTop.now >= shelfTop.clear { break }
+            looks += 1
+            still = app.shelfTitleTop == top && (Self.clockShown || looks > 15) ? still + 1 : 0
+            top = app.shelfTitleTop
         }
-        readerLog.notice("reopen: the shelf's top at \(shelfTop.now, privacy: .public) of \(shelfTop.clear, privacy: .public) as the picture goes")
+        readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(Self.clockShown, privacy: .public), as the picture goes")
+        if LaunchOptions.isUITest {
+            app.clockShownProbe = Self.clockShown
+            app.shelfTopProbe = [Int(top)]
+        }
+    }
+
+    private static var clockShown: Bool {
+        UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.statusBarManager?.isStatusBarHidden == false }
     }
 
     private func closeReader(_ model: ReaderModel) {
@@ -938,13 +951,12 @@ struct RootView: View {
                 }
             } catch {
                 readerLog.notice("open: \(book.id, privacy: .public) failed after \(Date().timeIntervalSince(asked), privacy: .public) s: \(String(describing: type(of: error)), privacy: .public)")
-                if book.id == app.reopenBookID { await bringClockBack() }
+                await bringClockBack()
                 app.library.openError = FriendlyError.message(for: error)
                 // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
                 if book.id == app.reopenBookID { app.reopenBookID = nil }
                 reopenPicture = nil
                 clockReturns = false
-                if LaunchOptions.isUITest { app.shelfTopProbe = [Int(shelfTop.now)] }
                 // And a turn asked of it, which the next book would take for its own.
                 app.reopenQueuedTurn = nil
                 app.reopenCurl.reset()
@@ -953,14 +965,6 @@ struct RootView: View {
         }
         return true
     }
-}
-
-/// The window's safe top as last laid out, and the most it has been: its room for iOS's clock. A class, so a new top
-/// builds nothing.
-@MainActor
-private final class ShelfTop {
-    var now: CGFloat = 0
-    var clear: CGFloat = 0
 }
 
 extension ReaderModel: Identifiable {

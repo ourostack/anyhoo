@@ -46,7 +46,9 @@ final class ReopenFailsUITests: XCTestCase {
         // It took its place under the picture: once in view it never moved.
         let tops = any["library.tops"].firstMatch.value as? String ?? ""
         print("REOPENFAILS shelf: tops \(tops), Add at \(top)")
-        XCTAssertEqual(tops.split(separator: " ").count, 1, "the shelf moved in view: its top was \(tops)")
+        let told = tops.split(separator: " ")
+        XCTAssertEqual(told.first, "clock", "iOS says its clock is hidden over the shelf")
+        XCTAssertEqual(told.count, 2, "the shelf moved in view: its title's top was \(tops)")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "couldnt-reopen"; shot.lifetime = .keepAlways
         add(shot)

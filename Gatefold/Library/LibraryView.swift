@@ -331,6 +331,7 @@ struct LibraryView: View, Equatable {
                 .font(.display(.largeTitle, weight: .bold))
                 .foregroundStyle(Color.ink)
                 .accessibilityAddTraits(.isHeader)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { app.shelfTitleTop = $0 }
             Spacer(minLength: 8)
             Menu {
                 Button("Choose from Files", systemImage: "folder") { pickingFolder = false; importing = true }
@@ -1345,6 +1346,9 @@ extension EnvironmentValues {
     /// cover's light, the dusting shelf's breath, the sync line's arrows) run only then: under the reader's
     /// full-screen cover the sync line's arrows went on turning for good (`NothingAnimatesUnseenUITests`).
     @Entry var shelfInView = true
+    /// iOS's clock is hidden over a reopening page's picture, so what the shelf beneath measures at its top isn't what it
+    /// will have in view (`HeldUnderCover`).
+    @Entry var clockHiddenOverShelf = false
     #if DEBUG
     /// Tests only: told where each cover on the shelf is laid out, in the window, as it moves (`CoverZoomTests`). Nil in
     /// the app, where no cover reads its frame.
@@ -1409,14 +1413,18 @@ private struct ShelfRoom: Equatable {
 /// The shelf header's measurements (`[drop, width, trailing inset, occlusions]`), held while a book covers the shelf
 /// (`shelfInView` false) and applied once it shows again: each time the reader's controls brought the status bar in
 /// or out, the new drop re-laid out the whole shelf under the book. A new width applies at once, so the close's zoom
-/// lands on a shelf laid out at the screen's size. A modifier, so only it (not the shelf) is re-evaluated when the
+/// lands on a shelf laid out at the screen's size. Under a reopening page's picture, with iOS's clock hidden, the header
+/// takes the drop this width had last, and what is measured there waits: an iPad's strip for the clock, with no clock
+/// in it, counts as something to drop below (anyhoo#1732). A modifier, so only it (not the shelf) is re-evaluated when the
 /// shelf goes in and out of view.
 private struct HeldUnderCover: ViewModifier {
     let width: CGFloat
     /// The measurements, or nil until the shelf has been measured.
     let values: [CGFloat]?
     let apply: ([CGFloat]) -> Void
-    @Environment(\.shelfInView) private var inView
+    @Environment(\.shelfInView) private var shelfInView
+    @Environment(\.clockHiddenOverShelf) private var clockHidden
+    private var inView: Bool { shelfInView && !clockHidden }
     /// A reference, so holding a value doesn't invalidate anything.
     @State private var hold = Hold()
 
@@ -1432,7 +1440,10 @@ private struct HeldUnderCover: ViewModifier {
         content
             .onChange(of: values, initial: true) { _, values in
                 guard let values else { return }
-                if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now) }
+                if clockHidden {
+                    _ = hold.held.offer(values, shown: false, resized: false)
+                    if values[1] != width { apply([0, values[1], values[2], 0]) }
+                } else if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now) }
             }
             .onChange(of: inView) { _, shown in
                 if shown, let waited = hold.held.revealed() { apply(waited) }

@@ -35,8 +35,14 @@ final class AppModel {
     var readerShowing = false
     /// UI tests: the size the shelf is laid out at, "WxH" in points, so a test with a book over it can read it.
     var shelfSizeProbe = ""
-    /// UI tests only: the shelf's safe top as a failed reopen's picture went, then each it had after (`library.tops`).
+    /// Where the shelf's title stands on the screen. Not observed: only a failed reopen reads it (`bringClockBack`).
+    @ObservationIgnored var shelfTitleTop: CGFloat = 0 {
+        didSet { if !shelfTopProbe.isEmpty, shelfTopProbe.last != Int(shelfTitleTop) { shelfTopProbe.append(Int(shelfTitleTop)) } }
+    }
+    /// UI tests only: where that title stood as a failed reopen's picture went, then each place after (`library.tops`).
     var shelfTopProbe: [Int] = []
+    /// UI tests only: whether iOS had its clock on the screen as that picture went.
+    var clockShownProbe = false
     /// The covers the shelf shows now, most of each in view, by book: a book can show twice (Reading Now and All
     /// Books). A reader opened for one of them zooms from it; any other comes up without the zoom, which with no
     /// cover in view grew out of the middle of the shelf. Not observed: only an open reads it.
