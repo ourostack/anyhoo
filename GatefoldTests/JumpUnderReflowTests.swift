@@ -1642,8 +1642,9 @@ private final class HeldJumpPage: ReaderPage {
     }
 
     /// He swiped, asked for the jump mid-change, and it is refused before the swiped page's words are read: the page before
-    /// the swipe never comes back over it.
-    @Test(.timeLimit(.minutes(1))) func aRefusedJumpAskedMidChangeLeavesThePageHeSwipedTo() async throws {
+    /// the swipe never comes back over it, though the layout has named the page he swiped to anew.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aRefusedJumpAskedMidChangeLeavesThePageHeSwipedTo(namedAnew: Bool) async throws {
         let (model, page, app) = try await open()
         defer { model.close() }
         model.setPreferences { $0.pageTurn = .slide }
@@ -1659,14 +1660,48 @@ private final class HeldJumpPage: ReaderPage {
         page.currentLocation = swiped
         await model.locationDidChange(swiped)
         try #require(startRestore(model) == nil, "setup: the restore gives way")
+        let there = namedAnew ? swiped.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.01 }) : swiped
+        if namedAnew {
+            page.currentLocation = there
+            await model.locationDidChange(there)
+        }
         let looks = page.lookedForWords.count
         page.refuse()
         await jump.value
         try await Task.sleep(for: .milliseconds(300))
         #expect(!page.lookedForWords.dropFirst(looks).contains(words), "the page before his swipe was looked for")
         page.answerWords()
-        try await until { savedPlace(app)?.locations.progression == swiped.locations.progression }
-        #expect(savedPlace(app)?.locations.progression == swiped.locations.progression, "the page he swiped to wasn't saved")
+        try await until { savedPlace(app)?.locations.progression == there.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == there.locations.progression, "the page he swiped to wasn't saved")
+    }
+
+    /// His tap for the jump, mid-change, isn't a swipe: the page the layout names next isn't his, and his words are looked for
+    /// once the jump is refused.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aTapMidChangeForAJumpThenRefusedKeepsHisWords(namedAgain: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation)
+        let before = savedPlace(app)?.locations.progression
+        beginReflow(model)
+        model.noteInteraction()
+        let (jump, _) = try await jump(model, page)
+        for at in namedAgain ? [0.05, 0.06] : [0.05] {
+            let named = old.copy(locations: { $0.progression = ($0.progression ?? 0) + at; $0.position = nil })
+            page.currentLocation = named
+            await model.locationDidChange(named)
+        }
+        try #require(startRestore(model) == nil, "setup: the restore gives way")
+        let looks = page.lookedForWords.count
+        page.refuse()
+        await jump.value
+        try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+        #expect(page.lookedForWords.dropFirst(looks).contains(words), "his words weren't looked for")
+        #expect(model.keeper.anchor == words)
+        #expect(savedPlace(app)?.locations.progression == before, "the layout's page was saved as his place")
     }
 
     /// No chapter is in view as the veil lets go of a jump the restore gave way to. Once his own is, his words are looked for,

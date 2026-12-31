@@ -3888,13 +3888,23 @@ final class ReaderModel {
         return true
     }
 
+    /// The same of one just before his newest jump, or the tap that asked for it.
+    private func letGoOfATapBeforeHisJump() {
+        guard let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage else { return }
+        touchedBeforeJump = nil
+        // Nor was a page reported since the jump his: the layout named it.
+        guard let page = swipeReportedInJump, page.jump == before.jump, page.touched else { return }
+        swipeReportedInJump = nil
+        if let unkept = swipeUnkept, Self.samePage(unkept.place, page.place) { swipeUnkept = nil }
+    }
+
     /// A touch that moved no page is let go of as a leaf lays back, as a jump's file names its start on the way (anyhoo#1503),
     /// as a reflow begins, as it ends, and, made just after one of these, at the next report (he taps, or takes hold of the
     /// iPad again, as it turns): that report is the layout's own, and would have been taken for a swipe of his, his place saved
     /// as the page's start (anyhoo#1376). A tap moves no page, and in curl and fade no drag does either: a turn there counts
     /// itself (`userTurnedPage`).
     private func letGoOfATap(_ when: String) {
-        if let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage { touchedBeforeJump = nil }
+        letGoOfATapBeforeHisJump()
         guard touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage else { return }
         readerLog.notice("touch: one \(when, privacy: .public) that moved no page is no move of his")
         touchesSinceLocation = 0
@@ -6212,20 +6222,30 @@ final class ReaderModel {
         hisJump = nil
         if count == hisSteps, !isClosed {
             moveOfAJumpNeverLanded = moves
+            if keeper.reflowing != nil || jump.restoreGaveWay { letGoOfATapBeforeHisJump() }
+            let here = page?.currentLocation
             if let swipe = swipeReportedInJump, swipe.jump == count, let words = swipe.words, let text = words.text.highlight,
                keeper.reflowing != nil || jump.restoreGaveWay {
                 // The restore still to come, or the look below, puts them back.
                 takeSwipedPage(by: words, text, jump)
+            } else if let swipe = swipeReportedInJump, swipe.jump == count, jump.restoreGaveWay, let here,
+                      !Self.samePage(here, swipe.place), !Self.pageMoved(lastReported, here) {
+                // The page before it is up again: his words are there.
+                swipeReportedInJump = nil
             } else if let swipe = swipeReportedInJump, swipe.jump == count {
                 swipeReportedInJump = nil
+                // The page he swiped to, laid out anew, can have another place by now.
+                let laidOutAnew = swipe.touched && jump.restoreGaveWay && keeper.reflowing == nil
+                    ? here.flatMap { ContentsIndex.sameResource($0.href.string, swipe.place.href.string) ? $0 : nil } : nil
+                let place = laidOutAnew ?? swipe.place
                 // The words kept are the page's before it: never looked for now.
                 jump.restoreGaveWay = false
                 // He is still on the page he swiped to: its report is taken in now, words and all, as it was before the jump.
                 Task { [weak self] in
                     guard let self, self.hisSteps == count, !self.isClosed,
-                          self.page?.currentLocation.map({ Self.samePage($0, swipe.place) }) == true else { return }
+                          self.page?.currentLocation.map({ Self.samePage($0, place) }) == true else { return }
                     if swipe.touched { self.touchesSinceLocation += 1 }
-                    await self.locationDidChange(swipe.place)
+                    await self.locationDidChange(place)
                 }
             } else if let before = touchedBeforeJump, before.jump == count {
                 // Its page isn't reported yet: that report is his swipe's, as it was before the jump.
