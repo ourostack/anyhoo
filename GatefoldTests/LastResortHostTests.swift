@@ -25,8 +25,11 @@ import WebKit
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    /// `reopening`: the library of an earlier rig of this name, for its book opened again.
-    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again. `beforeReader` is run just
+    /// before the reader is made, and `beforeLoad` once its host is, before its page loads.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil,
+                    beforeReader: @MainActor () async -> Void = {},
+                    beforeLoad: (ReaderHostController) -> Void = { _ in }) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -42,8 +45,10 @@ import WebKit
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
+        await beforeReader()
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
+        beforeLoad(host)
         root.addChild(host)
         host.view.frame = root.view.bounds
         root.view.addSubview(host.view)
@@ -547,39 +552,51 @@ import WebKit
     }
 
     /// A book opened while the launch's warm-up is still between its pieces takes the web view the warm-up made: the
-    /// warm-up leaves it in the book's page, and the first chapter shows in it (#1733).
+    /// warm-up never moves it out of the book's page (#1733). It goes by the warm-up's own pieces, not by where the web
+    /// view is later: a chapter slow to load gets a fresh page, which takes the web view out of the book's page too.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aBookOpenedDuringTheWarmUpKeepsItsWebView() async throws {
         WebWarmup.forgetForTest()
         // Readium lets go of any web view it keeps, so the warm-up makes a new one.
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
-        let opening = WebWarmup.bookIsOpening
+        let opening = WebWarmup.bookIsOpening, observe = OwnLaunchWork.observe
         WebWarmup.bookIsOpening = false
-        final class Seen { weak var web: UIView?; weak var page: UIView?; var first: EPUBNavigatorViewController? }
+        @MainActor final class Seen { var inAPage = false; var pieces: [String] = []; var warmUp: Task<Void, Never>? }
         let seen = Seen()
+        let (atTheWindow, reached) = AsyncStream.makeStream(of: Void.self)
         WebWarmup.beforeTheWindowForTest = {
-            seen.web = WebWarmup.view
-            let end = ContinuousClock.now + .seconds(60)
-            while EPUBNavigatorViewController.hasWarmWebView || seen.web?.superview == nil, ContinuousClock.now < end {
+            reached.finish()
+            // As long as the rig gives the book to open.
+            let end = ContinuousClock.now + .seconds(120)
+            while EPUBNavigatorViewController.hasWarmWebView || WebWarmup.view?.superview == nil, ContinuousClock.now < end {
                 try? await Task.sleep(for: .milliseconds(5))
             }
-            seen.page = seen.web?.superview
+            seen.inAPage = !EPUBNavigatorViewController.hasWarmWebView && WebWarmup.view?.superview != nil
+            // The host app's shelf may have begun to warm a reader meanwhile, which would end the warm-up here.
+            WebWarmup.bookIsOpening = false
+            OwnLaunchWork.observe = { name, wall, cpu, load, cpus in
+                seen.pieces.append(name)
+                observe?(name, wall, cpu, load, cpus)
+            }
         }
         defer {
             WebWarmup.beforeTheWindowForTest = nil
             WebWarmup.bookIsOpening = opening
+            OwnLaunchWork.observe = observe
         }
-        let warmUp = Task { await WebWarmup.start() }
-        let rig = try await Self.rig("opened-during-the-warm-up") { seen.first = $0.navigator }
+        let rig = try await Self.rig("opened-during-the-warm-up", beforeReader: {
+            seen.warmUp = Task {
+                await WebWarmup.start()
+                // Ended before it got there, the premise below says so.
+                reached.finish()
+            }
+            for await _ in atTheWindow {}
+        })
         defer { rig.model.close(); rig.window.isHidden = true }
-        await warmUp.value
+        await seen.warmUp?.value
         await WebWarmup.tripOutForTest?.value
-        let web = try #require(seen.web, "the book's page still holds the warm-up's web view")
-        let page = try #require(seen.page, "premise: the book took the warm-up's web view before its trip into the window")
-        #expect(web.superview === page, "the warm-up took the web view out of the book's page")
-        #expect(rig.host.navigator === seen.first, "the first page was replaced by a fresh one")
-        let load = try #require(rig.host.navigator.spreadLoads.first { $0.webView === web }, "the web view has the chapter's load")
-        #expect(load.committed == true, "the first chapter never came into the web view")
+        try #require(seen.inAPage, "premise: a book held the warm-up's web view in its page before the trip into the window")
+        #expect(!seen.pieces.contains { $0 == "web warm-up: window" || $0 == "web warm-up: out of the window" }, "the warm-up moved a web view a book had taken: \(seen.pieces)")
         #expect(!rig.host.loadMessageUpForTest, "the page says it didn't load")
     }
 
