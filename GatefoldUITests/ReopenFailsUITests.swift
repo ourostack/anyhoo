@@ -63,6 +63,7 @@ final class ReopenFailsUITests: XCTestCase {
     /// Where the shelf's Add stands once an ordinary launch has settled.
     private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication, extra: [String] = []) -> CGFloat {
         app.launchArguments = Self.common + extra
+        let launched = Date()
         app.launch()
         let add = app.descendants(matching: .any)["library.import"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
@@ -70,8 +71,17 @@ final class ReopenFailsUITests: XCTestCase {
         let top = add.frame.minY
         ordinaryDrops = (app.descendants(matching: .any)["library.reopenAway"].firstMatch.value as? String ?? "").split(separator: " ").map(String.init)
         print("REOPENFAILS ordinary launch: Add at \(top), its drops \(ordinaryDrops)")
-        app.quit()
+        quitToLaunchAgain(app, launched: launched)
         return top
+    }
+
+    /// On the Duo, xcodebuild never started the next launch when the app had been up only 33 s before it was quit, and
+    /// always did from 40 s (anyhoo#1732's runs, and main's of 2026-12-31).
+    private func quitToLaunchAgain(_ app: XCUIApplication, launched: Date) {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            Thread.sleep(forTimeInterval: max(0, 50 - Date().timeIntervalSince(launched)))
+        }
+        app.quit()
     }
 
     /// The reopen fails while Notification Center is over the app: the picture stands until he is back, and the shelf is in
@@ -127,12 +137,13 @@ final class ReopenFailsUITests: XCTestCase {
             // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
             app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                             "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+            let launched = Date()
             app.launch()
             XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
             let more = extra(app)
             XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
             sleep(6)
-            app.quit()
+            quitToLaunchAgain(app, launched: launched)
 
             // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
             app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"] + more
