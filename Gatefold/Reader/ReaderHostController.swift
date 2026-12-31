@@ -4214,6 +4214,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A restore placing his words, or another late look, is already moving this page: the report
         // its moves brought is not a new reason to move it.
         guard stillWanted(), !lateSettling, placingGeneration == -1 else { return nil }
+        let mark = dragMarkForALook
         lateSettling = true
         defer { lateSettling = false }
         if columns == 2 {
@@ -4245,6 +4246,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             beat: beat,
             arrived: { $0.contains(anchor) },
             current: { stillWanted() && !Task.isCancelled })
+        if landing.range?.contains(anchor) == true { hisWordsAreBack(since: mark) }
         if let picture, settlePicture === picture {
             if stillWanted() { await releaseSettlePicture(current: stillWanted) } else { dropSettlePicture() }
         }
@@ -4447,7 +4449,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// In Scroll his words are on the screen again, and no drag has begun since `mark`: a scroll from here is measured from here,
     /// and not added to the one the layout took elsewhere. (A swipe of a whole page is his wherever it began.)
-    private func hisWordsAreBack(since mark: Int) {
+    fileprivate func hisWordsAreBack(since mark: Int) {
         guard layoutBroughtThePage, !pagesRunAcross, dragMark <= mark else { return }
         hisPlaceStandsHere()
     }
@@ -5282,9 +5284,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         private(set) var lastSide: WordsSide?
         /// A column break went in at the words: on the left page, they start it.
         private(set) var pinned = false
+        private let mark: Int
 
         init(host: ReaderHostController, anchor: ReadingAnchor, text: String) {
             self.host = host
+            mark = host.dragMarkForALook
             self.anchor = anchor
             self.text = text
         }
@@ -5355,6 +5359,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func release(landed: Bool, current: () -> Bool) async {
             // Overtaken by his move, a reflow or the close: nothing may stand over his page.
             guard landed else { host.dropSettlePicture(); return }
+            host.hisWordsAreBack(since: mark)
             await host.releaseSettlePicture(current: current)
         }
     }
@@ -5382,6 +5387,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Fades the held picture onto the page as the moves left it, once that has painted: one change.
     fileprivate func releaseSettlePicture(current: () -> Bool) async {
         guard let cover = settlePicture else { return }
+        await pictureFadesForTest?()
         let how = await SettlePicture.letGo(painted: { _ = await renderedSnapshot(afterChange: true, keeps: false, why: "the settle picture lets go", stillWanted: current) },
                                             current: current, held: { settlePicture === cover })
         guard how != .gone else { return }
@@ -9028,6 +9034,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var lateLookStartsForTest: (@MainActor () async -> Void)?
     /// Tests: asked once the late look has read the page, just before it first looks at the screen.
     var beforeLateLookLooksForTest: (@MainActor () async -> Void)?
+    /// Tests: asked as the picture held over the page, while his words were put back, is about to fade.
+    var pictureFadesForTest: (@MainActor () async -> Void)?
     /// Tests: the scroll view never has its page's length, so the screen can't be read (`screenNow`).
     var screenUnreadableForTest = false
     /// Tests: his finger goes down on the page and drags it, `forward`, from the page's middle, and stays there.
