@@ -57,8 +57,13 @@ private final class HeldJumpPage: ReaderPage {
     /// How many of the next looks for an element fail.
     var failedLooks = 0
     private(set) var spotReads = 0
+    /// The page is slow to say where an element is, until `answerSpot`.
+    var holdSpot = false
+    private(set) var spotsHeld: [CheckedContinuation<Void, Never>] = []
+    func answerSpot() { holdSpot = false; spotsHeld.forEach { $0.resume() }; spotsHeld = [] }
     func spot(ofFragment id: String) async -> Double? {
         spotReads += 1
+        if holdSpot { await withCheckedContinuation { spotsHeld.append($0) } }
         if failedLooks > 0 { failedLooks -= 1; return nil }
         return element
     }
@@ -353,9 +358,11 @@ private final class HeldJumpPage: ReaderPage {
     /// He taps a link to a heading in his chapter as the layout changes. The new layout has the page he left `movedBy` from its
     /// old place.
     private func tapALinkAsTheLayoutChanges(headingAt: Double? = nil, movedBy: Double = -0.07, reportedFirst: Bool = false, wordless: Bool = false, inScroll: Bool = false,
-                                            fragment: String = "chap05", jumpBeat: (() async -> Void)? = nil, beforeTheTap: () -> Void = {})
+                                            fragment: String = "chap05", jumpBeat: (() async -> Void)? = nil, beforeTheLayout: (ReaderModel, HeldJumpPage) async throws -> Void = { _, _ in },
+                                            beforeTheTap: () -> Void = {})
         async throws -> (model: ReaderModel, page: HeldJumpPage, app: AppModel, jump: Task<Void, Never>, left: Locator, heading: Locator) {
         let (model, page, app) = try await open(jumpBeat: jumpBeat, at: 0.21)
+        try await beforeTheLayout(model, page)
         let here = try #require(page.currentLocation)
         let at = try #require(here.locations.progression)
         try #require(at > 0.3 && at < 0.85, "setup: the middle of his chapter")
@@ -653,6 +660,138 @@ private final class HeldJumpPage: ReaderPage {
         #expect(owed == nil, "leaving owed \(owed?.locations.progression ?? -1)")
         if let owed { await model.keepOwedPlace(owed) } else { model.keepTurnNow() }
         #expect(savedPlace(app)?.locations.progression == before, "the page he left was saved as the link's")
+    }
+
+    /// As above, with the page he turned or swiped to just before the link not written yet: that page is saved as he leaves.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func leavingWithTheLinksSpotUnknownKeepsThePageHeHadJustReached(bySwipe: Bool) async throws {
+        let held = LeaveGate()
+        var reached: Locator?, reporting: Task<Void, Never>?
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(fragment: "nowhere-in-the-text", beforeTheLayout: { model, page in
+            if bySwipe { model.setPreferences { $0.pageTurn = .slide } }
+            let next = try #require(page.currentLocation).copy(locations: { $0.progression = ($0.progression ?? 0) + 0.06; $0.position = nil })
+            model.placeWriteWait = { await held.wait() }
+            page.currentLocation = next
+            if bySwipe {
+                model.noteInteraction()
+                model.noteDrag()
+                reporting = Task { await model.locationDidChange(next) }
+            } else {
+                model.userTurnedPage()
+            }
+            for _ in 0..<200 where await held.waiters == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(await held.waiters > 0, "setup: the page he reached is on its way to be saved")
+            reached = next
+        })
+        defer { model.close() }
+        let next = try #require(reached)
+        try #require(!isSaved(next, app), "setup: the page he reached isn't saved yet")
+        page.failedLooks = .max
+        page.landUnnamed()
+        _ = startRestore(model)
+        await model.locationDidChange(left)
+        await jump.value
+        try await until { page.spotReads > 0 }
+        let owed = model.owedPlaceOnLeaving()
+        #expect(owed == nil, "leaving owed \(owed?.locations.progression ?? -1)")
+        if owed == nil { model.keepTurnNow() }
+        #expect(isSaved(next, app), "leaving saved \(savedPlace(app)?.locations.progression ?? -1), not the page he had reached")
+        await held.open()
+        await reporting?.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(isSaved(next, app), "the late write saved \(savedPlace(app)?.locations.progression ?? -1)")
+    }
+
+    /// The link's page is up and its go still out when he swipes on to another page, which is saved. The go then returns, or is
+    /// refused: he stays on the page he swiped to, and it stays saved.
+    @Test(.timeLimit(.minutes(1)), arguments: [(false, true, false), (true, true, false), (false, false, false), (true, false, false), (false, true, true), (true, true, true)])
+    func aLinkThatReturnsAfterHeSwipedOnMovesNothing(inScroll: Bool, returns: Bool, reportedOnReturn: Bool) async throws {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(
+            inScroll: inScroll, jumpBeat: { try? await Task.sleep(for: .milliseconds(1)) },
+            beforeTheLayout: { model, _ in if !inScroll { model.setPreferences { $0.pageTurn = .slide } } })
+        defer { model.close() }
+        // The link's own page isn't kept before he swipes.
+        model.linksPlaceGraceLooks = 1000
+        _ = startRestore(model)
+        show(heading, on: page)
+        try await Task.sleep(for: .milliseconds(300))
+        let swiped = left.copy(locations: { $0.progression = 0.11 })
+        model.noteInteraction()
+        model.noteDrag()
+        show(swiped, on: page)
+        page.currentLocation = swiped
+        if !reportedOnReturn {
+            await model.locationDidChange(swiped)
+            try await until { isSaved(swiped, app) }
+            try #require(isSaved(swiped, app) && page.out == 1, "setup: his swipe is saved with the link still out")
+        }
+        let sent = page.sent.count
+        if returns { page.landUnnamed() } else { page.refuse() }
+        if reportedOnReturn { await model.locationDidChange(swiped) }
+        await jump.value
+        try await until { isSaved(swiped, app) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(isShown(swiped, on: page), "the link took him off the page he swiped to")
+        #expect(page.screenPlacements.isEmpty && page.sent.count == sent, "the link moved the page")
+        #expect(isSaved(swiped, app), "the link saved \(savedPlace(app)?.locations.progression ?? -1) over the page he swiped to")
+    }
+
+    /// The link is back and its spot is being read, slowly, when he swipes on: the page stays where he put it.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aSwipeAsTheLinksSpotIsReadStands(inScroll: Bool) async throws {
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(
+            inScroll: inScroll, beforeTheLayout: { model, _ in if !inScroll { model.setPreferences { $0.pageTurn = .slide } } })
+        defer { model.close() }
+        page.holdSpot = true
+        _ = startRestore(model)
+        page.landUnnamed()
+        try await until { !page.spotsHeld.isEmpty }
+        try #require(!page.spotsHeld.isEmpty, "setup: the spot is being read")
+        let swiped = left.copy(locations: { $0.progression = 0.11 })
+        model.noteInteraction()
+        model.noteDrag()
+        show(swiped, on: page)
+        page.currentLocation = swiped
+        await model.locationDidChange(swiped)
+        page.answerSpot()
+        await jump.value
+        try await until { isSaved(swiped, app) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(isShown(swiped, on: page), "the link took him off the page he swiped to")
+        #expect(isSaved(swiped, app), "the link saved \(savedPlace(app)?.locations.progression ?? -1) over the page he swiped to")
+    }
+
+    nonisolated enum LinksPageUp: String, CaseIterable { case spotRead, onlyTheTextKnows, stillOnThePageHeLeft }
+    /// The running head and the scrubber name the link's page once it is on the screen, before it is saved, and never the page
+    /// he left at its place in the new layout.
+    @Test(.timeLimit(.minutes(1)), arguments: LinksPageUp.allCases) func theLinksPageIsNamedOnceItIsUp(_ how: LinksPageUp) async throws {
+        var inTheText: Double?
+        if how == .onlyTheTextKnows {
+            let (model, page, _, jump, _, _) = try await tapALinkAsTheLayoutChanges()
+            inTheText = model.owedPlaceOnLeaving()?.locations.progression
+            page.refuse()
+            await jump.value
+            model.close()
+            try #require(inTheText != nil, "setup: the text says where the link goes")
+        }
+        let (model, page, _, jump, left, heading) = try await tapALinkAsTheLayoutChanges()
+        defer { model.close() }
+        model.linksPlaceGraceLooks = 1000
+        if how != .spotRead { page.failedLooks = .max }
+        let up = how == .stillOnThePageHeLeft ? left : heading.copy(locations: { $0.progression = inTheText ?? $0.progression })
+        let before = model.location?.locations.progression
+        _ = startRestore(model)
+        show(up, on: page)
+        page.land(naming: up)
+        await model.locationDidChange(up)
+        await jump.value
+        func names(_ place: Locator) -> Bool { abs((model.location?.locations.progression ?? -1) - (place.locations.progression ?? -2)) < 0.0001 }
+        if how == .stillOnThePageHeLeft {
+            try await until { page.spotReads > 5 }
+            #expect(!names(left), "the page he left is named as the link's")
+            #expect(model.location?.locations.progression == before)
+        } else {
+            try await until { names(up) }
+            #expect(names(up), "still named \(model.location?.locations.progression ?? -1)")
+        }
     }
 
     /// He turned into the chapter, and Readium has yet to name it as he taps a link there and the layout changes.

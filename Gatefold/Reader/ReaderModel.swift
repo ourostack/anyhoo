@@ -2211,8 +2211,10 @@ final class ReaderModel {
         return x >= -screen.viewportWidth / 20 && x < screen.viewportWidth - 1
     }
 
-    /// His hand has moved the page, or is moving it, since it was last named: where it is now is up to him. A tap moves nothing.
-    private var hasMovedThePageByHand: Bool { dragsSinceLocation > 0 || page?.isUnderHisHand == true }
+    /// His hand has moved the page, or is moving it, since it was last named or since he followed the newest link: where it is
+    /// now is up to him. A tap moves nothing.
+    private var hasMovedThePageByHand: Bool { dragsSinceLocation > 0 || page?.isUnderHisHand == true || hasLeftTheLinkByHand }
+    private var hasLeftTheLinkByHand: Bool { linkInsideFile.map { $0.move == moves && $0.isLeftByHand } == true }
 
     /// Puts the screen on the spot of the link he followed, if it is on another page. True once it is there, or is to stay
     /// where it is: he has moved it, or the chapter has no such spot. False while the spot or the screen can't be read.
@@ -2268,7 +2270,7 @@ final class ReaderModel {
     private var linksPage: Locator? {
         guard let named = page?.currentLocation else { return nil }
         let spot = whereTheLinkGoes
-        guard let screen = page?.screenNow() else { return spot ?? named }
+        guard let screen = page?.screenNow() else { return hasMovedThePageByHand ? named : spot ?? named }
         // It never came to the screen, which still shows the page he left.
         if let spot, !screenHolds(spot), !hasMovedThePageByHand { return spot }
         // Down a chapter the page he left can be less than a screen from the spot.
@@ -2315,7 +2317,7 @@ final class ReaderModel {
         }
         func hung() -> HisJump? {
             guard let jump = hisNewestJump, jump.hangs || awaitedJump?.turnedOneAway == true, !jump.isBack, linkInsideFile?.move == moves, linkInsideFile?.fragment != nil,
-                  awaitedJump?.move == moves, linkInsideFile?.isInVerticalText == false,
+                  awaitedJump?.move == moves, linkInsideFile?.isInVerticalText == false, !hasLeftTheLinkByHand,
                   linkMetALayoutChange || awaitedJump?.turnedOneAway == true, !isClosed else { return nil }
             return jump
         }
@@ -2546,8 +2548,9 @@ final class ReaderModel {
                // Nor one refused: the page is the one he asked from, and his words on it stand (anyhoo#1504).
                self.moveOfAJumpRefused != movesAtStart,
                // Nor a link's file start: the spot may still be on its way (`keepLinksPageOnceShown`, #1561).
-               // Nor a link's that crossed a layout change: Readium can still name the page he left.
-               !self.linkCrossedALayoutChange,
+               // Nor a link's that crossed a layout change: Readium can still name the page he left. Once he has moved the
+               // page himself, the one on the screen is his.
+               !self.linkCrossedALayoutChange || (self.hasLeftTheLinkByHand && self.page?.screenNow() != nil && self.page?.isUnderHisHand != true),
                let here, !self.isLinksFileStart(here), self.recordedMoves < self.moves || self.keptPage.map({ !Self.samePage($0, here) }) == true {
                 readerLog.notice("veil: jump \(jump, privacy: .public) back past its veil; its page is his place")
                 await self.locationDidChange(here, hisMove: true)
@@ -3314,6 +3317,8 @@ final class ReaderModel {
         if isLinksPlaceUnknown {
             readerLog.notice("place: leaving with a link's spot not found yet; the place saved before stands")
             leavingOnShownPage = nil
+            // A page he turned or swiped to just before the link can have its write still to come.
+            keepSwipeNow()
             return nil
         }
         // His swipe's page, seen on the screen, whose words are still being read (`lookForThePageHisDragBrought`).
@@ -4603,6 +4608,11 @@ final class ReaderModel {
         var isBack = false
         /// Its page is to be kept once the jump is back, whatever has been reported by then (`leaveLinksPageToBeKept`).
         var isToBeKept = false
+        /// He has dragged the page since he followed it, and a report or the link's return has spent that drag: nothing of the
+        /// link moves the page any more.
+        var isLeftByHand = false
+        /// "Where he is" names its page already (`nameTheLinksPage`).
+        var isNamed = false
     }
     @ObservationIgnored private var linkInsideFile: LinkInsideFile?
     /// A turn or a swipe since a link was back took him to a page of his own, which has its own write (`keepTurnNow`,
@@ -4696,6 +4706,26 @@ final class ReaderModel {
         await keepPageOnceShown(move: link.move, href: link.href)
     }
 
+    /// The page of a link that crossed a layout change is on the screen: the running head and the scrubber name it from now,
+    /// though it is saved only once it stands. With its spot not read yet, a page by where the file's text puts it, and nearer
+    /// that than the page he left.
+    private func nameTheLinksPage() {
+        guard let link = linkInsideFile, link.move == moves, !link.isNamed, linkCrossedALayoutChange, !hasMovedThePageByHand,
+              let named = page?.currentLocation, let shown = placeAsShown(naming: named) ?? (screenShows(named) ? named : nil),
+              ContentsIndex.sameResource(shown.href.string, link.href) else { return }
+        if let found = linksFoundSpot {
+            guard let spot = found.spot, screenHolds(spot) else { return }
+        } else {
+            guard let at = shown.locations.progression, let to = link.target?.locations.progression, let from = link.from,
+                  let screen = screenInItsFile(link.href), abs(to - at) <= screen * 1.5,
+                  !ContentsIndex.sameResource(from.href.string, link.href) || from.locations.progression.map({ abs(to - at) < abs($0 - at) }) == true else { return }
+        }
+        linkInsideFile?.isNamed = true
+        location = shown
+        refreshAheadTab()
+        Task { await refreshScreenNumbers() }
+    }
+
     /// The move whose page is being waited for (`keepPageOnceShown`).
     @ObservationIgnored private var pageWaitedFor: Int?
 
@@ -4729,6 +4759,8 @@ final class ReaderModel {
             looks += 1
             // Known from here on, should he leave during the wait (`targetOnItsWay`).
             if linkCrossedALayoutChange, linksFoundSpot == nil { await findLinksSpot() }
+            if over() { return }
+            nameTheLinksPage()
             guard looks >= linksPlaceGraceLooks else { continue }
             let crossed = linkCrossedALayoutChange
             if crossed {
@@ -5759,11 +5791,13 @@ final class ReaderModel {
         fileprivate let reported: Locator?
         fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
         fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
+        fileprivate let leftTheLink: Bool
     }
     enum DragEnd { case turned, sprangBack }
     func markBeforeADrag() -> DragMark {
         DragMark(drags: drags, touches: touchesMade, reflow: reflowCount, move: moves, report: locationReports, swipes: swipesReported, reported: lastReported, sinceReflow: draggedSinceReflow,
-                 owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage)
+                 owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage,
+                 leftTheLink: hasLeftTheLinkByHand)
     }
 
     /// In slide, the page rests again where it did at `mark`: the drags since moved nothing, so they and their touches are taken back.
@@ -5782,6 +5816,7 @@ final class ReaderModel {
         draggedAt = mark.at
         wordsAsHeDragged = mark.words
         dragOffAFailedPage = mark.offAFailedPage
+        if !mark.leftTheLink { linkInsideFile?.isLeftByHand = false }
         // Its touches too. A finger already down again, whose drag is still to come, counts its own then.
         let touches = laterTouches(than: mark.touches)
         if touches > 0 {
@@ -5797,7 +5832,10 @@ final class ReaderModel {
     /// clears them.
     @ObservationIgnored private var touchesSinceLocation = 0 {
         didSet {
-            if touchesSinceLocation == 0 { dragsSinceLocation = 0 }
+            if touchesSinceLocation == 0 {
+                if dragsSinceLocation > 0, dragMovesThePage, linkInsideFile?.move == moves { linkInsideFile?.isLeftByHand = true }
+                dragsSinceLocation = 0
+            }
             touchesMade += max(0, touchesSinceLocation - oldValue)
         }
     }
