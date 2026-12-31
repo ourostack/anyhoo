@@ -837,7 +837,10 @@ final class ScriptedPage: ReaderPage {
         f.page.screenFollowsJumps = true
         f.page.pageStartsBefore = 0
         let opened = try #require(f.page.currentLocation)
-        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        // Each its own place in the book too: a jump that ends where it began takes the way back down.
+        func place(_ progression: Double) -> Locator {
+            opened.copy(locations: { $0.progression = progression; $0.totalProgression = progression / 50 }, text: { $0 = .init() })
+        }
         let left = place(0.8), swiped = place(0.2)
         f.page.currentLocation = left
         f.page.screen = f.page.screenShowing(left)
@@ -846,7 +849,8 @@ final class ScriptedPage: ReaderPage {
         await f.model.locationDidChange(try #require(f.page.currentLocation))
         f.page.holdsJumps = true
         let going = Task { await f.model.goBack() }
-        while f.page.heldJumps == 0 { await Task.yield() }
+        for _ in 0..<400 where f.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.page.heldJumps == 1, "setup: Back was never sent")
         try #require(f.page.jumps.last?.locations.progression == 0.8, "setup: Back was sent somewhere else")
         f.model.noteInteraction()
         f.model.noteDrag()

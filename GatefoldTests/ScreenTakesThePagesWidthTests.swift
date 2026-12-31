@@ -140,7 +140,8 @@ import WebKit
     @Test func theScreenIsBroughtToThePageTheScriptRead() async throws {
         try await onALongChapter { host, scroll, pageWidth, place in
             let viewport = Double(scroll.bounds.width)
-            try #require(await host.bringScreen(to: place), "setup: the screen came to the 7th screen")
+            let came = await host.bringScreen(to: place)
+            try #require(came, "setup: the screen never came to the 7th screen")
             let seventh = Double(scroll.contentOffset.x)
             try #require(abs(seventh - 6 * viewport) < 1, "setup: the scroll view is on the 7th screen, at \(seventh) pt")
             let model = try #require(host.weakModel)
