@@ -201,7 +201,7 @@ import WebKit
         open(since, c, at: Self.monday, to: 0.4)
         since.update(c) { $0.noteOtherDevice(place(0.6, at: Self.monday.addingTimeInterval(86400), pointer: pointer)) }
         open(since, c, at: Self.friday, to: 0.9)
-        #expect(finish(since, c) == ["Read over 5 days", "Finished · 5 days"], "begun here: its days are known, and its sittings aren't")
+        #expect(finish(since, c) == Self.untold, "he can have read there before he began here")
 
         let (never, d) = try await shelf()
         never.update(d) { $0.noteOtherDevice(place(0.4, at: .distantPast, pointer: pointer)) }
@@ -217,9 +217,7 @@ import WebKit
         began(on: "another device", finish(store, id), "nothing kept says it was one")
         store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, pointer: Self.eReaders)) }
         store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, pointer: nil)) }
-        let told = finish(store, id)
-        #expect(told[0]?.hasPrefix("Read over 5 days, e-reader to ") == true, "\(told)")
-        #expect(told[1]?.hasPrefix("Started on your e-reader, finished here on your ") == true && told[1]?.hasSuffix("Read over 5 days") == true, "\(told)")
+        began(on: "your e-reader", finish(store, id), "and that place is only its last: he can have begun there weeks before")
     }
 
     @Test func aPlaceKeptBeforeReadingWasCountedClaimsNoDays() async throws {
@@ -310,27 +308,45 @@ struct ChapterStartsOnThePageTests {
         let (geometry, json) = try await measure("""
         <h2 id="c1">One</h2><p>The words of the first.</p>
         <p class="next">Chapter Two</p><p class="next"><b id="c2">The Storm</b></p><p>The words of the second.</p>
-        <blockquote class="next"><p>all the world's a stage, and all the men and women merely players.</p></blockquote><h2 id="c3" class="next">Three</h2><p>The words of the third.</p>
+        <blockquote class="next epigraph"><p>all the world's a stage, and all the men and women merely players.</p></blockquote><h2 id="c3" class="next">Three</h2><p>The words of the third.</p>
         <div class="next figcenter"><svg class="plate"><rect width="40" height="40"/></svg></div><h2 id="c4" class="next">Four</h2><p>The words of the fourth.</p>
         <p class="next">Part of him knew it.</p><h2 id="c5" class="next">Five</h2><p>The words of the fifth.</p>
         """, ["c5", "c3", "c1", "c4", "c2"])
         #expect(geometry.starts["c2"] == .init(column: 1, isPartway: false), "its label: \(json)")
         #expect(geometry.starts["c3"] == .init(column: 3, isPartway: false), "its epigraph: \(json)")
         #expect(geometry.starts["c4"] == .init(column: 5, isPartway: false), "its plate: \(json)")
-        #expect(geometry.starts["c5"] == .init(column: 8, isPartway: false), "the page before is the last chapter's: \(json)")
+        #expect(geometry.starts["c5"] == .init(column: 8, isPartway: false, earliest: .init(column: 7, isPartway: false)),
+                "a new page of words over its title, unmarked: \(json)")
     }
 
     /// What stands on the page before the first anchor of a file: the chapter's own opening, or words that can be the last
     /// chapter's.
     @Test(arguments: [
-        ("<p>chapter one</p>", 0, false),
-        ("<blockquote><p>\(String(repeating: "it was so. ", count: 60))</p></blockquote>", 0, false),
-        ("<p class=\"epigraph\">it was so.</p>", 0, false),
-        ("<p>AND SO HE DIED</p>", 1, true),
-        ("<p>and so he died.</p>", 1, true),
-    ]) func theTopOfAFileIsAChaptersOnlyWhenTheBookShowsIt(above: String, column: Int, isUnsure: Bool) async throws {
+        ("<p>chapter one</p>", true),
+        ("<p class=\"epigraph\">it was so.</p>", true),
+        ("<blockquote><p>\(String(repeating: "it was so. ", count: 60))</p></blockquote>", false),
+        ("<p>AND SO HE DIED</p>", false),
+        ("<p>and so he died.</p>", false),
+    ]) func theTopOfAFileIsAChaptersOnlyWhenTheBookShowsIt(above: String, isShown: Bool) async throws {
         let (geometry, json) = try await measure("\(above)<h2 id=\"c2\" class=\"next\">Two</h2><p>The words of the second.</p>", ["c2"])
-        #expect(geometry.starts["c2"] == .init(column: column, isPartway: false, isUnsure: isUnsure), "\(json)")
+        #expect(geometry.starts["c2"] == (isShown ? .init(column: 0, isPartway: false)
+            : .init(column: 1, isPartway: false, earliest: .init(column: 0, isPartway: false))), "\(json)")
+    }
+
+    /// A letter that ends Chapter One, or an epigraph of Chapter Two's, inside a file.
+    @Test func aQuotationAboveATitleIsNobodysForSure() async throws {
+        func start(_ quote: String) async throws -> (ScreenPageGeometry.ChapterStart?, String) {
+            let (geometry, json) = try await measure("""
+            <h2 id="c1">One</h2><p>The words of the first.</p>\(quote)<h2 id="c2" class="next">Two</h2><p>The words of the second.</p>
+            """, ["c1", "c2"])
+            return (geometry.starts["c2"], json)
+        }
+        let (short, a) = try await start("<blockquote><p>Yours, Jane.</p></blockquote>")
+        #expect(short == .init(column: 1, isPartway: false, earliest: .init(column: 0, isPartway: true)), "\(a)")
+        let (onItsOwn, b) = try await start("<blockquote class=\"next\"><p>Yours, Jane.</p></blockquote>")
+        #expect(onItsOwn == .init(column: 2, isPartway: false, earliest: .init(column: 1, isPartway: false)), "\(b)")
+        let (long, c) = try await start("<blockquote><p>\(String(repeating: "It rained again. ", count: 200))</p></blockquote>")
+        #expect(long?.earliest == nil && long?.isPartway == false && (long?.column ?? 0) > 1, "pages of it end the first: \(c)")
     }
 
     @Test func allOfAChaptersOwnBoxIsItsOpening() async throws {
@@ -355,7 +371,7 @@ struct ChapterStartsOnThePageTests {
         """, ["c1", "c2"], per: per, rightToLeft: true, at: per)
         #expect(geometry.column == per, "\(json)")
         #expect(geometry.starts["c1"] == .init(column: 0, isPartway: false), "\(json)")
-        #expect(geometry.starts["c2"] == .init(column: 3, isPartway: false), "\(json)")
+        #expect(geometry.starts["c2"] == .init(column: 3, isPartway: false, earliest: .init(column: 2, isPartway: false)), "\(json)")
     }
 
     /// Frankenstein, a file to a chapter, each anchored at its heading.

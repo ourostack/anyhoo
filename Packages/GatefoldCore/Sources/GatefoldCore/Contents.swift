@@ -143,7 +143,7 @@ public enum FragmentPlace {
             }
             return count("(?i)</\(name)\\s*>") <= count("(?i)<\(name)\\b(?:[^>]*[^/>])?>")
         }
-        for apart in [#"(?is)<(blockquote|header|hgroup|figure|figcaption|svg)\b.*?</\1\s*>"#,
+        for apart in [#"(?is)<(header|hgroup|figure|figcaption|svg)\b.*?</\1\s*>"#,
                       #"(?is)<(\w+)\b[^>]*(class|epub:type)="[^"]*(epigraph|caption|pagenum|pageno|figcenter)[^"]*"[^>]*>.*?</\1\s*>"#] {
             rest = rest.replacingOccurrences(of: apart, with: "", options: .regularExpression)
         }

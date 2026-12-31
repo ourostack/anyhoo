@@ -22,14 +22,18 @@ struct ChapterPagesTests {
     }
 
     /// The page `column` of a file `columns` long. `starts`: the column each anchor starts on, and whether words of what
-    /// comes before are above it there.
+    /// comes before are above it there; `early`: the same for the earliest it can start.
     private func page(_ column: Int, of columns: Int, per: Int = 1, verso: Bool = false,
-                      _ starts: [String: (Int, Bool)] = [:]) -> ScreenPageGeometry {
-        ScreenPageGeometry(scrollWidth: Double(columns) * Self.width, scrollLeft: Double(column) * Self.width,
-                           viewportWidth: Double(per) * Self.width, columnsPerScreen: per, verso: verso,
-                           starts: starts.mapValues { at, partway in
-                               Start(at: Double(at) * Self.width + 12, after: at == 0 && !partway ? nil : Double(partway ? at : at - 1) * Self.width + 30)
-                           })
+                      _ starts: [String: (Int, Bool)] = [:], early: [String: (Int, Bool)] = [:]) -> ScreenPageGeometry {
+        func after(_ at: Int, _ partway: Bool) -> Double? { at == 0 && !partway ? nil : Double(partway ? at : at - 1) * Self.width + 30 }
+        var measured: [String: Start] = [:]
+        for (id, (at, partway)) in starts {
+            let first = early[id]
+            measured[id] = Start(at: Double(at) * Self.width + 40, after: after(at, partway),
+                                 earliest: first.map { Double($0.0) * Self.width + 35 }, afterEarliest: first.flatMap { after($0.0, $0.1) })
+        }
+        return ScreenPageGeometry(scrollWidth: Double(columns) * Self.width, scrollLeft: Double(column) * Self.width,
+                                  viewportWidth: Double(per) * Self.width, columnsPerScreen: per, verso: verso, starts: measured)
     }
 
     private func left(_ map: ScreenPageMap, _ href: String, _ geometry: ScreenPageGeometry, _ entries: [Entry], opens: Set<Int>? = []) -> Int? {
@@ -129,7 +133,8 @@ struct ChapterPagesTests {
         #expect(opener(#"<span class="pagenum">p. 41</span><h2 id="c2">Chapter 2</h2>"#) == "c2")
         #expect(opener(#"<p>CHAPTER II</p><h2 id="c2">The Storm</h2>"#) == "c2")
         #expect(opener(#"<p>chapter two</p><h2 id="c2">The Storm</h2>"#) == "c2")
-        #expect(opener("<blockquote><p>\(String(repeating: "all the world&rsquo;s a stage. ", count: 30))</p></blockquote><h2 id=\"c2\">The Storm</h2>") == "c2")
+        #expect(opener("<blockquote><p>\(String(repeating: "all the world&rsquo;s a stage. ", count: 30))</p></blockquote><h2 id=\"c2\">The Storm</h2>") == nil, "a letter that ends Chapter 1, or an epigraph")
+        #expect(opener(#"<blockquote class="epigraph"><p>all the world&rsquo;s a stage.</p></blockquote><h2 id="c2">The Storm</h2>"#) == "c2")
         #expect(opener(#"<p class="epigraph">all the world&rsquo;s a stage.</p><h2 id="c2">The Storm</h2>"#) == "c2")
         #expect(opener(#"<div class="chapter"><p>all the world&rsquo;s a stage.</p><h2 id="c2">The Storm</h2></div>"#) == "c2")
         #expect(opener(#"<div class="chapter"><p>and so he died.</p></div><h2 id="c2">The Storm</h2>"#) == nil, "that box is Chapter 1's")
@@ -144,20 +149,20 @@ struct ChapterPagesTests {
         #expect(opener(#"<h2 id="c2">2</h2><p>Words.</p><h2 id="c3">3</h2>"#, ["c3", "c2"]) == "c2", "only the first of them opens it")
     }
 
-    /// "AND SO HE DIED" above the first anchor of a file: Chapter 1's last page, or an epigraph of Chapter 2's.
+    /// Words above a chapter's title that can be the last chapter's end or this one's opening: a count shows only where it is
+    /// the same either way.
     @Test func wordsThatCanBeEitherChaptersSayNothing() {
         let book = map([("1.xhtml", 5), ("2.xhtml", 9)])
         let entries = [Entry(title: "Chapter 1", href: "1.xhtml", fragment: "c1", level: 0),
                        Entry(title: "Chapter 2", href: "2.xhtml", fragment: "c2", level: 0),
                        Entry(title: "Chapter 3", href: "2.xhtml", fragment: "c3", level: 0)]
-        func at(_ column: Int, unsure: Bool) -> Int? {
-            var geometry = page(column, of: 9, ["c2": (1, false), "c3": (6, false)])
-            geometry.starts["c2"]?.isUnsure = unsure
-            return left(book, "2.xhtml", geometry, entries, opens: [0, 2])
+        func at(_ columns: ClosedRange<Int>, _ early: [String: (Int, Bool)]) -> [Int?] {
+            columns.map { left(book, "2.xhtml", page($0, of: 9, ["c2": (1, false), "c3": (6, false)], early: early), entries, opens: [0]) }
         }
-        #expect(at(0, unsure: true) == nil)
-        #expect(at(0, unsure: false) == 0, "a page of prose: Chapter 1's last")
-        #expect(at(1, unsure: true) == 4)
+        #expect(at(0...1, ["c2": (0, false)]) == [nil, 4], "a page of them at the top of the file")
+        #expect(at(0...1, [:]) == [0, 4], "a page of prose: Chapter 1's last")
+        #expect(at(3...8, ["c3": (5, false)]) == [nil, nil, nil, 2, 1, 0], "a page of them inside it")
+        #expect(at(3...8, ["c3": (5, true)]) == [2, 1, 0, 2, 1, 0], "on Chapter 2's last page, whosever they are")
     }
 
     /// The contents point at a file, then at an anchor in it.
@@ -205,6 +210,18 @@ struct ChapterPagesTests {
             == [nil, nil, 9, nil, 9, 9])
     }
 
+    /// Titles that only sound like a part's or a chapter's.
+    @Test(arguments: [("The Storm", ["1", "2", "3"], "The Calm"), ("The Storm", ["I Go Home", "I Stay"], "The Calm"),
+                      ("The Storm", ["Letter from Jane", "Her Answer"], "The Calm"), ("1. The Storm", ["Part 1", "Part 2"], "2. The Calm"),
+                      ("Getting Started", ["Installing", "First Steps"], "Going On"), ("Book of Sand", ["Morning", "Evening"], "Home")])
+    func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
+        #expect(leftAtEach([(title, 0)] + under.map { ($0, 1) } + [(next, 0)]) == [Int?](repeating: nil, count: under.count) + [9, 9])
+    }
+
+    @Test func theBooksTitleAfterItsCoverIsNoChapterForSure() {
+        #expect(leftAtEach([("Cover", 0), ("Emma", 0), ("The Storm", 1), ("The Calm", 1)]) == [9, nil, nil, 9])
+    }
+
     /// How many sections a chapter has says nothing about what it is.
     @Test(arguments: [2, 9, 20]) func theNumberOfEntriesUnderATitleNeverMatters(count: Int) {
         let under = (1...count).map { ("Scene \($0)", 1) }
@@ -216,13 +233,13 @@ struct ChapterPagesTests {
         let either = leftAtEach([("The Storm", 0)] + under + [("The Calm", 0)])
         #expect(Array(either.dropLast()) == [Int?](repeating: nil, count: count) + [9])
 
-        // A file to a chapter shows which it is: The Storm's scenes are inside its own.
+        // One file to a chapter with its scenes, or to a part with its chapters: the same contents, so the same answer.
         let book = map([("storm.xhtml", count * 10 + 10), ("calm.xhtml", 10)])
         let entries = [Entry(title: "The Storm", href: "storm.xhtml", fragment: nil, level: 0)]
             + (1...count).map { Entry(title: "Scene \($0)", href: "storm.xhtml", fragment: "s\($0)", level: 1) }
             + [Entry(title: "The Calm", href: "calm.xhtml", fragment: nil, level: 0)]
         let starts = Dictionary(uniqueKeysWithValues: (1...count).map { ("s\($0)", ($0 * 10, false)) })
-        #expect(left(book, "storm.xhtml", page(0, of: count * 10 + 10, starts), entries) == count * 10 + 9)
-        #expect(left(book, "storm.xhtml", page(10, of: count * 10 + 10, starts), entries) == count * 10 - 1)
+        let inFile = (0...count).map { left(book, "storm.xhtml", page($0 * 10, of: count * 10 + 10, starts), entries) }
+        #expect(inFile == [Int?](repeating: nil, count: count) + [9])
     }
 }

@@ -143,33 +143,31 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     @MainActor private static var here: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
 
     /// What the lines about the read are told from.
-    private func whatWasRead(by end: Date) -> (device: String?, since: Date?, counted: Bool) {
-        let isNamed = otherIsKnown == true || otherDevice == "web reader"
-        var counted = countsReading == true
+    private var whatWasRead: (device: String?, since: Date?, counted: Bool) {
         // Nothing says when a place with no time was left.
-        if otherSince == .distantPast { counted = false }
-        guard otherSince != .distantPast else { return (nil, nil, counted) }
-        return (otherDevice.map { isNamed ? $0 : ReadStory.unnamed }, otherSince, counted)
+        guard otherSince != .distantPast else { return (nil, nil, false) }
+        let isNamed = otherIsKnown == true || otherDevice == "web reader"
+        return (otherDevice.map { isNamed ? $0 : ReadStory.unnamed }, otherSince, countsReading == true)
     }
 
     /// The end leaf's line about the read, without the other device.
     func finishLine(at now: Date) -> String {
-        let end = finished ?? now, read = whatWasRead(by: end)
-        return FinishLine.text(started: read.counted ? readingBegan : nil, finished: end,
-                               sessions: ReadStory.wasReadElsewhere(since: read.since, by: end) ? nil : sittings ?? 0)
+        let end = finished ?? now, read = whatWasRead
+        let isWhole = read.counted && !ReadStory.wasReadElsewhere(since: read.since, by: end)
+        return FinishLine.text(started: isWhole ? readingBegan : nil, finished: end, sessions: sittings ?? 0)
     }
 
     /// The end leaf's line about the read, and the Finished shelf's: one story, from one count.
     @MainActor func endLeafStory(at now: Date) -> String {
-        let end = finished ?? now, read = whatWasRead(by: end)
+        let end = finished ?? now, read = whatWasRead
         return ReadStory.text(otherDevice: read.device, otherSince: read.since, started: beganHere, finished: end,
                               sessions: sittings ?? 0, here: Self.here, counted: read.counted)
     }
     @MainActor var shelfStory: String? {
         guard let finished else { return nil }
-        let read = whatWasRead(by: finished)
+        let read = whatWasRead
         return ReadStory.shelfLine(otherDevice: read.device, otherSince: read.since, started: beganHere, finished: finished,
-                                   sessions: sittings ?? 0, here: Self.here, counted: read.counted)
+                                   sessions: sittings ?? 0, counted: read.counted)
     }
 
     var localSnapshot: ProgressSnapshot? {

@@ -393,16 +393,18 @@ enum ReaderJS {
             doc: location.pathname, starts: ids ? this.chapterStarts(ids, owned) : undefined });
         },
         // How far along the columns each of `ids` starts, and how far the last words before it are (null when none are):
-        // `{id: [at, after, unsure]}`. A chapter starts at the first of its opening (a label, a number, an epigraph, a
-        // picture), wherever its own anchor is: that can be an empty one at the foot of the page before, or stand on the
-        // title under the label. `unsure`: a few plain words open the file above it, and nothing says whether they end the
-        // chapter before or begin this one. An id that isn't here is left out.
+        // `{id: [at, after, earliest, afterEarliest]}`. A chapter starts at the first of its opening (a label, a number, a
+        // marked epigraph, a picture), wherever its own anchor is: that can be an empty one at the foot of the page before,
+        // or stand on the title under the label. The last two are the same for the earliest it can start, and null when the
+        // book shows where it does: a quotation, or a few words since the file or a page the book itself starts, can end
+        // the chapter before or open this one. An id that isn't here is left out.
         chapterStarts: function (ids, owned) {
           const apart = "figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum";
           const pictures = "img, svg, video, canvas, object, math";
-          const openings = "blockquote, header, hgroup, [class*=epigraph i], [*|type~=epigraph]";
+          const openings = "header, hgroup, [class*=epigraph i], [*|type~=epigraph]";
           const chapterBox = "[class~=chapter i], [*|type~=chapter], [role=doc-chapter]";
           const labelLength = 80, labels = 3, leadLength = 2000;
+          const startsPage = /^(page|column|always|left|right|recto|verso)$/;
           const range = document.createRange(), found = {};
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
           const drawn = function (what) {
@@ -449,7 +451,7 @@ enum ReaderJS {
             let node = el, at = null;
             do { at = place(node, false); } while (!at && (node = walker.nextNode()));
             if (!at) {
-              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null, 0]; }
+              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null, null, null]; }
               return;
             }
             // Two anchors with nothing between them start together.
@@ -465,7 +467,7 @@ enum ReaderJS {
             }
 
             // Then the labels and pictures right above that, up to the running text before.
-            let before = null, taken = 0;
+            let before = null, above = null, taken = 0;
             walker.currentNode = first;
             while (!before && (node = walker.previousNode())) {
               if (!place(node, true)) { continue; }
@@ -477,6 +479,7 @@ enum ReaderJS {
               const block = blockOf(node);
               if (passed || taken === labels || block.contains(own) || (last && block.contains(last.node)) || !isLabel(block)) {
                 before = place(node, true);
+                above = node;
                 continue;
               }
               taken += 1;
@@ -490,12 +493,38 @@ enum ReaderJS {
               while (!before && (node = walker.previousNode())) { before = place(node, true); }
               first = own;
             }
-            let lead = 0;
-            if (before && !last && !owned) {
+            // The earliest it can start, up to the last chapter's own first words.
+            let early = null, afterEarly = null;
+            if (above && !(owned && !last)) {
+              const quote = above.parentElement.closest("blockquote");
+              let length = 0, opens = null;
               walker.currentNode = first;
-              while (lead <= leadLength && (node = walker.previousNode())) { if (isText(node) && place(node, false)) { lead += norm(node.data).length; } }
+              while (length <= leadLength && (node = walker.previousNode())) {
+                const passed = last && (node === last.node || !follows(node, last.node));
+                if (opens && quote && !early && (passed || !quote.contains(node))) { early = opens; }
+                if (passed) { break; }
+                if (opens) {
+                  let breaks = false;
+                  if (!isText(node)) {
+                    const style = getComputedStyle(node);
+                    breaks = startsPage.test(style.breakBefore) || (startsPage.test(style.breakAfter) && !node.contains(opens) && !norm(node.textContent));
+                  } else if (place(node, false)) {
+                    for (let up = node.parentElement; up && !breaks && !up.contains(opens); up = up.parentElement) { breaks = startsPage.test(getComputedStyle(up).breakAfter); }
+                  }
+                  if (breaks) { early = opens; break; }
+                }
+                if (!place(node, false)) { continue; }
+                opens = node;
+                if (isText(node)) { length += norm(node.data).length; }
+              }
+              if (!node && !last) { early = opens; }
+              if (early) {
+                walker.currentNode = early;
+                while (!afterEarly && (node = walker.previousNode())) { afterEarly = place(node, true); }
+              }
             }
-            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null, lead > 0 && lead <= leadLength ? 1 : 0];
+            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null,
+              early ? alongColumns(place(early, false)) : null, afterEarly ? alongColumns(afterEarly) : null];
             last = { id: p.id, el: el, node: own };
           });
           return found;

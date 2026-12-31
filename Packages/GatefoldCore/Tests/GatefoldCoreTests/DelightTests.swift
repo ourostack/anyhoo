@@ -244,22 +244,23 @@ struct FinishLineTests {
         let end = start.addingTimeInterval(4 * 86400)
         #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 2, here: "phone",
                                counted: false, calendar: cal) == "Closed on the very last page")
-        #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 2, here: "phone",
+        #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 2,
                                     counted: false, calendar: cal) == nil)
-        // The e-reader's start is known all the same.
-        #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start, started: end, finished: end, sessions: 0, here: "phone",
-                                    counted: false, calendar: cal) == "Read over 5 days, e-reader to phone")
+        // That it began on the e-reader is known all the same.
+        #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start, started: end, finished: end, sessions: 0,
+                                    counted: false, calendar: cal) == "Started on your e-reader")
     }
 
-    @Test func theTwoDeviceStory() {
+    /// The Cloud's last place there is the only sign of it: he may have begun weeks before (anyhoo#1712).
+    @Test(arguments: [("e-reader", "your e-reader"), ("InkPad", "your e-reader"), ("web reader", "your web reader"), (ReadStory.unnamed, "another device")])
+    func aReadBegunElsewhereNamesTheDeviceAndNoDays(device: String, named: String) {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let end = start.addingTimeInterval(11 * 86400 + 3600)
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start, started: start.addingTimeInterval(86400), finished: end,
-                               sessions: 4, here: "phone", calendar: cal) == "Started on your e-reader, finished here on your phone\nRead over 12 days")
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end.addingTimeInterval(-3600), started: nil, finished: end,
-                               sessions: 1, here: "iPad", calendar: cal) == "Started on your e-reader, finished here on your iPad\nRead in a single day")
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start, started: start, finished: start.addingTimeInterval(86400),
-                               sessions: 2, here: "phone", calendar: cal) == "Started on your e-reader, finished here on your phone\nRead over 2 days")
+        for (started, finished) in [(start.addingTimeInterval(86400), start.addingTimeInterval(11 * 86400)), (nil, start.addingTimeInterval(3600)), (start, start)] as [(Date?, Date)] {
+            #expect(ReadStory.text(otherDevice: device, otherSince: start, started: started, finished: finished, sessions: 4, here: "iPad", calendar: cal)
+                == "Started on \(named), finished here on your iPad")
+            #expect(ReadStory.shelfLine(otherDevice: device, otherSince: start, started: started, finished: finished, sessions: 4, calendar: cal)
+                == "Started on \(named)")
+        }
     }
 
     @Test func beganHereOrUnknown() {
@@ -268,12 +269,9 @@ struct FinishLineTests {
         // Begun here: the days-and-sessions line.
         #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: start, finished: end, sessions: 9, here: "phone", calendar: cal)
             == "Finished · 11 days, 9 sessions")
-        // The InkPad's first sign came after the first page here: it began here, but was read there too, where nobody
-        // counts the sittings (anyhoo#1712).
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end, started: start, finished: end, sessions: 9, here: "phone", calendar: cal)
-            == "Finished · 11 days")
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start.addingTimeInterval(60), started: start,
-                               finished: start.addingTimeInterval(3600), sessions: 1, here: "phone", calendar: cal) == "Finished · in a day")
+        // The InkPad's first sign came after the first page here: it can have been read there before that too.
+        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start.addingTimeInterval(60), started: start, finished: end, sessions: 9,
+                               here: "phone", calendar: cal) == "Closed on the very last page")
         // Opened there only once it was finished here: another reading.
         #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end.addingTimeInterval(60), started: start, finished: end, sessions: 9,
                                here: "phone", calendar: cal) == "Finished · 11 days, 9 sessions")
@@ -281,35 +279,16 @@ struct FinishLineTests {
             == "Closed on the very last page")
     }
 
-    // The Finished shelf and the end leaf tell one story: when the InkPad began the book, the span
-    // counts from there, never "a single day" for a book begun on the InkPad days before, and both say
-    // the same "over 6 days" so nobody has to do sums between them.
-    @Test func theShelfCountsFromWhereTheReadBegan() {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let today = start.addingTimeInterval(5 * 86400 + 3600)
-        #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start, started: today, finished: today,
-                               sessions: 1, here: "phone", calendar: cal) == "Started on your e-reader, finished here on your phone\nRead over 6 days")
-        #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start, started: today, finished: today,
-                                    sessions: 1, here: "phone", calendar: cal) == "Read over 6 days, e-reader to phone")
-        // A book an older build noted as begun on the "InkPad" tells the same story, generically (#253).
-        #expect(ReadStory.text(otherDevice: "InkPad", otherSince: start, started: today, finished: today,
-                               sessions: 1, here: "phone", calendar: cal) == "Started on your e-reader, finished here on your phone\nRead over 6 days")
-        #expect(ReadStory.shelfLine(otherDevice: "InkPad", otherSince: start, started: today, finished: today,
-                                    sessions: 1, here: "phone", calendar: cal) == "Read over 6 days, e-reader to phone")
-    }
-
     @Test func theShelfLineForABookBegunHere() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: start.addingTimeInterval(3600),
-                                    sessions: 1, here: "phone", calendar: cal) == "Read in a single day")
+                                    sessions: 1, calendar: cal) == "Read in a single day")
         #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: start, finished: start.addingTimeInterval(11 * 86400),
-                                    sessions: 9, here: "iPad", calendar: cal) == "Read over 12 days, in 9 sittings")
-        // The InkPad's first sign came after the first page here: it began here, but not every sitting was here.
+                                    sessions: 9, calendar: cal) == "Read over 12 days, in 9 sittings")
         #expect(ReadStory.shelfLine(otherDevice: "e-reader", otherSince: start.addingTimeInterval(86400), started: start,
-                                    finished: start.addingTimeInterval(3600 * 30), sessions: 2, here: "phone", calendar: cal)
-            == "Read over 2 days")
+                                    finished: start.addingTimeInterval(3600 * 30), sessions: 2, calendar: cal) == nil)
         #expect(ReadStory.shelfLine(otherDevice: nil, otherSince: nil, started: nil, finished: start,
-                                    sessions: 1, here: "phone", calendar: cal) == nil)
+                                    sessions: 1, calendar: cal) == nil)
     }
 }
 

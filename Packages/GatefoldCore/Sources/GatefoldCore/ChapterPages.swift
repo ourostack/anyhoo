@@ -12,6 +12,14 @@ extension ScreenPageMap {
     ///     file's first page (`FragmentPlace.opener`); nil while the files haven't been read.
     public func pagesLeftInChapter(href: String, geometry: ScreenPageGeometry, contents: ContentsIndex,
                                    opensFile: (Int) -> Bool?) -> Int? {
+        // Where the book doesn't show whose the words above a chapter's title are, only a count true of both is known.
+        let latest = pagesLeft(href: href, geometry: geometry, contents: contents, atEarliest: false, opensFile: opensFile)
+        guard geometry.starts.values.contains(where: { $0.earliest != nil }) else { return latest }
+        return latest == pagesLeft(href: href, geometry: geometry, contents: contents, atEarliest: true, opensFile: opensFile) ? latest : nil
+    }
+
+    private func pagesLeft(href: String, geometry: ScreenPageGeometry, contents: ContentsIndex, atEarliest: Bool,
+                           opensFile: (Int) -> Bool?) -> Int? {
         guard let counted = columns[href] else { return nil }
         let per = layout.columnsPerScreen
         let blank = geometry.verso ? 1 : 0
@@ -34,7 +42,7 @@ extension ScreenPageMap {
             if entry.fragment == nil { starts.append((i, .init(column: blank, isPartway: false))); continue }
             // An anchor the page doesn't have starts a chapter nobody can say where.
             guard let start = entry.fragment.flatMap({ geometry.starts[$0] }) else { return nil }
-            starts.append((i, start))
+            starts.append((i, atEarliest ? start.atItsEarliest : start))
         }
         starts.sort { ($0.start.column, $0.entry) < ($1.start.column, $1.entry) }
 
@@ -60,8 +68,6 @@ extension ScreenPageMap {
             .max { (contents.order[entries[$0].href]!, $0) < (contents.order[entries[$1].href]!, $1) }
         // Front matter with no entry, and a first chapter on the same page: that chapter is the one he is starting.
         if current == nil, earlier == nil, let opening = starts.first, opening.start.column <= lastShown { current = 0 }
-        // Words at the top of the file that can be the end of the chapter before or the start of this one.
-        if current == nil, earlier != nil, starts.first?.start.isUnsure == true { return nil }
         guard let reading = current.map({ starts[$0].entry }) ?? earlier else { return nil }
 
         // Each level the chapter can be at. Where the contents leave more than one, only an answer they share is known.
@@ -114,13 +120,14 @@ extension ContentsIndex {
         return levels
     }
 
-    /// What an entry is, by what its title and those under it say, then by how the book is cut into files. The number under
-    /// it says nothing: a chapter can have twenty sections, and a part two chapters.
+    /// What an entry is, where its title or those under it say so in as many words ("Chapter 4", "PART ONE"). How many are
+    /// under it, how the book is cut into files and what a title sounds like can be the same for either, so they say nothing.
     func kind(of index: Int) -> Kind {
         let entry = entries[index]
-        func says(_ title: String, _ pattern: String) -> Bool { title.range(of: "(?i)^(\(pattern))", options: .regularExpression) != nil }
-        let part = #"(book|part|volume)\b"#, chapter = #"(chapter|letter|stave|canto|prologue|epilogue|preface|foreword|introduction)\b"#
-        let number = #"(\d+|[ivxlcdm]+)([.:)]|\s|$)"#
+        func says(_ title: String, _ pattern: String) -> Bool { title.range(of: "(?i)^\\s*(\(pattern))", options: .regularExpression) != nil }
+        let count = #"(\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twen|thir|for|fif|six|seven|eigh|nine)ty([- ]\w+)?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\b"#
+        let part = #"(book|part|volume|vol\.?)\s+(the\s+)?"# + count
+        let chapter = #"chapter\b|(letter|stave|canto)\s+(the\s+)?"# + count
         let within = entries[(index + 1)...].prefix { $0.level > entry.level }
         let top = within.map(\.level).min()
         let children = within.filter { $0.level == top }
@@ -132,19 +139,13 @@ extension ContentsIndex {
             return says(next, part) || says(next, #"(epilogue|afterword|appendix|notes)\b"#) || BookEnd.isBackMatter(next) ? .chapter : .part
         }
         if says(entry.title, part) { return .part }
-        if says(entry.title, chapter) { return .chapter }
-        if children.contains(where: { says($0.title, part) || says($0.title, #"(chapter|letter|stave|canto)\b"#) }) { return .part }
-        let peers = entries.indices.filter { $0 != index && entries[$0].level == entry.level && !BookEnd.isBackMatter(entries[$0].title) }
+        if says(entry.title, chapter + #"|(prologue|epilogue|preface|foreword|introduction)\b"#) { return .chapter }
+        // A chapter can have parts, and never holds chapters or books.
+        if children.contains(where: { says($0.title, chapter) || says($0.title, #"book\s+(the\s+)?"# + count) }) { return .part }
         // The one entry over all the others is the book ("1984").
-        if peers.isEmpty, !entries[..<index].contains(where: { $0.level < entry.level }) { return .part }
-        if children.allSatisfy({ says($0.title, #"\d+\.\d"#) }) { return .chapter }
-        if !says(entry.title, number), children.contains(where: { says($0.title, number) }) { return .part }
-
-        let haveFiles = children.allSatisfy { $0.href != entry.href } && Set(children.map(\.href)).count == children.count
-        if haveFiles { return says(entry.title, number) ? .unsure : .part }
-        if says(entry.title, #"\d+[.:)]\s*\S"#) { return .chapter }
-        // A book cut into its chapters: these are one file's sections.
-        if !peers.isEmpty, children.allSatisfy({ $0.href == entry.href }), peers.allSatisfy({ entries[$0].href != entry.href }) { return .chapter }
-        return .unsure
+        let peers = entries.indices.filter { $0 != index && entries[$0].level <= entry.level && !BookEnd.isBackMatter(entries[$0].title) }
+        if peers.isEmpty { return .part }
+        // "1", over "1.1" and "1.2".
+        return children.allSatisfy { says($0.title, #"\d+\.\d"#) } ? .chapter : .unsure
     }
 }

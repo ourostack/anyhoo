@@ -1309,7 +1309,7 @@ struct FinishedColophon: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The read's span, the same story the end leaf tells ("Read over 6 days, e-reader to phone").
+    /// The read's span, the same story the end leaf tells ("Read over 6 days, in 4 sittings").
     static func journey(_ book: LibraryBook) -> String? {
         book.shelfStory
     }

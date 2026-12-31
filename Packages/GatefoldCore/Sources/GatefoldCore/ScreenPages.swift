@@ -129,14 +129,26 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         public var column: Int
         /// Words of what comes before it stand on the same page.
         public var isPartway: Bool
-        /// The words above it in the file can be the end of the chapter before it, or its own first ones.
-        public var isUnsure: Bool
+        /// Where it starts if the words right above it are its own opening, when the book doesn't show whose they are.
+        public var earliest: Earliest?
 
-        public init(column: Int, isPartway: Bool, isUnsure: Bool = false) {
+        public struct Earliest: Equatable, Sendable {
+            public var column: Int
+            public var isPartway: Bool
+
+            public init(column: Int, isPartway: Bool) {
+                self.column = column
+                self.isPartway = isPartway
+            }
+        }
+
+        public init(column: Int, isPartway: Bool, earliest: Earliest? = nil) {
             self.column = column
             self.isPartway = isPartway
-            self.isUnsure = isUnsure
+            self.earliest = earliest
         }
+
+        var atItsEarliest: ChapterStart { earliest.map { .init(column: $0.column, isPartway: $0.isPartway) } ?? self }
     }
 
     /// An anchor as the page's script measures it: how far along the columns its first words are, and how far the last
@@ -144,19 +156,21 @@ public struct ScreenPageGeometry: Equatable, Sendable {
     public struct MeasuredStart: Equatable, Sendable {
         public var at: Double
         public var after: Double?
-        /// `ChapterStart.isUnsure`.
-        public var unsure: Bool
+        /// The same two for `ChapterStart.earliest`.
+        public var earliest: Double?
+        public var afterEarliest: Double?
 
-        public init(at: Double, after: Double?, unsure: Bool = false) {
+        public init(at: Double, after: Double?, earliest: Double? = nil, afterEarliest: Double? = nil) {
             self.at = at
             self.after = after
-            self.unsure = unsure
+            self.earliest = earliest
+            self.afterEarliest = afterEarliest
         }
 
-        /// The script's answer for one anchor: `[at, after, unsure]`.
+        /// The script's answer for one anchor: `[at, after, earliest, afterEarliest]`.
         public init?(_ found: [Double?]) {
-            guard found.count == 3, let at = found[0] else { return nil }
-            self.init(at: at, after: found[1], unsure: found[2] == 1)
+            guard found.count == 4, let at = found[0] else { return nil }
+            self.init(at: at, after: found[1], earliest: found[2], afterEarliest: found[3])
         }
     }
 
@@ -168,8 +182,10 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         guard width > 0 else { columns = 0; column = 0; self.starts = [:]; return }
         // A point short of a column's edge by rounding is on the column that starts there.
         let columnAt = { (x: Double) in max(0, Int(((x + 1) / width).rounded(.down))) }
+        let isPartway = { (at: Double, after: Double?) in after.map { columnAt($0) == columnAt(at) } ?? false }
         self.starts = starts.mapValues { start in
-            ChapterStart(column: columnAt(start.at), isPartway: start.after.map { columnAt($0) == columnAt(start.at) } ?? false, isUnsure: start.unsure)
+            ChapterStart(column: columnAt(start.at), isPartway: isPartway(start.at, start.after),
+                         earliest: start.earliest.map { .init(column: columnAt($0), isPartway: isPartway($0, start.afterEarliest)) })
         }
         columns = max(0, Int((scrollWidth / width).rounded()))
         self.column = max(0, Int((scrollLeft / width).rounded()))

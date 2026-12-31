@@ -285,11 +285,9 @@ public enum SyncHealth: Equatable, Sendable {
 
 /// "Finished · 11 days, 9 sessions".
 public enum FinishLine {
-    /// - Parameter sessions: nil when some of the read was on another device, which counts none.
-    public static func text(started: Date?, finished: Date, sessions: Int?, calendar: Calendar = .current) -> String {
+    public static func text(started: Date?, finished: Date, sessions: Int, calendar: Calendar = .current) -> String {
         guard let started else { return fallback }
         let days = dayCount(from: started, to: finished, calendar: calendar)
-        guard let sessions else { return days <= 1 ? "Finished · in a day" : "Finished · \(days) days" }
         if sessions <= 1 { return days <= 1 ? "Devoured in one sitting" : "Finished · \(days) days" }
         let span = days <= 1 ? "in a day" : "\(days) days"
         return "Finished · \(span), \(sessions) sessions"
@@ -304,15 +302,16 @@ public enum FinishLine {
     }
 }
 
-/// The end leaf's line about the read itself, the two-device story when there is one:
-/// "Started on your e-reader, finished here on your phone" over "Read over 12 days".
+/// The end leaf's line about the read itself: "Started on your e-reader, finished here on your phone" when it began there,
+/// else how long it took. The Cloud keeps only another device's last place, so when he began there, and how long a read
+/// that was ever there took, nobody knows (anyhoo#1712).
 public enum ReadStory {
     /// The other device, when nothing says which it was.
     public static let unnamed = ""
 
     /// - Parameters:
-    ///   - otherDevice: the other device's word ("e-reader") when the book was already being read there
-    ///     before it was first opened here; nil when it began here. A word saved by an older build ("InkPad") is reworded the same way, never shown.
+    ///   - otherDevice: the other device's word ("e-reader"), or `unnamed`; nil when the book was read only here. A word
+    ///     saved by an older build ("InkPad") is reworded the same way, never shown.
     ///   - otherSince: the earliest sign of reading there.
     ///   - started: when reading began here: the first page turned, not the first open.
     ///   - sessions: the opens in which a page was turned.
@@ -320,37 +319,30 @@ public enum ReadStory {
     ///   - counted: false when reading here began before it was counted, so `started` and `sessions` say too much to tell.
     public static func text(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
                             here: String, counted: Bool = true, calendar: Calendar = .current) -> String {
-        if otherDevice == unnamed, let since = otherSince, since <= (started ?? finished) {
-            return "Started on another device, finished here on your \(here)"
+        if let beginning = beganElsewhere(otherDevice, since: otherSince, started: started, finished: finished) {
+            return "\(beginning), finished here on your \(here)"
         }
-        if let device = otherDevice.map(JumpSuggestion.deviceKind), let since = otherSince, since <= (started ?? finished) {
-            // The same span, in the same words, as the Finished shelf's line.
-            let days = FinishLine.dayCount(from: since, to: finished, calendar: calendar)
-            // The span gets its own line, so a narrow screen never splits "read over 6 days".
-            let span = days <= 1 ? "Read in a single day" : "Read over \(days) days"
-            return "Started on your \(device), finished here on your \(here)\n\(span)"
-        }
-        return FinishLine.text(started: counted ? started : nil, finished: finished,
-                               sessions: wasReadElsewhere(since: otherSince, by: finished) ? nil : sessions, calendar: calendar)
+        return FinishLine.text(started: counted && !wasReadElsewhere(since: otherSince, by: finished) ? started : nil,
+                               finished: finished, sessions: sessions, calendar: calendar)
     }
 
-    /// The Finished shelf's line, the same story as the end leaf: counted from the other device's start when
-    /// the read began there ("Read over 6 days, e-reader to phone"), else "Read over 12 days, in 9 sittings".
-    /// Sittings are counted only here, so a read begun or carried on elsewhere doesn't claim them. Nil when too little is known.
+    /// The Finished shelf's line, the same story as the end leaf: "Started on your e-reader", else "Read over 12 days, in 9
+    /// sittings". Nil when too little is known.
     public static func shelfLine(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
-                                 here: String, counted: Bool = true, calendar: Calendar = .current) -> String? {
-        if otherDevice == unnamed, let since = otherSince, since <= (started ?? finished), since <= finished { return "Started on another device" }
-        if let device = otherDevice.map(JumpSuggestion.deviceKind), let since = otherSince, since <= (started ?? finished), since <= finished {
-            let days = FinishLine.dayCount(from: since, to: finished, calendar: calendar)
-            return days <= 1 ? "Read in a single day, \(device) to \(here)" : "Read over \(days) days, \(device) to \(here)"
-        }
-        guard counted, let started, finished >= started else { return nil }
+                                 counted: Bool = true, calendar: Calendar = .current) -> String? {
+        if let beginning = beganElsewhere(otherDevice, since: otherSince, started: started, finished: finished) { return beginning }
+        guard counted, !wasReadElsewhere(since: otherSince, by: finished), let started, finished >= started else { return nil }
         let days = max(1, FinishLine.dayCount(from: started, to: finished, calendar: calendar))
         let span = days == 1 ? "Read in a single day" : "Read over \(days) days"
-        return sessions > 1 && !wasReadElsewhere(since: otherSince, by: finished) ? "\(span), in \(sessions) sittings" : span
+        return sessions > 1 ? "\(span), in \(sessions) sittings" : span
     }
 
-    /// Whether another device was in on a read that began here: its days are still the read's, but not all its sittings.
+    private static func beganElsewhere(_ device: String?, since: Date?, started: Date?, finished: Date) -> String? {
+        guard let device, let since, since <= finished, since <= (started ?? finished) else { return nil }
+        return device == unnamed ? "Started on another device" : "Started on your \(JumpSuggestion.deviceKind(device))"
+    }
+
+    /// Whether another device was in on the read. One first heard of after reading began here may have been read before it.
     public static func wasReadElsewhere(since: Date?, by finished: Date) -> Bool { since.map { $0 <= finished } ?? false }
 }
 
