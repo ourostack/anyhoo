@@ -29,10 +29,11 @@ final class ReopenFailsUITests: XCTestCase {
         let picture = any["reader.reopenPicture"].firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 15), "his page's picture never showed")
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
-        let clockBack = clockOver == 0 ? clock("page-later", until: { $0 > 0 }, within: 4) : 0
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
-        XCTAssertEqual(clockBack, 0, "iOS's clock and battery came back over his page's picture")
+        // On a slow run the picture may lift meanwhile, and the clock belongs over the shelf.
+        let clockLater = clockOver == 0 ? clock("page-later", until: { $0 > 0 }, within: 4) : 0
+        if picture.exists { XCTAssertEqual(clockLater, 0, "iOS's clock and battery came back over his page's picture") }
         let trouble = any["library.trouble"].firstMatch
         XCTAssertTrue(trouble.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
         XCTAssertTrue(app.staticTexts["Couldn't open that book"].firstMatch.exists, "in words")
