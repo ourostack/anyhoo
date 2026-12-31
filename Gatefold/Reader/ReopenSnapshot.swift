@@ -4,6 +4,20 @@ import SwiftUI
 import UIKit
 import WebKit
 
+enum ReopenPictureAvailability: Equatable {
+    case waitingForLibrary
+    case available
+    case downloading
+    case unavailable
+
+    static func resolve(indexReady: Bool, book: LibraryBook?, state: DownloadState?) -> Self {
+        guard indexReady else { return .waitingForLibrary }
+        guard let book else { return .unavailable }
+        if book.isOnDevice { return .available }
+        return state == .downloading ? .downloading : .unavailable
+    }
+}
+
 /// The page as the reader left it, kept so that coming back to Gatefold after iOS has ended it opens
 /// straight onto his page, as a printed book left open would be: the picture is up from the first
 /// frame, and the live page takes its place, pixel for pixel the same, once it has laid out.

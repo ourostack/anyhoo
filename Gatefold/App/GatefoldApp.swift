@@ -465,6 +465,17 @@ struct RootView: View {
         return reopenPicture != nil
     }
 
+    private var reopenPictureAvailability: ReopenPictureAvailability? {
+        guard let id = app.reopenBookID else { return nil }
+        guard app.library.onDeviceCount != nil else {
+            return .resolve(indexReady: false, book: nil, state: nil)
+        }
+        guard let book = app.library.book(id) else {
+            return .resolve(indexReady: true, book: nil, state: nil)
+        }
+        return .resolve(indexReady: true, book: book, state: app.library.state(of: book))
+    }
+
     var body: some View {
         ZStack {
             if app.hasOnboarded, let id = app.reopenBookID, !shelfShown {
@@ -515,6 +526,15 @@ struct RootView: View {
             ReaderChrome.StatusRoom.note(EdgeInsets(top: v[0], leading: 0, bottom: 0, trailing: 0), size: CGSize(width: v[1], height: v[2]))
         }
         .animation(Motion.open, value: app.hasOnboarded)
+        .onChange(of: reopenPictureAvailability, initial: true) { _, availability in
+            guard availability == .unavailable else { return }
+            reopenPicture = nil
+            reopenFound = nil
+            app.reopenBookID = nil
+            app.openBookID = nil
+            app.reopenQueuedTurn = nil
+            app.reopenCurl.reset()
+        }
         // Under the shelf's own paper: never seen, but laid out and painted like the real page. A
         // background, so its arrival can't resize the shelf's stack (it ignores the safe area).
         .background {

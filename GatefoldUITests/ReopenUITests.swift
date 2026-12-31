@@ -114,6 +114,28 @@ final class ReopenUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["library.grid"].waitForExistence(timeout: 30), "Close over the picture goes back to the shelf")
     }
 
+    func testGoneLastReadBookReleasesItsPictureToTheShelf() {
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldNoWarm", "YES"]
+        app.launch()
+        XCTAssertFalse(waitForText(timeout: 90) { !$0.isEmpty }.isEmpty, "the page came up before leaving")
+        sleep(3)
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        sleep(3)
+        app.quit()
+
+        app.launchArguments = common + ["-GatefoldFakeScenario", "empty", "-GatefoldNoWarm", "YES"]
+        app.launch()
+        let picture = app.descendants(matching: .any)["reader.reopenPicture"].firstMatch
+        let add = app.descendants(matching: .any)["library.import"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 60), "the empty shelf is ready")
+        XCTAssertFalse(picture.exists, "a gone last-read book has no picture over the shelf")
+        XCTAssertTrue(add.isHittable, "the shelf's add button can be used")
+        add.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["library.import.appleBooks"].waitForExistence(timeout: 30),
+                      "the shelf's add menu opens")
+    }
+
     /// For the film only (skipped otherwise): Gatefold is launched by the host as it would be from the
     /// Home Screen (no test launch, no waiting for it to idle), and this taps the picture of his page
     /// as soon as it is on screen, about a second after launch.
