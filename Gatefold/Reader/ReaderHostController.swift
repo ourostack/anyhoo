@@ -3903,6 +3903,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // The moves are judged by the page's script; the screen is the scroll view's. Real unfold at 0.47 (main run
             // 47455350788): the script answered his spread while the scroll view stayed a spread before, and the page
             // was called placed and swung open there, his words off it until the scroll view caught up 0.75 s later.
+            await beforeSpreadLookForTest?()
             if current(), let shown = await wordsOnScreen(target, stillWanted: current) { after = shown }
             if placingGeneration == generation { placingGeneration = -1 }
         }
@@ -4207,7 +4208,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // place, the page before his (gatefold#482). Read once the scroll stands on one page: read as it moved, the look
         // held the page before his and his own, and found his words "on screen" (gatefold#678).
         let beat: () async -> Void = { try? await Task.sleep(for: .milliseconds(160)) }
-        let (shown, looks) = await LaidOutPage.readOnePage({ await self.liveVisibleRange() }, beat: beat, current: stillWanted)
+        let (read, looks) = await LaidOutPage.readOnePage({ await self.liveVisibleRange() }, beat: beat, current: stillWanted)
+        let shown = await pictureReadAsNoWords(read, anchor)
         readerLog.notice("page: a late look read the page \(looks, privacy: .public) times, \(shown?.text?.count ?? -1, privacy: .public) characters, his words \(shown?.contains(anchor) == true, privacy: .public)")
         guard stillWanted(), let shown, shown.text != nil, !shown.contains(anchor),
               let locator = weakModel?.locator(for: anchor) else { return nil }
@@ -4288,7 +4290,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if !pagesRunAcross, !navigator.settings.verticalText, let web = Self.webViewOnScreen(in: navigator.view) {
             _ = await scrollsAgree(web, after: .scrollView)
         }
-        var visible = await liveVisibleRange()
+        var visible = await pictureReadAsNoWords(await liveVisibleRange(), anchor)
         guard stillWanted() else { return visible }
         if let shown = visible, shown.text != nil, !shown.contains(anchor) {
             let words = await self.place(of: text, on: nil, near: anchor.progression) ?? saved.locations.progression
@@ -4299,7 +4301,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             let landing = await RestoreLanding.land(
                 go: { _ = await self.navigator.go(to: saved.copy(locations: { $0.progression = words }), options: .init(animated: false)) },
-                read: { await self.liveVisibleRange() },
+                read: { await self.pictureReadAsNoWords(await self.liveVisibleRange(), anchor) },
                 beat: { try? await Task.sleep(for: .milliseconds(160)) },
                 arrived: { $0.contains(anchor) },
                 current: { stillWanted() && !Task.isCancelled })
@@ -4389,6 +4391,23 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let now = screenNow() else { return VisibleRange(href: last.href, start: last.start, end: last.end, text: "") }
         return VisibleRange(href: last.href, start: now.scrollLeft / now.scrollWidth,
                             end: min(1, (now.scrollLeft + now.viewportWidth) / now.scrollWidth), text: "")
+    }
+
+    /// A page read with no text is one that couldn't be read, or one that shows only a picture. The second shows none of his
+    /// words, and says so with an empty text, as a screen known to be off them does; the first keeps none and moves nothing
+    /// (anyhoo#1706).
+    private func pictureReadAsNoWords(_ read: VisibleRange?, _ anchor: ReadingAnchor) async -> VisibleRange? {
+        guard let read, read.text == nil, !isFixedLayout, !navigator.settings.verticalText,
+              let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              await pictureMeasure() == true else { return read }
+        // Read again: its words can have come since.
+        guard var again = await liveVisibleRange() else { return read }
+        guard again.text == nil else { return again }
+        // His words lie on this page, not read yet.
+        if again.href == anchor.href, let at = await place(of: text, on: again, near: anchor.progression),
+           at >= again.start - 0.0001, at < again.end { return again }
+        again.text = ""
+        return again
     }
 
     /// Where his words are in the chapter as it is laid out now. A chapter can hold them twice: the ones on the page read as
@@ -5331,7 +5350,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return answer == 1
     }
 
-    /// UI tests: the page on screen draws a picture (`ReaderJS.visiblePicture`), nil when it can't be asked.
+    /// The page on screen draws a picture (`ReaderJS.visiblePicture`), nil when it can't be asked.
     func pictureMeasure() async -> Bool? {
         return await Self.onSpread {
             let navigator = self.navigator // the one on screen now, on each try
@@ -8566,6 +8585,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var beforeRestoreJudgesForTest: (@MainActor () async -> Void)?
     /// Tests: called once a restore on one page has placed it, before it looks at the screen.
     var beforeOnePageLookForTest: (@MainActor () async -> Void)?
+    /// Tests: called once a restore on a spread has placed it, before it looks at the screen.
+    var beforeSpreadLookForTest: (@MainActor () async -> Void)?
     /// Tests: a finger rests on the page.
     var fingerRestsForTest = false
     /// Tests: how many restores have placed the page.

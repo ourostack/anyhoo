@@ -706,7 +706,7 @@ enum ReaderJS {
           const text = norm(range.toString());
           return text ? text : null;
         },
-        // UI tests: a picture is drawn on screen (a book's cover has one and no words). Asked of WebKit's hit test at
+        // A picture is drawn on screen (a book's cover has one and no words). Asked of WebKit's hit test at
         // the points of a grid over the window: a picture taller than its column is painted on into the next page, and
         // its box's rects still name the column it began in, so on the page after a cover its bottom slice read as off
         // screen (Moby-Dick on the Duo, probe run 46618500140). An <img> counts once it has decoded (complete, with a

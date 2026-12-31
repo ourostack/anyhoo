@@ -487,4 +487,86 @@ import WebKit
         let holds = try await Self.screenHolds(words, host)
         #expect(holds, "his words are on the screen once it lifted")
     }
+
+    /// Pictures, each a page of its own, at the chapter's end: enough that a spread of them holds nothing else.
+    private static func addPictures(_ host: ReaderHostController) async {
+        _ = await host.navigator.evaluateJavaScript("""
+        document.body.insertAdjacentHTML('beforeend', '<div style="break-before: column; break-after: column; height: 90vh;"><svg xmlns="http://www.w3.org/2000/svg" style="display: block; width: 100%; height: 100%;"><rect width="100%" height="100%" fill="gray"></rect></svg></div>'.repeat(6)); true
+        """)
+    }
+
+    /// The third picture's place across the chapter, in points from its start.
+    private static func thirdPicture(_ host: ReaderHostController) async -> Double? {
+        guard case let .success(x) = await host.navigator.evaluateJavaScript("(() => { const all = document.querySelectorAll('body > div > svg'); return all[all.length - 4].getBoundingClientRect().left + window.scrollX; })()") else { return nil }
+        return (x as? NSNumber)?.doubleValue
+    }
+
+    private static func showsOnlyAPicture(_ host: ReaderHostController) async -> Bool {
+        guard let read = await host.liveVisibleRange(), read.text == nil else { return false }
+        return await host.pictureMeasure() == true
+    }
+
+    private static func turning(_ style: PageTurnStyle, _ rig: LastResortHostTests.Rig) async throws {
+        guard rig.model.pageTurn != style else { return }
+        rig.model.setPreferences { $0.pageTurn = style }
+        let set = await waitFor(30) { rig.model.pageTurn == style && rig.model.keeper.reflowing == nil }
+        try #require(set, "setup: the book turns with \(style)")
+        try await Task.sleep(for: .seconds(1))
+    }
+
+    /// anyhoo#1706: the page slips to a spread of pictures as the unfold's restore ends.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [PageTurnStyle.slide, .curl])
+    func anUnfoldThatLeavesAPictureOnTheScreenBringsHisWordsBack(_ style: PageTurnStyle) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-picture-\(style)")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try await Self.turning(style, rig)
+        let words = try await Self.halfWayIn(rig)
+
+        var slipped = false
+        host.beforeSpreadLookForTest = {
+            guard !slipped, let scroll = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView else { return }
+            await Self.addPictures(host)
+            guard let at = await Self.thirdPicture(host) else { return }
+            let width = scroll.bounds.width, x = (CGFloat(at) / width).rounded(.down) * width
+            _ = await Self.waitFor(10) { scroll.contentSize.width >= x + width }
+            scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+            slipped = await Self.waitFor(10) { await Self.showsOnlyAPicture(host) }
+        }
+        defer { host.beforeSpreadLookForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.fold(rig, to: Self.spread)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        try #require(slipped, "setup: the screen was left on a picture and no words")
+        let holds = try await Self.screenHolds(words, host)
+        #expect(holds, "his words are on the screen once the unfold is placed")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck)")
+    }
+
+    /// A page of pictures he went to is his place, and an unfold leaves him on it.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [PageTurnStyle.slide, .curl])
+    func aPictureHeWentToStaysOnTheScreen(_ style: PageTurnStyle) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-his-picture-\(style)")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try await Self.turning(style, rig)
+        _ = try await Self.halfWayIn(rig)
+        await Self.addPictures(host)
+        try await Task.sleep(for: .seconds(1))
+        let found = await Self.thirdPicture(host)
+        let at = try #require(found), long = try #require(host.screenNow()?.scrollWidth)
+        let here = try #require(host.navigator.currentLocation)
+        await model.go(to: here.copy(locations: { $0.progression = (at + 1) / long }, text: { $0 = Locator.Text() }), rememberBack: false)
+        let there = await Self.waitFor(20) { await Self.showsOnlyAPicture(host) }
+        try #require(there, "setup: he is on a picture")
+        try await Task.sleep(for: .seconds(1))
+
+        let placed = host.restoresPlacedForTest
+        Self.fold(rig, to: Self.spread)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        let still = await Self.waitFor(5) { await Self.showsOnlyAPicture(host) }
+        #expect(still, "he is still on a picture")
+    }
 }
