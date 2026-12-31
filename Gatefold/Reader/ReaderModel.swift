@@ -3634,7 +3634,8 @@ final class ReaderModel {
     }
 
     func reflowDidBegin() {
-        scrollWasBackAsHeTurned = page?.screenNow().map(isWhereTheScrollBegan) == true
+        // One turn can begin two layout changes, and only the first finds the screen as he left it.
+        if page?.screenNow().map(isWhereTheScrollBegan) == true { scrollWasBackAsHeTurned = true }
         keepSwipeUnderReflow()
         dragsAtReflow = drags
         draggedSinceReflow = false
@@ -4909,11 +4910,12 @@ final class ReaderModel {
         guard lastReported.map({ Self.samePage($0, page) }) != true else { return }
         takeAsHisPlace(words.map { words in page.copy(text: { $0 = words }) } ?? page)
         layoutOnly = true
+        recordedMoves = moves
         refreshAheadTab()
         Task { await refreshScreenNumbers() }
         guard words == nil else { return }
-        let move = moves, reflow = reflowCount
-        await captureAnchor { self.moves == move && self.reflowCount == reflow && !self.touchedSinceLocation && !self.isClosed }
+        let move = moves, reflow = reflowCount, drags = self.drags
+        await captureAnchor { self.moves == move && self.reflowCount == reflow && self.drags == drags && !self.isClosed }
     }
 
     private func dropPageHisHandLeft(_ left: PageHisHandLeft) {
@@ -5710,6 +5712,7 @@ final class ReaderModel {
         if handWatch != nil, !isHeld { letGoOfThePageNamedMidDrag() }
         if isUnderAFingerAtRest, !isHeld { namedUnderAFingerAtRest = true }
         namedMidDrag = locator
+        scrollWasBackAsHeTurned = false
         if pageTurn == .slide { namedUnderHisHand = (report, moves, reflowCount, nil) }
         watchHisHand()
         return true
@@ -5781,7 +5784,7 @@ final class ReaderModel {
         let moved = b.top - a.top, grew = b.length - a.length
         return abs(moved) < slack || (abs(grew) >= 1 && abs(moved - grew) < slack)
     }
-    /// As the last layout change began, which leaves nothing on the screen to tell it by.
+    /// As the layout changed under this scroll, which leaves nothing on the screen to tell it by. Readium has named no page since.
     @ObservationIgnored private var scrollWasBackAsHeTurned = false
     private func isWhereTheScrollBegan(_ screen: ScreenNow) -> Bool {
         guard let now = screen.down else { return false }
