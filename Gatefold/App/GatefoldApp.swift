@@ -518,14 +518,6 @@ struct RootView: View {
             ReaderChrome.StatusRoom.note(EdgeInsets(top: v[0], leading: 0, bottom: 0, trailing: 0), size: CGSize(width: v[1], height: v[2]))
         }
         .animation(Motion.open, value: app.hasOnboarded)
-        // His book has gone, or isn't here and isn't on its way: no reader is coming to lift its picture (anyhoo#1741).
-        .onChange(of: app.reopenHasNoBook, initial: true) { _, none in
-            guard none else { return }
-            readerLog.notice("reopen: \(app.reopenBookID ?? "the book", privacy: .public) isn't here to open; the shelf shows")
-            reopenPicture = nil
-            reopenFound = nil
-            app.giveUpReopening()
-        }
         // Under the shelf's own paper: never seen, but laid out and painted like the real page. A
         // background, so its arrival can't resize the shelf's stack (it ignores the safe area).
         .background {
