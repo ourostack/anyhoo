@@ -6362,7 +6362,6 @@ final class ReaderModel {
         if let held {
             swipeUnkept = (held, before, locationReports)
             swipeReportedInJump = SwipeInJump(place: page?.currentLocation ?? held, jump: hisSteps, touched: true)
-            if awaitedJump?.move == moves { awaitedJump?.turnedSwipeAway = true }
             Task { await takeWordsOfTheSwipeInHisJump() }
         }
         return hisSteps
