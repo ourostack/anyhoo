@@ -625,8 +625,10 @@ import WebKit
         let (words, next) = try await Self.unfoldedBeforeTheNextChapter(rig, style)
         let anchor = try #require(model.keeper.anchor)
 
+        // Watched from before the jump: his words can be back by the time it returns.
+        let leaves = Task { await Self.waitFor(20) { Self.isInChapter(next, host) } }
         _ = await host.navigator.go(to: next, options: .init(animated: false))
-        let left = await Self.waitFor(20) { Self.isInChapter(next, host) }
+        let left = await leaves.value
         try #require(left, "setup: the screen shows the next chapter")
         let back = await Self.waitFor(20) {
             guard host.screenNow().map({ ScreenPageGeometry.document($0.path, isChapter: anchor.href) }) == true else { return false }
