@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// The shelf: Reading Now across the top, then everything.
 struct LibraryView: View, Equatable {
     @Environment(AppModel.self) private var app
+    @Environment(\.shelfTitle) private var shelfTitle
     let namespace: Namespace.ID
     var onOpen: (LibraryBook) -> Void
 
@@ -331,7 +332,10 @@ struct LibraryView: View, Equatable {
                 .font(.display(.largeTitle, weight: .bold))
                 .foregroundStyle(Color.ink)
                 .accessibilityAddTraits(.isHeader)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { app.shelfTitleTop = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
+                    shelfTitle?.top = top
+                    app.noteShelfTop(top)
+                }
             Spacer(minLength: 8)
             Menu {
                 Button("Choose from Files", systemImage: "folder") { pickingFolder = false; importing = true }
@@ -1341,6 +1345,9 @@ final class ShelfBuilds {
 }
 #endif
 
+/// Where the shelf's title stands in its window. Not observed: only a failed reopen reads it (`RootView.bringClockBack`).
+@MainActor final class ShelfTitle { var top: CGFloat = 0 }
+
 extension EnvironmentValues {
     /// The shelf is what he sees: no reader over it, and the app in the foreground. Its repeating animations (a
     /// cover's light, the dusting shelf's breath, the sync line's arrows) run only then: under the reader's
@@ -1349,6 +1356,8 @@ extension EnvironmentValues {
     /// iOS's clock is hidden over a reopening page's picture, so what the shelf beneath measures at its top isn't what it
     /// will have in view (`HeldUnderCover`).
     @Entry var clockHiddenOverShelf = false
+    /// Told where the shelf's title stands in its window.
+    @Entry var shelfTitle: ShelfTitle? = nil
     #if DEBUG
     /// Tests only: told where each cover on the shelf is laid out, in the window, as it moves (`CoverZoomTests`). Nil in
     /// the app, where no cover reads its frame.

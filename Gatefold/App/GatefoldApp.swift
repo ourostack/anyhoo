@@ -451,6 +451,9 @@ struct RootView: View {
     /// The reopen failed: iOS's clock is back, and the picture stands until the shelf beneath it has moved down for it.
     @State private var clockReturns = false
     private var clockHidden: Bool { reopenPicture != nil && !clockReturns }
+    /// This window, and where the shelf's title stands in it: an iPad can show two, each with its own clock and shelf.
+    @State private var ownWindow = OwnWindow()
+    @State private var shelfTitle = ShelfTitle()
     /// Reopening, the first frame is his page's picture, not the shelf beneath it: the shelf is built
     /// just after, so the app's own first frame (in the book's paper) replaces iOS's launch screen sooner.
     @State private var shelfShown = false
@@ -487,6 +490,7 @@ struct RootView: View {
                             .equatable()
                             .environment(\.shelfInView, reader == nil && scenePhase == .active)
                             .environment(\.clockHiddenOverShelf, clockHidden)
+                            .environment(\.shelfTitle, shelfTitle)
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                                 if LaunchOptions.isUITest { app.shelfSizeProbe = "\(Int(size.width))x\(Int(size.height))" }
                             }
@@ -511,6 +515,7 @@ struct RootView: View {
         }
         // As the reader does over his page: iOS's clock and battery stood over the picture, then went as the reader came
         // up, 4 s later on a busy iPad (anyhoo#1732).
+        .background { OwnWindowReader(own: ownWindow).allowsHitTesting(false).accessibilityHidden(true) }
         .statusBarHidden(clockHidden)
         .persistentSystemOverlays(clockHidden ? .hidden : .automatic)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -717,36 +722,38 @@ struct RootView: View {
     /// Before the picture of his page gives way to the shelf: iOS's clock again, and the shelf in its place below it, out
     /// of sight. Lifted at once, the picture would show the shelf's title where the clock goes, then dropping. The clock's
     /// room, the camera's and a turned window's size each reach the shelf in their own time, so this waits until iOS says
-    /// its clock is shown and the title has stood still for a quarter of a second, and never more than about three seconds:
-    /// on a loaded iPad iOS still had it hidden after half a second, and the title dropped in view. A phone on its side has
-    /// no clock to wait for: half a second then.
+    /// this window's clock is shown and its title has stood still for a quarter of a second, and never more than about
+    /// three seconds: on a loaded iPad iOS still had it hidden after half a second, and the title dropped in view. A phone
+    /// on its side has no clock to wait for: half a second then. Away from the app the title only stands still because the
+    /// shelf's new place waits for him (`HeldUnderCover`), so the wait begins once the window is active.
     private func bringClockBack() async {
         guard reopenPicture != nil else { return }
         clockReturns = true
-        var top = app.shelfTitleTop
+        var top = shelfTitle.top
         var still = 0
         var looks = 0
-        while looks < 180, still < 15 {
+        var began = ContinuousClock.now
+        while still < 15, ContinuousClock.now - began < .seconds(3) {
             try? await Task.sleep(for: .milliseconds(17))
+            if let scene = ownWindow.window?.windowScene, [.foregroundInactive, .background].contains(scene.activationState) {
+                (still, looks, began) = (0, 0, .now)
+                continue
+            }
             looks += 1
-            still = app.shelfTitleTop == top && (Self.clockShown || (Self.noClockHere && looks > 15)) ? still + 1 : 0
-            top = app.shelfTitleTop
+            still = shelfTitle.top == top && (clockShown || (noClockHere && looks > 15)) ? still + 1 : 0
+            top = shelfTitle.top
         }
-        readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(Self.clockShown, privacy: .public), as the picture goes")
+        readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(clockShown, privacy: .public), as the picture goes")
         if LaunchOptions.isUITest {
-            app.clockShownProbe = Self.clockShown
+            app.clockShownProbe = clockShown
             app.shelfTopProbe = [Int(top)]
         }
     }
 
-    private static var clockShown: Bool {
-        UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.statusBarManager?.isStatusBarHidden == false }
-    }
+    private var clockShown: Bool { ownWindow.window?.windowScene?.statusBarManager?.isStatusBarHidden == false }
 
     /// A phone on its side, where iOS shows no clock.
-    private static var noClockHere: Bool {
-        UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.keyWindow?.traitCollection.verticalSizeClass == .compact }
-    }
+    private var noClockHere: Bool { ownWindow.window?.traitCollection.verticalSizeClass == .compact }
 
     private func closeReader(_ model: ReaderModel) {
         // Stop any landing or settle first, so the place sent below is the last one.
@@ -971,6 +978,30 @@ struct RootView: View {
         }
         return true
     }
+}
+
+/// The window a view is in, for what SwiftUI doesn't say of it. A reference, so learning it re-evaluates nothing.
+@MainActor final class OwnWindow { weak var window: UIWindow? }
+
+private struct OwnWindowReader: UIViewRepresentable {
+    let own: OwnWindow
+
+    final class Reader: UIView {
+        var own: OwnWindow?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { own?.window = window }
+        }
+    }
+
+    func makeUIView(context: Context) -> Reader {
+        let view = Reader()
+        view.own = own
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Reader, context: Context) {}
 }
 
 extension ReaderModel: Identifiable {

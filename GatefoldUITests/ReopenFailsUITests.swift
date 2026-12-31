@@ -11,28 +11,8 @@ final class ReopenFailsUITests: XCTestCase {
     func testABookThatCannotReopenIsSaidOnTheShelf() throws {
         let app = XCUIApplication()
         let any = app.descendants(matching: .any)
-        let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
-                      "-GatefoldSignedIn", "YES", "-GatefoldAllowReopen", "YES"]
         let picture = any["reader.reopenPicture"].firstMatch
-        // A quit soon after leaving can come before the picture is written: reading and leaving is done again then.
-        var stood = false
-        for attempt in 1...3 where !stood {
-            // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
-            app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
-                                            "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
-            app.launch()
-            XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
-            XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
-            sleep(6)
-            app.quit()
-
-            // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
-            app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"]
-            app.launch()
-            stood = picture.waitForExistence(timeout: 15)
-            if !stood { print("REOPENFAILS attempt \(attempt): no picture was kept") }
-        }
-        XCTAssertTrue(stood, "his page's picture never showed")
+        reopenThatWillFail(app)
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
@@ -65,6 +45,65 @@ final class ReopenFailsUITests: XCTestCase {
         trouble.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
         app.quit()
+    }
+
+    /// The reopen fails while Notification Center is over the app: the picture stands until he is back, and the shelf is in
+    /// its place when he first sees it. Its place saved for this width is a wrong one here, so a shelf shown before it is
+    /// measured moves in view (anyhoo#1732). On the Duo, whose camera the shelf always measures; an iPad keeps the saved
+    /// place while nothing stands in its way.
+    func testAReopenThatFailsWhileHeIsAwayShowsTheShelfInItsPlace() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the shelf measures its place only below a camera")
+        let app = XCUIApplication()
+        let any = app.descendants(matching: .any)
+        reopenThatWillFail(app) { ["-GatefoldHeaderDrop2-\(Int($0.frame.width))", "90"] }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let over = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
+        over.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
+        // The open fails 15 s in; looked at well after.
+        sleep(20)
+        let away = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        away.name = "reopen-fails-away"; away.lifetime = .keepAlways
+        add(away)
+        print("REOPENFAILS away: the app's state \(app.state.rawValue)")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        app.activate()
+        XCTAssertTrue(any["library.trouble"].firstMatch.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
+        XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
+        sleep(3)
+        let tops = any["library.tops"].firstMatch.value as? String ?? ""
+        print("REOPENFAILS away: tops \(tops)")
+        XCTAssertEqual(tops.split(separator: " ").count, 2, "the shelf moved in view: its title's top was \(tops)")
+        app.quit()
+    }
+
+    /// A page read and left, then the app launched to reopen it and unable to, 15 s in: its picture stands meanwhile.
+    /// `extra`: more launch arguments for the reopen, asked for while the page is up.
+    private func reopenThatWillFail(_ app: XCUIApplication, extra: (XCUIApplication) -> [String] = { _ in [] }) {
+        let any = app.descendants(matching: .any)
+        let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
+                      "-GatefoldSignedIn", "YES", "-GatefoldAllowReopen", "YES"]
+        let picture = any["reader.reopenPicture"].firstMatch
+        // A quit soon after leaving can come before the picture is written: reading and leaving is done again then.
+        var stood = false
+        for attempt in 1...3 where !stood {
+            // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
+            app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                            "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+            app.launch()
+            XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
+            let more = extra(app)
+            XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+            sleep(6)
+            app.quit()
+
+            // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
+            app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"] + more
+            app.launch()
+            stood = picture.waitForExistence(timeout: 15)
+            if !stood { print("REOPENFAILS attempt \(attempt): no picture was kept") }
+        }
+        XCTAssertTrue(stood, "his page's picture never showed")
     }
 
     /// The ink of iOS's clock and battery on the screen, looked at until `done` or for `seconds`, kept as last seen.
