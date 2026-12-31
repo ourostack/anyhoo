@@ -69,7 +69,17 @@ struct LibraryView: View, Equatable {
                 outer.size.width, outer.safeAreaInsets.trailing, CGFloat(occlusions.count)]
     }
 
-    private static func dropKey(_ width: CGFloat) -> String { "GatefoldHeaderDrop2-\(Int(width))" }
+    /// Numbered: build 13 measured some bands too low, and builds before 3 saved an iPad's strip with no clock in it
+    /// (anyhoo#1732), which nothing measured later would correct.
+    private static let dropPrefix = "GatefoldHeaderDrop3-"
+    private static func dropKey(_ width: CGFloat) -> String { "\(dropPrefix)\(Int(width))" }
+
+    /// UI tests: no place is saved for the header at any width.
+    static func forgetHeaderDrops() {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(dropPrefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
 
     /// This drop is what its width has with iOS's clock as it stays, so the next launch starts from it.
     private func keepHeader(_ values: [CGFloat]) {
@@ -79,7 +89,7 @@ struct LibraryView: View, Equatable {
     private func applyHeader(_ values: [CGFloat]) {
         // Measurements arrive after the first layout (the camera band later still): apply them
         // without animation, and until the system has reported its regions, start from the band
-        // this screen width had last time. (Versioned: build 13 measured some bands too low.)
+        // this screen width had last time.
         let drop = values[3] > 0 ? values[0] : CGFloat(UserDefaults.standard.double(forKey: Self.dropKey(values[1])))
         #if DEBUG
         readerLog.notice("shelf header: drop \(drop, privacy: .public) from \(Int(values[3]), privacy: .public) occlusions")
@@ -1359,6 +1369,8 @@ extension EnvironmentValues {
     /// iOS's clock is hidden over a reopening page's picture, so what the shelf beneath measures at its top isn't what it
     /// will have in view (`HeldUnderCover`).
     @Entry var clockHiddenOverShelf = false
+    /// The window the shelf is in, which says whether iOS shows its clock there.
+    @Entry var ownWindow: OwnWindow? = nil
     /// Told where the shelf's title stands in its window.
     @Entry var shelfTitle: ShelfTitle? = nil
     #if DEBUG
@@ -1428,10 +1440,10 @@ private struct ShelfRoom: Equatable {
 /// lands on a shelf laid out at the screen's size. Under a reopening page's picture, with iOS's clock hidden, the header
 /// takes the drop this width had last, and what is measured there waits: an iPad's strip for the clock, with no clock
 /// in it, counts as something to drop below (anyhoo#1732). It is used once the clock is back, for a camera's strip measures
-/// the same with and without one. A measurement is saved for the next launch only once it has stood in view for two
-/// seconds: iOS brings its clock back in its own time, and with nothing measured at the top the shelf starts from what was
-/// saved, so a strip saved before the clock was in it would leave the shelf too low from then on. A modifier, so only it (not the shelf) is re-evaluated when the
-/// shelf goes in and out of view.
+/// the same with and without one. A measurement is saved for the next launch once it has stood in view for half a second
+/// with iOS's clock shown, or for ten seconds: iOS brings its clock back in its own time, and with nothing measured at the
+/// top the shelf starts from what was saved, so a strip saved before the clock was in it would leave the shelf too low
+/// from then on. A modifier, so only it (not the shelf) is re-evaluated when the shelf goes in and out of view.
 private struct HeldUnderCover: ViewModifier {
     let width: CGFloat
     /// The measurements, or nil until the shelf has been measured.
@@ -1440,6 +1452,7 @@ private struct HeldUnderCover: ViewModifier {
     let keep: ([CGFloat]) -> Void
     @Environment(\.shelfInView) private var shelfInView
     @Environment(\.clockHiddenOverShelf) private var clockHidden
+    @Environment(\.ownWindow) private var ownWindow
     private var inView: Bool { shelfInView && !clockHidden }
     /// A reference, so holding a value doesn't invalidate anything.
     @State private var hold = Hold()
@@ -1475,7 +1488,12 @@ private struct HeldUnderCover: ViewModifier {
             }
             .task(id: Standing(values: values, inView: inView)) {
                 guard inView, let values, values[3] > 0 else { return }
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                var withClock = 0
+                for _ in 0..<200 where withClock < 10 {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    let settled = ownWindow.map { $0.clockShown || $0.noClockHere } ?? true
+                    withClock = settled ? withClock + 1 : 0
+                }
                 keep(values)
             }
     }

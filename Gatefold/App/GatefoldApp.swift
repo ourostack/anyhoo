@@ -450,6 +450,8 @@ struct RootView: View {
     @State private var reopenLooked = false
     /// The reopen failed: iOS's clock is back, and the picture stands until the shelf beneath it has moved down for it.
     @State private var clockReturns = false
+    /// UI tests only: iOS is slow to bring its clock back (`LaunchOptions.clockBackLate`).
+    @State private var clockLate = false
     /// The reopen failed, so a turn asked of the picture has no page to come.
     @State private var reopenFailed = false
     private var clockHidden: Bool { reopenPicture != nil && !clockReturns }
@@ -493,6 +495,7 @@ struct RootView: View {
                             .environment(\.shelfInView, reader == nil && scenePhase == .active)
                             .environment(\.clockHiddenOverShelf, clockHidden)
                             .environment(\.shelfTitle, shelfTitle)
+                            .environment(\.ownWindow, ownWindow)
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                                 if LaunchOptions.isUITest { app.shelfSizeProbe = "\(Int(size.width))x\(Int(size.height))" }
                             }
@@ -518,7 +521,7 @@ struct RootView: View {
         // As the reader does over his page: iOS's clock and battery stood over the picture, then went as the reader came
         // up, 4 s later on a busy iPad (anyhoo#1732).
         .background { OwnWindowReader(own: ownWindow).allowsHitTesting(false).accessibilityHidden(true) }
-        .statusBarHidden(clockHidden)
+        .statusBarHidden(clockHidden || clockLate)
         .persistentSystemOverlays(clockHidden ? .hidden : .automatic)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             lookForReopenPicture(size: size)
@@ -737,6 +740,13 @@ struct RootView: View {
     /// switcher: the clock stays hidden and the wait begins once the window is active.
     private func bringClockBack() async {
         guard reopenPicture != nil else { return }
+        if let late = LaunchOptions.clockBackLate {
+            clockLate = true
+            Task {
+                try? await Task.sleep(for: .seconds(late))
+                clockLate = false
+            }
+        }
         let failed = ContinuousClock.now
         var clockAway = false
         var top = shelfTitle.top
@@ -747,7 +757,7 @@ struct RootView: View {
             let away = ownWindow.window?.windowScene.map { [.foregroundInactive, .background].contains($0.activationState) } ?? false
             if clockReturns == away { clockReturns = !away }
             guard !away else {
-                clockAway = clockAway || clockShown
+                clockAway = clockAway || ownWindow.clockShown
                 try? await Task.sleep(for: .milliseconds(100))
                 (still, looks, began) = (0, 0, .now)
                 continue
@@ -756,21 +766,16 @@ struct RootView: View {
             guard still < 15, ContinuousClock.now - began < .seconds(3) else { break }
             try? await Task.sleep(for: .milliseconds(17))
             looks += 1
-            still = shelfTitle.top == top && (clockShown || (noClockHere && looks > 15)) ? still + 1 : 0
+            still = shelfTitle.top == top && (ownWindow.clockShown || (ownWindow.noClockHere && looks > 15)) ? still + 1 : 0
             top = shelfTitle.top
         }
-        readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(clockShown, privacy: .public), as the picture goes")
+        readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(ownWindow.clockShown, privacy: .public), as the picture goes")
         if LaunchOptions.isUITest {
-            app.clockShownProbe = clockShown
+            app.clockShownProbe = ownWindow.clockShown
             app.shelfTopProbe = [Int(top)]
             app.reopenAwayProbe = "\(Int((began - failed) / .seconds(1))) \(clockAway ? "clock" : "no-clock")"
         }
     }
-
-    private var clockShown: Bool { ownWindow.window?.windowScene?.statusBarManager?.isStatusBarHidden == false }
-
-    /// A phone on its side, where iOS shows no clock.
-    private var noClockHere: Bool { ownWindow.window?.traitCollection.verticalSizeClass == .compact }
 
     private func closeReader(_ model: ReaderModel) {
         // Stop any landing or settle first, so the place sent below is the last one.
@@ -989,9 +994,12 @@ struct RootView: View {
                 app.reopenQueuedTurn = nil
                 app.reopenCurl.reset()
                 BookOpener.forgetTap()
-                app.library.openError = FriendlyError.message(for: error)
+                let message = FriendlyError.message(for: error)
+                app.library.openError = message
                 // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
                 await bringClockBack()
+                // A book opened in another window meanwhile took the words away before he could see them here.
+                if app.library.openError == nil { app.library.openError = message }
                 reopenPicture = nil
                 clockReturns = false
             }
@@ -1001,7 +1009,13 @@ struct RootView: View {
 }
 
 /// The window a view is in, for what SwiftUI doesn't say of it. A reference, so learning it re-evaluates nothing.
-@MainActor final class OwnWindow { weak var window: UIWindow? }
+@MainActor final class OwnWindow {
+    weak var window: UIWindow?
+    /// iOS says its clock is shown in this window.
+    var clockShown: Bool { window?.windowScene?.statusBarManager?.isStatusBarHidden == false }
+    /// A phone on its side, where iOS shows no clock.
+    var noClockHere: Bool { window?.traitCollection.verticalSizeClass == .compact }
+}
 
 private struct OwnWindowReader: UIViewRepresentable {
     let own: OwnWindow

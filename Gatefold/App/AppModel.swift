@@ -261,6 +261,7 @@ final class AppModel {
             settings.removeObject(forKey: Keys.reopenBook)
             PageTop.forgetEverything()
             StatusColumn.forgetEverything()
+            LibraryView.forgetHeaderDrops()
         }
         self.accountInitial = settings.string(forKey: Keys.accountInitial)
         // Made on its first use, off the main thread (`DeferredSyncService`): nothing before the first frame needs it.

@@ -500,6 +500,11 @@ enum LaunchOptions {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenOpen") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenOpen")
     }
+    /// UI tests only: iOS's clock comes back this many seconds after a failed reopen asks for it, as on a loaded iPad.
+    static var clockBackLate: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldClockBackLate") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldClockBackLate")
+    }
     /// UI tests only: main is held this many seconds once a reopen has asked for its reader (`ReopenCover.stall`).
     static var reopenStall: Double? {
         guard isUITest, defaults.object(forKey: "GatefoldReopenStall") != nil else { return nil }

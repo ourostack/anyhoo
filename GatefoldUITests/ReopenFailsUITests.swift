@@ -12,8 +12,10 @@ final class ReopenFailsUITests: XCTestCase {
         let app = XCUIApplication()
         let any = app.descendants(matching: .any)
         let picture = any["reader.reopenPicture"].firstMatch
-        let usual = shelfTopAtAnOrdinaryLaunch(app)
-        reopenThatWillFail(app)
+        // From nothing saved: a wrong place an earlier run left would be taken for the usual one.
+        let usual = shelfTopAtAnOrdinaryLaunch(app, extra: ["-GatefoldReset", "YES"])
+        // iOS takes its time over the clock, as on a loaded iPad, and what is measured until then isn't the shelf's place.
+        reopenThatWillFail(app) { _ in ["-GatefoldClockBackLate", "2.2"] }
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
@@ -53,8 +55,8 @@ final class ReopenFailsUITests: XCTestCase {
     }
 
     /// Where the shelf's Add stands once an ordinary launch has settled.
-    private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication) -> CGFloat {
-        app.launchArguments = Self.common
+    private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication, extra: [String] = []) -> CGFloat {
+        app.launchArguments = Self.common + extra
         app.launch()
         let add = app.descendants(matching: .any)["library.import"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
@@ -74,7 +76,7 @@ final class ReopenFailsUITests: XCTestCase {
         let app = XCUIApplication()
         let any = app.descendants(matching: .any)
         // Saved by the safe width, which a camera at the side makes narrower than the window.
-        reopenThatWillFail(app) { app in (0...120).flatMap { ["-GatefoldHeaderDrop2-\(Int(app.frame.width) - $0)", "90"] } }
+        reopenThatWillFail(app) { app in (0...120).flatMap { ["-GatefoldHeaderDrop3-\(Int(app.frame.width) - $0)", "90"] } }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let over = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
         over.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
