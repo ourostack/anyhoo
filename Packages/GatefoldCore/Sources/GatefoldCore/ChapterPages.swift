@@ -125,7 +125,7 @@ extension ContentsIndex {
     func kind(of index: Int) -> Kind {
         let entry = entries[index]
         func says(_ title: String, _ pattern: String) -> Bool { title.range(of: "(?i)^\\s*(\(pattern))", options: .regularExpression) != nil }
-        let count = #"(\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twen|thir|for|fif|six|seven|eigh|nine)ty([- ]\w+)?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\b"#
+        let count = #"(\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twen|thir|for|fif|six|seven|eigh|nine)t(y|ieth)([- ](one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\b"#
         let part = #"(book|part|volume|vol\.?)\s+(the\s+)?"# + count
         let chapter = #"chapter\b|(letter|stave|canto)\s+(the\s+)?"# + count
         let within = entries[(index + 1)...].prefix { $0.level > entry.level }
@@ -140,13 +140,16 @@ extension ContentsIndex {
         }
         if says(entry.title, part) { return .part }
         if says(entry.title, chapter + #"|(prologue|epilogue|preface|foreword|introduction)\b"#) { return .chapter }
-        // A chapter can have parts, and never holds chapters or books: "Chapter 1" alone, or two of different numbers. One
-        // number with more words can be a piece of the chapter it names ("Chapter 3 Assessment", under "3. Cells").
+        // A chapter can have parts, and never holds chapters or books: "Chapter 1" alone, or more with a number and a
+        // name each. Others can be pieces: "Chapter 3 Assessment", under "3. Cells", or "Chapter 1 Review" and "Chapter 2 Review".
         let numbered = #"(?i)^\s*(chapter|book|letter|stave|canto)\s+(the\s+)?"# + count
         let numbers = children.compactMap { child in
-            child.title.range(of: numbered, options: .regularExpression).map { (whole: child.title[$0].lowercased(), rest: child.title[$0.upperBound...]) }
+            child.title.range(of: numbered, options: .regularExpression).map {
+                (number: child.title[$0].lowercased(), name: child.title[$0.upperBound...].lowercased().filter { $0.isLetter || $0.isNumber })
+            }
         }
-        if Set(numbers.map(\.whole)).count > 1 || numbers.contains(where: { !$0.rest.contains { $0.isLetter || $0.isNumber } }) { return .part }
+        let areNamed = numbers.count > 1 && Set(numbers.map(\.number)).count == numbers.count && Set(numbers.map(\.name)).count == numbers.count
+        if areNamed || numbers.contains(where: \.name.isEmpty) { return .part }
         // The one entry over all the others is the book ("1984").
         let peers = entries.indices.filter { $0 != index && entries[$0].level <= entry.level && !BookEnd.isBackMatter(entries[$0].title) }
         if peers.isEmpty { return .part }

@@ -467,9 +467,22 @@ enum ReaderJS {
             return false;
           };
 
-          // Whether `node` is on the page `opens` is on, under it: a page the title didn't fit on ends below its top.
+          // Whether all from `opens` to `node` is on one page, each under the last: what didn't fit starts a page higher up.
           const sharesPage = function (opens, node) {
-            return !breaksBetween(node, opens) && place(node, false).top >= place(opens, false).bottom - 1;
+            if (breaksBetween(node, opens)) { return false; }
+            const screen = function (rect) { return Math.floor(alongColumns(rect) / window.innerWidth); };
+            let above = place(opens, false), block = blockOf(opens);
+            walker.currentNode = opens;
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              const rect = place(n, false);
+              if (rect) {
+                if (screen(rect) !== screen(above) || (blockOf(n) !== block && rect.top < above.bottom - 1)) { return false; }
+                above = rect;
+                block = blockOf(n);
+              }
+              if (n === node) { break; }
+            }
+            return true;
           };
 
           const places = ids.map(function (id) { return { id: id, el: document.getElementById(id) || document.getElementsByName(id)[0] }; })

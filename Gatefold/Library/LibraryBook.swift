@@ -115,7 +115,8 @@ struct LibraryBook: Identifiable, Codable, Equatable {
         // On the first pages he may have only looked in, or begun again: neither says the read began there, or that it didn't.
         // The Cloud rounds up, so its 1% is anywhere on them. A book never opened there has no place at all.
         guard ReadingPercent.whole(position.totalProgression) > 1 else { countsReading = false; return }
-        let isEarlier = otherSince.map { position.updated < $0 } ?? true
+        // An earlier version kept the date alone, of a place that can have been on the first pages.
+        let isEarlier = otherIsKnown == nil || otherSince.map { position.updated < $0 } ?? true
         if isEarlier || (position.updated == otherSince && position.isSurelyNotOurs) {
             otherSince = position.updated
             otherDevice = position.source == .pocketBookWeb ? "web reader" : "e-reader"
@@ -141,8 +142,8 @@ struct LibraryBook: Identifiable, Codable, Equatable {
 
     /// What the lines about the read are told from.
     private var whatWasRead: (device: String?, since: Date?, counted: Bool) {
-        // Nothing says when a place with no time was left.
-        guard otherSince != .distantPast else { return (nil, nil, false) }
+        // Nothing says when a place with no time was left, or how far in one was that an earlier version noted.
+        guard otherSince != .distantPast, otherSince == nil || otherIsKnown != nil else { return (nil, nil, false) }
         let isNamed = otherIsKnown == true || otherDevice == "web reader"
         return (otherDevice.map { isNamed ? $0 : ReadStory.unnamed }, otherSince, countsReading == true)
     }

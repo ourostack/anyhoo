@@ -203,6 +203,8 @@ struct ChapterPagesTests {
         #expect(leftAtEach([("The Sea", 0), ("Chapter I The Storm", 1), ("Chapter II The Calm", 1), ("The Land", 0)]) == [nil, 9, 9, 9])
         #expect(leftAtEach([("The Sea", 0), ("Interlude", 1), ("Chapter 1", 1), ("The Land", 0)]) == [nil, 9, 9, 9])
         #expect(leftAtEach([("The Sea", 0), ("Chapter 1: The Storm", 1), ("Chapter 2: The Calm", 1), ("The Land", 0)]) == [nil, 9, 9, 9])
+        #expect(leftAtEach([("The Sea", 0), ("Interlude", 1), ("Chapter Twenty-One", 1), ("The Land", 0), ("Interlude", 1), ("Chapter Twenty Two", 1)])
+            == [nil, 9, 9, nil, 9, 9])
         // One entry over all the others is the book.
         #expect(leftAtEach([("1984", 0), ("The Storm", 1), ("The Calm", 1), ("Home", 1)]) == [nil, 9, 9, 9])
     }
@@ -219,7 +221,9 @@ struct ChapterPagesTests {
                       ("Getting Started", ["Installing", "First Steps"], "Going On"), ("Book of Sand", ["Morning", "Evening"], "Home"),
                       ("3. Cells", ["Cell Walls", "The Nucleus", "Chapter Summary"], "4. Tissues"),
                       ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 3 Quiz"], "4. Tissues"),
-                      ("3. Cells", ["Cell Walls", "Chapter 3 Assessment", "Chapter 3: Wrap-Up"], "4. Tissues"), ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm")])
+                      ("3. Cells", ["Cell Walls", "Chapter 3 Assessment", "Chapter 3: Wrap-Up"], "4. Tissues"),
+                      ("20. Cells", ["Cell Walls", "Chapter Twenty Assessment"], "21. Tissues"),
+                      ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Review", "Chapter 3 Review"], "5. Tissues"), ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm")])
     func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
         #expect(leftAtEach([(title, 0)] + under.map { ($0, 1) } + [(next, 0)]) == [Int?](repeating: nil, count: under.count) + [9, 9])
     }

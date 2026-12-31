@@ -91,7 +91,7 @@ import WebKit
         let id = try #require(store.books.first?.id)
         store.update(id) {
             $0.remote = nil; $0.lastOpened = nil; $0.started = nil; $0.sessions = nil
-            $0.finished = nil; $0.otherDevice = nil; $0.otherSince = nil
+            $0.finished = nil; $0.otherDevice = nil; $0.otherSince = nil; $0.otherIsKnown = nil; $0.countsReading = nil
             change(&$0)
         }
         return (store, id)
@@ -233,7 +233,9 @@ import WebKit
         // An earlier version called every place from elsewhere an e-reader's.
         store.update(id) { $0.otherDevice = "e-reader"; $0.otherSince = Self.monday }
         open(store, id, at: Self.friday, to: 0.9)
-        began(on: "another device", finish(store, id), "nothing kept says it was one")
+        #expect(finish(store, id) == Self.untold, "nor kept how far in it was, which can be the first pages")
+        store.update(id) { $0.noteOtherDevice(place(0.01, at: Self.monday, pointer: Self.eReaders)) }
+        #expect(finish(store, id) == Self.untold)
         store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, pointer: Self.eReaders)) }
         store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, pointer: nil)) }
         began(on: "your e-reader", finish(store, id), "and that place is only its last: he can have begun there weeks before")
@@ -378,6 +380,15 @@ struct ChapterStartsOnThePageTests {
         <div><svg style="display: block; width: 300px; height: 395px"><rect width="300" height="395"/></svg></div><h2 id="c1">One</h2><p>The words of the first.</p>
         """, ["c1"])
         #expect(geometry.starts["c1"] == .init(column: 1, isPartway: false, earliest: .init(column: 0, isPartway: false)), "\(json)")
+    }
+
+    /// Neither did the page-high plate fit under the first, and the title stands lower on its page than that one does.
+    @Test(arguments: [1, 2]) func picturesOnThePagesBeforeATitleAreNobodysForSure(per: Int) async throws {
+        func plate(_ height: Int) -> String { "<div><svg style=\"display: block; width: 300px; height: \(height)px\"><rect width=\"300\" height=\"\(height)\"/></svg></div>" }
+        let (geometry, json) = try await measure("""
+        \(plate(40))\(plate(395))<h2 id="c1" style="padding-top: 60px">One</h2><p>The words of the first.</p>
+        """, ["c1"], per: per)
+        #expect(geometry.starts["c1"] == .init(column: 2, isPartway: false, earliest: .init(column: 0, isPartway: false)), "\(json)")
     }
 
     /// A letter that ends Chapter One, or an epigraph of Chapter Two's, inside a file.
