@@ -74,7 +74,8 @@ final class TrialUITests: XCTestCase {
     }
     private func shot(_ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["TRIAL_SHOTS"] else { return }
-        try? XCUIScreen.main.screenshot().image.jpegData(compressionQuality: 0.6)?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".jpg"))
+        // On the open Duo the main screen is the outer one, which is off: take every screen.
+        for (n, screen) in XCUIScreen.screens.enumerated() { try? screen.screenshot().image.jpegData(compressionQuality: 0.6)?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)-screen\(n).jpg")) }
     }
     private var cmd: String { (ProcessInfo.processInfo.environment["TRIAL_SHOTS"] ?? NSTemporaryDirectory()) + "/cmd" }
     private func command(_ word: String) -> String {
