@@ -558,6 +558,8 @@ import WebKit
         case opened, reopened
         /// Warm behind the shelf and tapped, its wait running out in the zoom.
         case tappedWarm
+        /// Warm and never opened, tapped after its wait ran out, as the fresh page's place is looked up.
+        case tappedAtTheLookup
         /// The same, its chapter answered before the zoom is over.
         case answeredInTheZoom
     }
@@ -568,7 +570,8 @@ import WebKit
     @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: StallAsItOpens.allCases)
     func aFirstChapterThatStandsStillAsTheBookOpensGetsItsFreshPage(_ how: StallAsItOpens) async throws {
         nonisolated(unsafe) let publication = try await HighlightTests.publication()
-        let start = try #require(await publication.locate(progression: how == .opened ? 0 : 0.5), "the book has a place there")
+        let neverOpened = how == .opened || how == .tappedAtTheLookup
+        let start = try #require(await publication.locate(progression: neverOpened ? 0 : 0.5), "the book has a place there")
         let file = Self.file(start)
         BookOpener.unansweredLoadsForTest.withLock { $0 = 1 }
         BookOpener.unansweredChapterForTest.withLock { $0 = file }
@@ -576,31 +579,39 @@ import WebKit
             BookOpener.unansweredChapterForTest.withLock { $0 = nil }
             BookOpener.unansweredLoadsForTest.withLock { $0 = nil }
         }
-        let inTheZoom = how == .tappedWarm || how == .answeredInTheZoom
-        final class Seen { var first: EPUBNavigatorViewController?; var waited = false, loaded = false; var launches = 0 }
+        let inTheZoom = how != .opened && how != .reopened
+        final class Seen { var first: EPUBNavigatorViewController?; var waited = false, loaded = false; var made: Bool?; var launches = 0 }
         let seen = Seen()
-        let rig = try await Self.rig("stalls-opening-\(how)", savedAt: how == .opened ? nil : start) { seen.first = $0.navigator } open: { model in
+        let rig = try await Self.rig("stalls-opening-\(how)", savedAt: neverOpened ? nil : start) { seen.first = $0.navigator } open: { model in
             guard inTheZoom, let host = model.hostController else { return await model.load() }
             func until(_ limit: Duration, _ done: () -> Bool) async {
                 let end = ContinuousClock.now + limit
                 while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
             }
             var launched = 0
-            host.asStalledIsReplacedForTest = { [weak host, weak model] in
+            // The zoom lasts until the reader appears below, however slow the machine is.
+            host.zoomBoundForTest = .seconds(120)
+            let tap = { [weak host, weak model] in
                 host?.asStalledIsReplacedForTest = nil
+                host?.asStalledPlaceIsFoundForTest = nil
                 launched = host?.launchesForTest.count ?? 0
                 model?.activate()
             }
+            if how == .tappedAtTheLookup { host.asStalledPlaceIsFoundForTest = tap } else { host.asStalledIsReplacedForTest = tap }
             model.warm()
             await until(.seconds(90)) { host.stalledPageWaitsForTest }
             seen.waited = host.stalledPageWaitsForTest
             if how == .answeredInTheZoom {
                 BookOpener.unansweredChapterForTest.withLock { $0 = nil }
-                await until(.milliseconds(2500)) { host.navigator.spreadLoads.contains { $0.isLoaded } }
+                await until(.seconds(45)) { host.navigator.spreadLoads.contains { $0.isLoaded } }
                 seen.loaded = host.navigator.spreadLoads.contains { $0.isLoaded }
             }
             seen.launches = host.launchesForTest.count - launched
             host.viewDidAppear(true)
+            if how == .answeredInTheZoom {
+                await until(.seconds(10)) { host.stalledPageMadeForTest != nil }
+                seen.made = host.stalledPageMadeForTest
+            }
         }
         defer { rig.model.close(); rig.window.isHidden = true }
         try #require(BookOpener.unansweredLoadsForTest.withLock { $0 } == 0, "premise: the first chapter's first request was never answered")
@@ -610,6 +621,9 @@ import WebKit
         }
         if how == .answeredInTheZoom {
             try #require(seen.loaded, "premise: the answered chapter loaded before the zoom was over")
+            let settled = await Self.waitFor(15) { seen.made != nil }
+            try #require(settled, "the fresh page's wait ended once he was at rest")
+            #expect(seen.made == false, "a fresh page was made though his chapter had loaded")
             #expect(rig.host.navigator === seen.first, "the page that loaded was swapped for another")
         } else {
             #expect(rig.host.navigator !== seen.first, "the page that stood still is the one he reads")
@@ -617,7 +631,7 @@ import WebKit
         #expect(!rig.host.loadMessageUpForTest, "the page says it didn't load")
         let shown = try #require(rig.host.navigator.currentLocation, "the page has a place")
         #expect(Self.file(shown) == file, "the book opened in \(Self.file(shown)), not \(file)")
-        if how != .opened {
+        if !neverOpened {
             #expect(abs((shown.locations.totalProgression ?? -1) - 0.5) < 0.01,
                     "the book opened at \(shown.locations.totalProgression ?? -1), not his 0.5")
         }

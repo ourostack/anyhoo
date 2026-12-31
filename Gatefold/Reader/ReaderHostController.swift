@@ -1768,6 +1768,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var zoomOver = true
     /// The zoom's end if the reader's appearance never says so: past the slowest measured (1.81 s).
     static let zoomBound: Duration = .seconds(3)
+    #if DEBUG
+    /// Tests: the zoom's bound for this book, so a zoom lasts as long as the test needs however slow the machine is.
+    var zoomBoundForTest: Duration?
+    private var zoomLimit: Duration { zoomBoundForTest ?? Self.zoomBound }
+    #else
+    private var zoomLimit: Duration { Self.zoomBound }
+    #endif
     /// A web view behind the page launched a page process after his tap, and the process hasn't yet asked for its first
     /// page: the next waits for that ask (`launchIsOver`), not for a time. A launch took 1.05 to 1.99 s on CI's iPad
     /// (probe run 47985940163).
@@ -1865,7 +1872,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var due: [ContinuousClock.Instant] = []
         if let ended = lastTurnEnded, turnsBusy, !quietWaiters.isEmpty || !restWaiters.isEmpty { due.append(ended + Self.turnQuiet) }
         if !restWaiters.isEmpty, let tapped = tappedWarmAt {
-            if !zoomOver { due.append(tapped + Self.zoomBound) }
+            if !zoomOver { due.append(tapped + zoomLimit) }
             if let launch = launchUnderWay { due.append(launch.at + Self.launchBound) }
         }
         guard let soonest = due.min() else { return }
@@ -1879,7 +1886,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     private func restTimerRang() {
         let now = deadlines.now
-        if !zoomOver, let tapped = tappedWarmAt, now - tapped >= Self.zoomBound {
+        if !zoomOver, let tapped = tappedWarmAt, now - tapped >= zoomLimit {
             zoomOver = true
             readerLog.notice("open: the reader hadn't appeared \(Int(Self.zoomBound / .milliseconds(1)), privacy: .public) ms after his tap; the zoom counts as over")
             GatefoldTelemetry.shared.capture("gatefold_rest_bound", properties: ["bound": .string("zoom")])
@@ -9232,6 +9239,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     #if DEBUG
     /// Tests: run just before a stalled load's fresh page is asked for.
     var asStalledIsReplacedForTest: (() -> Void)?
+    /// Tests: run once the fresh page's place has been looked up, before the page is asked for.
+    var asStalledPlaceIsFoundForTest: (() -> Void)?
+    /// Tests: whether the last stalled load's fresh page was asked for; nil until that is settled.
+    private(set) var stalledPageMadeForTest: Bool?
     #endif
 
     /// Load `id` stood still `StalledLoads.replaceAfter` past its answer: a fresh page for the same place is loaded in the
@@ -9304,22 +9315,34 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // In the zoom after his tap on a warm book, or beside another launch, it waits for rest here, not in
             // `prepareStandby`, whose late page nothing would swap in: 3 s for the zoom and 4 s for a launch at most,
             // before the message at 10 s. His place and all it asks below are read after the wait (gatefold#1733).
-            let waits = !EPUBNavigatorViewController.hasWarmWebView && self.launchMustWait
-            let launch = waits ? await self.untilRest(Self.stalledPageKind) : nil
-            // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's start.
-            // Until Readium first reports a place the book is still opening, and the load is its first chapter's, though
-            // no page is in view yet: his place is where the book was opened (gatefold#1733).
-            let opening = self.currentLocation == nil && self.frontPage == 0
-            var target = jumpTarget ?? self.currentLocation ?? (opening ? self.openedAt : nil)
-            if jumpTarget == nil, inView || opening, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
-               let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
-                nonisolated(unsafe) let publication = self.publication
-                target = await publication.locate(link)
-            }
-            if target == nil, opening, let first = self.publication.readingOrder.first {
-                nonisolated(unsafe) let publication = self.publication
-                target = await publication.locate(first)
-            }
+            // A tap that lands while the place is looked up is waited for too, and the place read again.
+            let mustWait = { !EPUBNavigatorViewController.hasWarmWebView && self.launchMustWait }
+            var rested = false
+            var launch: Int?
+            var target: Locator?
+            repeat {
+                if mustWait() {
+                    launch = await self.untilRest(Self.stalledPageKind)
+                    rested = true
+                }
+                // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's
+                // start. Until Readium first reports a place the book is still opening, and the load is its first
+                // chapter's, though no page is in view yet: his place is where the book was opened (gatefold#1733).
+                let opening = self.currentLocation == nil && self.frontPage == 0
+                target = jumpTarget ?? self.currentLocation ?? (opening ? self.openedAt : nil)
+                if jumpTarget == nil, inView || opening, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
+                   let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
+                    nonisolated(unsafe) let publication = self.publication
+                    target = await publication.locate(link)
+                }
+                if target == nil, opening, let first = self.publication.readingOrder.first {
+                    nonisolated(unsafe) let publication = self.publication
+                    target = await publication.locate(first)
+                }
+                #if DEBUG
+                self.asStalledPlaceIsFoundForTest?()
+                #endif
+            } while !rested && mustWait()
             let wanted = { [weak self] in
                 guard let self else { return false }
                 // A turn into the chapter waits on its spinner under the curl (`renderedSnapshot`): the swap lands it, as a
@@ -9337,11 +9360,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             guard !self.closed, self.navigator === watched, stillHis(), !slotIsAnothers,
                   !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true) else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: it loaded, or he moved on, first")
+                #if DEBUG
+                self.stalledPageMadeForTest = false
+                #endif
                 self.launchSettled(launch)
                 jumpEnded()
                 return
             }
-            self.prepareStandby(at: target, rested: waits, launch: launch)
+            #if DEBUG
+            self.stalledPageMadeForTest = true
+            #endif
+            self.prepareStandby(at: target, rested: rested, launch: launch)
             guard self.standby?.locator == target else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page couldn't be made")
                 jumpEnded()
