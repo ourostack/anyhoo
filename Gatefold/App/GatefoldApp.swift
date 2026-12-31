@@ -743,7 +743,7 @@ struct RootView: View {
         var still = 0
         var looks = 0
         var began = failed
-        while still < 15, ContinuousClock.now - began < .seconds(3) {
+        while true {
             let away = ownWindow.window?.windowScene.map { [.foregroundInactive, .background].contains($0.activationState) } ?? false
             if clockReturns == away { clockReturns = !away }
             guard !away else {
@@ -752,6 +752,8 @@ struct RootView: View {
                 (still, looks, began) = (0, 0, .now)
                 continue
             }
+            // Asked only here, with him just seen to be there: nothing runs between this and the picture's going.
+            guard still < 15, ContinuousClock.now - began < .seconds(3) else { break }
             try? await Task.sleep(for: .milliseconds(17))
             looks += 1
             still = shelfTitle.top == top && (clockShown || (noClockHere && looks > 15)) ? still + 1 : 0

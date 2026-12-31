@@ -12,6 +12,7 @@ final class ReopenFailsUITests: XCTestCase {
         let app = XCUIApplication()
         let any = app.descendants(matching: .any)
         let picture = any["reader.reopenPicture"].firstMatch
+        let usual = shelfTopAtAnOrdinaryLaunch(app)
         reopenThatWillFail(app)
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
@@ -32,6 +33,7 @@ final class ReopenFailsUITests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCTAssertGreaterThanOrEqual(top, CGFloat(InkBlock.statusBar), "the shelf stands where the clock goes")
         }
+        XCTAssertEqual(top, usual, accuracy: 1, "the shelf stands elsewhere than at an ordinary launch")
         // It took its place under the picture: once in view it never moved.
         let tops = any["library.tops"].firstMatch.value as? String ?? ""
         print("REOPENFAILS shelf: tops \(tops), Add at \(top)")
@@ -46,15 +48,21 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
         app.quit()
 
-        // What it measured with the clock hidden isn't kept: the next launch's shelf stands where this one's did.
+        // What it measured with the clock hidden isn't kept: the next launch's shelf stands where it always did.
+        XCTAssertEqual(shelfTopAtAnOrdinaryLaunch(app), usual, accuracy: 1, "the next launch's shelf stands elsewhere")
+    }
+
+    /// Where the shelf's Add stands once an ordinary launch has settled.
+    private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication) -> CGFloat {
         app.launchArguments = Self.common
         app.launch()
-        XCTAssertTrue(any["library.import"].firstMatch.waitForExistence(timeout: 30), "the shelf never came up")
+        let add = app.descendants(matching: .any)["library.import"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
         sleep(3)
-        let next = any["library.import"].firstMatch.frame.minY
-        print("REOPENFAILS next launch: Add at \(next)")
-        XCTAssertEqual(next, top, accuracy: 1, "the next launch's shelf stands elsewhere")
+        let top = add.frame.minY
+        print("REOPENFAILS ordinary launch: Add at \(top)")
         app.quit()
+        return top
     }
 
     /// The reopen fails while Notification Center is over the app: the picture stands until he is back, and the shelf is in
