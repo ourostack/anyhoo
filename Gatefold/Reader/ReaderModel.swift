@@ -3893,9 +3893,10 @@ final class ReaderModel {
             return !self.isClosed && self.keeper.reflowing == nil && self.wordsLeftLook?.number == look && self.keeper.anchor == words
                 && self.moves == move && self.swipesReported == swipes && self.reflowCount == reflow
         }
-        // Where the page rested before a drag; nil once a drag is under way unseen, which only its own end can tell of.
+        // Where the page rested before a drag; nil once one is under way, or over and not yet reported, which only its own end
+        // can tell of.
         let atRest: @MainActor (ReaderPage) -> ScreenNow? = { $0.isMovingUnderHisHand ? nil : $0.screenNow() }
-        let left = page.flatMap { atRest($0) }, dragsAsLeft = drags
+        let left = dragsSinceLocation > 0 ? nil : page.flatMap { atRest($0) }, dragsAsLeft = drags
         Task { [weak self] in
             defer { if self?.wordsLeftLook?.number == look { self?.wordsLeftLook = nil } }
             var rest = left, dragsBefore = dragsAsLeft, dragged = false
