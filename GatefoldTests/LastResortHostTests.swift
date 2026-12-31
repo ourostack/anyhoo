@@ -25,8 +25,10 @@ import WebKit
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    /// `reopening`: the library of an earlier rig of this name, for its book opened again.
-    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil) async throws -> Rig {
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again. `savedAt`: his kept place in
+    /// the book, which it opens at. `beforeLoad` is run once the host is made, before its page loads.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil, savedAt: Locator? = nil,
+                    beforeLoad: (ReaderHostController) -> Void = { _ in }) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -39,11 +41,16 @@ import WebKit
         if reopening == nil {
             await app.library.merge([CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
         }
+        if let savedAt {
+            let place = savedAt.locations.totalProgression ?? 0
+            app.library.recordPlace(bookID: name, locatorJSON: try savedAt.jsonString(), totalProgression: place, progression: place)
+        }
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
+        beforeLoad(host)
         root.addChild(host)
         host.view.frame = root.view.bounds
         root.view.addSubview(host.view)
@@ -544,6 +551,34 @@ import WebKit
         let said = await Self.waitFor(40) { host.aLoadSaysItDidntForTest }
         try #require(said, "the load's wait for the message ran out within 40 s")
         #expect(host.loadMessageUpForTest, "a blank page says nothing, with no Try again")
+    }
+
+    /// The book's first chapter stands still as the book opens, before Readium has reported any place: its fresh page
+    /// loads where the book was opened and is swapped in. With no place to load it was never made, and he waited 78 s
+    /// for a page with nothing on it (gatefold#1733).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
+    func aFirstChapterThatStandsStillAsTheBookOpensGetsItsFreshPage(reopened: Bool) async throws {
+        nonisolated(unsafe) let publication = try await HighlightTests.publication()
+        let start = try #require(await publication.locate(progression: reopened ? 0.5 : 0), "the book has a place there")
+        let file = Self.file(start)
+        BookOpener.unansweredLoadsForTest.withLock { $0 = 1 }
+        BookOpener.unansweredChapterForTest.withLock { $0 = file }
+        defer {
+            BookOpener.unansweredChapterForTest.withLock { $0 = nil }
+            BookOpener.unansweredLoadsForTest.withLock { $0 = nil }
+        }
+        var first: EPUBNavigatorViewController?
+        let rig = try await Self.rig("stalls-opening-\(reopened)", savedAt: reopened ? start : nil) { first = $0.navigator }
+        defer { rig.model.close(); rig.window.isHidden = true }
+        try #require(BookOpener.unansweredLoadsForTest.withLock { $0 } == 0, "premise: the first chapter's first request was never answered")
+        #expect(rig.host.navigator !== first, "the page that stood still is the one he reads")
+        #expect(!rig.host.loadMessageUpForTest, "the page says it didn't load")
+        let shown = try #require(rig.host.navigator.currentLocation, "the page has a place")
+        #expect(Self.file(shown) == file, "the book opened in \(Self.file(shown)), not \(file)")
+        if reopened {
+            #expect(abs((shown.locations.totalProgression ?? -1) - 0.5) < 0.01,
+                    "the book opened at \(shown.locations.totalProgression ?? -1), not his 0.5")
+        }
     }
 
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
