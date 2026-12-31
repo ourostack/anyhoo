@@ -4036,6 +4036,9 @@ final class ReaderModel {
     @ObservationIgnored private var turnUnkept: (place: Locator, move: Int)?
     /// The latest report of the claimed move that was dropped for the claim.
     @ObservationIgnored private var contestingReport: Locator?
+    /// The place his last move was kept at is one Readium named, and his words were read on another page of that chapter:
+    /// where, and the move. Should Readium name that page next, it is his (`locationDidChange`, gatefold#128).
+    @ObservationIgnored private var wordsOffTheKeptPage: (move: Int, place: Locator)?
     /// Set when a reflow ends (or an owed place is kept) and cleared by a move of his, or a report his
     /// touch brought: while
     /// it's up, a location report is the layout (a rotation, an unfold, a late report from the new
@@ -4857,6 +4860,7 @@ final class ReaderModel {
         let noMoveOfOursOnArrival = moves == movesAtLastReport
         let claim = readerMoved && !hisMove && !touchedAtReport && hasMoved && !isWarming ? moves : nil
         if let claim { claimedMove = claim; contestingReport = nil }
+        let readsBefore = anchorsTaken
         if touchedAtReport, !leaving, !isWarming, let reportedBefore, Self.pageMoved(reportedBefore, locator) {
             let restoring = reflowSettledAt.map { Date().timeIntervalSince($0) < reflowReportWindow } == true
             let shown = restoring || shownDownAsReported ? nil
@@ -5014,6 +5018,13 @@ final class ReaderModel {
         guard hasMoved, readerMoved, !keptMeanwhile, !fromLayout, !isWarming else {
             // No write: the move is the next report's to keep, from now, not after the wait below.
             if let claim, claimedMove == claim { claimedMove = nil }
+            // A chapter slow to load is named at its start as he swipes back into it, and then at the page it went to.
+            if let words = wordsOffTheKeptPage, words.move == moves, hasMoved, !leaving, !placeOnly, !isWarming, !justReflowed,
+               !Self.pageMoved(words.place, locator), placeAsShown(naming: locator) == nil {
+                wordsOffTheKeptPage = nil
+                readerLog.notice("place: Readium names the page his words were read on (\(Self.placeTag(locator), privacy: .public)), not the one it was kept at; kept now")
+                return await locationDidChange(locator, hisMove: true, asGiven: false, leavesTouches: true)
+            }
             return refreshBookmarkState(await page?.visibleRange())
         }
         // The first words on screen make the place exact; Readium's progression is a page boundary.
@@ -5073,6 +5084,20 @@ final class ReaderModel {
             // The running head, the scrubber and the Cloud's "here" read it too.
             location = here
             readerLog.notice("place: Readium names a page that isn't on the screen (\(Self.placeTag(locator), privacy: .public)); the page shown is kept (\(Self.placeTag(here), privacy: .public))")
+        }
+        // Neither Readium nor the scroll view may have heard yet that the chapter went on to the page his words were read on.
+        // The page's script alone can also be the one behind (anyhoo#1584), so that page is kept only once Readium names it.
+        wordsOffTheKeptPage = nil
+        if here.text.highlight == nil, !asGiven, !leaving, !placeOnly, !justReflowed, !handled, moves == judgedMove, anchorsTaken > readsBefore,
+           let words = anchorLocator, words.text.highlight != nil, words.href == reported.href, Self.pageMoved(words, reported) {
+            if let latest = lastReported, !Self.pageMoved(words, latest) {
+                reported = latest
+                here = words
+                location = words
+                readerLog.notice("place: Readium named the page his words were read on meanwhile (\(Self.placeTag(latest), privacy: .public)); that page is kept")
+            } else {
+                wordsOffTheKeptPage = (keeping, words)
+            }
         }
         keptPage = reported
         if let json = try? here.jsonString() {
