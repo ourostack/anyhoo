@@ -9,28 +9,10 @@ final class ReopenFailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     /// After a failure too: the next test, or this one's next repeat, launches the app again.
-    override func tearDown() async throws { quit() }
+    override func tearDown() { MainActor.assumeIsolated { [launches] in launches.quit() } }
 
-    private let app = XCUIApplication()
-    /// When the app that is up was launched.
-    private var launched: Date?
-
-    private func launch() {
-        quit()
-        launched = Date()
-        app.launch()
-    }
-
-    /// On the Duo, xcodebuild never started the next launch when the app had been up only 33 s before it was quit, and
-    /// always did from 40 s (anyhoo#1732's runs, and main's of 2026-12-31).
-    private func quit() {
-        guard let launched else { return }
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            Thread.sleep(forTimeInterval: max(0, 50 - Date().timeIntervalSince(launched)))
-        }
-        app.quit()
-        self.launched = nil
-    }
+    private let launches = Launches()
+    private var app: XCUIApplication { launches.app }
 
     func testABookThatCannotReopenIsSaidOnTheShelf() throws {
         let any = app.descendants(matching: .any)
@@ -71,7 +53,7 @@ final class ReopenFailsUITests: XCTestCase {
 
         trouble.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
-        quit()
+        launches.quit()
 
         // What it measured with the clock hidden isn't kept: the next launch's shelf stands where it always did.
         XCTAssertEqual(shelfTopAtAnOrdinaryLaunch(), usual, accuracy: 1, "the next launch's shelf stands elsewhere")
@@ -86,14 +68,14 @@ final class ReopenFailsUITests: XCTestCase {
     /// Where the shelf's Add stands once an ordinary launch has settled.
     private func shelfTopAtAnOrdinaryLaunch(extra: [String] = []) -> CGFloat {
         app.launchArguments = Self.common + extra
-        launch()
+        launches.launch()
         let add = app.descendants(matching: .any)["library.import"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
         sleep(3)
         let top = add.frame.minY
         ordinaryDrops = (app.descendants(matching: .any)["library.reopenAway"].firstMatch.value as? String ?? "").split(separator: " ").map(String.init)
         print("REOPENFAILS ordinary launch: Add at \(top), its drops \(ordinaryDrops)")
-        quit()
+        launches.quit()
         return top
     }
 
@@ -148,16 +130,16 @@ final class ReopenFailsUITests: XCTestCase {
             // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
             app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                             "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
-            launch()
+            launches.launch()
             XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
             let more = extra(app)
             XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
             sleep(6)
-            quit()
+            launches.quit()
 
             // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
             app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"] + more
-            launch()
+            launches.launch()
             stood = picture.waitForExistence(timeout: 15)
             if !stood { print("REOPENFAILS attempt \(attempt): no picture was kept") }
         }
@@ -179,5 +161,30 @@ final class ReopenFailsUITests: XCTestCase {
             }
             return ink
         }
+    }
+}
+
+/// The app's launches, apart from the test: `tearDown` runs outside the main actor, and may not send the test there.
+@MainActor
+private final class Launches {
+    let app = XCUIApplication()
+    /// When the app that is up was launched.
+    private var launched: Date?
+
+    func launch() {
+        quit()
+        launched = Date()
+        app.launch()
+    }
+
+    /// On the Duo, xcodebuild never started the next launch when the app had been up only 33 s before it was quit, and
+    /// always did from 40 s (anyhoo#1732's runs, and main's of 2026-12-31).
+    func quit() {
+        guard let launched else { return }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            Thread.sleep(forTimeInterval: max(0, 50 - Date().timeIntervalSince(launched)))
+        }
+        app.quit()
+        self.launched = nil
     }
 }
