@@ -4818,18 +4818,16 @@ final class ReaderModel {
         func isStillOwed() -> Bool {
             !isClosed && keeper.reflowing == nil && drags == left.drags && moves == left.mark.move && reflowCount == left.mark.reflow
                 && placeWrites == write && Date().timeIntervalSince(savedAt) < awayTime
-                && page?.screenNow().map { abs($0.scrollWidth - length) < 1 } != false
+                && page?.screenAsItIs().map { abs($0.scrollWidth - length) < 1 } == true
                 && keptPlace.map { Self.samePage($0, now) && $0.text.highlight == nil } == true
         }
         for _ in 0..<20 {
             guard isStillOwed() else { return }
-            if await page?.seesItselfOnScreen() == true, isStillOwed() {
-                await captureAnchor(ifStill: isStillOwed)
-                if let page = withItsWords(now), let json = try? page.jsonString() {
-                    let exact = await mapper?.position(for: BookLocation(page), at: Date())
-                    guard isStillOwed() else { return }
-                    return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
-                }
+            if await page?.seesItselfOnScreen() == true, isStillOwed(), await captureAnchor(ifStill: isStillOwed) != nil,
+               let page = withItsWords(now), let json = try? page.jsonString() {
+                let exact = await mapper?.position(for: BookLocation(page), at: Date())
+                guard isStillOwed() else { return }
+                return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
             }
             try? await Task.sleep(for: .milliseconds(250))
         }

@@ -43,7 +43,10 @@ final class DriftingPage: ReaderPage {
     var fileThatDidntLoad: String?
     /// The screen as the web view's scroll view has it, when a test needs it read.
     var screen: ScreenNow?
-    func screenNow() -> ScreenNow? { screen }
+    func screenNow() -> ScreenNow? { isSized ? screen : nil }
+    func screenAsItIs() -> ScreenNow? { screen }
+    /// False while the chapter has grown and its new length isn't agreed yet.
+    var isSized = true
     /// Whether the page's script has heard of its last move.
     var hasCaughtUp = true
     func seesItselfOnScreen() async -> Bool { hasCaughtUp }
@@ -1781,13 +1784,26 @@ final class DriftingPage: ReaderPage {
         #expect(kept?.text.highlight == Self.restingWords, "the page his hand left never got its words")
     }
 
-    /// The chapter grew before the web page caught up: the words on screen may not be his, and aren't taken as his.
-    @Test func thePageHisHandLeftTakesNoWordsOnceItsChapterGrows() async throws {
+    enum ChapterGrows: CaseIterable { case beforeItsWordsAreRead, asTheyAreRead }
+
+    /// The chapter grew before its words were in: the words on screen may not be his, and aren't taken as his.
+    @Test(arguments: ChapterGrows.allCases)
+    func thePageHisHandLeftTakesNoWordsOnceItsChapterGrows(_ grows: ChapterGrows) async throws {
         let drag = try await Self.savedBeforeItsWords()
         let f = drag.f
         defer { f.model.close() }
         let anchor = f.model.keeper.anchor
-        f.page.screen = ScreenNow(path: "/" + drag.chapter.href.string, scrollLeft: 4500, scrollWidth: 18000, viewportWidth: 900)
+        func grow() {
+            f.page.screen = ScreenNow(path: "/" + drag.chapter.href.string, scrollLeft: 4500, scrollWidth: 18000, viewportWidth: 900)
+        }
+        if grows == .beforeItsWordsAreRead {
+            grow()
+        } else {
+            f.page.beforeAnchor = {
+                grow()
+                f.page.isSized = false
+            }
+        }
         f.page.words = "words the longer chapter brought"
         f.page.currentLocation = drag.at(0.25)
         f.page.hasCaughtUp = true
