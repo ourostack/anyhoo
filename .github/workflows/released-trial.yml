@@ -1,0 +1,178 @@
+name: Released fixes trial (scratch, never merged)
+# For anyhoo#1722: the fixes in TestFlight build 152 (5bc5d2e2), tried beside the last build without each. `fault` is main with #1583's fault.
+# Always ends green; the verdict is in each job's step summary and artifact.
+on:
+  push:
+    branches: ["probe/released-152-1722"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: released-trial-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build ${{ matrix.build }}
+    outputs: { b149: "${{ steps.built.outputs.b149 }}", bfault: "${{ steps.built.outputs.bfault }}", b150: "${{ steps.built.outputs.b150 }}", b151: "${{ steps.built.outputs.b151 }}", b152: "${{ steps.built.outputs.b152 }}" }
+    runs-on: xcode-27
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994 }
+          - { build: fault, sha: 45e49964d05d78794d3959509766a97c7ef07369 }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56 }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: actions/checkout@v4
+        with: { path: .trial, sparse-checkout: "trial" }
+      - name: Add the trial's hooks, books and test, the same on each
+        run: |
+          python3 -I .trial/trial/patch.py
+          cp .trial/trial/TrialUITests.swift GatefoldUITests/
+          git add -N Gatefold GatefoldUITests; git diff --stat; git diff > "$RUNNER_TEMP/patch.diff"
+      - uses: ./.github/actions/select-xcode
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -IDEBuildingContinueBuildingAfterErrors=YES -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40 | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          grep -A30 "Resolved source packages" "$RUNNER_TEMP/build.log" | head -32
+          tar -C "$RUNNER_TEMP/dd/Build" -czf "$RUNNER_TEMP/products.tgz" Products
+      - uses: actions/upload-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}/products.tgz", retention-days: 7, compression-level: 0 }
+      - id: built
+        run: echo "b${{ matrix.build }}=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ matrix.build }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/patch.diff
+            ${{ runner.temp }}/build.log
+  trial:
+    name: Build ${{ matrix.build }}, ${{ matrix.group }}
+    needs: build
+    if: always() && contains(toJSON(needs.build.outputs), 'yes')
+    runs-on: xcode-27
+    timeout-minutes: 330
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 6 # leaves room for the repository's own checks
+      matrix:
+        include:
+          - { build: 149, sha: dcd97dbd5266b0c150052de1b5e937d803ba6994, group: bars, tests: "testBars", device: "iPad Pro 13-inch" }
+          - { build: fault, sha: 45e49964d05d78794d3959509766a97c7ef07369, group: bars, tests: "testBars", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: bars, tests: "testBars", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: refused, tests: "test1543", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: fixed, tests: "testFixed", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: leaving, tests: "test1601 testEarly", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: landing, tests: "testLanding testFrames", device: "iPad Pro 13-inch" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: duo-frames, tests: "testFramesFolded test1543Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: duo-leaving, tests: "test1601Folded testEarlyFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: duo-landing, tests: "testLandingFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: frames-17e, tests: "testFrames", device: "iPhone 17e" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: frames-17pro, tests: "testFrames", device: "iPhone 17 Pro" }
+          - { build: 151, sha: de1a2a0ec9132c2b83a84c314b70f2a5a40d27ef, group: frames-17promax, tests: "testFrames", device: "iPhone 17 Pro Max" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: refused, tests: "test1543", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: fixed, tests: "testFixed", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: leaving, tests: "test1601 testEarly", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: landing, tests: "testLanding testFrames", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: duo-frames, tests: "testFramesFolded test1543Folded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: duo-leaving, tests: "test1601Folded testEarlyFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: duo-landing, tests: "testLandingFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: frames-17e, tests: "testFrames", device: "iPhone 17e" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: frames-17pro, tests: "testFrames", device: "iPhone 17 Pro" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: frames-17promax, tests: "testFrames", device: "iPhone 17 Pro Max" }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: layout, tests: "testPictureTurn testLinkFold", device: "iPad Pro 13-inch" }
+          - { build: 150, sha: e03d97de6acc270837f40a252d0ea50d6b65cd56, group: duo-layout, tests: "testPictureTurnFolded testLinkFoldFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: layout, tests: "testPictureTurn testLinkFold", device: "iPad Pro 13-inch" }
+          - { build: 152, sha: 5bc5d2e280a3a8e520b6ae8e76fe5fc7bce0135d, group: duo-layout, tests: "testPictureTurnFolded testLinkFoldFolded", device: "iPhone Duo", ouro: v1.26.0, hinge: true }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.sha }}" }
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/download-artifact@v4
+        with: { name: "products-${{ matrix.build }}", path: "${{ runner.temp }}" }
+      - name: Put the app in place and say which it is
+        run: |
+          mkdir -p "$RUNNER_TEMP/dd/Build" && tar -C "$RUNNER_TEMP/dd/Build" -xzf "$RUNNER_TEMP/products.tgz"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gatefold.app"
+          test -d "$APP"
+          { echo "TRIAL build ${{ matrix.build }} | this app is commit ${{ matrix.sha }}; its code's SHA-256:"; (cd "$APP" && shasum -a 256 Gatefold Gatefold.debug.dylib 2>/dev/null || true); } | tee "$RUNNER_TEMP/which.txt"
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" >> "$GITHUB_ENV"
+      - run: nohup python3 -I scripts/ci-runner-priority.py > /dev/null 2>&1 &
+      - name: Boot a new simulator
+        timeout-minutes: 75
+        env: { CI_SIMULATOR_BUDGET: "1740" }
+        run: |
+          for go in 1 2; do
+            python3 -I scripts/ci-simulator.py start trial-$go "${{ matrix.device }}" || continue
+            python3 -I scripts/ci-simulator.py wait trial-$go "${{ matrix.device }}" 1200 && exit 0
+          done
+          exit 1
+      - name: Build ouro-devicehub, which moves the Duo's hinge
+        if: matrix.hinge
+        run: |
+          set -eu
+          git init -q "$RUNNER_TEMP/ouro-ui-apple"
+          git -C "$RUNNER_TEMP/ouro-ui-apple" fetch -q --depth 1 https://github.com/ourostack/ouro-ui-apple "${{ matrix.ouro }}"
+          git -C "$RUNNER_TEMP/ouro-ui-apple" checkout -q FETCH_HEAD
+          cd "$RUNNER_TEMP/ouro-ui-apple"
+          swift build -c release --product ouro-devicehub 2>&1 | tail -5
+          echo "HUB=$(swift build -c release --show-bin-path)/ouro-devicehub" >> "$GITHUB_ENV"
+      - name: Open Device Hub and serve the hinge requests
+        if: matrix.hinge
+        run: |
+          set -eu
+          open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
+          sleep 20
+          "$HUB" dump | tail -20
+          dir="$RUNNER_TEMP/duo"; mkdir -p "$dir"
+          nohup "$HUB" serve "$dir" > "$RUNNER_TEMP/devicehub.log" 2>&1 &
+          echo "TEST_RUNNER_OURO_DUO_POSTURE_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Try it
+        timeout-minutes: 260
+        env:
+          TEST_RUNNER_TRIAL_BUILD: ${{ matrix.build }}
+          TEST_RUNNER_TRIAL_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/logs"; sleep 45
+          nohup sh scripts/ci-app-log.sh "$UDID" "$RUNNER_TEMP/logs" > /dev/null 2>&1 &
+          for t in ${{ matrix.tests }}; do
+            python3 -I scripts/ci-within.py --until "$(( $(date +%s) + 115 * 60 ))" -- xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "$DESTINATION" \
+              "-only-testing:GatefoldUITests/TrialUITests/$t" -resultBundlePath "$RUNNER_TEMP/r-$t.xcresult" 2>&1 | tee -a "$RUNNER_TEMP/logs/ui.log" \
+              | grep --line-buffered -E "TRIAL|Test Case .*(started|passed|failed)|: error:|TEST .*(SUCCEEDED|FAILED)" || true
+          done
+          sh scripts/ci-app-log.sh --close "$RUNNER_TEMP/logs" || true
+          xcrun simctl shutdown "$UDID" || true
+      - name: What it saw
+        if: always()
+        run: |
+          UI="$RUNNER_TEMP/logs/ui.log"
+          { echo "## Build ${{ matrix.build }} (${{ matrix.sha }}), ${{ matrix.group }}, on a simulated ${{ matrix.device }}"
+            echo '```'; cat "$RUNNER_TEMP/which.txt"; echo; grep -h " SUMMARY " "$UI"; echo '```'
+            echo "Each go:"; echo '```'; grep -hE "^TRIAL|Test Case .*(passed|failed)" "$UI" | grep -v " SUMMARY "; echo '```'
+          } | tee "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.build }}-${{ matrix.group }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/verdict.md
+            ${{ runner.temp }}/devicehub.log
