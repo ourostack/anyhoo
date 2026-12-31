@@ -3232,7 +3232,7 @@ final class ReaderModel {
         writeOnItsWay.flatMap { $0.move == newestWrittenMove && $0.write == placeWrites ? $0.place : nil }
     }
 
-    private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
+    private func writeAtOnce(_ place: Locator, _ json: String, position: ReadingPosition? = nil, as what: String) {
         placeRecords += 1
         if LaunchOptions.isUITest {
             savedPlaceProbe = Self.probeTag(place)
@@ -3240,7 +3240,7 @@ final class ReaderModel {
         }
         keepingPicked(with: place, json) {
             app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
-                                    progression: place.locations.progression ?? 0, at: Date())
+                                    progression: place.locations.progression ?? 0, position: position, at: Date())
         }
         app.library.flushPushes()
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(what, privacy: .public), at once, at \(Self.placeTag(place), privacy: .public)")
@@ -4984,7 +4984,32 @@ final class ReaderModel {
         }
         dragsSinceLocation = max(dragsSinceLocation, 1)
         readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(page), privacy: .public))")
+        let length = self.page?.screenAsItIs()?.scrollWidth
         await locationDidChange(page, leavesTouchesSince: touches, atRest: true, readOnCounted: readOnCounted)
+        if let length { await saveTheWords(of: page, left, length: length) }
+    }
+
+    /// The page his hand left (`now`) was saved without its words: a slow web page still answered from where it was a moment
+    /// before, between two pages. Once it sees itself on the page, its words are read and saved with it, unless he moves on.
+    /// Until then half-right words would pass (`withItsWords`): the page before's. Nor are they read once the chapter is laid
+    /// out at another `length`: the words on screen may be others by then, and his are the ones to put back.
+    private func saveTheWords(of now: Locator, _ left: PageHisHandLeft, length: Double) async {
+        let write = placeWrites, savedAt = Date()
+        func isStillOwed() -> Bool {
+            isStillLeft(left) && placeWrites == write && Date().timeIntervalSince(savedAt) < awayTime
+                && page?.screenAsItIs().map { abs($0.scrollWidth - length) < 1 } == true
+                && keptPlace.map { Self.samePage($0, now) && $0.text.highlight == nil } == true
+        }
+        for _ in 0..<20 {
+            guard isStillOwed() else { return }
+            if await page?.seesItselfOnScreen() == true, isStillOwed(), await captureAnchor(ifStill: isStillOwed) != nil,
+               let page = withItsWords(now), let json = try? page.jsonString() {
+                let exact = await mapper?.position(for: BookLocation(page), at: Date())
+                guard isStillOwed() else { return }
+                return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     private func isEarlierChapter(_ place: Locator, than other: Locator) -> Bool {

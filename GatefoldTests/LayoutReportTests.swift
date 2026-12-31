@@ -46,7 +46,13 @@ final class DriftingPage: ReaderPage {
     var fileThatDidntLoad: String?
     /// The screen as the web view's scroll view has it, when a test needs it read.
     var screen: ScreenNow?
-    func screenNow() -> ScreenNow? { screen }
+    func screenNow() -> ScreenNow? { isSized ? screen : nil }
+    func screenAsItIs() -> ScreenNow? { screen }
+    /// False while the chapter has grown and its new length isn't agreed yet.
+    var isSized = true
+    /// Whether the page's script has heard of its last move.
+    var hasCaughtUp = true
+    func seesItselfOnScreen() async -> Bool { hasCaughtUp }
 
     /// Readium takes no jump.
     var refusesJumps = false
@@ -2991,6 +2997,67 @@ final class DriftingPage: ReaderPage {
         let left = try await drag.saved(drag.rests)
         let kept = try #require(left, "the page his hand left was never saved")
         #expect(kept.text.highlight == Self.restingWords, "the page his hand left was saved without its words")
+    }
+
+    /// The page his hand left is saved while a slow web page still answers from between two pages, so without its words.
+    static func savedBeforeItsWords() async throws -> NamedMidway {
+        let drag = try await namedMidway(rests: 0.5)
+        drag.f.page.hasCaughtUp = false
+        drag.f.page.words = "words read between two pages"
+        drag.f.page.currentLocation = drag.at(0.5 - 642.0 / 9000)
+        drag.letsGo(.turned)
+        let kept = try await drag.saved(0.5)
+        try #require(kept != nil, "the page his hand left was never saved")
+        try #require(kept?.text.highlight == nil, "setup: words were saved with it at once")
+        return drag
+    }
+
+    /// Its words are saved once the web page has caught up, and never the words it reads on the way there (anyhoo#1677).
+    @Test func thePageHisHandLeftGetsItsWordsOnceTheWebPageCatchesUp() async throws {
+        let drag = try await Self.savedBeforeItsWords()
+        let f = drag.f
+        defer { f.model.close() }
+        // Readium names the page now; the script is still a little behind it.
+        f.page.currentLocation = drag.at(0.5)
+        try await Task.sleep(for: .milliseconds(700))
+        let behind = try await drag.saved(0.5)
+        #expect(behind?.text.highlight == nil, "the words of the page before were saved with the page his hand left")
+
+        f.page.words = Self.restingWords
+        f.page.hasCaughtUp = true
+        var kept = behind
+        for _ in 0..<120 where kept?.text.highlight != Self.restingWords {
+            try await Task.sleep(for: .milliseconds(25))
+            kept = try await drag.saved(0.5)
+        }
+        #expect(kept?.text.highlight == Self.restingWords, "the page his hand left never got its words")
+    }
+
+    enum ChapterGrows: CaseIterable { case beforeItsWordsAreRead, asTheyAreRead }
+
+    /// The chapter grew before its words were in: the words on screen may not be his, and aren't taken as his.
+    @Test(arguments: ChapterGrows.allCases)
+    func thePageHisHandLeftTakesNoWordsOnceItsChapterGrows(_ grows: ChapterGrows) async throws {
+        let drag = try await Self.savedBeforeItsWords()
+        let f = drag.f
+        defer { f.model.close() }
+        let anchor = f.model.keeper.anchor
+        func grow() {
+            f.page.screen = ScreenNow(path: "/" + drag.chapter.href.string, scrollLeft: 4500, scrollWidth: 18000, viewportWidth: 900)
+        }
+        if grows == .beforeItsWordsAreRead {
+            grow()
+        } else {
+            f.page.beforeAnchor = {
+                grow()
+                f.page.isSized = false
+            }
+        }
+        f.page.words = "words the longer chapter brought"
+        f.page.currentLocation = drag.at(0.25)
+        f.page.hasCaughtUp = true
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(f.model.keeper.anchor == anchor, "the longer chapter's words were taken as his")
     }
 
     enum OthersWords: String, CaseIterable { case readAsHeTouchesAgain, readOnThePageBefore }
