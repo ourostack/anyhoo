@@ -554,6 +554,67 @@ import WebKit
         #expect(host.loadMessageUpForTest, "a blank page says nothing, with no Try again")
     }
 
+    enum WebViewAge: CaseIterable { case justMade, upAlready }
+
+    /// A book opened within half a second of its web view being made shows its first chapter in that web view, as one
+    /// opened later does. The chapter was asked for on top of the warm page's own load, which was then answered and
+    /// never committed: only the fresh page showed it, seconds later (#1733). The later open is here to compare with.
+    @Test(.timeLimit(.minutes(6)), .noPageCount, arguments: WebViewAge.allCases)
+    func aBookOpenedAsItsWebViewIsMadeShowsItsFirstChapterInIt(_ age: WebViewAge) async throws {
+        // Before the warm-up is forgotten: none of its pieces may make or move the web view meanwhile.
+        let opening = WebWarmup.bookIsOpening
+        WebWarmup.bookIsOpening = true
+        defer { WebWarmup.bookIsOpening = opening }
+        @MainActor final class Seen {
+            var web: WKWebView?
+            var made = ContinuousClock.now, asked = ContinuousClock.now
+            var inPageAt: Duration?, wasComingUp = false, loadedAt: Duration?, replaced = false
+            var watch: Task<Void, Never>?
+        }
+        for n in 1...2 {
+            WebWarmup.forgetForTest()
+            NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+            try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
+            let seen = Seen()
+            let rig = try await Self.rig("web-view-\(age)-\(n)", beforeReader: {
+                seen.made = .now
+                if age == .upAlready {
+                    let (up, isUp) = AsyncStream.makeStream(of: Void.self)
+                    seen.web = EPUBNavigatorViewController.prewarmWebView { isUp.finish() } as? WKWebView
+                    for await _ in up {}
+                } else {
+                    seen.web = EPUBNavigatorViewController.prewarmWebView() as? WKWebView
+                }
+                seen.asked = .now
+            }, beforeLoad: { host in
+                let first = host.navigator
+                seen.watch = Task {
+                    while !Task.isCancelled, seen.loadedAt == nil, !seen.replaced {
+                        if seen.inPageAt == nil, let web = seen.web, web.superview != nil {
+                            seen.inPageAt = .now - seen.made
+                            seen.wasComingUp = web.isLoading
+                        }
+                        if host.navigator !== first {
+                            seen.replaced = true
+                        } else if first.spreadLoads.contains(where: { $0.webView === seen.web && $0.isLoaded }) {
+                            seen.loadedAt = .now - seen.asked
+                        }
+                        try? await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+            })
+            defer { rig.model.close(); rig.window.isHidden = true }
+            seen.watch?.cancel()
+            await seen.watch?.value
+            print("EARLYTAKE \(age) \(n): in the page \(seen.inPageAt.map { "\($0)" } ?? "never") after it was made, coming up \(seen.wasComingUp); loaded \(seen.loadedAt.map { "\($0)" } ?? "never") after the open, replaced \(seen.replaced)")
+            if age == .justMade {
+                try #require(seen.wasComingUp, "premise: the book took the web view while its warm page was coming up")
+            }
+            #expect(!seen.replaced, "the first chapter never came in the web view the book took, and a fresh page took its place")
+            #expect(seen.loadedAt != nil, "the first chapter loaded in the web view the book took")
+        }
+    }
+
     enum StallAsItOpens: CaseIterable {
         case opened, reopened
         /// Warm behind the shelf and tapped, its wait running out in the zoom.
