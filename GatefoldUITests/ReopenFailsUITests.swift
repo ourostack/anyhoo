@@ -1,3 +1,4 @@
+import GatefoldCore
 import XCTest
 
 /// A book reopened at launch that can't be read says so on the shelf, over nothing, and the picture of its page goes:
@@ -37,6 +38,15 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
         XCTAssertTrue(any["library.import"].firstMatch.isHittable, "the shelf can be used")
         XCTAssertGreaterThan(clock("shelf", until: { $0 > 0 }, within: 5), 0, "the clock is back over the shelf")
+        // The shelf's own words would be ink there too, were it still laid out for a screen with no clock.
+        let top = any["library.import"].firstMatch.frame.minY
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertGreaterThanOrEqual(top, CGFloat(InkBlock.statusBar), "the shelf stands where the clock goes")
+        }
+        // It took its place under the picture: once in view it never moved.
+        let tops = any["library.tops"].firstMatch.value as? String ?? ""
+        print("REOPENFAILS shelf: tops \(tops), Add at \(top)")
+        XCTAssertEqual(tops.split(separator: " ").count, 1, "the shelf moved in view: its top was \(tops)")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "couldnt-reopen"; shot.lifetime = .keepAlways
         add(shot)

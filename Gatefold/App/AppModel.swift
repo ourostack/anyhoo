@@ -35,6 +35,8 @@ final class AppModel {
     var readerShowing = false
     /// UI tests: the size the shelf is laid out at, "WxH" in points, so a test with a book over it can read it.
     var shelfSizeProbe = ""
+    /// UI tests only: the shelf's safe top as a failed reopen's picture went, then each it had after (`library.tops`).
+    var shelfTopProbe: [Int] = []
     /// The covers the shelf shows now, most of each in view, by book: a book can show twice (Reading Now and All
     /// Books). A reader opened for one of them zooms from it; any other comes up without the zoom, which with no
     /// cover in view grew out of the middle of the shelf. Not observed: only an open reads it.
