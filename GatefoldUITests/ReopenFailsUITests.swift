@@ -9,7 +9,7 @@ final class ReopenFailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     /// After a failure too: the next test, or this one's next repeat, launches the app again.
-    override func tearDown() { quit() }
+    override func tearDown() async throws { quit() }
 
     private let app = XCUIApplication()
     /// When the app that is up was launched.
