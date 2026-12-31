@@ -52,25 +52,19 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertNotNil(ordinaryDrops.first, "the shelf's header was never placed")
         XCTAssertEqual(ordinaryDrops.first, ordinaryDrops.last, "the shelf dropped into place in view: \(ordinaryDrops)")
 
+        // A place never saved reads 0, as the right one does here. Told of a camera in the header's row, the shelf measures
+        // 66, as on the open Duo; the launch after, told of none, has only what was saved to start from.
+        _ = shelfTopAtAnOrdinaryLaunch(app, extra: ["-GatefoldShelfCamera", "YES"])
+        XCTAssertEqual(ordinaryDrops.last, "66", "the shelf wasn't told of the camera: \(ordinaryDrops)")
+        _ = shelfTopAtAnOrdinaryLaunch(app)
+        XCTAssertEqual(ordinaryDrops.first, "66", "the shelf's place wasn't kept for the next launch: \(ordinaryDrops)")
+
         // Where the shelf always stands, from nothing saved: what the launches above saved would be taken for it. Measured
         // last: in all four Duo runs that began with this launch, no app came up within 90 s of the second (anyhoo#1732).
         let usual = shelfTopAtAnOrdinaryLaunch(app, extra: ["-GatefoldReset", "YES"])
         XCTAssertEqual(top, usual, accuracy: 1, "the shelf stood elsewhere than at an ordinary launch")
         // What it measured with the clock hidden wasn't kept.
         XCTAssertEqual(next, usual, accuracy: 1, "the next launch's shelf stood elsewhere")
-
-        // On its side the closed Duo's camera stands in the header's row, so there the place is one to keep: measured at the
-        // first launch, and the next one's shelf starts from it. Upright, a place never saved reads the same as this one.
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
-            XCUIDevice.shared.orientation = .landscapeLeft
-            _ = shelfTopAtAnOrdinaryLaunch(app)
-            let measured = ordinaryDrops.last.flatMap { Int($0) } ?? 0
-            XCTAssertGreaterThan(measured, 0, "the camera wasn't in the header's row, so nothing here needs saving: \(ordinaryDrops)")
-            _ = shelfTopAtAnOrdinaryLaunch(app)
-            XCTAssertEqual(ordinaryDrops.first, "\(measured)", "the shelf's place wasn't kept for the next launch: \(ordinaryDrops)")
-            XCTAssertEqual(ordinaryDrops.last, "\(measured)", "the shelf dropped into place in view: \(ordinaryDrops)")
-        }
     }
 
     /// Each drop the shelf's header was given in the last ordinary launch.

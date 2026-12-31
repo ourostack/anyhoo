@@ -64,7 +64,8 @@ struct LibraryView: View, Equatable {
     /// The header's measurements, `[drop, width, trailing inset, occlusions]` (`HeldUnderCover`).
     private func headerValues(_ outer: GeometryProxy) -> [CGFloat]? {
         guard outer.size.width > 0 else { return nil }
-        let occlusions = FoldReader.occlusions(in: outer)
+        var occlusions = FoldReader.occlusions(in: outer)
+        if LaunchOptions.shelfCamera { occlusions.append(CGRect(x: outer.size.width - 84, y: 0, width: 84, height: 58)) }
         return [ChromeClearance.headerDrop(occlusions: occlusions, band: 60, width: outer.size.width),
                 outer.size.width, outer.safeAreaInsets.trailing, CGFloat(occlusions.count)]
     }
