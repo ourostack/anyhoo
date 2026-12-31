@@ -9316,7 +9316,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // `prepareStandby`, whose late page nothing would swap in: 3 s for the zoom and 4 s for a launch at most,
             // before the message at 10 s. His place and all it asks below are read after the wait (gatefold#1733).
             // A tap that lands while the place is looked up is waited for too, and the place read again.
-            let mustWait = { !EPUBNavigatorViewController.hasWarmWebView && self.launchMustWait }
+            let mustWait = { false }
             var rested = false
             var launch: Int?
             var target: Locator?
