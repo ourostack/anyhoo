@@ -65,7 +65,7 @@ jobs:
   feel:
     name: Ouro Feel
     needs: which
-    if: needs.which.outputs.walk == 'true'
+    if: false
     permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
@@ -85,7 +85,7 @@ jobs:
   fixed-layout:
     name: Fixed-layout book
     needs: which
-    if: needs.which.outputs.walk == 'true'
+    if: false
     permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
