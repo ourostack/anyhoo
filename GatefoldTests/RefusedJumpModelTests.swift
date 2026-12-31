@@ -29,6 +29,8 @@ final class RefusingPage: ReaderPage {
     private(set) var holdsHisJump = false
     /// Holds Back: its chapter is slow to load.
     var backWait: (@MainActor () async -> Void)?
+    /// The page Readium names for a place it is sent to: the start of the page that holds it.
+    var names: (Locator) -> Locator = { $0 }
     /// Whether Readium takes Back.
     var takesBack = true
 
@@ -37,7 +39,7 @@ final class RefusingPage: ReaderPage {
     @discardableResult func go(to locator: Locator) async -> Bool {
         await backWait?()
         guard takesBack else { return false }
-        currentLocation = locator
+        currentLocation = names(locator)
         return true
     }
     func go(to link: ReadiumShared.Link) async {}
@@ -1073,11 +1075,16 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
     }
 
     /// In Slide he swipes on while Back is still out, before or after its chapter's start is named: Back is over, and his
-    /// page is on the screen and kept once Back's own jump comes in.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func aSwipeDuringASlowBackEndsIt(_ startNamed: Bool) async throws {
+    /// page is on the screen and kept once Back's own jump comes in, also when that is before Back's watch has seen the
+    /// swipe (anyhoo#1699).
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [false, true])
+    func aSwipeDuringASlowBackEndsIt(_ startNamed: Bool, _ backIsInAtOnce: Bool) async throws {
         let o = try await open()
         o.model.setPreferences { $0.pageTurn = .slide }
+        // Turned since he left it, Back's page starts a little before his place.
+        if backIsInAtOnce { o.page.names = { $0.locations.progression == 0.4 ? $0.copy(locations: { $0.progression = 0.385 }) : $0 } }
+        // The watch looks once as Back goes out, and not again before the test is over.
+        if backIsInAtOnce { o.model.backBeat = { try? await Task.sleep(for: .seconds(20)) } }
         let (going, held) = try await goBackSlowly(o)
         if startNamed {
             let first = place(o, 0, total: 0.27)
@@ -1089,8 +1096,12 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         o.model.noteDrag()
         o.page.currentLocation = swiped
         await o.model.locationDidChange(swiped)
-        for _ in 0..<400 where o.model.isGoingBack { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(!o.model.isGoingBack, "Back went on after his swipe")
+        if backIsInAtOnce {
+            try #require(o.model.isGoingBack, "setup: Back's watch saw the swipe first")
+        } else {
+            for _ in 0..<400 where o.model.isGoingBack { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(!o.model.isGoingBack, "Back went on after his swipe")
+        }
         await held.open()
         await going.value
         #expect(o.page.currentLocation?.locations.progression == 0.1, "Back took him off the page he swiped to")
