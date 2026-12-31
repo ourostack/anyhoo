@@ -2485,9 +2485,10 @@ final class ReaderModel {
         let restore = await veiled(aim: place) { _ = await self.send(place, forMove: move, "a put-back") }
         overtakenJumps.remove(restore)
         // A link's file start can be a step on the way: `linkIsBack` waits past it.
-        // Readium can still name the page he was put back from: the one on screen is kept.
+        // Readium can still name the page he was put back from: the one on screen is kept, a whole page under his hand.
         if steps == restore, !isClosed, let here = page?.currentLocation, !isLinksFileStart(here) {
-            await locationDidChange(placeAsShown(naming: here) ?? here, hisMove: true)
+            let shown = page?.isUnderHisHand == true ? pageUnderHisHand(naming: here) : placeAsShown(naming: here)
+            await locationDidChange(shown ?? here, hisMove: true)
         }
     }
     /// Where to send his newest jump again, back with Readium naming `late`. A place known only from the file's text can be a
