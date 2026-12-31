@@ -661,6 +661,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var panForward = true
     /// Set when the pan ends before the turn is ready; the preparing task finishes with it.
     private var panEnded: Bool?
+    /// His drag's turn has moved Readium onto the page beneath the leaf (`dragBegan`).
+    private var turnIsBeneath = false
     /// His drag of the page (curl or fade) is on it, from its begin to its lift, whether it lifted a leaf or waits for
     /// Readium (`panWaits`).
     private var dragging = false
@@ -6299,8 +6301,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             return false
         }
-        // A tap's turn is his from here: Readium is on the page beneath, laid out as he turned it.
+        // A tap's turn is his from here: Readium is on the page beneath, laid out as he turned it. So is a drag's he has
+        // let go of past the turn, though its leaf falls only once the page beneath is pictured (anyhoo#1546).
         if committed { weakModel?.turnMovedBeneath(reaching: reached) }
+        turnIsBeneath = true
+        if panEnded == true, !committed { weakModel?.turnCommitted() }
         if LaunchOptions.holdLayBackScroll != nil {
             let words = try? await navigator.answer(ReaderJS.visibleText) as? String
             heldBeneath = HeldBeneath(words: words, x: Self.webViewOnScreen(in: navigator.view)?.scrollView.contentOffset.x ?? 0)
@@ -6427,11 +6432,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         settle?.landed = .now
         // Record the place once the turn has landed, not while the overlay hid it. A turn that sprang
-        // back is no move: just take the anchor again from the page that's showing.
+        // back is no move: his words stay his, on the page that's showing.
         if complete {
             weakModel?.userTurnedPage()
         } else if weakModel != nil {
-            // The anchor is taken again in `remeasureLaidBack`, once the page is back: read now, it can be the page
+            // His words are looked for in `remeasureLaidBack`, once the page is back: read now, they can be the page
             // beneath's words (run 46805826419), and the anchor from before the brush is his page's until then.
             let from = liftedFrom, turn = turnsBegun
             Task { await placeLaidBack(from: from, turn: turn) }
@@ -6441,7 +6446,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// Once the web view's scroll view, and then the page's own script, are back on the page the leaf lifted from, the
-    /// page's words, and whether a bookmark marks it, are read again, and his anchor taken again, with no report of the
+    /// page's words, and whether a bookmark marks it, are read again, and his words looked for on it, with no report of the
     /// page to wait for. The scroll view alone isn't enough: on main's iPad (run 46805826419) it came back 593 ms after
     /// the lay-back while the page's script still saw itself on the page beneath, and the words read were that page's. Readium's report of the page put back
     /// can be measured before WebKit's scroll view has come back: main's iPad (run 46643836298) reported his page at
@@ -6474,7 +6479,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         await model.remeasureShownPage()
         guard !isTurning, turnsBegun == turn else { return }
-        await model.captureAnchor()
+        await model.takeWordsLaidBackOn()
     }
 
     /// True once the page's own script sees itself at `lifted`, false if it doesn't within `wait`
@@ -6727,6 +6732,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         panStart = point
         if model.chromeVisible { model.setChrome(false) }
         panEnded = nil
+        turnIsBeneath = false
         // Readium busy, or his jump held: the drag lifts no leaf. If it turns when he lets go, the turn waits for
         // Readium as a tap's does (`turnWaitsForReadium`).
         panWaits = TurnGate.waitsForReadium(holdingHisJump: refusedJumps.isHolding, readiumBusy: navigator.isNavigating,
@@ -6762,6 +6768,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         guard curl.isActive, curl.top != nil, curl.beneath != nil else {
             panEnded = complete
+            if complete, turnIsBeneath { weakModel?.turnCommitted() }
             return
         }
         Task { await finish(complete: complete, velocity: velocity) }

@@ -1247,6 +1247,64 @@ final class DriftingPage: ReaderPage {
         f.model.close()
     }
 
+    /// In Curl he lifts a leaf a little and lets it go, on a page whose words of his start partway down, as they do once the
+    /// Duo has shut on them. Readium names the page beneath, then the page put back, whose own first words come before his
+    /// (anyhoo#1698, builds 150 and 151). His place and his words stay; the turn he makes next is his.
+    /// `touchesAgain`: he takes hold of the page again before Readium names the page put back.
+    @Test(arguments: [false, true]) func aCurlDragThatTurnsNothingKeepsHisPlace(touchesAgain: Bool) async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .curl }
+        func saved() -> Locator? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+        let chapter = try Self.nextChapter(f)
+        func at(_ progression: Double) -> Locator {
+            Locator(href: chapter.href, mediaType: .xhtml, locations: .init(progression: progression, totalProgression: 0.33 + progression / 100))
+        }
+        func turns(to place: Locator, words: String) async throws {
+            f.model.noteInteraction()
+            f.page.words = words
+            f.page.currentLocation = place
+            f.model.userTurnedPage()
+            await f.model.locationDidChange(place)
+            for _ in 0..<200 where saved()?.locations.progression != place.locations.progression { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        try await turns(to: at(0.5), words: Self.nextWords)
+        // A turn looks again at the page after 700 ms, and would take the page put back.
+        await f.model.turnLook?.value
+        let his = try #require(saved()), words = try #require(f.model.keeper.anchor)
+        try #require(his.locations.progression == 0.5, "setup: his turn kept no place")
+
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await f.model.locationDidChange(at(0.6), duringTurn: true)
+        f.model.dragDidNotTurn()
+        if touchesAgain { f.model.noteInteraction() }
+        f.page.words = "a line or two from before them, then " + Self.nextWords
+        f.page.currentLocation = at(0.48)
+        await f.model.locationDidChange(at(0.48))
+        await f.model.takeWordsLaidBackOn()
+        for _ in 0..<40 where saved() == his { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(saved() == his, "a drag that turned nothing moved his place to \(saved()?.locations.progression ?? -1)")
+        #expect(f.model.keeper.anchor == words, "a drag that turned nothing took the page's first words for his")
+
+        try await turns(to: at(0.7), words: Self.hisWords)
+        #expect(saved()?.locations.progression == 0.7, "the turn after it kept no place")
+        f.model.close()
+    }
+
+    /// A leaf laid back while his words were lost, the page beneath's read as his: the page's own are taken.
+    @Test func aCurlDragThatTurnsNothingTakesThePagesWordsWhenHisAreOffIt() async throws {
+        let f = try await Self.open()
+        f.model.setPreferences { $0.pageTurn = .curl }
+        f.model.noteInteraction()
+        f.model.dragDidNotTurn()
+        f.page.words = Self.nextWords
+        await f.model.takeWordsLaidBackOn()
+        #expect(f.model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords))
+        f.model.close()
+    }
+
     /// #759's :297 (job 142033627884): the restore put his words on screen before the new columns had landed. While
     /// they were on their way, Readium reported the page the layout brought, with no move of his, and that report
     /// started a look of the landing guard's. When the columns landed, the restore's own look was turned away by the

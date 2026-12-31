@@ -508,6 +508,68 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         #expect(o.saved?.href.string == kept?.href.string, "something from before the close took the jump's place")
     }
 
+    /// He turns the page and, its leaf still falling, jumps to a slow chapter, then closes the book: it reopens where he
+    /// asked to go. The turn is the older move, though its leaf lands after the jump began (anyhoo#1546).
+    @Test(.timeLimit(.minutes(1)), arguments: Jump.allCases)
+    func aSlowJumpAsATurnsLeafFallsIsWhereTheBookReopens(_ jump: Jump) async throws {
+        let o = try await open()
+        let held = LeaveGate()
+        o.page.jumpWait = { await held.wait() }
+        o.page.currentLocation = place(o, 0.5, total: 0.32)
+        o.model.turnCommitted()
+        let going = Task { try await make(jump, o) }
+        await held.arrival()
+        o.model.userTurnedPage()
+        await o.model.turnLook?.value
+        o.model.close()
+        let kept = o.saved
+        if jump == .scrubber || jump == .bookmark {
+            // Both go by the place in the whole book.
+            #expect((kept?.locations.totalProgression ?? 0) > 0.5, "the book reopens at the page he turned to, not where his \(jump) jump goes")
+        } else {
+            #expect(kept?.href.string == o.publication.readingOrder[14].url().string,
+                    "the book reopens at the page he turned to, not where his \(jump) jump goes")
+        }
+        await held.open()
+        try await going.value
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == kept?.href.string, "something from before the close took the jump's place")
+    }
+
+    /// The same turn, and the jump never goes: the page he turned to is his place.
+    @Test(.timeLimit(.minutes(1))) func aTurnWhoseLeafFallsAsAJumpNeverGoesIsKeptWhenHeClosesTheBook() async throws {
+        let o = try await open()
+        o.page.outcomes = [.gaveUp]
+        o.page.currentLocation = place(o, 0.5, total: 0.32)
+        o.model.turnCommitted()
+        try await make(.scrubber, o)
+        o.model.userTurnedPage()
+        o.model.close()
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.5, "closing the book lost his turn")
+    }
+
+    /// He goes Back as a turn's leaf falls: the leaf's landing, later than Back's start, doesn't end it.
+    @Test(.timeLimit(.minutes(1))) func aBackAsATurnsLeafFallsStillGoes() async throws {
+        let o = try await open()
+        try await make(.highlight, o)
+        await o.model.locationDidChange(try #require(o.page.currentLocation))
+        let there = try #require(o.page.currentLocation)
+        let held = LeaveGate()
+        o.page.backWait = { await held.wait() }
+        o.page.currentLocation = there.copy(locations: { $0.progression = 0.55; $0.totalProgression = 0.61 })
+        o.model.turnCommitted()
+        let going = Task { await o.model.goBack() }
+        await held.arrival()
+        o.model.userTurnedPage()
+        await held.open()
+        await going.value
+        await o.model.turnLook?.value
+        o.model.close()
+        #expect(o.saved?.href.string == o.start.href.string, "the turn before Back was kept over it")
+        #expect(o.saved?.locations.progression == 0.4)
+    }
+
     /// The same for a chapter that starts partway into its file, whose target is kept on its own path.
     @Test(.timeLimit(.minutes(1))) func aSlowContentsJumpPartwayIntoAFileJustAfterASwipeIsWhereTheBookReopens() async throws {
         let o = try await open()
