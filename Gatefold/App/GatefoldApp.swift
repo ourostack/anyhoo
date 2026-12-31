@@ -717,18 +717,19 @@ struct RootView: View {
     /// Before the picture of his page gives way to the shelf: iOS's clock again, and the shelf in its place below it, out
     /// of sight. Lifted at once, the picture would show the shelf's title where the clock goes, then dropping. The clock's
     /// room, the camera's and a turned window's size each reach the shelf in their own time, so this waits until iOS says
-    /// its clock is shown and the title has stood still for a quarter of a second. A phone on its side has no clock to
-    /// wait for: half a second then, and never more than one.
+    /// its clock is shown and the title has stood still for a quarter of a second, and never more than about three seconds:
+    /// on a loaded iPad iOS still had it hidden after half a second, and the title dropped in view. A phone on its side has
+    /// no clock to wait for: half a second then.
     private func bringClockBack() async {
         guard reopenPicture != nil else { return }
         clockReturns = true
         var top = app.shelfTitleTop
         var still = 0
         var looks = 0
-        while looks < 60, still < 15 || (looks < 30 && !Self.clockShown) {
+        while looks < 180, still < 15 {
             try? await Task.sleep(for: .milliseconds(17))
             looks += 1
-            still = app.shelfTitleTop == top && (Self.clockShown || looks > 15) ? still + 1 : 0
+            still = app.shelfTitleTop == top && (Self.clockShown || (Self.noClockHere && looks > 15)) ? still + 1 : 0
             top = app.shelfTitleTop
         }
         readerLog.notice("reopen: the shelf's title at \(top, privacy: .public) after \(looks, privacy: .public) looks, the clock shown \(Self.clockShown, privacy: .public), as the picture goes")
@@ -740,6 +741,11 @@ struct RootView: View {
 
     private static var clockShown: Bool {
         UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.statusBarManager?.isStatusBarHidden == false }
+    }
+
+    /// A phone on its side, where iOS shows no clock.
+    private static var noClockHere: Bool {
+        UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.keyWindow?.traitCollection.verticalSizeClass == .compact }
     }
 
     private func closeReader(_ model: ReaderModel) {

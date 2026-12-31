@@ -13,21 +13,26 @@ final class ReopenFailsUITests: XCTestCase {
         let any = app.descendants(matching: .any)
         let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
                       "-GatefoldSignedIn", "YES", "-GatefoldAllowReopen", "YES"]
-        // Reading, then away: the picture of the page is kept.
-        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
-                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
-        app.launch()
-        XCTAssertTrue(any["reader.page"].firstMatch.waitForExistence(timeout: 90), "the page never came up")
-        sleep(3)
-        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
-        sleep(3)
-        app.quit()
-
-        // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
-        app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"]
-        app.launch()
         let picture = any["reader.reopenPicture"].firstMatch
-        XCTAssertTrue(picture.waitForExistence(timeout: 15), "his page's picture never showed")
+        // A quit soon after leaving can come before the picture is written: reading and leaving is done again then.
+        var stood = false
+        for attempt in 1...3 where !stood {
+            // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
+            app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                            "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
+            app.launch()
+            XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
+            XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+            sleep(6)
+            app.quit()
+
+            // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
+            app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"]
+            app.launch()
+            stood = picture.waitForExistence(timeout: 15)
+            if !stood { print("REOPENFAILS attempt \(attempt): no picture was kept") }
+        }
+        XCTAssertTrue(stood, "his page's picture never showed")
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
