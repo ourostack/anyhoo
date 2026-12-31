@@ -171,7 +171,7 @@ import WebKit
         store.update(id) { $0.noteOtherDevice(place(0.4, at: Self.monday, from: .gatefold)) }
         let told: [String?] = ["Read over 5 days, in 2 sittings", "Finished · 5 days, 2 sessions"]
         #expect(finish(store, id) == told)
-        // Read again on another device since: the line is about the read that finished it.
+        // Read again here since: the line is about the read that finished it.
         store.update(id) { $0.noteOtherDevice(place(0.3, at: Self.friday.addingTimeInterval(86400), from: .gatefold)) }
         #expect(finish(store, id) == told)
     }
@@ -202,6 +202,12 @@ import WebKit
         since.update(c) { $0.noteOtherDevice(place(0.6, at: Self.monday.addingTimeInterval(86400), pointer: pointer)) }
         open(since, c, at: Self.friday, to: 0.9)
         #expect(finish(since, c) == Self.untold, "he can have read there before he began here")
+
+        let (offline2, e) = try await shelf()
+        open(offline2, e, at: Self.monday, to: 0.9)
+        _ = finish(offline2, e)
+        offline2.update(e) { $0.noteOtherDevice(place(0.6, at: Self.friday.addingTimeInterval(86400), pointer: pointer)) }
+        #expect(finish(offline2, e) == Self.untold, "offline until after the end, when the Cloud had only a later place")
 
         let (never, d) = try await shelf()
         never.update(d) { $0.noteOtherDevice(place(0.4, at: .distantPast, pointer: pointer)) }
@@ -315,7 +321,8 @@ struct ChapterStartsOnThePageTests {
         """, ["c5", "c3", "c1", "c4", "c2"])
         #expect(geometry.starts["c2"] == .init(column: 1, isPartway: false), "its label: \(json)")
         #expect(geometry.starts["c3"] == .init(column: 3, isPartway: false), "its epigraph: \(json)")
-        #expect(geometry.starts["c4"] == .init(column: 5, isPartway: false), "its plate: \(json)")
+        #expect(geometry.starts["c4"] == .init(column: 6, isPartway: false, earliest: .init(column: 5, isPartway: false)),
+                "a plate on a page of its own: \(json)")
         #expect(geometry.starts["c5"] == .init(column: 8, isPartway: false, earliest: .init(column: 7, isPartway: false)),
                 "a new page of words over its title, unmarked: \(json)")
     }
@@ -346,6 +353,15 @@ struct ChapterStartsOnThePageTests {
         #expect(short == .init(column: 1, isPartway: false, earliest: .init(column: 0, isPartway: true)), "\(a)")
         let (onItsOwn, b) = try await start("<blockquote class=\"next\"><p>Yours, Jane.</p></blockquote>")
         #expect(onItsOwn == .init(column: 2, isPartway: false, earliest: .init(column: 1, isPartway: false)), "\(b)")
+        for closing in ["<p class=\"next\" style=\"text-align: center\">The End of the First Day</p>", "<div class=\"next\"><svg class=\"plate\"><rect width=\"40\" height=\"40\"/></svg></div>"] {
+            let (alone, d) = try await start(closing)
+            #expect(alone == .init(column: 2, isPartway: false, earliest: .init(column: 1, isPartway: false)), "\(d)")
+            // Nothing between it and the title but the page they share.
+            let (headpiece, e) = try await measure("""
+            <h2 id="c1">One</h2><p>The words of the first.</p>\(closing)<h2 id="c2">Two</h2><p>The words of the second.</p>
+            """, ["c1", "c2"])
+            #expect(headpiece.starts["c2"] == .init(column: 1, isPartway: false), "\(e)")
+        }
         let (long, c) = try await start("<blockquote><p>\(String(repeating: "It rained again. ", count: 200))</p></blockquote>")
         #expect(long?.earliest == nil && long?.isPartway == false && (long?.column ?? 0) > 1, "pages of it end the first: \(c)")
     }

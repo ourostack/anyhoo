@@ -282,7 +282,7 @@ final class WatchedFolder {
         for book in library.books where book.isOnDevice {
             guard let digest = book.digest, digests.contains(digest) else { continue }
             let remotes = byBook[digest] ?? [:]
-            for place in remotes.values where place.progression > 0.005 { library.noteReadElsewhere(book.id, at: place.updated) }
+            if remotes.values.contains(where: { $0.progression > 0.005 }) { library.noteReadElsewhere(book.id) }
             let mark = current.marks[digest]
             // A device whose file couldn't be read this time is still known as it was.
             let seenNow = (mark?.others ?? [:]).merging(remotes.mapValues(FolderSyncMark.Seen.init)) { $1 }

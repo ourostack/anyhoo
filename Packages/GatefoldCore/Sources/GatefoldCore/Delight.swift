@@ -304,7 +304,7 @@ public enum FinishLine {
 
 /// The end leaf's line about the read itself: "Started on your e-reader, finished here on your phone" when it began there,
 /// else how long it took. The Cloud keeps only another device's last place, so when he began there, and how long a read
-/// that was ever there took, nobody knows (anyhoo#1712).
+/// took that was ever there, nobody knows. That place can be from after he finished here, and still he began there before.
 public enum ReadStory {
     /// The other device, when nothing says which it was.
     public static let unnamed = ""
@@ -322,7 +322,7 @@ public enum ReadStory {
         if let beginning = beganElsewhere(otherDevice, since: otherSince, started: started, finished: finished) {
             return "\(beginning), finished here on your \(here)"
         }
-        return FinishLine.text(started: counted && !wasReadElsewhere(since: otherSince, by: finished) ? started : nil,
+        return FinishLine.text(started: counted && otherSince == nil ? started : nil,
                                finished: finished, sessions: sessions, calendar: calendar)
     }
 
@@ -331,7 +331,7 @@ public enum ReadStory {
     public static func shelfLine(otherDevice: String?, otherSince: Date?, started: Date?, finished: Date, sessions: Int,
                                  counted: Bool = true, calendar: Calendar = .current) -> String? {
         if let beginning = beganElsewhere(otherDevice, since: otherSince, started: started, finished: finished) { return beginning }
-        guard counted, !wasReadElsewhere(since: otherSince, by: finished), let started, finished >= started else { return nil }
+        guard counted, otherSince == nil, let started, finished >= started else { return nil }
         let days = max(1, FinishLine.dayCount(from: started, to: finished, calendar: calendar))
         let span = days == 1 ? "Read in a single day" : "Read over \(days) days"
         return sessions > 1 ? "\(span), in \(sessions) sittings" : span
@@ -341,9 +341,6 @@ public enum ReadStory {
         guard let device, let since, since <= finished, since <= (started ?? finished) else { return nil }
         return device == unnamed ? "Started on another device" : "Started on your \(JumpSuggestion.deviceKind(device))"
     }
-
-    /// Whether another device was in on the read. One first heard of after reading began here may have been read before it.
-    public static func wasReadElsewhere(since: Date?, by finished: Date) -> Bool { since.map { $0 <= finished } ?? false }
 }
 
 /// Cover sizes for the shelf, scaled to the screen so an iPad shelf is as full as a phone's.

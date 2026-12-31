@@ -272,9 +272,9 @@ struct FinishLineTests {
         // The InkPad's first sign came after the first page here: it can have been read there before that too.
         #expect(ReadStory.text(otherDevice: "e-reader", otherSince: start.addingTimeInterval(60), started: start, finished: end, sessions: 9,
                                here: "phone", calendar: cal) == "Closed on the very last page")
-        // Opened there only once it was finished here: another reading.
+        // Its last place there is from after he finished here: he can have begun there all the same.
         #expect(ReadStory.text(otherDevice: "e-reader", otherSince: end.addingTimeInterval(60), started: start, finished: end, sessions: 9,
-                               here: "phone", calendar: cal) == "Finished · 11 days, 9 sessions")
+                               here: "phone", calendar: cal) == "Closed on the very last page")
         #expect(ReadStory.text(otherDevice: nil, otherSince: nil, started: nil, finished: end, sessions: 0, here: "phone", calendar: cal)
             == "Closed on the very last page")
     }

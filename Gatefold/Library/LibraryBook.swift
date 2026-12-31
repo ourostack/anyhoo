@@ -127,15 +127,9 @@ struct LibraryBook: Identifiable, Codable, Equatable {
         noteOtherDevice(remote)
     }
 
-    /// He read it in Anyhoo on another device: what is counted here isn't the whole read. A book finished by then was being
-    /// read again.
-    mutating func noteReadElsewhere(at time: Date) {
-        if let finished, time >= finished.addingTimeInterval(-Self.clockSlack) { return }
-        countsReading = false
-    }
-
-    /// How far apart the Cloud's time for a place and the time it was kept here can be.
-    private static let clockSlack: TimeInterval = 120
+    /// He read it in Anyhoo on another device: what is counted here may not be the whole read, even when that place is from
+    /// after he finished here, because it is only the last one.
+    mutating func noteReadElsewhere() { countsReading = false }
 
     /// When reading began here, as far as is known: the first page turned, or the first open of a book whose reading isn't
     /// counted, which can only be early.
@@ -153,8 +147,7 @@ struct LibraryBook: Identifiable, Codable, Equatable {
     /// The end leaf's line about the read, without the other device.
     func finishLine(at now: Date) -> String {
         let end = finished ?? now, read = whatWasRead
-        let isWhole = read.counted && !ReadStory.wasReadElsewhere(since: read.since, by: end)
-        return FinishLine.text(started: isWhole ? readingBegan : nil, finished: end, sessions: sittings ?? 0)
+        return FinishLine.text(started: read.counted && read.since == nil ? readingBegan : nil, finished: end, sessions: sittings ?? 0)
     }
 
     /// The end leaf's line about the read, and the Finished shelf's: one story, from one count.

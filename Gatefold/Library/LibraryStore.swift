@@ -816,9 +816,9 @@ final class LibraryStore {
     }
 
     /// Another device has a place for a book from the watched folder, newer than this one's or not.
-    func noteReadElsewhere(_ id: String, at time: Date) {
+    func noteReadElsewhere(_ id: String) {
         guard book(id)?.countsReading != false else { return }
-        update(id, beneath: true) { $0.noteReadElsewhere(at: time) }
+        update(id, beneath: true) { $0.noteReadElsewhere() }
     }
 
     /// The book is opening: whether its reading is counted from its start is known only before a place is kept.

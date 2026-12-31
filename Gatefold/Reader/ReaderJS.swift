@@ -429,16 +429,42 @@ enum ReaderJS {
             while (block.parentElement && block !== document.body && /^(inline|contents|ruby)/.test(getComputedStyle(block).display)) { block = block.parentElement; }
             return block;
           };
+          // Why a block is a label: its words say so (2), or only that it is centred (1), as a closing line can be. 0: it isn't.
           const isLabel = function (block) {
             const words = norm(block.textContent);
-            if (block === document.body) { return false; }
-            if (/^\W*(this is the )?(end of|start: full license).{0,40}gutenberg/i.test(words)) { return true; }
-            if (words.length > labelLength) { return false; }
-            if (block.closest("h1, h2, h3, h4, h5, h6")) { return true; }
-            if (/^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$/i.test(words) || /^chapter\b.{0,30}$/i.test(words)) { return true; }
+            if (block === document.body) { return 0; }
+            if (/^\W*(this is the )?(end of|start: full license).{0,40}gutenberg/i.test(words)) { return 2; }
+            if (words.length > labelLength) { return 0; }
+            if (block.closest("h1, h2, h3, h4, h5, h6")) { return 2; }
+            if (/^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$/i.test(words) || /^chapter\b.{0,30}$/i.test(words)) { return 2; }
             // "Part of him knew it." is a sentence: prose ends its sentences, and a label in small letters doesn't.
-            if (/[.!?…,;:"”'’]$/.test(words) && /\p{Ll}/u.test(words)) { return false; }
-            return /^(letter|book|part|volume|stave|canto)\b/i.test(words) || /center/.test(getComputedStyle(block).textAlign);
+            if (/[.!?…,;:"”'’]$/.test(words) && /\p{Ll}/u.test(words)) { return 0; }
+            return /^(letter|book|part|volume|stave|canto)\b/i.test(words) ? 2 : /center/.test(getComputedStyle(block).textAlign) ? 1 : 0;
+          };
+          const startsOwnPage = function (node) { return !isText(node) && startsPage.test(getComputedStyle(node).breakBefore); };
+          // Whether a page starts between `opens` and what is before it, on meeting `node` on the way back.
+          const breaksAt = function (node, opens) {
+            if (!place(node, false)) {
+              if (startsOwnPage(node)) { return true; }
+              if (isText(node) || norm(node.textContent)) { return false; }
+            }
+            for (let up = isText(node) ? node.parentElement : node; up && !up.contains(opens); up = up.parentElement) {
+              if (startsPage.test(getComputedStyle(up).breakAfter)) { return true; }
+            }
+            return false;
+          };
+          const breaksBetween = function (opens, before) {
+            if (startsOwnPage(opens)) { return true; }
+            walker.currentNode = opens;
+            for (let n = walker.previousNode(); n; n = walker.previousNode()) {
+              if (breaksAt(n, opens)) { return true; }
+              if (n === before) { return false; }
+              if (place(n, false)) {
+                opens = n;
+                if (startsOwnPage(n)) { return true; }
+              }
+            }
+            return false;
           };
 
           const places = ids.map(function (id) { return { id: id, el: document.getElementById(id) || document.getElementsByName(id)[0] }; })
@@ -467,13 +493,17 @@ enum ReaderJS {
             }
 
             // Then the labels and pictures right above that, up to the running text before.
-            let before = null, above = null, taken = 0;
+            // `sure`: the first of what is surely its own, once a picture or a centred line above it is taken too.
+            let before = null, above = null, taken = 0, sure = null, centred = false;
             walker.currentNode = first;
             while (!before && (node = walker.previousNode())) {
               if (!place(node, true)) { continue; }
               const passed = last && !follows(node, last.node);
               if (!isText(node) || node.parentElement.closest(apart) || node.parentElement.closest(openings)) {
-                if (!passed) { first = node; }
+                if (passed) { continue; }
+                const inOpening = node.parentElement.closest(openings + ", h1, h2, h3, h4, h5, h6");
+                sure = inOpening ? null : sure || first;
+                first = node;
                 continue;
               }
               const block = blockOf(node);
@@ -483,6 +513,7 @@ enum ReaderJS {
                 continue;
               }
               taken += 1;
+              if (isLabel(block) === 2) { sure = null; } else { sure = sure || first; centred = true; }
               first = node;
               for (let n = walker.previousNode(); n && block.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
               walker.currentNode = first;
@@ -492,36 +523,38 @@ enum ReaderJS {
               walker.currentNode = own;
               while (!before && (node = walker.previousNode())) { before = place(node, true); }
               first = own;
+              sure = null;
             }
             // The earliest it can start, up to the last chapter's own first words.
-            let early = null, afterEarly = null;
+            let early = null, afterEarly = null, quoted = false;
+            const top = first;
+            // A picture or a centred line can end the last chapter, unless it starts the page the title is on, or the file.
+            if (sure && (above ? breaksBetween(sure, first) || !breaksBetween(first, above) : centred && breaksBetween(sure, first))) {
+              early = first;
+              first = sure;
+              before = null;
+              walker.currentNode = first;
+              while (!before && (node = walker.previousNode())) { before = place(node, true); }
+            }
             if (above && !(owned && !last)) {
               const quote = above.parentElement.closest("blockquote");
               let length = 0, opens = null;
-              walker.currentNode = first;
+              walker.currentNode = top;
               while (length <= leadLength && (node = walker.previousNode())) {
                 const passed = last && (node === last.node || !follows(node, last.node));
-                if (opens && quote && !early && (passed || !quote.contains(node))) { early = opens; }
+                if (opens && quote && !quoted && (passed || !quote.contains(node))) { early = opens; quoted = true; }
                 if (passed) { break; }
-                if (opens) {
-                  let breaks = false;
-                  if (!isText(node)) {
-                    const style = getComputedStyle(node);
-                    breaks = startsPage.test(style.breakBefore) || (startsPage.test(style.breakAfter) && !node.contains(opens) && !norm(node.textContent));
-                  } else if (place(node, false)) {
-                    for (let up = node.parentElement; up && !breaks && !up.contains(opens); up = up.parentElement) { breaks = startsPage.test(getComputedStyle(up).breakAfter); }
-                  }
-                  if (breaks) { early = opens; break; }
-                }
+                if (opens && breaksAt(node, opens)) { early = opens; break; }
                 if (!place(node, false)) { continue; }
                 opens = node;
+                if (startsOwnPage(node)) { early = node; break; }
                 if (isText(node)) { length += norm(node.data).length; }
               }
               if (!node && !last) { early = opens; }
-              if (early) {
-                walker.currentNode = early;
-                while (!afterEarly && (node = walker.previousNode())) { afterEarly = place(node, true); }
-              }
+            }
+            if (early) {
+              walker.currentNode = early;
+              while (!afterEarly && (node = walker.previousNode())) { afterEarly = place(node, true); }
             }
             found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null,
               early ? alongColumns(place(early, false)) : null, afterEarly ? alongColumns(afterEarly) : null];

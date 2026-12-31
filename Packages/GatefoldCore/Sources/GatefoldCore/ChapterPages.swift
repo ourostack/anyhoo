@@ -140,8 +140,9 @@ extension ContentsIndex {
         }
         if says(entry.title, part) { return .part }
         if says(entry.title, chapter + #"|(prologue|epilogue|preface|foreword|introduction)\b"#) { return .chapter }
-        // A chapter can have parts, and never holds chapters or books.
-        if children.contains(where: { says($0.title, chapter) || says($0.title, #"book\s+(the\s+)?"# + count) }) { return .part }
+        // A chapter can have parts, and never holds chapters or books. "Chapter Summary" and "Letter I Never Sent" number nothing.
+        let numbered = #"(chapter|book|letter|stave|canto)\s+(the\s+)?(?!I\s+\w)"# + count
+        if children.contains(where: { says($0.title, numbered) }) { return .part }
         // The one entry over all the others is the book ("1984").
         let peers = entries.indices.filter { $0 != index && entries[$0].level <= entry.level && !BookEnd.isBackMatter(entries[$0].title) }
         if peers.isEmpty { return .part }
