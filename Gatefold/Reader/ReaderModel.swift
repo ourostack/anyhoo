@@ -5002,7 +5002,7 @@ final class ReaderModel {
         }
         for _ in 0..<20 {
             guard isStillOwed() else { return }
-            if await page?.seesItselfOnScreen() == true, isStillOwed(), await captureAnchor(ifStill: isStillOwed) != nil,
+            if await page?.seesItselfOnScreen(within: .milliseconds(500)) == true, isStillOwed(), await captureAnchor(ifStill: isStillOwed) != nil,
                let page = withItsWords(now), let json = try? page.jsonString() {
                 let exact = await mapper?.position(for: BookLocation(page), at: Date())
                 guard isStillOwed() else { return }
@@ -5347,7 +5347,13 @@ final class ReaderModel {
         } else {
             let held = keeper.anchor, heldLocator = anchorLocator
             let dragsBefore = drags
-            if await captureAnchor() != nil, atRest, drags == dragsBefore { readAtRest = withItsWords(locator) }
+            // Asked before the words are read, and not waited for: the page is saved now, and `saveTheWords` brings its words later.
+            var seesItself = false
+            if atRest {
+                seesItself = await page?.seesItselfOnScreen(within: .zero) == true
+                guard moves == judgedMove else { return noteOvertaken(locator) }
+            }
+            if await captureAnchor() != nil, seesItself, drags == dragsBefore { readAtRest = withItsWords(locator) }
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.
             guard moves == judgedMove else { return noteOvertaken(locator) }

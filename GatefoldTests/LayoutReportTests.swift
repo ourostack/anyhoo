@@ -52,7 +52,7 @@ final class DriftingPage: ReaderPage {
     var isSized = true
     /// Whether the page's script has heard of its last move.
     var hasCaughtUp = true
-    func seesItselfOnScreen() async -> Bool { hasCaughtUp }
+    func seesItselfOnScreen(within limit: Duration) async -> Bool { hasCaughtUp }
 
     /// Readium takes no jump.
     var refusesJumps = false
@@ -3000,11 +3000,12 @@ final class DriftingPage: ReaderPage {
     }
 
     /// The page his hand left is saved while a slow web page still answers from between two pages, so without its words.
-    static func savedBeforeItsWords() async throws -> NamedMidway {
+    /// `behind`: how far the web page's script is behind the screen, in points of a 900 pt page.
+    static func savedBeforeItsWords(behind: Double = 642) async throws -> NamedMidway {
         let drag = try await namedMidway(rests: 0.5)
         drag.f.page.hasCaughtUp = false
         drag.f.page.words = "words read between two pages"
-        drag.f.page.currentLocation = drag.at(0.5 - 642.0 / 9000)
+        drag.f.page.currentLocation = drag.at(0.5 - behind / 9000)
         drag.letsGo(.turned)
         let kept = try await drag.saved(0.5)
         try #require(kept != nil, "the page his hand left was never saved")
@@ -3013,8 +3014,10 @@ final class DriftingPage: ReaderPage {
     }
 
     /// Its words are saved once the web page has caught up, and never the words it reads on the way there (anyhoo#1677).
-    @Test func thePageHisHandLeftGetsItsWordsOnceTheWebPageCatchesUp() async throws {
-        let drag = try await Self.savedBeforeItsWords()
+    /// Less than half a page behind, those words pass for the page's own (anyhoo#1760).
+    @Test(arguments: [642.0, 240.0])
+    func thePageHisHandLeftGetsItsWordsOnceTheWebPageCatchesUp(behind: Double) async throws {
+        let drag = try await Self.savedBeforeItsWords(behind: behind)
         let f = drag.f
         defer { f.model.close() }
         // Readium names the page now; the script is still a little behind it.

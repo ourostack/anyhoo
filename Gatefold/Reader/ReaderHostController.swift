@@ -5522,17 +5522,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// True once the page's own script sees itself at the screen's place, `left` points from the chapter's start; false if
-    /// it doesn't within half a second.
-    private func pageSeesItself(at left: Double) async -> Bool {
+    /// it doesn't within `limit`.
+    private func pageSeesItself(at left: Double, within limit: Duration = .milliseconds(500)) async -> Bool {
         guard let web = Self.webViewOnScreen(in: navigator.view) else { return false }
         let x = navigator.settings.readingProgression == .rtl ? -left : left
         return await pageCalls.ask("page sees itself on screen", web, ReaderJS.scrollComesBack,
-                                   arguments: ["x": x, "ms": 500], within: .milliseconds(1500)) { $0 as? Bool } ?? false
+                                   arguments: ["x": x, "ms": limit / .milliseconds(1)], within: limit + .seconds(1)) { $0 as? Bool } ?? false
     }
 
-    func seesItselfOnScreen() async -> Bool {
+    func seesItselfOnScreen(within limit: Duration) async -> Bool {
         guard let screen = screenNow() else { return false }
-        return await pageSeesItself(at: screen.scrollLeft)
+        return await pageSeesItself(at: screen.scrollLeft, within: limit)
     }
 
     /// His page's words (`publish`) read a page away from the one the scroll view shows are read again once the page's
