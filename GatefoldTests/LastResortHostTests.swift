@@ -926,3 +926,64 @@ extension Trait where Self == NoPageCount {
     /// See `NoPageCount`.
     static var noPageCount: Self { Self() }
 }
+
+@MainActor @Suite(.serialized, .oneHostAtATime) struct EarlyProbeTests {
+    enum Early: CaseIterable { case later, atOnce, moved }
+
+    /// Probe: a web view taken as it is made and left alone (`atOnce`), the same moved into the window and out of it as
+    /// the warm-up did (`moved`), and one taken 2.5 s old (`later`). Prints, for each, how its first chapter came.
+    @Test(.timeLimit(.minutes(20)), .noPageCount, arguments: Early.allCases) func probeTakenEarly(_ how: Early) async throws {
+        let opening = WebWarmup.bookIsOpening
+        defer { WebWarmup.bookIsOpening = opening }
+        for n in 1...5 {
+            WebWarmup.forgetForTest()
+            NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+            WebWarmup.bookIsOpening = true
+            @MainActor final class Seen { var web: WKWebView?; var made = ContinuousClock.now, asked = ContinuousClock.now; var watch: Task<Void, Never>? }
+            let seen = Seen()
+            do {
+                let rig = try await LastResortHostTests.rig("taken-early-\(how)-\(n)", beforeReader: {
+                    seen.made = .now
+                    seen.web = EPUBNavigatorViewController.prewarmWebView() as? WKWebView
+                    if how == .later { try? await Task.sleep(for: .milliseconds(2500)) }
+                    seen.asked = .now
+                }, beforeLoad: { host in
+                    let first = host.navigator
+                    seen.watch = Task { @MainActor in
+                        var taken = false, committed = false, loaded = false, trips = 0, inside = ContinuousClock.now
+                        let end = ContinuousClock.now + .seconds(100)
+                        while !Task.isCancelled, ContinuousClock.now < end {
+                            let now = ContinuousClock.now
+                            if !taken, seen.web?.superview != nil {
+                                taken = true
+                                print("EARLY \(how) \(n): in the page \(now - seen.made) after it was made, still on the warm page \(seen.web?.isLoading ?? false)")
+                            } else if how == .moved, taken, trips == 0, let web = seen.web {
+                                trips = 1
+                                inside = now
+                                web.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+                                UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.insertSubview(web, at: 0)
+                            } else if trips == 1, now - inside > .milliseconds(500) {
+                                trips = 2
+                                seen.web?.removeFromSuperview()
+                            }
+                            let load = first.spreadLoads.first { $0.webView === seen.web }
+                            if !committed, load?.committed == true { committed = true; print("EARLY \(how) \(n): committed \(now - seen.asked) after the open") }
+                            if !loaded, load?.isLoaded == true { loaded = true; print("EARLY \(how) \(n): loaded \(now - seen.asked) after the open") }
+                            if host.navigator !== first { print("EARLY \(how) \(n): swapped for a fresh page \(now - seen.asked) after the open; committed \(committed), loaded \(loaded)"); return }
+                            if loaded { return }
+                            try? await Task.sleep(for: .milliseconds(20))
+                        }
+                        print("EARLY \(how) \(n): the watch ended \(ContinuousClock.now - seen.asked) after the open; committed \(committed), loaded \(loaded)")
+                    }
+                })
+                print("EARLY \(how) \(n): the rig was ready; says it didn't load \(rig.host.loadMessageUpForTest)")
+                rig.model.close()
+                rig.window.isHidden = true
+            } catch {
+                print("EARLY \(how) \(n): never ready: \(error)")
+            }
+            seen.watch?.cancel()
+            await seen.watch?.value
+        }
+    }
+}
