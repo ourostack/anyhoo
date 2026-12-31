@@ -225,7 +225,8 @@ final class RelaidPage: ReaderPage {
         // Past the time in which a report is the reflow's own.
         try await Task.sleep(for: .milliseconds(1300))
         if dragsAsThePageAnswers { page.onRead = { page.isBetweenPages = true } } else { page.isBetweenPages = true }
-        try #require(await model.captureAnchor() != nil, "setup: his words were read")
+        let read = await model.captureAnchor()
+        try #require(read != nil, "setup: his words were read")
         page.onRead = nil
         page.isBetweenPages = false
         try #require(model.landingChecks < 3, "setup: a report still has his words looked for")

@@ -1336,7 +1336,8 @@ import WebKit
             await model.lookAgainInNewColumns()
         }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(await host.liveVisibleRange()?.text?.contains("page 6") == true, "the page moved under his thumb")
+        let underHisThumb = await host.liveVisibleRange()?.text
+        #expect(underHisThumb?.contains("page 6") == true, "the page moved under his thumb")
         host.fingerLiftsForTest()
         let back = await Self.waitFor(20) { await host.liveVisibleRange()?.text?.contains("page 3") == true }
         #expect(back, "his page is back once he lifts")
