@@ -3854,13 +3854,14 @@ final class ReaderModel {
     /// words of a page still in one column, 963 characters before his, as his place. And #759's :297 (job
     /// 142033627884): a report the layout brought while the columns were late started a look of the landing guard's,
     /// still moving the page when the cover lifted. Columns that landed late are looked in once, by
-    /// `lookAgainInNewColumns`.
-    func finishRestore(visible: VisibleRange?, lateColumns: @MainActor () async -> Bool?) async -> Bool {
+    /// `lookAgainInNewColumns`. `leftToHim`: words not known to be on the screen with his hand on the page; that look, late
+    /// columns or not, waits until he lets go.
+    func finishRestore(visible: VisibleRange?, leftToHim: ReadingAnchor? = nil, lateColumns: @MainActor () async -> Bool?) async -> Bool {
         guard let late = await lateColumns() else { return false }
         if !late { wordsSeenInThisLayout(visible) }
         keeper.restoreDidComplete()
         reflowDidFinish(visible: visible)
-        if late { await lookAgainInNewColumns() }
+        if let leftToHim { lookAgainOnceHeLetsGo(of: leftToHim) } else if late { await lookAgainInNewColumns() }
         return true
     }
 

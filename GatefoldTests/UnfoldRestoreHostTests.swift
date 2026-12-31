@@ -352,6 +352,38 @@ import WebKit
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck)")
     }
 
+    /// His words can be in the chapter twice. A page that shows his isn't moved to the others.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aFoldOntoWordsTheChapterHoldsTwiceStaysOnHis() async throws {
+        let rig = try await LastResortHostTests.rig("fold-words-twice")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+        try await Self.openOnASpread(rig)
+
+        var placedAt: CGFloat?, twice = 0
+        host.beforeOnePageLookForTest = {
+            guard placedAt == nil, let scroll = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView,
+                  let json = try? String(decoding: JSONEncoder().encode([words]), as: UTF8.self) else { return }
+            // At the chapter's start and out of the flow, so nothing else in it moves.
+            _ = await host.navigator.evaluateJavaScript("""
+            (() => { const p = document.createElement('p'); p.textContent = \(json)[0];
+              p.style.cssText = 'position: absolute; top: 0; left: 0; width: 200px;'; document.body.prepend(p); return true; })()
+            """)
+            twice = await host.progressions(of: words)?.count ?? 0
+            placedAt = scroll.contentOffset.x
+        }
+        defer { host.beforeOnePageLookForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.fold(rig, to: Self.onePage)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the fold's restore placed the page within 90 s")
+        try #require(twice == 2, "setup: his words are in the chapter twice, found \(twice)")
+        let was = try #require(placedAt)
+        let now = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView.contentOffset.x)
+        #expect(abs(now - was) < 1, "the page stayed at \(was): \(now)")
+        #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck)")
+    }
+
     /// The same in Scroll, where a page off is a screen up the chapter.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aFoldInScrollThatLeavesTheScreenAPageUpBringsHisWordsBack() async throws {
         let rig = try await LastResortHostTests.rig("fold-scroll-off", inScroll: true)
@@ -386,7 +418,7 @@ import WebKit
         // The page's script hears the scroll view late: read once it has had time to.
         try await Task.sleep(for: .seconds(1))
         let shown = await host.liveVisibleRange()
-        #expect(shown?.contains(anchor) == true, "his words are on the screen once the fold is placed")
+        #expect(shown?.verdict(for: anchor) == .visible, "his words are on the screen once the fold is placed")
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck)")
     }
 
@@ -446,6 +478,8 @@ import WebKit
         #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "under his finger the check says \(model.anchorCheck)")
         try await Task.sleep(for: .seconds(1))
         #expect(host.lateLookMovesForTest == moves, "the page was moved under his finger")
+        let stillOff = try await Self.screenHolds(words, host)
+        #expect(!stillOff, "the page moved under his finger")
 
         host.fingerRestsForTest = false
         let back = await Self.waitFor(20) { model.anchorCheck.hasPrefix("anchor-visible") }
