@@ -1641,9 +1641,37 @@ private final class HeldJumpPage: ReaderPage {
         await jump.value
     }
 
+    /// He swiped, asked for the jump mid-change, and it is refused before the swiped page's words are read: the page before
+    /// the swipe never comes back over it.
+    @Test(.timeLimit(.minutes(1))) func aRefusedJumpAskedMidChangeLeavesThePageHeSwipedTo() async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        model.setPreferences { $0.pageTurn = .slide }
+        await model.captureAnchor()
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation)
+        let swiped = old.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.05; $0.position = nil })
+        beginReflow(model)
+        model.noteInteraction()
+        model.noteDrag()
+        let (jump, _) = try await jump(model, page)
+        page.holdWords = true
+        page.currentLocation = swiped
+        await model.locationDidChange(swiped)
+        try #require(startRestore(model) == nil, "setup: the restore gives way")
+        let looks = page.lookedForWords.count
+        page.refuse()
+        await jump.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!page.lookedForWords.dropFirst(looks).contains(words), "the page before his swipe was looked for")
+        page.answerWords()
+        try await until { savedPlace(app)?.locations.progression == swiped.locations.progression }
+        #expect(savedPlace(app)?.locations.progression == swiped.locations.progression, "the page he swiped to wasn't saved")
+    }
+
     /// No chapter is in view as the veil lets go of a jump the restore gave way to. Once his own is, his words are looked for,
-    /// with no report or layout change needed; not when the jump's comes instead.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [nil, "/blank"] as [String?])
+    /// with no report or layout change needed; not while the jump's is there instead.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [nil, "/blank", "the jump's"] as [String?])
     func hisWordsAreLookedForOnceHisChapterIsBackInView(hisComesBack: Bool, inViewMeanwhile: String?) async throws {
         let held = HeldBeats()
         let (model, page, _) = try await open(jumpBeat: { while held.on { try? await Task.sleep(for: .milliseconds(5)) }; await Task.yield() })
@@ -1656,12 +1684,12 @@ private final class HeldJumpPage: ReaderPage {
         try await until { page.out == 1 }
         beginReflow(model)
         try #require(startRestore(model) == nil, "setup: the restore gives way to the jump")
-        page.chapterInView = inViewMeanwhile
+        page.chapterInView = inViewMeanwhile == "the jump's" ? target.href.string : inViewMeanwhile
         let looks = page.lookedForWords.count
         held.on = false
         try await until { model.jumpsPastTheVeil == before + 1 }
         try await Task.sleep(for: .milliseconds(300))
-        try #require(model.jumpsPastTheVeil == before + 1 && !page.lookedForWords.dropFirst(looks).contains(words), "setup: the veil let go with no chapter in view")
+        try #require(model.jumpsPastTheVeil == before + 1 && !page.lookedForWords.dropFirst(looks).contains(words), "setup: the veil let go without his chapter in view")
         page.chapterInView = hisComesBack ? old.href.string : target.href.string
         if hisComesBack {
             try await until { page.lookedForWords.dropFirst(looks).contains(words) }
@@ -1669,6 +1697,11 @@ private final class HeldJumpPage: ReaderPage {
             try await Task.sleep(for: .milliseconds(400))
         }
         #expect(page.lookedForWords.dropFirst(looks).contains(words) == hisComesBack)
+        if !hisComesBack {
+            page.chapterInView = old.href.string
+            try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+            #expect(page.lookedForWords.dropFirst(looks).contains(words), "the jump's chapter went, and his words weren't looked for")
+        }
         page.refuse()
         await jump.value
     }

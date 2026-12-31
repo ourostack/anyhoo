@@ -6164,7 +6164,7 @@ final class ReaderModel {
     /// next report to the jump; now it is the layout's, and never his place. A restore that gave way to the jump is made
     /// up for, if the page is still in the file he asked from.
     private func hisJumpEnds(_ count: Int) {
-        guard let jump = hisJump, jump.count == count, !jump.isBack else { return }
+        guard var jump = hisJump, jump.count == count, !jump.isBack else { return }
         hisJump = nil
         if count == hisSteps, !isClosed {
             moveOfAJumpNeverLanded = moves
@@ -6174,6 +6174,8 @@ final class ReaderModel {
                 takeSwipedPage(by: words, text, jump)
             } else if let swipe = swipeReportedInJump, swipe.jump == count {
                 swipeReportedInJump = nil
+                // The words kept are the page's before it: never looked for now.
+                jump.restoreGaveWay = false
                 // He is still on the page he swiped to: its report is taken in now, words and all, as it was before the jump.
                 Task { [weak self] in
                     guard let self, self.hisSteps == count, !self.isClosed,
@@ -6276,28 +6278,23 @@ final class ReaderModel {
         hisWordsStand(after: jump)
     }
 
-    /// No other layout change may come to put his words back after one that gave way to a jump now past its veil. With neither
-    /// his chapter nor the jump's in view, it is judged once one is.
+    /// No other layout change may come to put his words back after one that gave way to a jump now past its veil. Without his
+    /// own chapter in view, it is judged once that is, unless the jump comes back first.
     private func judgeAJumpARestoreGaveWayTo() {
         guard isReflowable, let jump = hisNewestJump, jump.restoreGaveWay, jump.outlivedItsVeil, !jump.hangs, !jump.isBack else { return }
-        if isAChapterInView(of: jump) { return judgeAJumpPastItsVeil() }
-        guard jumpAwaitingAChapter != jump.count else { return }
+        judgeAJumpPastItsVeil()
+        guard hisNewestJump?.hangs == false, jumpAwaitingAChapter != jump.count else { return }
         jumpAwaitingAChapter = jump.count
         Task { [weak self] in
             while let self, !self.isClosed, self.keeper.reflowing == nil,
                   self.hisNewestJump.map({ $0.count == jump.count && !$0.isBack && !$0.hangs }) == true {
-                if self.isAChapterInView(of: jump) { self.judgeAJumpPastItsVeil(); break }
+                self.judgeAJumpPastItsVeil()
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if self?.jumpAwaitingAChapter == jump.count { self?.jumpAwaitingAChapter = nil }
         }
     }
-    /// The chapter `jump` was asked from, or the one it goes to, is in view.
-    private func isAChapterInView(of jump: HisJump) -> Bool {
-        guard let path = page?.chapterInView else { return false }
-        return [jump.from, jump.toward].contains { $0.map { ScreenPageGeometry.document(path, isChapter: $0) } == true }
-    }
-    /// The jump `judgeAJumpARestoreGaveWayTo` waits for a chapter to judge by.
+    /// The jump `judgeAJumpARestoreGaveWayTo` waits to judge.
     @ObservationIgnored private var jumpAwaitingAChapter: Int?
 
     /// The other chapter a jump once taken to hang goes to is in view, though the jump isn't back: the words of the page he
