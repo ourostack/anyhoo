@@ -19,6 +19,8 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
+    /// A scroll still coasting stops where it is.
+    func stopCoasting()
     /// As `isUnderHisHand`, but not for a finger that only rests on the page.
     var isMovingUnderHisHand: Bool { get }
     /// A page is about to be named: a slide's drag that has sprung back by now is told to the model first.
@@ -159,6 +161,7 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
+    func stopCoasting() {}
     var isMovingUnderHisHand: Bool { false }
     func judgeADragAtRest() {}
     var leafUp: LeafUp? { nil }

@@ -794,6 +794,15 @@ final class LibraryStore {
         schedulePush(bookID, after: .milliseconds(400))
     }
 
+    /// The place on this device alone: its date stands, and no other device hears of it.
+    func keepPlaceHere(bookID: String, locatorJSON: String?, totalProgression: Double, picked: PickedOnSpread?) {
+        update(bookID, place: true, beneath: true) {
+            $0.locatorJSON = locatorJSON
+            $0.totalProgression = totalProgression
+            $0.picked = picked
+        }
+    }
+
     /// He picked a place on the spread his place begins (`PickedOnSpread`), or, with nil, moved on from it. Any other place
     /// kept later drops it.
     func keepPicked(_ picked: PickedOnSpread?, bookID: String) {
