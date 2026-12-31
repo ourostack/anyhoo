@@ -4666,6 +4666,8 @@ final class ReaderModel {
         var drags: Int, touches: Int
         /// His only if it is in a chapter before the one he had.
         var onlyIfBack = false
+        /// Saved already, as last seen: a chapter that grows then brings other words to it, and the place he had stands.
+        var isSaved = false
     }
 
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
@@ -4685,7 +4687,7 @@ final class ReaderModel {
             let isSwipedBackTo = before.end == .turned && before.mark.reported.map { from in
                 (wholePageOnScreen() ?? page?.currentLocation).map { isEarlierChapter($0, than: from) } == true
             } == true
-            if abs(before.length - length) < 1 || isSwipedBackTo {
+            if abs(before.length - length) < 1 || (isSwipedBackTo && !before.isSaved) {
                 before.length = length
                 (before.drags, before.touches) = (drags, touchesMade)
                 before.taken = taken ?? before.taken
@@ -4711,13 +4713,13 @@ final class ReaderModel {
         pageHisHandLeft = left
         let mark = left.mark
         Task { [weak self] in
-            var lookedAt = Date()
+            var lookedAt = Date(), wasAway = false
             // The screen can't be read until a chapter just loaded has its length.
             for look in 0..<50 {
                 if look > 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == left.drags,
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
-                let wasAway = Date().timeIntervalSince(lookedAt) > self.awayTime
+                wasAway = wasAway || Date().timeIntervalSince(lookedAt) > self.awayTime
                 lookedAt = Date()
                 guard let now = self.wholePageOnScreen(), let screen = self.page?.screenNow() else { continue }
                 // Written as he left, and never again with the date he came back.
@@ -4730,6 +4732,7 @@ final class ReaderModel {
                 // Written in haste as he left the app and came back, it is still to be saved with its words and exact position.
                 let isTaken = (isBack ? self.keptPlace : left.taken).map { Self.samePage($0, now) } == true
                     && !(isBack && self.savedInHaste.map { Self.samePage($0, now) } == true)
+                self.pageHisHandLeft?.isSaved = isTaken
                 // A swipe back ends on the chapter's last page, however long the chapter has grown.
                 let isHis = !isTaken && (isBack || !left.onlyIfBack) && (abs(screen.scrollWidth - left.length) < 1
                     || (isBack && abs(screen.scrollLeft) + screen.viewportWidth >= screen.scrollWidth - 1))
