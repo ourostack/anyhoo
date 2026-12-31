@@ -546,6 +546,43 @@ import WebKit
         #expect(host.loadMessageUpForTest, "a blank page says nothing, with no Try again")
     }
 
+    /// A book opened while the launch's warm-up is still between its pieces takes the web view the warm-up made: the
+    /// warm-up leaves it in the book's page, and the first chapter shows in it (#1733).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aBookOpenedDuringTheWarmUpKeepsItsWebView() async throws {
+        WebWarmup.forgetForTest()
+        // Readium lets go of any web view it keeps, so the warm-up makes a new one.
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
+        let opening = WebWarmup.bookIsOpening
+        WebWarmup.bookIsOpening = false
+        final class Seen { weak var web: UIView?; weak var page: UIView?; var first: EPUBNavigatorViewController? }
+        let seen = Seen()
+        WebWarmup.beforeTheWindowForTest = {
+            seen.web = WebWarmup.view
+            let end = ContinuousClock.now + .seconds(60)
+            while EPUBNavigatorViewController.hasWarmWebView || seen.web?.superview == nil, ContinuousClock.now < end {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            seen.page = seen.web?.superview
+        }
+        defer {
+            WebWarmup.beforeTheWindowForTest = nil
+            WebWarmup.bookIsOpening = opening
+        }
+        let warmUp = Task { await WebWarmup.start() }
+        let rig = try await Self.rig("opened-during-the-warm-up") { seen.first = $0.navigator }
+        defer { rig.model.close(); rig.window.isHidden = true }
+        await warmUp.value
+        await WebWarmup.tripOutForTest?.value
+        let web = try #require(seen.web, "the book's page still holds the warm-up's web view")
+        let page = try #require(seen.page, "premise: the book took the warm-up's web view before its trip into the window")
+        #expect(web.superview === page, "the warm-up took the web view out of the book's page")
+        #expect(rig.host.navigator === seen.first, "the first page was replaced by a fresh one")
+        let load = try #require(rig.host.navigator.spreadLoads.first { $0.webView === web }, "the web view has the chapter's load")
+        #expect(load.committed == true, "the first chapter never came into the web view")
+        #expect(!rig.host.loadMessageUpForTest, "the page says it didn't load")
+    }
+
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
     /// Contents jump to another chapter goes by a reload: that chapter's words show, and he is never stuck in the one.
     @Test(.timeLimit(.minutes(4)), .noPageCount) func fromTheLastResortsPageAJumpToAnotherChapterShowsIt() async throws {
