@@ -4049,10 +4049,6 @@ final class ReaderModel {
     @ObservationIgnored private var turnUnkept: (place: Locator, move: Int)?
     /// The latest report of the claimed move that was dropped for the claim.
     @ObservationIgnored private var contestingReport: Locator?
-    /// He swiped in Slide back into this chapter and its last page is still to be named (`isOnTheWayToTheLastPage`).
-    @ObservationIgnored private var lastPageToCome: (chapter: AnyURL, move: Int, report: Int)?
-    /// How many looks (50 ms each) that page is given to be named or to show on the screen: 10 s, for a chapter slow to load.
-    private static let lastPageGraceLooks = 200
     /// Set when a reflow ends (or an owed place is kept) and cleared by a move of his, or a report his
     /// touch brought: while
     /// it's up, a location report is the layout (a rotation, an unfold, a late report from the new
@@ -4650,98 +4646,6 @@ final class ReaderModel {
         }
     }
 
-    /// Whether `place` is the last page of its chapter by the screen; nil when the screen can't say.
-    private func isLastPageOfItsChapter(_ place: Locator) -> Bool? {
-        guard let at = place.locations.progression, let screen = page?.screenNow(), screen.down == nil, screen.scrollWidth > 0,
-              ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return nil }
-        return at * screen.scrollWidth + screen.viewportWidth >= screen.scrollWidth - 1
-    }
-
-    /// The last page his swipe back into a chapter ends on, while it is still to be named.
-    private var lastPageStillToCome: (chapter: AnyURL, move: Int, report: Int)? {
-        lastPageToCome.flatMap { $0.move == moves ? $0 : nil }
-    }
-
-    /// A swipe in Slide back into the chapter before always ends on that chapter's last page, but Readium first names one slow
-    /// to load at its start, and the layout can name others before the last. Kept as his, the start was his place for good, as
-    /// the last page's own report then came with no move of his left to keep (gatefold#128).
-    private func isOnTheWayToTheLastPage(_ named: Locator) -> Bool {
-        guard pageTurn == .slide, pageReady, !isWarming, !landing, keeper.reflowing == nil, let at = named.locations.progression else { return false }
-        let shown = placeAsShown(naming: named), waiting = lastPageStillToCome?.chapter == named.href
-        // The wait has spent the swipe that began it: any page but the start can be one a drag since has brought.
-        let swipedOn = dragsSinceLocation > 0 && at > 0
-        // As the iPad's turn settles the layout names pages, and the screen can be behind: the page is kept once it has settled.
-        if waiting, isJustAfterAReflow { return !swipedOn }
-        func isShown(_ page: (Locator) -> Bool) -> Bool {
-            shown.map { ContentsIndex.sameResource($0.href.string, named.href.string) && page($0) } == true
-        }
-        // The last page is named, and the screen is a moment behind it.
-        if waiting, at > 0, !swipedOn, isShown({ $0.locations.progression == 0 }) { return true }
-        guard isLastPageOfItsChapter(named) != true else { return false }
-        // The screen is there already: its page is kept, whatever Readium names.
-        if isShown({ isLastPageOfItsChapter($0) == true }) { return false }
-        if waiting { return !swipedOn }
-        // No jump of his, on its way or back unreported, can be what took him there.
-        guard at == 0, touchedSinceLocation, dragsSinceLocation > 0, goingBack == nil, strayJump == nil, strayBack == nil,
-              moves == movesAtLastReport || moves == recordedMoves,
-              let before = lastPageStillToCome?.chapter ?? lastReported?.href else { return false }
-        func chapter(_ href: String) -> Int? {
-            publication.readingOrder.firstIndex { ContentsIndex.sameResource($0.url().string, href) }
-        }
-        guard let was = chapter(before.string), let new = chapter(named.href.string) else { return false }
-        return new == was - 1
-    }
-
-    /// Until that page is named, he is on it all the same: leaving keeps it, a turn of the iPad lays it out again, and his
-    /// swipe is spent as if it had been. A drag beyond it, made before the start was named, is for a page still to come.
-    private func waitForTheLastPage(of named: Locator, report: Int) {
-        guard lastPageStillToCome?.chapter != named.href else { return }
-        let lastPage = shownLocator(named, at: Self.justBeforeAChaptersEnd)
-        lastPageToCome = (named.href, moves, report)
-        swipeUnkept = (lastPage, moves, report)
-        location = lastPage
-        lastReported = lastPage
-        hasMoved = true
-        layoutOnly = false
-        recordedMoves = moves
-        movesAtLastReport = moves
-        let dragsBeyond = dragsSinceLocation - 1
-        touchesSinceLocation = dragsBeyond > 0 ? max(1, touchesSinceLocation - 1) : 0
-        dragsSinceLocation = dragsBeyond
-        swipesReported += 1
-        wordsRead(move: moves, swipes: swipesReported)
-        keeper.userSettled(on: ReadingAnchor(href: named.href.string, progression: Self.justBeforeAChaptersEnd, text: nil))
-        anchorLocator = lastPage
-        anchorReflow = reflowCount
-        Task { await keepTheLastPageOnceShown() }
-    }
-    /// On a chapter's last page however long the chapter is.
-    private static let justBeforeAChaptersEnd = 0.9999
-
-    /// Readium can leave that page unnamed: kept once the screen shows it for half a second, or, with no screen to read, once
-    /// Readium has named one page past the start for two, as the layout names others first. Should the wait run out, the page
-    /// shown is his.
-    private func keepTheLastPageOnceShown() async {
-        guard let waiting = lastPageToCome else { return }
-        var looks = 0, shownLooks = 0
-        var last: Locator?
-        while true {
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !isClosed, lastPageStillToCome?.report == waiting.report else { return }
-            guard keeper.reflowing == nil, !isJustAfterAReflow, page?.isLoadingChapter != true, page?.isUnderHisHand != true, let named = page?.currentLocation,
-                  named.href == waiting.chapter else { shownLooks = 0; continue }
-            let here = placeAsShown(naming: named) ?? named
-            looks += 1
-            let known = isLastPageOfItsChapter(here)
-            let isThere = known ?? ((here.locations.progression ?? 0) > 0 && last.map { Self.samePage($0, here) } == true)
-            shownLooks = isThere ? shownLooks + 1 : 0
-            last = here
-            guard shownLooks >= (known == nil ? 40 : 10) || looks >= Self.lastPageGraceLooks else { continue }
-            readerLog.notice("place: the last page of the chapter he swiped back into was never named; the page shown is kept (\(Self.placeTag(here), privacy: .public))")
-            return await locationDidChange(here, endsTheWait: true)
-        }
-    }
-
     /// In slide, that a page was named while his hand still had it, as a chapter loading beside it has Readium do, and the last
     /// such page taken as his. That report spends his swipe's touch, so the page his hand then leaves was the layout's, and was
     /// never saved (anyhoo#1677): `dragRested` counts it.
@@ -4755,12 +4659,16 @@ final class ReaderModel {
         let end: DragEnd, mark: DragMark, report: Int, restedAt: Date, length: Double
         var taken: Locator?
         var drags: Int, touches: Int
+        /// His only if it is in a chapter before the one he had.
+        var onlyIfBack = false
     }
 
     /// In slide, the page rests after a drag begun at `mark`. One he turned to is his, unless it was already taken as his. One
     /// that sprang back is saved only over a place taken on the way, between two pages. `length` is the chapter's as the page
     /// came to rest: one that grows before the screen can be read may have other words there, and the place he had stands.
-    func dragRested(_ end: DragEnd, since mark: DragMark, length: Double) {
+    /// A swipe back into the chapter before is watched whatever was named: Readium first names a slow one at its start, then takes
+    /// him to its end, with his touch spent on the start (gatefold#128). `grewMeanwhile`: that chapter was still being laid out.
+    func dragRested(_ end: DragEnd, since mark: DragMark, length: Double, grewMeanwhile: Bool = false) {
         let before = pageHisHandLeft, named = namedUnderHisHand
         pageHisHandLeft = nil
         namedUnderHisHand = nil
@@ -4773,7 +4681,13 @@ final class ReaderModel {
             }
             if swipeUnkept?.report == before.report { swipeUnkept = nil }
         }
-        guard let named, named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow, end == .turned || taken != nil else { return }
+        if end == .turned, moves == mark.move, reflowCount == mark.reflow, let from = mark.reported,
+           let now = wholePageOnScreen() ?? page?.currentLocation, isEarlierChapter(now, than: from) {
+            return keepPageHisHandLeft(PageHisHandLeft(end: end, mark: mark, report: locationReports, restedAt: Date(), length: length, taken: taken,
+                                                       drags: drags, touches: touchesMade, onlyIfBack: true))
+        }
+        guard !grewMeanwhile, let named, named.report > mark.report, named.move == mark.move, named.reflow == mark.reflow,
+              end == .turned || taken != nil else { return }
         keepPageHisHandLeft(PageHisHandLeft(end: end, mark: mark, report: named.report, restedAt: Date(), length: length, taken: taken,
                                             drags: drags, touches: touchesMade))
     }
@@ -4787,18 +4701,22 @@ final class ReaderModel {
                 if look > 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !self.isClosed, self.pageTurn == .slide, self.keeper.reflowing == nil, self.drags == left.drags,
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
-                guard let now = self.wholePageOnScreen() else { continue }
-                let isTaken = left.taken.map { Self.samePage($0, now) } == true
-                guard !isTaken, let screen = self.page?.screenNow(), abs(screen.scrollWidth - left.length) < 1 else {
-                    self.pageHisHandLeft = nil
-                    if self.swipeUnkept?.report == left.report { self.swipeUnkept = nil }
-                    return
-                }
+                guard let now = self.wholePageOnScreen(), let screen = self.page?.screenNow() else { continue }
+                let isBack = left.end == .turned && mark.reported.map { self.isEarlierChapter(now, than: $0) } == true
+                let isTaken = (isBack ? self.keptPlace : left.taken).map { Self.samePage($0, now) } == true
+                // A swipe back ends on the chapter's last page, however long the chapter has grown.
+                let isHis = !isTaken && (isBack || !left.onlyIfBack) && (abs(screen.scrollWidth - left.length) < 1
+                    || (isBack && abs(screen.scrollLeft) + screen.viewportWidth >= screen.scrollWidth - 1))
+                if !isHis, self.swipeUnkept?.report == left.report { self.swipeUnkept = nil }
                 // Readium takes a swipe back to the chapter's end, and there again for up to 4 s as more of it is laid out.
-                if left.end == .turned, Date().timeIntervalSince(left.restedAt) < 4.5, let from = mark.reported, self.isEarlierChapter(now, than: from) {
+                if isBack, Date().timeIntervalSince(left.restedAt) < 4.5 {
                     // Should he leave meanwhile.
-                    if (self.swipeUnkept?.report ?? 0) <= left.report { self.swipeUnkept = (now, mark.move, left.report) }
+                    if isHis, (self.swipeUnkept?.report ?? 0) <= left.report { self.swipeUnkept = (now, mark.move, left.report) }
                     continue
+                }
+                guard isHis else {
+                    self.pageHisHandLeft = nil
+                    return
                 }
                 self.pageHisHandLeft = nil
                 self.pagesHisHandLeft += 1
@@ -4840,13 +4758,12 @@ final class ReaderModel {
         return shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
     }
 
-    /// `endsTheWait`: the page is his as it is, whatever its chapter's last page is (`isOnTheWayToTheLastPage`).
     /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's. `leavesTouches`: all of them are.
     /// `atRest`: the page is read off the screen as it rests (`dragRested`), and Readium can still name it from midway through the drag.
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
-                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false, endsTheWait: Bool = false) async {
+                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false) async {
         let pagesHisHandLeft = self.pagesHisHandLeft
         let ownTouches = touchesSinceLocation - laterTouches(than: touchesBefore), ownDrags = dragsSinceLocation
         locationReports += 1
@@ -4924,18 +4841,6 @@ final class ReaderModel {
         if pageReady, !hisMove, !duringTurn, !leaving, !recordingOwed, !touchedSinceLocation, isOfAFileHisJumpLeftUnderAReflow(locator) {
             readerLog.notice("place: a reflow's report of a page his jump left (\(Self.placeTag(locator), privacy: .public)); not his move, nothing kept")
             return
-        }
-        if !hisMove, !duringTurn, !leaving, !placeOnly {
-            if !endsTheWait, !atRest, isOnTheWayToTheLastPage(locator) {
-                readerLog.notice("place: a page on the way to the last of the chapter he swiped back into (\(Self.placeTag(locator), privacy: .public)); not his, nothing kept")
-                return waitForTheLastPage(of: locator, report: report)
-            }
-            // His swipe's own report, whose touch the wait has spent.
-            if keeper.reflowing == nil, lastPageStillToCome?.chapter == locator.href, dragsSinceLocation == 0 {
-                touchesSinceLocation = max(1, touchesSinceLocation)
-                dragsSinceLocation = 1
-            }
-            if keeper.reflowing == nil { lastPageToCome = nil }
         }
         let reportedBefore = lastReported
         lastReported = locator
