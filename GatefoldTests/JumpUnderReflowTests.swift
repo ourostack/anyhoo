@@ -1690,16 +1690,23 @@ private final class HeldJumpPage: ReaderPage {
         let second = Task { _ = await model.go(toProgression: 0.3, rememberBack: true) }
         try await until { page.out == 1 }
         try #require(page.out == 1, "setup: the next jump is out")
-        if !wordsRead {
-            try #require(model.keeper.anchor?.href == opened, "setup: the words of the page he jumped to are still to be read")
-            page.answerWords()
-            await first.value
-        }
         let reads = page.wordReads
-        await model.locationDidChange(target)
+        let report = Task { await model.locationDidChange(target) }
         try await until { page.wordReads > reads }
+        if !wordsRead {
+            // The first jump's own read stays out until the layout is changing.
+            try #require(page.wordsHeld.count == 2, "setup: the report reads the page's words too")
+            page.answer(1)
+            page.holdWords = false
+        }
+        await report.value
         try await Task.sleep(for: .milliseconds(100))
+        if !wordsRead { try #require(model.keeper.anchor?.href == opened, "setup: the words of the page he jumped to aren't taken yet") }
         beginReflow(model)
+        if !wordsRead {
+            page.answerWords()
+            try await Task.sleep(for: .milliseconds(100))
+        }
         if restoreFirst { _ = startRestore(model) }
         page.refuse()
         await second.value
