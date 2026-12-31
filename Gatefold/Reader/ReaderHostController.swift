@@ -5412,6 +5412,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                                    arguments: ["x": x, "ms": 500], within: .milliseconds(1500)) { $0 as? Bool } ?? false
     }
 
+    func seesItselfOnScreen() async -> Bool {
+        guard let screen = screenNow() else { return false }
+        return await pageSeesItself(at: screen.scrollLeft)
+    }
+
     /// His page's words (`publish`) read a page away from the one the scroll view shows are read again once the page's
     /// script hears of its move: WebKit can tell it late, and as a fold met a landing jump the next page's words were kept
     /// as his place (anyhoo#1584). A script that never comes to the screen's place is not the one behind: a Cloud landing's

@@ -44,6 +44,9 @@ final class DriftingPage: ReaderPage {
     /// The screen as the web view's scroll view has it, when a test needs it read.
     var screen: ScreenNow?
     func screenNow() -> ScreenNow? { screen }
+    /// Whether the page's script has heard of its last move.
+    var hasCaughtUp = true
+    func seesItselfOnScreen() async -> Bool { hasCaughtUp }
 
     @discardableResult func go(to locator: Locator) async -> Bool { currentLocation = locator; return true }
     func go(to link: ReadiumShared.Link) async {}
@@ -1744,28 +1747,52 @@ final class DriftingPage: ReaderPage {
         #expect(kept.text.highlight == Self.restingWords, "the page his hand left was saved without its words")
     }
 
-    /// A slow web page still answers from between two pages as the page his hand left is saved. Its words are saved once it has
-    /// caught up (anyhoo#1677).
+    /// The page his hand left is saved while a slow web page still answers from between two pages, so without its words.
+    static func savedBeforeItsWords() async throws -> NamedMidway {
+        let drag = try await namedMidway(rests: 0.5)
+        drag.f.page.hasCaughtUp = false
+        drag.f.page.words = "words read between two pages"
+        drag.f.page.currentLocation = drag.at(0.5 - 642.0 / 9000)
+        drag.letsGo(.turned)
+        let kept = try await drag.saved(0.5)
+        try #require(kept != nil, "the page his hand left was never saved")
+        try #require(kept?.text.highlight == nil, "setup: words were saved with it at once")
+        return drag
+    }
+
+    /// Its words are saved once the web page has caught up, and never the words it reads on the way there (anyhoo#1677).
     @Test func thePageHisHandLeftGetsItsWordsOnceTheWebPageCatchesUp() async throws {
-        let drag = try await Self.namedMidway(rests: 0.5)
+        let drag = try await Self.savedBeforeItsWords()
         let f = drag.f
         defer { f.model.close() }
-        f.page.words = "words read between two pages"
-        f.page.currentLocation = drag.at(0.5 - 240.0 / 9000)
-        f.page.beforeAnchor = {
-            f.page.beforeAnchor = nil
-            f.page.words = Self.restingWords
-            f.page.currentLocation = drag.at(0.5)
-        }
-        drag.letsGo(.turned)
-        var kept = try await drag.saved(0.5)
-        try #require(kept != nil, "the page his hand left was never saved")
-        #expect(kept?.text.highlight == nil, "setup: its words were saved at once")
-        for _ in 0..<120 where kept?.text.highlight == nil {
+        // Readium names the page now; the script is still a little behind it.
+        f.page.currentLocation = drag.at(0.5)
+        try await Task.sleep(for: .milliseconds(700))
+        let behind = try await drag.saved(0.5)
+        #expect(behind?.text.highlight == nil, "the words of the page before were saved with the page his hand left")
+
+        f.page.words = Self.restingWords
+        f.page.hasCaughtUp = true
+        var kept = behind
+        for _ in 0..<120 where kept?.text.highlight != Self.restingWords {
             try await Task.sleep(for: .milliseconds(25))
             kept = try await drag.saved(0.5)
         }
         #expect(kept?.text.highlight == Self.restingWords, "the page his hand left never got its words")
+    }
+
+    /// The chapter grew before the web page caught up: the words on screen may not be his, and aren't taken as his.
+    @Test func thePageHisHandLeftTakesNoWordsOnceItsChapterGrows() async throws {
+        let drag = try await Self.savedBeforeItsWords()
+        let f = drag.f
+        defer { f.model.close() }
+        let anchor = f.model.keeper.anchor
+        f.page.screen = ScreenNow(path: "/" + drag.chapter.href.string, scrollLeft: 4500, scrollWidth: 18000, viewportWidth: 900)
+        f.page.words = "words the longer chapter brought"
+        f.page.currentLocation = drag.at(0.25)
+        f.page.hasCaughtUp = true
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(f.model.keeper.anchor == anchor, "the longer chapter's words were taken as his")
     }
 
     enum OthersWords: String, CaseIterable { case readAsHeTouchesAgain, readOnThePageBefore }

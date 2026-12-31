@@ -4804,27 +4804,32 @@ final class ReaderModel {
                 readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
                 await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true,
                                              readOnCounted: isBack && self.swipesReported > mark.swipes)
-                return await self.saveTheWords(of: now, left)
+                return await self.saveTheWords(of: now, left, length: screen.scrollWidth)
             }
         }
     }
 
     /// The page his hand left (`now`) was saved without its words: a slow web page still answered from where it was a moment
-    /// before, between two pages. It is asked again until it has caught up, unless he moves on, and the words are saved with the page.
-    private func saveTheWords(of now: Locator, _ left: PageHisHandLeft) async {
+    /// before, between two pages. Once it sees itself on the page, its words are read and saved with it, unless he moves on.
+    /// Until then half-right words would pass (`withItsWords`): the page before's. Nor are they read once the chapter is laid
+    /// out at another `length`: the words on screen may be others by then, and his are the ones to put back.
+    private func saveTheWords(of now: Locator, _ left: PageHisHandLeft, length: Double) async {
         let write = placeWrites, savedAt = Date()
         func isStillOwed() -> Bool {
             !isClosed && keeper.reflowing == nil && drags == left.drags && moves == left.mark.move && reflowCount == left.mark.reflow
                 && placeWrites == write && Date().timeIntervalSince(savedAt) < awayTime
+                && page?.screenNow().map { abs($0.scrollWidth - length) < 1 } != false
                 && keptPlace.map { Self.samePage($0, now) && $0.text.highlight == nil } == true
         }
         for _ in 0..<20 {
             guard isStillOwed() else { return }
-            if withItsWords(now) == nil { await captureAnchor(ifStill: isStillOwed) }
-            if let page = withItsWords(now), let json = try? page.jsonString() {
-                let exact = await mapper?.position(for: BookLocation(page), at: Date())
-                guard isStillOwed() else { return }
-                return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
+            if await page?.seesItselfOnScreen() == true, isStillOwed() {
+                await captureAnchor(ifStill: isStillOwed)
+                if let page = withItsWords(now), let json = try? page.jsonString() {
+                    let exact = await mapper?.position(for: BookLocation(page), at: Date())
+                    guard isStillOwed() else { return }
+                    return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
+                }
             }
             try? await Task.sleep(for: .milliseconds(250))
         }

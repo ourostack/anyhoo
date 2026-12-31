@@ -49,6 +49,9 @@ protocol ReaderPage: AnyObject {
     /// file's path and where the screen sits in it. Nil while nothing can be read so (no web view in view, a load or a
     /// reflow under way, a right-to-left book).
     func screenNow() -> ScreenNow?
+    /// Whether the page's own script sees itself where the screen shows it, given half a second to: WebKit can tell it of a
+    /// move late, and the words it reads until then can be the page before's.
+    func seesItselfOnScreen() async -> Bool
     /// `screenNow` once the web view's scroll view has its document's length, waited for within a limit: a handed-on or
     /// reused web view's scroll view can keep the size of the page it held before (gatefold#1097). Nil as `screenNow` is.
     func screenWhenSized(within limit: Duration?) async -> ScreenNow?
@@ -181,6 +184,7 @@ extension ReaderPage {
     func screenNow() -> ScreenNow? { nil }
     func screenWhenSized(within limit: Duration?) async -> ScreenNow? { screenNow() }
     func screenAsItIs() -> ScreenNow? { screenNow() }
+    func seesItselfOnScreen() async -> Bool { true }
     func bringScreen(to place: Locator, from: Double?) async -> Bool { true }
     func bringScreen(to place: Locator) async -> Bool { await bringScreen(to: place, from: nil) }
     func checkReadiumAtOpenLift() async {}
