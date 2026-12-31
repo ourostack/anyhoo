@@ -1449,7 +1449,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// with the scroll view never moved, at 0 of 13940 pt (PR run 47817842620, gatefold#1140). It waits for the
     /// agreement again instead (`screenWhenSized`, on KVO, nothing polled), and says false if the screen still can't be
     /// read.
-    func bringScreen(to place: Locator) async -> Bool {
+    /// A move of his while it waited owns the page: the scroll view is left where that move has it (anyhoo#1608).
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
+        let steps = weakModel?.hisSteps
         // Put on a spread by the page's own width only (gatefold#1079).
         await screenTakesThePagesWidth()
         #if DEBUG
@@ -1462,18 +1464,29 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("screen: bringScreen read no screen once the scroll view took the page's width, nor within \(Self.landingScreenWait, privacy: .public); it never came")
             return false
         }
-        guard ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        guard weakModel?.hisSteps == steps, ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
         // His words' spread is the one that holds them, on its left page or its right (`ScreenPageGeometry.holds`).
         let shows: @MainActor () -> Bool = { [weak self] in
             guard let self, let now = self.screenNow() else { return false }
+            if let down = now.down { return down.shows(progression) }
             return ScreenPageGeometry.holds(progression: progression, scrollWidth: now.scrollWidth,
                                             scrollLeft: now.scrollLeft, viewportWidth: now.viewportWidth)
         }
         if shows() { return true }
-        let width = scroll.bounds.width, content = scroll.contentSize.width
-        guard width > 0, content > width else { return false }
-        let x = fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
-                                                                  viewportWidth: Double(width)), in: scroll)
+        let offset: CGPoint
+        if let down = screen.down {
+            // His finger on the page, or its glide after it, has the page. So does a scroll of his that has ended:
+            // Readium tells of it, and it counts as his move, only 0.3 s later.
+            guard !scroll.isTracking, !scroll.isDecelerating, from.map({ abs($0 - down.top) <= 1 }) ?? true else { return false }
+            let y = down.top(for: progression)
+            offset = CGPoint(x: scroll.contentOffset.x, y: y > 0 ? y : -scroll.adjustedContentInset.top)
+        } else {
+            let width = scroll.bounds.width, content = scroll.contentSize.width
+            guard width > 0, content > width else { return false }
+            offset = CGPoint(x: fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
+                                                                                  viewportWidth: Double(width)), in: scroll),
+                             y: scroll.contentOffset.y)
+        }
         var picture: UIView?
         let seen = !pageCovered && settlePicture == nil
         if seen, holdSettlePicture() { picture = settlePicture }
@@ -1486,7 +1499,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             try? await Task.sleep(for: Self.landingScreenWait)
             once.resume(shows())
         }
-        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+        scroll.setContentOffset(offset, animated: false)
         if shows() { once.resume(true) }
         let came = await withCheckedContinuation { once.wait($0) } ?? false
         watch.invalidate()
