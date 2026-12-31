@@ -1568,6 +1568,8 @@ final class DriftingPage: ReaderPage {
         var down = false
         private var drag: (mark: ReaderModel.DragMark, judge: ReaderHostController.DragJudge, rest: ReaderHostController.PageStand)?
         private var draggedTo = 0.0
+        /// A finger counts as one drag, however far it goes (`TouchNoticer`).
+        private var isDragNoted = false
 
         init(_ pageTurn: PageTurnStyle = .slide, placed: Bool = true) async throws {
             f = try await LayoutReportTests.open()
@@ -1600,10 +1602,12 @@ final class DriftingPage: ReaderPage {
             judge.look(at: stand(progression), hand: .resting, drags: f.model.drags)
             drag = (f.model.markBeforeADrag(), judge, stand(progression))
             f.model.noteInteraction()
+            isDragNoted = false
             f.page.underHisHand = true
         }
         func move(to progression: Double) {
-            f.model.noteDrag()
+            if !isDragNoted { f.model.noteDrag() }
+            isDragNoted = true
             f.page.isMovingUnderHisHand = true
             draggedTo = progression
             drag?.judge.look(at: stand(progression), hand: .moving, drags: f.model.drags)

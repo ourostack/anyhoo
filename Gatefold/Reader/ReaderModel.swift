@@ -4966,7 +4966,10 @@ final class ReaderModel {
         guard let screen = page?.screenNow(), screen.down == nil, screen.viewportWidth > 0, screen.scrollWidth > 0,
               let shown = placeAsShown(on: screen, naming: nil) else { return nil }
         let left = (abs(screen.scrollLeft + points) / screen.viewportWidth).rounded() * screen.viewportWidth
-        return shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
+        let whole = shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
+        // Readium works out a page's place in the book its own way. Back knows its page by that number.
+        guard let named = page?.currentLocation, Self.samePage(named, whole), let total = named.locations.totalProgression else { return whole }
+        return whole.copy(locations: { $0.totalProgression = total })
     }
 
     /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's. `leavesTouches`: all of them are.
@@ -5830,7 +5833,7 @@ final class ReaderModel {
         guard let named else { return }
         let place: Locator
         if let screen, screen.down != nil {
-            place = placeAsShown(on: screen, naming: named) ?? named
+            place = whereHeScrolledTo(on: screen, naming: named)
         } else {
             place = wholePageOnScreen() ?? page?.currentLocation ?? named
             if !owesASwipeFromBefore, !Self.pageMoved(lastReported, place) || lastReported.map({ Self.samePage($0, place) }) == true {
@@ -5838,6 +5841,11 @@ final class ReaderModel {
             }
         }
         Task { [weak self] in await self?.locationDidChange(place) }
+    }
+    /// Readium can have moved on from the place it last reported, which is within a screen of where he stopped.
+    private func whereHeScrolledTo(on screen: ScreenNow, naming named: Locator) -> Locator {
+        let latest = page?.currentLocation ?? named
+        return placeAsShown(on: screen, naming: latest) ?? latest
     }
     /// A page of his is still to be saved, so the last one named isn't known to be his place.
     private var owesASwipeFromBefore: Bool { moveUnkept != nil || pageHisHandLeft != nil || swipeBeingSaved != nil || dragsSinceLocation > 1 }
@@ -5916,7 +5924,7 @@ final class ReaderModel {
         guard let named = namedMidDrag, isHeldPageDragged else { return nil }
         let screen = page?.screenNow()
         guard screen.map(isWhereTheScrollBegan) != true else { return nil }
-        let place = screen.flatMap { $0.down == nil ? nil : placeAsShown(on: $0, naming: named) } ?? wholePageOnScreen() ?? named
+        let place = screen.flatMap { $0.down == nil ? nil : whereHeScrolledTo(on: $0, naming: named) } ?? wholePageOnScreen() ?? named
         guard Self.pageMoved(lastReported, place), lastReported.map({ Self.samePage($0, place) }) != true else { return nil }
         return place
     }

@@ -1124,9 +1124,9 @@ import Testing
         f.model.close()
     }
 
-    /// His finger is on the page as Readium names the reloaded file's start: his place is the whole page nearest the
-    /// screen, neither that start nor the point between two pages (gatefold#152).
-    @Test func aStaleFileStartUnderHisFingerKeepsThePageHeIsOn() async throws {
+    /// His finger drags the page as Readium names the reloaded file's start: once he lets go, his place is the page he is
+    /// on, the one he set off from or the next, neither that start nor the point between two pages (gatefold#152).
+    @Test(arguments: [false, true]) func aStaleFileStartUnderHisFingerKeepsThePageHeIsOn(turns: Bool) async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
         f.model.setPreferences { $0.pageTurn = .slide }
         await f.model.load()
@@ -1146,17 +1146,27 @@ import Testing
         let his = try #require(saved(f), "his swipe wasn't kept")
 
         f.page.isUnderHisHand = true
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.isMovingUnderHisHand = true
         f.page.screen?.scrollLeft += 0.4 * ScriptedPage.viewport
         f.page.anchorReadsAt = at(0.91)
+        f.page.anchorText = "stand-in words between two pages"
         f.page.currentLocation = at(0)
-        f.model.noteInteraction()
         await f.model.locationDidChange(at(0))
-        await waitWhile { saved(f) == his }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(saved(f) == his, "a page under his finger was saved")
+
+        let page = ScriptedPage.viewport / ScriptedPage.chapterWidth
+        f.page.screen = f.page.screenShowing(at(turns ? 0.9 + page : 0.9))
+        f.page.isMovingUnderHisHand = false
+        f.page.isUnderHisHand = false
+        if turns { await waitWhile { saved(f) == his } } else { try await Task.sleep(for: .milliseconds(1500)) }
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) })
-        let page = ScriptedPage.viewport / (f.page.screen?.scrollWidth ?? 1)
-        let off = abs((kept.locations.progression ?? 0) - 0.9)
-        #expect(off <= page, "kept at \(kept.locations.progression ?? -1), more than a page from the one under his finger")
-        #expect(kept.text.highlight == nil, "words read between two pages were kept as his page's")
+        let off = abs((kept.locations.progression ?? 0) - (turns ? 0.9 + page : 0.9))
+        #expect(off < 0.001, "kept at \(kept.locations.progression ?? -1), not the page he is on")
+        #expect(kept.text.highlight != "stand-in words between two pages", "words read between two pages were kept as his page's")
+        if !turns { #expect(saved(f) == his, "a drag that turned nothing changed his place") }
         f.model.close()
     }
 
@@ -1254,11 +1264,20 @@ import Testing
         f.page.screen?.scrollLeft += 0.7 * ScriptedPage.viewport
         f.page.anchorReadsAt = between
         f.page.anchorText = "stand-in words between two pages"
-        f.page.isUnderHisHand = true
         f.page.currentLocation = settled
         let before = saved(f)
+        // The swipe that brought him here, and the finger now on the page.
         f.model.noteInteraction()
+        f.model.noteDrag()
+        f.model.noteInteraction()
+        f.page.isUnderHisHand = true
+        f.page.isMovingUnderHisHand = true
         await f.model.locationDidChange(settled)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(saved(f) == before, "a page under his finger was saved")
+        f.page.screen = f.page.screenShowing(settled)
+        f.page.isMovingUnderHisHand = false
+        f.page.isUnderHisHand = false
         await waitWhile { saved(f) == before }
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
         #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1), between two pages")
@@ -1295,7 +1314,7 @@ import Testing
     }
 
     /// In Scroll, too, Readium can name a file's start once it has reloaded it, while the screen is well down the chapter:
-    /// a touch, or a scroll with his finger still down, keeps the place on screen (gatefold#152), and Back goes there.
+    /// a touch, or a scroll once he lets go, keeps the place on screen (gatefold#152), and Back goes there.
     @Test(arguments: [false, true]) func aStaleFileStartInScrollIsNeverKeptOverTheScreen(underHisHand: Bool) async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
         defer { f.model.close() }
@@ -1310,17 +1329,30 @@ import Testing
         f.page.anchorReadsAt = shown
         f.page.anchorText = "stand-in words halfway down the chapter"
         f.page.namesAnchorWords = true
-        f.page.isUnderHisHand = underHisHand
         f.page.currentLocation = start
         let before = saved(f)
-        f.model.noteInteraction()
+        if underHisHand {
+            f.page.screen?.down?.top = 8_000
+            f.page.isUnderHisHand = true
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            f.page.isMovingUnderHisHand = true
+            f.page.screen?.down?.top = 10_000
+        } else {
+            f.model.noteInteraction()
+        }
         await f.model.locationDidChange(start)
+        if underHisHand {
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(saved(f) == before, "a place under his finger was saved")
+            f.page.isMovingUnderHisHand = false
+            f.page.isUnderHisHand = false
+        }
         await waitWhile { saved(f) == before }
         let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
         #expect(kept.locations.progression == 0.5, "the place kept is \(kept.locations.progression ?? -1) in the file, not the screen's")
         if !underHisHand { #expect(kept.text.highlight == "stand-in words halfway down the chapter", "the place kept has no words") }
 
-        f.page.isUnderHisHand = false
         await f.model.follow(f.publication.readingOrder[14])
         let back = try #require(f.model.backLocator, "the jump has no way back")
         #expect(back.href.string == opened.href.string)
