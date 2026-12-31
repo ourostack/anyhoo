@@ -563,23 +563,31 @@ import WebKit
     /// warm-up never moves it out of the book's page, where its first chapter never came (#1733). It goes by the
     /// warm-up's own pieces: a chapter slow to load gets a fresh page, which takes the web view out of the page too.
     ///
-    /// So its first chapter comes in that web view, as soon as in one whose own page was up before the book took it. Both
-    /// are timed from the web view being made, since its page process starts then, the best of two each. An open that got
-    /// a fresh page first, as on a busy machine, isn't counted.
-    @Test(.timeLimit(.minutes(10)), .noPageCount) func aBookOpenedDuringTheWarmUpKeepsItsWebView() async throws {
+    /// So a book that took the web view within 0.4 s of its being made shows its first page, in that web view, as soon as
+    /// one that took it once its own page was up. Both are timed from the web view being made to the cover lifting: its
+    /// page process starts then, and no first page can come before it has.
+    @Test(.timeLimit(.minutes(15)), .noPageCount) func aBookOpenedDuringTheWarmUpKeepsItsWebView() async throws {
         let opening = WebWarmup.bookIsOpening, observe = OwnLaunchWork.observe
+        let piece = "web warm-up: web view", standIn = OwnLaunchWork.standIn[piece]
         defer {
             WebWarmup.beforeTheWindowForTest = nil
             WebWarmup.bookIsOpening = opening
             OwnLaunchWork.observe = observe
+            OwnLaunchWork.standIn[piece] = standIn
         }
         @MainActor final class Seen {
             var web: UIView?, made = ContinuousClock.now
             var inAPage = false, pieces: [String] = [], warmUp: Task<Void, Never>?
-            var loadedAt: Duration?, watch: Task<Void, Never>?
+            var takenAt: Duration?, shownAt: Duration?, watch: Task<Void, Never>?
         }
-        var best: [Taken: Duration] = [:]
-        for (taken, n) in Taken.allCases.flatMap({ taken in (1...2).map { (taken, $0) } }) {
+        /// When each open showed its first page in the web view it took; nil for one that never did.
+        var shown: [Taken: [Duration?]] = [.duringTheWarmUp: [], .onceUp: []]
+        var tooLate: [Duration] = []
+        // Early again, up to 6 times, for one a busy machine opened later than that.
+        var left: [Taken] = [.duringTheWarmUp, .duringTheWarmUp, .onceUp, .onceUp], n = 0
+        while let taken = left.first {
+            left.removeFirst()
+            n += 1
             // Set first: none of an earlier warm-up's pieces may make or move the web view meanwhile.
             WebWarmup.bookIsOpening = true
             WebWarmup.forgetForTest()
@@ -588,6 +596,7 @@ import WebKit
             try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
             let seen = Seen()
             let (ready, isReady) = AsyncStream.makeStream(of: Void.self)
+            OwnLaunchWork.standIn[piece] = { seen.made = .now }
             WebWarmup.beforeTheWindowForTest = {
                 seen.web = WebWarmup.view
                 isReady.finish()
@@ -606,7 +615,6 @@ import WebKit
             }
             defer { seen.watch?.cancel() }
             let rig = try await Self.rig("web-view-taken-\(taken)-\(n)", beforeReader: {
-                seen.made = .now
                 switch taken {
                 case .duringTheWarmUp:
                     seen.warmUp = Task {
@@ -616,15 +624,20 @@ import WebKit
                         isReady.finish()
                     }
                 case .onceUp:
+                    seen.made = .now
                     seen.web = EPUBNavigatorViewController.prewarmWebView { isReady.finish() }
                 }
                 for await _ in ready {}
             }, beforeLoad: { host in
                 let first = host.navigator
+                if !EPUBNavigatorViewController.hasWarmWebView { seen.takenAt = .now - seen.made }
                 seen.watch = Task {
-                    while !Task.isCancelled, seen.loadedAt == nil, host.navigator === first {
-                        if let web = seen.web, first.spreadLoads.contains(where: { $0.webView === web && $0.isLoaded }) {
-                            seen.loadedAt = .now - seen.made
+                    // Until its cover lifts, over that web view's chapter; a fresh page in its place ends it too.
+                    while !Task.isCancelled, seen.shownAt == nil, host.navigator === first {
+                        if seen.takenAt == nil, !EPUBNavigatorViewController.hasWarmWebView { seen.takenAt = .now - seen.made }
+                        if host.weakModel?.pageReady == true, let web = seen.web,
+                           first.spreadLoads.contains(where: { $0.webView === web && $0.isLoaded }) {
+                            seen.shownAt = .now - seen.made
                         }
                         try? await Task.sleep(for: .milliseconds(10))
                     }
@@ -636,16 +649,30 @@ import WebKit
             await seen.warmUp?.value
             await WebWarmup.tripOutForTest?.value
             OwnLaunchWork.observe = observe
-            print("WARMTAKEN \(taken) \(n): loaded \(seen.loadedAt.map { "\($0) after it was made" } ?? "never in the web view it took"); then \(seen.pieces)")
+            print("WARMTAKEN \(taken) \(n): taken \(seen.takenAt.map { "\($0)" } ?? "never") after it was made, its page shown \(seen.shownAt.map { "\($0) after it was made" } ?? "never in the web view it took"); then \(seen.pieces)")
+            let takenAt = try #require(seen.takenAt, "premise: the book took the web view that was kept")
             if taken == .duringTheWarmUp {
                 try #require(seen.inAPage, "premise: a book held the warm-up's web view in its page before the trip into the window")
                 #expect(!seen.pieces.contains { $0 == "web warm-up: window" || $0 == "web warm-up: out of the window" }, "the warm-up moved a web view a book had taken: \(seen.pieces)")
+                guard takenAt <= .milliseconds(400) else {
+                    tooLate.append(takenAt)
+                    try #require(tooLate.count <= 4, "premise: the machine opens a book within 0.4 s of the web view being made; it took \(tooLate)")
+                    left.insert(taken, at: 0)
+                    continue
+                }
             }
-            if let loaded = seen.loadedAt { best[taken] = min(best[taken] ?? loaded, loaded) }
+            shown[taken]?.append(seen.shownAt)
         }
-        let early = try #require(best[.duringTheWarmUp], "the first chapter never came in the web view the book took during the warm-up")
-        let later = try #require(best[.onceUp], "the first chapter never came in a web view that was up before the book took it")
-        #expect(early < later + .seconds(3), "taken during the warm-up, its first chapter came \(early) after the web view was made; taken once up, \(later)")
+        let early = try #require(shown[.duringTheWarmUp]), later = try #require(shown[.onceUp])
+        // A busy machine can hold any chapter until it gets a fresh page: the later ones too, then.
+        #expect(early.count { $0 == nil } <= later.count { $0 == nil }, "opened within 0.4 s, a first page never came in the web view the book took: \(early); opened later: \(later)")
+        let earlyTimes = early.compactMap(\.self), laterTimes = later.compactMap(\.self)
+        let soonest = try #require(earlyTimes.min(), "no book opened early showed its first page in the web view it took")
+        let laterSoonest = try #require(laterTimes.min(), "no book opened later showed its first page in the web view it took")
+        let slowest = try #require(earlyTimes.max()), laterSlowest = try #require(laterTimes.max())
+        // CI's own times for the same open differ by up to 1.6 s.
+        #expect(soonest < laterSoonest + .seconds(2), "opened within 0.4 s, first pages came \(early) after the web view was made; opened later, \(later)")
+        #expect(slowest < laterSlowest + .seconds(5), "opened within 0.4 s, one first page came far later than the others: \(early); opened later, \(later)")
     }
 
     enum StallAsItOpens: CaseIterable {
