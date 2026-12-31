@@ -521,7 +521,7 @@ struct RootView: View {
         // His book has gone, or isn't here and isn't on its way: no reader is coming to lift its picture (anyhoo#1741).
         .onChange(of: app.reopenHasNoBook, initial: true) { _, none in
             guard none else { return }
-            readerLog.notice("reopen: \(app.reopenBookID ?? "none", privacy: .public) isn't here to open; the shelf shows")
+            readerLog.notice("reopen: \(app.reopenBookID ?? "the book", privacy: .public) isn't here to open; the shelf shows")
             reopenPicture = nil
             reopenFound = nil
             app.giveUpReopening()
@@ -852,6 +852,7 @@ struct RootView: View {
             ready.activate()
             return true
         }
+        if book.id == app.reopenBookID { app.reopenIsOpening = true }
         WebWarmup.bookIsOpening = true
         // The books waiting open behind the shelf close now (`warmKeys` has none while a book opens), before the open's
         // warm-up: the first of them hands its web view on, its page process through its start-up and QuickLook, and the

@@ -75,16 +75,25 @@ final class AppModel {
     var reopenBookID: String?
 
     /// The book being reopened can't open: it has left the shelf, or its file isn't here and isn't on its way (a
-    /// download that failed or was stopped included). False until the shelf's index is decoded, which isn't waited for.
+    /// download that failed or was stopped included). False until the shelf's index is decoded, which isn't waited for,
+    /// and while his book is opening: its page or the open's failure lifts the picture then, even when the book became
+    /// its Cloud copy, under another id, meanwhile. True for good once given up, so every iPad window hears it.
     var reopenHasNoBook: Bool {
-        guard let id = reopenBookID, library.onDeviceCount != nil else { return false }
+        if reopenGivenUp { return true }
+        guard let id = reopenBookID, !reopenIsOpening, library.onDeviceCount != nil else { return false }
         guard let book = library.book(id) else { return true }
         return !book.isOnDevice && library.state(of: book) != .downloading
     }
 
+    private(set) var reopenGivenUp = false
+    /// The book being reopened is being parsed. Read only while `reopenBookID` is set, which the open's end clears.
+    var reopenIsOpening = false
+
     /// The shelf, not his page: the book being reopened isn't asked for any more, nor is a turn asked of its picture.
     /// A book asked for since stays asked for.
     func giveUpReopening() {
+        guard reopenBookID != nil else { return }
+        reopenGivenUp = true
         if openBookID == reopenBookID { openBookID = nil }
         reopenBookID = nil
         reopenQueuedTurn = nil

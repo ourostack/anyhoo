@@ -118,7 +118,8 @@ final class ReopenUITests: XCTestCase {
     /// to lift it and stayed over the shelf (anyhoo#1741). The shelf shows, and can be used.
     func testThePictureOfABookThatIsNotHereGivesWayToTheShelf() throws {
         let book = "gutenberg-pride-and-prejudice"
-        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", book]
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
+                                        "-GatefoldOpenBook", book, "-GatefoldGoTo", "0.31"]
         app.launch()
         XCTAssertFalse(waitForText(timeout: 90) { !$0.isEmpty }.isEmpty, "the page never came up")
         sleep(3)
