@@ -1124,14 +1124,24 @@ import Testing
         f.model.close()
     }
 
-    /// A swipe in Slide back into a chapter slow to load: Readium names its start, and the scroll view is still there, as
-    /// the page's script reads his words on its last page. Readium names that page a moment later, and it is his place, not
-    /// the start: the start was kept, and that second report was turned away (gatefold#128, build 148).
+    /// What the page's script says as a chapter slow to load is named at its start: that it is on its last page, still at
+    /// the start, a page short of an end still growing, or nothing.
+    enum FirstRead: CaseIterable { case end, start, shortOfTheEnd, nothing }
+
+    /// A swipe in Slide back into a chapter slow to load: Readium names its start, and its last page a moment later. That
+    /// page is his place, not the start: the start was kept, and the second report turned away (gatefold#128, build 148).
     /// `during`: the second report comes while the first is still reading his words.
-    @Test(arguments: [false, true]) func aSwipeBackIntoASlowChapterKeepsItsLastPage(during: Bool) async throws {
+    @Test(arguments: FirstRead.allCases, [false, true])
+    func aSwipeBackIntoASlowChapterKeepsItsLastPage(read: FirstRead, during: Bool) async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
         defer { f.model.close() }
-        let (start, end) = try await swipeBackIntoTheChapterBefore(f)
+        let at = try await swipeBackIntoTheChapterBefore(f), start = at(0), end = at(0.975)
+        switch read {
+        case .end: f.page.anchorReadsAt = end
+        case .start: f.page.anchorReadsAt = start
+        case .shortOfTheEnd: f.page.anchorReadsAt = at(0.95)
+        case .nothing: f.page.withholdAnchor = true
+        }
         if during { f.page.holdNextAnchor = true }
         let first = Task { await f.model.locationDidChange(start) }
         if during {
@@ -1139,42 +1149,105 @@ import Testing
             try #require(f.page.isHoldingAnchor, "the first report never read his words")
         } else {
             await first.value
+            if read == .end { #expect(place(f)?.locations.progression == 0.975, "leaving now would lose his page") }
         }
         f.page.currentLocation = end
-        if !during { f.page.screen = f.page.screenShowing(end) }
+        f.page.anchorReadsAt = end
+        f.page.withholdAnchor = false
+        // The scroll view can hear of the move after Readium names the page.
+        if read != .start { f.page.screen = f.page.screenShowing(end) }
         let second = Task { await f.model.locationDidChange(end) }
-        if during { f.page.releaseAnchor() }
+        if during {
+            await waitWhile { place(f)?.locations.progression != 0.975 }
+            f.page.releaseAnchor()
+        }
         await first.value
         await second.value
-        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
-        #expect(kept.href.string == end.href.string)
-        #expect(kept.locations.progression == end.locations.progression, "the place kept is \(kept.locations.progression ?? -1) in the chapter, not its last page")
-        #expect(kept.text.highlight == "stand-in words on the chapter's last page", "the place kept has no words")
+        #expect(place(f)?.href.string == end.href.string)
+        #expect(place(f)?.locations.progression == 0.975, "the place kept is \(place(f)?.locations.progression ?? -1) in the chapter, not its last page")
+        #expect(place(f)?.text.highlight == Self.lastPagesWords, "the place kept has no words")
         // The layout naming another page after that is no move of his.
         f.page.currentLocation = start
         f.page.screen = f.page.screenShowing(start)
         await f.model.locationDidChange(start)
-        let after = try #require(saved(f).flatMap { try? Locator(jsonString: $0) })
-        #expect(after.locations.progression == end.locations.progression, "the layout's report moved his place")
+        #expect(place(f)?.locations.progression == 0.975, "the layout's report moved his place")
     }
 
-    /// Only the page his words were read on is taken so: another page of the chapter, named with no move of his, is the layout's.
+    /// He swipes again before the chapter's last page is named: the page that swipe goes to is his, though it is named last.
+    @Test func aSecondSwipeInASlowChapterIsKept() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        let at = try await swipeBackIntoTheChapterBefore(f)
+        await f.model.locationDidChange(at(0))
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        for progression in [0.975, 0.95] {
+            f.page.anchorReadsAt = at(progression)
+            f.page.currentLocation = at(progression)
+            f.page.screen = f.page.screenShowing(at(progression))
+            await f.model.locationDidChange(at(progression))
+        }
+        #expect(place(f)?.locations.progression == 0.95, "his second swipe was lost: \(place(f)?.locations.progression ?? -1)")
+    }
+
+    /// He closes the book as the last page's words are read.
+    @Test func closingAsASlowChaptersLastPageIsNamedKeepsIt() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        let at = try await swipeBackIntoTheChapterBefore(f), end = at(0.975)
+        f.page.anchorReadsAt = at(0)
+        await f.model.locationDidChange(at(0))
+        f.page.anchorReadsAt = end
+        f.page.currentLocation = end
+        f.page.screen = f.page.screenShowing(end)
+        f.page.holdNextAnchor = true
+        let second = Task { await f.model.locationDidChange(end) }
+        await waitWhile { !f.page.isHoldingAnchor }
+        f.model.close()
+        f.page.releaseAnchor()
+        await second.value
+        await waitWhile { place(f)?.locations.progression != 0.975 }
+        #expect(place(f)?.locations.progression == 0.975, "closing lost his page: \(place(f)?.locations.progression ?? -1)")
+    }
+
+    /// Only the chapter's last page is taken so: a page in its middle, named with no move of his, is the layout's.
     @Test func aSlowChaptersOtherPagesAreNotTakenForHis() async throws {
         let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
         defer { f.model.close() }
-        let (start, _) = try await swipeBackIntoTheChapterBefore(f)
-        await f.model.locationDidChange(start)
+        let at = try await swipeBackIntoTheChapterBefore(f)
+        f.page.anchorReadsAt = at(0)
+        await f.model.locationDidChange(at(0))
         let before = saved(f)
-        let other = start.copy(locations: { $0.progression = 0.5 })
-        f.page.currentLocation = other
-        f.page.screen = f.page.screenShowing(other)
-        await f.model.locationDidChange(other)
+        f.page.currentLocation = at(0.5)
+        f.page.screen = f.page.screenShowing(at(0.5))
+        await f.model.locationDidChange(at(0.5))
         #expect(saved(f) == before, "a page the layout brought was kept as his")
     }
 
-    /// He jumps to a chapter, and swipes back in Slide to the one before: Readium and the scroll view are at its start, and
-    /// the page's script at its end.
-    private func swipeBackIntoTheChapterBefore(_ f: ReaderSyncTests.Fixture) async throws -> (start: Locator, end: Locator) {
+    /// A swipe within a chapter, with the page's script still on the page he left: that page named again is no move of his.
+    @Test(arguments: [false, true]) func thePageHeSwipedFromIsNotTakenForHis(readable: Bool) async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        let at = try await swipeBackIntoTheChapterBefore(f)
+        f.page.anchorReadsAt = at(0)
+        await f.model.locationDidChange(at(0))
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.currentLocation = at(0.025)
+        f.page.screen = f.page.screenShowing(at(0.025))
+        await f.model.locationDidChange(at(0.025))
+        try #require(place(f)?.locations.progression == 0.025, "setup: his swipe kept \(place(f)?.locations.progression ?? -1)")
+        f.page.currentLocation = at(0)
+        f.page.screen = readable ? f.page.screenShowing(at(0)) : nil
+        await f.model.locationDidChange(at(0))
+        #expect(place(f)?.locations.progression == 0.025, "the page he left was kept as his")
+    }
+
+    private static let lastPagesWords = "stand-in words on the chapter's last page"
+    private func place(_ f: ReaderSyncTests.Fixture) -> Locator? { saved(f).flatMap { try? Locator(jsonString: $0) } }
+
+    /// He jumps to a chapter and swipes back in Slide to the one before, which Readium and the scroll view have at its
+    /// start. Returns a place in that chapter by its progression.
+    private func swipeBackIntoTheChapterBefore(_ f: ReaderSyncTests.Fixture) async throws -> (Double) -> Locator {
         f.model.setPreferences { $0.pageTurn = .slide }
         await f.model.load()
         await f.model.locationDidChange(try #require(f.page.currentLocation))
@@ -1188,13 +1261,13 @@ import Testing
             chapter.copy(locations: { $0.fragments = []; $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
         }
         f.page.namesAnchorWords = true
-        f.page.anchorText = "stand-in words on the chapter's last page"
-        f.page.anchorReadsAt = at(0.95)
+        f.page.anchorText = Self.lastPagesWords
+        f.page.anchorReadsAt = at(0.975)
         f.page.currentLocation = at(0)
         f.page.screen = f.page.screenShowing(at(0))
         f.model.noteInteraction()
         f.model.noteDrag()
-        return (at(0), at(0.95))
+        return at
     }
 
     /// His finger is on the page as Readium names the reloaded file's start: his place is the whole page nearest the
