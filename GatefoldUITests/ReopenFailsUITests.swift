@@ -29,8 +29,10 @@ final class ReopenFailsUITests: XCTestCase {
         let picture = any["reader.reopenPicture"].firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 15), "his page's picture never showed")
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
+        let clockBack = clockOver == 0 ? clock("page-later", until: { $0 > 0 }, within: 4) : 0
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
+        XCTAssertEqual(clockBack, 0, "iOS's clock and battery came back over his page's picture")
         let trouble = any["library.trouble"].firstMatch
         XCTAssertTrue(trouble.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
         XCTAssertTrue(app.staticTexts["Couldn't open that book"].firstMatch.exists, "in words")
@@ -38,6 +40,7 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
         XCTAssertTrue(any["library.import"].firstMatch.isHittable, "the shelf can be used")
         XCTAssertGreaterThan(clock("shelf", until: { $0 > 0 }, within: 5), 0, "the clock is back over the shelf")
+        XCTAssertGreaterThan(clock("shelf-later", until: { $0 == 0 }, within: 2), 0, "the clock left the shelf again")
         // The shelf's own words would be ink there too, were it still laid out for a screen with no clock.
         let top = any["library.import"].firstMatch.frame.minY
         if UIDevice.current.userInterfaceIdiom == .pad {
