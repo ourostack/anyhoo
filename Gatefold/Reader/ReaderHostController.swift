@@ -4300,12 +4300,21 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return (notRead(), true)
     }
 
+    func lookOnceHeLetsGo(of anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> (visible: VisibleRange?, leftToHim: Bool) {
+        await lookOnOnePage(anchor, read: nil, current: stillWanted)
+    }
+
     /// One read of the page, only when it holds his words and is of the page the scroll view shows; nothing is moved.
     private func wordsReadOnScreen(_ anchor: ReadingAnchor, text: String) async -> VisibleRange? {
+        var down: (scroll: UIScrollView, at: CGFloat)?
         if !pagesRunAcross {
-            guard let web = Self.webViewOnScreen(in: navigator.view), await scrollsAgree(web, after: .scrollView) == true else { return nil }
+            guard let web = Self.webViewOnScreen(in: navigator.view) else { return nil }
+            down = (web.scrollView, web.scrollView.contentOffset.y)
+            guard await scrollsAgree(web, after: .scrollView) == true else { return nil }
         }
         guard let seen = await liveVisibleRange(), seen.text != nil, seen.contains(anchor) else { return nil }
+        // Moved while it was read, the screen is not the one the read is of.
+        if let down, abs(down.scroll.contentOffset.y - down.at) >= 1 { return nil }
         if pagesRunAcross, await screenHolds(text, at: seen.start).holds != true { return nil }
         return seen
     }

@@ -657,4 +657,97 @@ import WebKit
         try await Task.sleep(for: .seconds(1))
         #expect(Self.isInChapter(next, host), "he is still in the chapter he swiped to")
     }
+
+    /// Dragged out and back as he let go, the page is where the layout left it, with no page of his to stay on.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [PageTurnStyle.scroll, .slide])
+    func aDragThatEndsWhereItBeganBringsHisWordsBack(_ style: PageTurnStyle) async throws {
+        let rig = try await LastResortHostTests.rig("fold-dragged-back-\(style)", inScroll: style == .scroll)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        if style != .scroll {
+            model.setPreferences { $0.pageTurn = style }
+            let set = await Self.waitFor(30) { model.pageTurn == style && model.keeper.reflowing == nil }
+            try #require(set, "setup: the book turns with \(style)")
+        }
+        await model.go(to: rig.entry)
+        let there = await Self.waitFor(30) { host.screenNow()?.path.hasSuffix("909196632077550380_1342-h-9.htm.html") == true && !host.isLoadingChapter }
+        try #require(there, "Chapter XXXVII's file is on screen")
+        let chapter = try #require(host.navigator.currentLocation)
+        await model.go(to: chapter.copy(locations: { $0.progression = 0.5 }, text: { $0 = Locator.Text() }), rememberBack: false)
+        try await Task.sleep(for: .seconds(2))
+        let captured = await model.captureAnchor()
+        let anchor = try #require(captured, "his place has an anchor")
+        try await Self.openOnASpread(rig)
+
+        var off = false
+        host.beforeOnePageLookForTest = {
+            guard !off, let scroll = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView else { return }
+            if style == .scroll {
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y - 1.5 * scroll.bounds.height), animated: false)
+                off = true
+            } else { off = Self.scrollBackASpread(host) }
+            host.fingerRestsForTest = true
+        }
+        defer { host.beforeOnePageLookForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.fold(rig, to: Self.onePage)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done && off, "setup: the fold left the page off his words under his finger")
+        // Any report of the page the fold left is in by now.
+        try await Task.sleep(for: .seconds(1))
+        try #require(!model.anchorCheck.hasPrefix("anchor-visible"), "setup: the check doesn't find his words")
+        let before = await host.liveVisibleRange()
+        try #require(before?.text != nil && before?.contains(anchor) == false, "setup: his words are off the page")
+        model.noteInteraction()
+        model.noteDrag()
+        try await Task.sleep(for: .milliseconds(300))
+        host.fingerRestsForTest = false
+        let back = await Self.waitFor(20) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(back, "once he let go the check says \(model.anchorCheck)")
+        #expect(model.keeper.anchor == anchor, "his place is still his words")
+        let shown = await host.liveVisibleRange()
+        #expect(shown?.verdict(for: anchor) == .visible, "his words are on the screen once he let go")
+    }
+
+    /// Touched again before the look after his first touch has ended, the page waits for him again.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aSecondTouchDuringTheLookStillBringsHisWordsBack() async throws {
+        let rig = try await LastResortHostTests.rig("fold-touched-twice")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+        try await Self.openOnASpread(rig)
+
+        var off = false, again = false
+        var underHim: CGPoint?
+        host.beforeOnePageLookForTest = {
+            guard !off else { return }
+            off = Self.scrollBackASpread(host)
+            host.fingerRestsForTest = true
+        }
+        host.afterLateLookMoveForTest = { _ in
+            guard off, !again else { return }
+            again = Self.scrollBackASpread(host)
+            underHim = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView.contentOffset
+            host.fingerRestsForTest = true
+            model.noteInteraction()
+        }
+        defer { host.beforeOnePageLookForTest = nil; host.afterLateLookMoveForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.fold(rig, to: Self.onePage)
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done && off, "setup: the fold left the page off his words under his finger")
+        host.fingerRestsForTest = false
+        let touched = await Self.waitFor(20) { again }
+        try #require(touched, "setup: he touched the page again during the look")
+        try await Task.sleep(for: .seconds(1))
+        #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "under his finger the check says \(model.anchorCheck)")
+        let scroll = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView)
+        #expect(scroll.contentOffset == underHim, "the page stays still under his finger")
+
+        host.fingerRestsForTest = false
+        let back = await Self.waitFor(20) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(back, "once it lifted the check says \(model.anchorCheck)")
+        let holds = try await Self.screenHolds(words, host)
+        #expect(holds, "his words are on the screen once it lifted")
+    }
 }
