@@ -8343,6 +8343,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var countPausedForTest: Bool { countPausedForTurns }
     /// Tests: what launches behind the page still waits for rest after his tap, one at a time (`tappedWarmAt`).
     var tapHeldForTest: Bool { tappedWarmAt != nil }
+    /// Tests: a stalled load's fresh page waits for rest after his tap (`replaceStalled`).
+    var stalledPageWaitsForTest: Bool { restWaiters.contains { $0.kind == Self.stalledPageKind } }
     /// Tests: a turn is under way.
     var isTurningForTest: Bool { isTurning }
     /// Tests: the counters this host has made, each a web view with its own web content process.
@@ -9180,6 +9182,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("chapter load: load \(id, privacy: .public)'s wait had the main thread held more than \(StalledLoads<Int>.heldMs, privacy: .public) ms; it waits again, since only time main answered counts (gatefold#858)")
             if let next = due.next { waitOnStalled(id, for: next) }
         case .replace:
+            #if DEBUG
+            asStalledIsReplacedForTest?()
+            #endif
             replaceStalled(load, inView: inView)
             if let next = due.next { waitOnStalled(id, for: next) }
         case .message:
@@ -9222,6 +9227,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             markForTest("reader.stalledLoad", "replaced 1, gone")
         }
     }
+
+    private static let stalledPageKind = "stalled load's fresh page"
+    #if DEBUG
+    /// Tests: run just before a stalled load's fresh page is asked for.
+    var asStalledIsReplacedForTest: (() -> Void)?
+    #endif
 
     /// Load `id` stood still `StalledLoads.replaceAfter` past its answer: a fresh page for the same place is loaded in the
     /// standby slot, in new web views and so a new page process, and swapped in once it has loaded, if load `id` still
@@ -9290,6 +9301,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // In the zoom after his tap on a warm book, or beside another launch, it waits for rest here, not in
+            // `prepareStandby`, whose late page nothing would swap in: 3 s for the zoom and 4 s for a launch at most,
+            // before the message at 10 s. His place and all it asks below are read after the wait (gatefold#1733).
+            let waits = !EPUBNavigatorViewController.hasWarmWebView && self.launchMustWait
+            let launch = waits ? await self.untilRest(Self.stalledPageKind) : nil
             // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's start.
             // Until Readium first reports a place the book is still opening, and the load is its first chapter's, though
             // no page is in view yet: his place is where the book was opened (gatefold#1733).
@@ -9313,16 +9329,19 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             guard let target else {
                 readerLog.error("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: there is no place to load")
+                self.launchSettled(launch)
                 jumpEnded()
                 return
             }
-            guard !self.closed, self.navigator === watched, stillHis(),
+            let slotIsAnothers = jumpTarget == nil && (self.reloadJumping || self.neverPlacedReloading || self.tryingAgain)
+            guard !self.closed, self.navigator === watched, stillHis(), !slotIsAnothers,
                   !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true) else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: it loaded, or he moved on, first")
+                self.launchSettled(launch)
                 jumpEnded()
                 return
             }
-            self.makeStandby(at: target)
+            self.prepareStandby(at: target, rested: waits, launch: launch)
             guard self.standby?.locator == target else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page couldn't be made")
                 jumpEnded()
