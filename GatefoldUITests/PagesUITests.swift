@@ -57,7 +57,9 @@ final class PagesUITests: XCTestCase {
         continueAfterFailure = true
         let feel = OuroFeel(app)
         let shelf = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES",
-                     "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES"]
+                     "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
+                     // The first shelf's hello outlives a reset and leaves after some seconds, so a page's words would differ between runs.
+                     "-arrived-reader@example.com", "YES"]
         // From Files: a Cloud that can't be reached lists no books, and the shelf's line about it shows only over books.
         let books = ["-GatefoldArrive", "emma,dracula", "-GatefoldHoldNotes", "YES"]
         let states: [(page: String, arguments: [String], sign: String, words: String)] = [
