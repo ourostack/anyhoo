@@ -26,6 +26,9 @@ final class DriftingPage: ReaderPage {
     /// What the reader does with a drag that has come to rest as a page is about to be named.
     var judgesADrag: (() -> Void)?
     func judgeADragAtRest() { judgesADrag?() }
+    /// What the page does as his finger leaves with the app.
+    var onRest: (() -> Void)?
+    func comeToRestNow() { onRest?() }
     /// Runs before the page's own range is answered, as a slow page's would be.
     var beforeRange: (() async -> Void)?
     /// The page really on screen, when it isn't the one Readium names.
@@ -2068,9 +2071,9 @@ final class DriftingPage: ReaderPage {
         await f.model.locationDidChange(d.shows(0.6, swipedTo))
         _ = f.model.owedPlaceOnLeaving()
         d.letGo()
-        f.model.keepHeldPageInBackground()
+        f.page.onRest = { d.comesToRest(at: 0.6) }
+        f.model.hisHandLeavesWithTheApp()
         #expect(d.saved == 0.6, "the page he reached wasn't kept: \(d.saved ?? -1)")
-        d.comesToRest(at: 0.6)
         try await Task.sleep(for: .milliseconds(1500))
         #expect(d.saved == 0.6 && d.kept?.text.highlight == swipedTo, "his page was kept without its words")
     }
@@ -2277,8 +2280,8 @@ final class DriftingPage: ReaderPage {
     }
 
     /// The app goes to the background with the page on its way back to where his drag began.
-    @Test(arguments: [PageTurnStyle.slide, .scroll], [1, 2])
-    func aDragThatSpringsBackInTheBackgroundLeavesHisPlace(_ pageTurn: PageTurnStyle, trips: Int) async throws {
+    @Test(arguments: [PageTurnStyle.slide, .scroll])
+    func aDragThatSpringsBackInTheBackgroundLeavesHisPlace(_ pageTurn: PageTurnStyle) async throws {
         let d = try await DragPages(pageTurn), f = d.f
         defer { f.model.close() }
         let picked = PickedOnSpread(href: d.chapter.href.string, words: ReaderJS.normalize(Self.nextWords), progression: 0.5, locatorJSON: try d.chapter.jsonString() ?? "")
@@ -2287,43 +2290,21 @@ final class DriftingPage: ReaderPage {
         var told = 0
         f.app.library.onPlaceRecorded = { _ in told += 1 }
         d.rest(at: 0.5)
-        for trip in 1...trips {
-            let reached = trip == 1 ? 0.6 : 0.7
-            f.page.underHisHand = true
-            d.move(to: reached - 0.02)
-            await f.model.locationDidChange(d.shows(reached, "words on the way"))
-            d.letGo()
-            f.model.keepHeldPageInBackground()
-            try #require(d.saved == reached, "setup: the page he had reached wasn't kept")
+        d.move(to: 0.52)
+        await f.model.locationDidChange(d.shows(0.6, "words on the way"))
+        d.letGo()
+        f.page.onRest = {
+            d.shows(0.5, Self.nextWords)
+            d.comesToRest(at: 0.5)
         }
-        d.shows(0.5, Self.nextWords)
-        d.comesToRest(at: 0.5)
+        f.model.hisHandLeavesWithTheApp()
         try await Task.sleep(for: .milliseconds(1500))
         #expect(d.saved == 0.5 && d.kept?.text.highlight == Self.nextWords, "his place is \(d.saved ?? -1)")
+        #expect(!f.model.touchedSinceLocation, "his drag is still counted: the layout's next page would be his")
         let book = f.app.library.book(ReaderSyncTests.frankenstein.fastHash)
         #expect(book?.picked == picked, "what he picked is gone")
         #expect(book?.lastOpened == opened, "a drag that turned nothing would win over what he read elsewhere")
         #expect(told == 0, "a page he never turned to was sent on")
-    }
-
-    /// The same in a book he has no place in: it has none after.
-    @Test(arguments: [PageTurnStyle.slide, .scroll])
-    func aDragThatSpringsBackInTheBackgroundGivesABookNoPlace(_ pageTurn: PageTurnStyle) async throws {
-        let d = try await DragPages(pageTurn, placed: false), f = d.f
-        defer { f.model.close() }
-        d.chapter = try #require(f.page.currentLocation)
-        d.shows(0.4, Self.hisWords)
-        try #require(d.kept == nil, "setup: the book has a place already")
-        d.rest(at: 0.4)
-        d.move(to: 0.48)
-        await f.model.locationDidChange(d.shows(0.5, "words on the way"))
-        d.letGo()
-        f.model.keepHeldPageInBackground()
-        try #require(d.saved == 0.5, "setup: the page he had reached wasn't kept")
-        d.shows(0.4, Self.hisWords)
-        d.comesToRest(at: 0.4)
-        try await Task.sleep(for: .milliseconds(1500))
-        #expect(d.kept == nil, "a drag that turned nothing gave the book a place: \(d.saved ?? -1)")
     }
 
     /// The iPad turns with a swipe still sliding: the page it was going to is told from its last frames, in books read either way.

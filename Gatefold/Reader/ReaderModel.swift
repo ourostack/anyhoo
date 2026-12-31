@@ -3065,7 +3065,7 @@ final class ReaderModel {
     /// before the page goes, so a reflow that never settles (a slow device, a load stuck as in gatefold#94)
     /// can't drop the move he made under it (gatefold#96). Not a peek: a contents jump's target owed here is
     /// written at once, before it returns (gatefold#259).
-    /// `closing`: false as the app only goes inactive, with his finger perhaps still on the page (`keepHeldPageInBackground`).
+    /// `closing`: false as the app only goes inactive, with his finger perhaps still on the page (`hisHandLeavesWithTheApp`).
     func owedPlaceOnLeaving(closing: Bool = false) -> Locator? {
         guard !isClosed, !isWarming else { return nil }
         // A jump of his still on its way (its chapter loading, Readium's page not yet reported) is owed its
@@ -5666,7 +5666,6 @@ final class ReaderModel {
         handWatch = nil
         namedMidDrag = nil
         swipeEndsAsHeTurns = nil
-        putBackThePlaceBeforeTheBackground()
         namedUnderAFingerAtRest = false
         scrollStartAfterTheLayout = nil
         wordsBeforeTheTurn = nil
@@ -5813,30 +5812,23 @@ final class ReaderModel {
         if let place { swipeUnkept = (place, moves, locationReports) }
     }
 
-    /// The app is in the background, where iOS may end it, and his finger is off the page. The page he has reached is kept on
-    /// this device only until the hold ends: with no new date and nothing sent, reading on another device still wins over it.
-    func keepHeldPageInBackground() {
+    /// The app is in the background, where iOS may end it, and his finger is off the page: the page comes to rest now, and is his
+    /// place if it is another than he set off from. Its words follow, as any swipe's do.
+    func hisHandLeavesWithTheApp() {
         guard !isClosed, !isWarming, keeper.reflowing == nil, namedMidDrag != nil, handWatchMove == moves else { return }
-        // Left coasting, a scroll could end only once he is back, and be saved as newer than what he read elsewhere meanwhile.
-        if pageTurn == .scroll { page?.stopCoasting() }
-        guard let place = pageNamedMidDragNow() else { return }
-        putBackThePlaceBeforeTheBackground()
-        // A swipe from before this drag is his, and goes out as ever.
+        page?.comeToRestNow()
+        let place = pageNamedMidDragNow()
+        letGoOfThePageNamedMidDrag()
+        guard let place else {
+            // A slide's drag that sprang back is taken back by the reader (`dragsSprangBack`).
+            if pageTurn == .scroll { dragMovedNothing(named: nil) }
+            return
+        }
+        namedUnderHisHand = nil
+        countTheHeldDrag()
+        swipeUnkept = (place, moves, locationReports)
         keepSwipeNow()
-        guard let book = app.library.book(bookID), keptPlace.map({ Self.samePage($0, place) }) != true, let json = try? place.jsonString() else { return }
-        placeBeforeTheBackground = (book.locatorJSON, book.totalProgression, book.picked, json)
-        app.library.keepPlaceHere(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0, picked: nil)
-        readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: the page under his drag, on this device only, at \(Self.placeTag(place), privacy: .public)")
-    }
-
-    /// What was saved before `keepHeldPageInBackground` wrote over it, and what that wrote.
-    @ObservationIgnored private var placeBeforeTheBackground: (json: String?, total: Double, picked: PickedOnSpread?, wrote: String)?
-    /// The hold is over: what follows saves the page he stopped at, or nothing. Another place kept since stands.
-    private func putBackThePlaceBeforeTheBackground() {
-        guard let before = placeBeforeTheBackground else { return }
-        placeBeforeTheBackground = nil
-        guard before.wrote == app.library.book(bookID)?.locatorJSON else { return }
-        app.library.keepPlaceHere(bookID: bookID, locatorJSON: before.json, totalProgression: before.total, picked: before.picked)
+        Task { [weak self] in await self?.locationDidChange(place) }
     }
 
     /// In slide, the page rests again where it did at `mark`: the drags since moved nothing, so they and their touches are taken back.

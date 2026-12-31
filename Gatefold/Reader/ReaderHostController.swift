@@ -4765,7 +4765,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return false
     }
 
-    func stopCoasting() {
+    func comeToRestNow() {
+        if weakModel?.pageTurn == .slide {
+            _ = judgeTheDragAsHeTurns()
+            springBackWatch?.cancel()
+            springBackWatch = nil
+            watchedDrag = nil
+            return
+        }
         guard let scroll = Self.webViewOnScreen(in: navigator.view)?.scrollView, scroll.isDecelerating else { return }
         scroll.setContentOffset(scroll.contentOffset, animated: false)
     }
