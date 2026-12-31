@@ -140,15 +140,19 @@ extension ContentsIndex {
         }
         if says(entry.title, part) { return .part }
         if says(entry.title, chapter + #"|(prologue|epilogue|preface|foreword|introduction)\b"#) { return .chapter }
-        // A chapter can have parts, and never holds chapters or books: "Chapter 1" alone, or more with a number and a
-        // name each. Others can be pieces: "Chapter 3 Assessment", under "3. Cells", or "Chapter 1 Review" and "Chapter 2 Review".
+        // A chapter can have parts, and never holds chapters or books: "Chapter 1" alone, or nothing but ones
+        // with a number and a name each. Others can be pieces: "Cell Walls", "Chapter 3 Summary" and "Chapter 4 Preview", under
+        // "3. Cells", or "Chapter 1 Review" and "Chapter 2 Problems".
         let numbered = #"(?i)^\s*(chapter|book|letter|stave|canto)\s+(the\s+)?"# + count
         let numbers = children.compactMap { child in
             child.title.range(of: numbered, options: .regularExpression).map {
                 (number: child.title[$0].lowercased(), name: child.title[$0.upperBound...].lowercased().filter { $0.isLetter || $0.isNumber })
             }
         }
-        let areNamed = numbers.count > 1 && Set(numbers.map(\.number)).count == numbers.count && Set(numbers.map(\.name)).count == numbers.count
+        let pieces = #"(?i)\b((re|pre|over)views?|summar(y|ies)|recap|wrap[- ]?up|problems?|quiz(zes)?|tests?|exams?|assessments?|exercises?|questions?|answers?|solutions?|activit(y|ies)|objectives?|key (terms|points|ideas)|notes?|references)\b"#
+        let areNamed = numbers.count > 1 && numbers.count == children.count
+            && !children.contains { $0.title.range(of: pieces, options: .regularExpression) != nil }
+            && Set(numbers.map(\.number)).count == numbers.count && Set(numbers.map(\.name)).count == numbers.count
         if areNamed || numbers.contains(where: \.name.isEmpty) { return .part }
         // The one entry over all the others is the book ("1984").
         let peers = entries.indices.filter { $0 != index && entries[$0].level <= entry.level && !BookEnd.isBackMatter(entries[$0].title) }

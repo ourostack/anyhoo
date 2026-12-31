@@ -222,6 +222,9 @@ struct ChapterPagesTests {
                       ("3. Cells", ["Cell Walls", "The Nucleus", "Chapter Summary"], "4. Tissues"),
                       ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 3 Quiz"], "4. Tissues"),
                       ("3. Cells", ["Cell Walls", "Chapter 3 Assessment", "Chapter 3: Wrap-Up"], "4. Tissues"),
+                      ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 4 Preview"], "4. Tissues"),
+                      ("3. Cells", ["Cell Walls", "Chapter 3 at a Glance", "Chapter 4 Sneak Peek"], "4. Tissues"),
+                      ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Problems"], "5. Tissues"),
                       ("20. Cells", ["Cell Walls", "Chapter Twenty Assessment"], "21. Tissues"),
                       ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Review", "Chapter 3 Review"], "5. Tissues"), ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm")])
     func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
