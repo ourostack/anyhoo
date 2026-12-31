@@ -112,6 +112,7 @@ struct GatefoldApp: App {
             case .background:
                 // He left the app: a book still downloading lands Ready, never opened in his absence.
                 app.library.leftShelf()
+                app.activeReader?.hisHandLeavesWithTheApp()
                 // Finish sending the place even if the app is suspended mid-request.
                 // iOS ends the grace period if the network hangs; whichever comes first ends the task once.
                 let finish = BackgroundTaskEnd()
