@@ -571,7 +571,8 @@ import WebKit
     func aFirstChapterThatStandsStillAsTheBookOpensGetsItsFreshPage(_ how: StallAsItOpens) async throws {
         nonisolated(unsafe) let publication = try await HighlightTests.publication()
         let neverOpened = how == .opened || how == .tappedAtTheLookup
-        let start = try #require(await publication.locate(progression: neverOpened ? 0 : 0.5), "the book has a place there")
+        let located = await publication.locate(progression: neverOpened ? 0 : 0.5)
+        let start = try #require(located, "the book has a place there")
         let file = Self.file(start)
         BookOpener.unansweredLoadsForTest.withLock { $0 = 1 }
         BookOpener.unansweredChapterForTest.withLock { $0 = file }
