@@ -65,8 +65,16 @@ final class BookOpener {
     #if DEBUG
     /// Tests only: WebKit's requests for the chapter whose path ends so are never answered while this is set.
     nonisolated static let unansweredChapterForTest = OSAllocatedUnfairLock<String?>(initialState: nil)
+    /// Tests only: how many of that chapter's requests go unanswered, the rest served; nil is all of them.
+    nonisolated static let unansweredLoadsForTest = OSAllocatedUnfairLock<Int?>(initialState: nil)
     nonisolated fileprivate static func waitWhileUnanswered(_ path: String) async {
-        guard !appReading.get() else { return }
+        guard !appReading.get(), unansweredChapterForTest.withLock({ $0.map(path.hasSuffix) ?? false }) else { return }
+        let unanswered = unansweredLoadsForTest.withLock { left -> Bool in
+            guard let count = left else { return true }
+            left = max(0, count - 1)
+            return count > 0
+        }
+        guard unanswered else { return }
         while !Task.isCancelled, unansweredChapterForTest.withLock({ $0.map(path.hasSuffix) ?? false }) {
             try? await Task.sleep(for: .milliseconds(100))
         }

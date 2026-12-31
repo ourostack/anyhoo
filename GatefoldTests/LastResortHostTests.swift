@@ -25,11 +25,13 @@ import WebKit
 
     private static let chapterFile = "909196632077550380_1342-h-9.htm.html"
 
-    /// `reopening`: the library of an earlier rig of this name, for its book opened again. `beforeReader` is run just
-    /// before the reader is made, and `beforeLoad` once its host is, before its page loads.
-    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil,
+    /// `reopening`: the library of an earlier rig of this name, for its book opened again. `savedAt`: his kept place in
+    /// the book, which it opens at. `beforeReader` is run just before the reader is made, and `beforeLoad` once its host
+    /// is, before its page loads. `open` opens it.
+    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil, savedAt: Locator? = nil,
                     beforeReader: @MainActor () async -> Void = {},
-                    beforeLoad: (ReaderHostController) -> Void = { _ in }) async throws -> Rig {
+                    beforeLoad: (ReaderHostController) -> Void = { _ in },
+                    open: @escaping @MainActor (ReaderModel) async -> Void = { await $0.load() }) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -41,6 +43,10 @@ import WebKit
         let app = reopening ?? AppModel(sync: FakeSyncService(), libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
         if reopening == nil {
             await app.library.merge([CloudBook(fastHash: name, name: "pride-and-prejudice.epub", title: "Pride and Prejudice")])
+        }
+        if let savedAt {
+            let place = savedAt.locations.totalProgression ?? 0
+            app.library.recordPlace(bookID: name, locatorJSON: try savedAt.jsonString(), totalProgression: place, progression: place)
         }
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
@@ -55,7 +61,7 @@ import WebKit
         host.didMove(toParent: root)
         // Opened as the reader's view opens it (it reads the contents), its page shown (a jump is veiled only from a
         // shown page) and loaded (Readium answers scripts only then). 2 min on the clock is a hang guard.
-        Task { await model.load() }
+        Task { await open(model) }
         let deadline = ContinuousClock.now + .seconds(120)
         var ready = false
         while !ready, ContinuousClock.now < deadline {
@@ -560,7 +566,6 @@ import WebKit
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
         let opening = WebWarmup.bookIsOpening, observe = OwnLaunchWork.observe
-        WebWarmup.bookIsOpening = false
         @MainActor final class Seen { var inAPage = false; var pieces: [String] = []; var warmUp: Task<Void, Never>? }
         let seen = Seen()
         let (atTheWindow, reached) = AsyncStream.makeStream(of: Void.self)
@@ -586,6 +591,7 @@ import WebKit
         }
         let rig = try await Self.rig("opened-during-the-warm-up", beforeReader: {
             seen.warmUp = Task {
+                WebWarmup.bookIsOpening = false
                 await WebWarmup.start()
                 // Ended before it got there, the premise below says so.
                 reached.finish()
@@ -597,7 +603,90 @@ import WebKit
         await WebWarmup.tripOutForTest?.value
         try #require(seen.inAPage, "premise: a book held the warm-up's web view in its page before the trip into the window")
         #expect(!seen.pieces.contains { $0 == "web warm-up: window" || $0 == "web warm-up: out of the window" }, "the warm-up moved a web view a book had taken: \(seen.pieces)")
+    }
+
+    enum StallAsItOpens: CaseIterable {
+        case opened, reopened
+        /// Warm behind the shelf and tapped, its wait running out in the zoom.
+        case tappedWarm
+        /// Warm and never opened, tapped after its wait ran out, as the fresh page's place is looked up.
+        case tappedAtTheLookup
+        /// The same, its chapter answered before the zoom is over.
+        case answeredInTheZoom
+    }
+
+    /// The book's first chapter stands still as the book opens, before Readium has reported any place: its fresh page
+    /// loads where the book was opened and is swapped in. With no place to load it was never made, and he waited 78 s
+    /// for a page with nothing on it (gatefold#1733).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: StallAsItOpens.allCases)
+    func aFirstChapterThatStandsStillAsTheBookOpensGetsItsFreshPage(_ how: StallAsItOpens) async throws {
+        nonisolated(unsafe) let publication = try await HighlightTests.publication()
+        let neverOpened = how == .opened || how == .tappedAtTheLookup
+        let located = await publication.locate(progression: neverOpened ? 0 : 0.5)
+        let start = try #require(located, "the book has a place there")
+        let file = Self.file(start)
+        BookOpener.unansweredLoadsForTest.withLock { $0 = 1 }
+        BookOpener.unansweredChapterForTest.withLock { $0 = file }
+        defer {
+            BookOpener.unansweredChapterForTest.withLock { $0 = nil }
+            BookOpener.unansweredLoadsForTest.withLock { $0 = nil }
+        }
+        let inTheZoom = how != .opened && how != .reopened
+        final class Seen { var first: EPUBNavigatorViewController?; var waited = false, loaded = false; var made: Bool?; var launches = 0 }
+        let seen = Seen()
+        let rig = try await Self.rig("stalls-opening-\(how)", savedAt: neverOpened ? nil : start) { seen.first = $0.navigator } open: { model in
+            guard inTheZoom, let host = model.hostController else { return await model.load() }
+            @MainActor func until(_ limit: Duration, _ done: () -> Bool) async {
+                let end = ContinuousClock.now + limit
+                while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+            var launched = 0
+            // The zoom lasts until the reader appears below, however slow the machine is.
+            host.zoomBoundForTest = .seconds(120)
+            let tap = { [weak host, weak model] in
+                host?.asStalledIsReplacedForTest = nil
+                host?.asStalledPlaceIsFoundForTest = nil
+                launched = host?.launchesForTest.count ?? 0
+                model?.activate()
+            }
+            if how == .tappedAtTheLookup { host.asStalledPlaceIsFoundForTest = tap } else { host.asStalledIsReplacedForTest = tap }
+            model.warm()
+            await until(.seconds(90)) { host.stalledPageWaitsForTest }
+            seen.waited = host.stalledPageWaitsForTest
+            if how == .answeredInTheZoom {
+                BookOpener.unansweredChapterForTest.withLock { $0 = nil }
+                await until(.seconds(45)) { host.navigator.spreadLoads.contains { $0.isLoaded } }
+                seen.loaded = host.navigator.spreadLoads.contains { $0.isLoaded }
+            }
+            seen.launches = host.launchesForTest.count - launched
+            host.viewDidAppear(true)
+            if how == .answeredInTheZoom {
+                await until(.seconds(10)) { host.stalledPageMadeForTest != nil }
+                seen.made = host.stalledPageMadeForTest
+            }
+        }
+        defer { rig.model.close(); rig.window.isHidden = true }
+        try #require(BookOpener.unansweredLoadsForTest.withLock { $0 } == 0, "premise: the first chapter's first request was never answered")
+        if inTheZoom {
+            #expect(seen.waited, "the fresh page never waited for the zoom")
+            #expect(seen.launches == 0, "\(seen.launches) page processes launched in the zoom")
+        }
+        if how == .answeredInTheZoom {
+            try #require(seen.loaded, "premise: the answered chapter loaded before the zoom was over")
+            let settled = await Self.waitFor(15) { seen.made != nil }
+            try #require(settled, "the fresh page's wait ended once he was at rest")
+            #expect(seen.made == false, "a fresh page was made though his chapter had loaded")
+            #expect(rig.host.navigator === seen.first, "the page that loaded was swapped for another")
+        } else {
+            #expect(rig.host.navigator !== seen.first, "the page that stood still is the one he reads")
+        }
         #expect(!rig.host.loadMessageUpForTest, "the page says it didn't load")
+        let shown = try #require(rig.host.navigator.currentLocation, "the page has a place")
+        #expect(Self.file(shown) == file, "the book opened in \(Self.file(shown)), not \(file)")
+        if !neverOpened {
+            #expect(abs((shown.locations.totalProgression ?? -1) - 0.5) < 0.01,
+                    "the book opened at \(shown.locations.totalProgression ?? -1), not his 0.5")
+        }
     }
 
     /// On the last resort's page Readium's navigator may refuse every jump (its go into the chapter never returned), so a
