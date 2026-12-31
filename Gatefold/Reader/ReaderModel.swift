@@ -5520,6 +5520,9 @@ final class ReaderModel {
         let unreported = dragsNotReported > 0
         switch page.whoBroughtThePage(hisDragIsUnreported: unreported) {
         case .layout:
+            // Its later reports aren't his either, till his drag brings a page of its own (`countDrag`).
+            draggedSinceReflow = false
+            dragOwesItsPage = false
             if unreported {
                 readerLog.notice("place: a page the layout brought under his hand (\(Self.placeTag(locator), privacy: .public)); not his")
                 touchesSinceLocation = 0

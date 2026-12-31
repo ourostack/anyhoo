@@ -4485,7 +4485,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
         if his ? canComeToNothing && layouts >= page.screen / 2 : layouts >= page.leastMove {
             // Where pages turn, the rest of his swipe can still make this way a page of his.
-            if page.turnsPages { toldAt = page.before(way) } else { aPageOfHisIsNamed(on: page) }
+            if page.turnsPages { toldAt = page.before(way) } else {
+                aPageOfHisIsNamed(on: page)
+                // Nor does it keep his words from being looked for once he lets go (`hisHandMovedThePage`).
+                for drag in hisDrags { drag.place = drag.way }
+            }
             return .layout
         }
         if his || hisDragIsUnreported { aPageOfHisIsNamed(on: page) } else { toldAt = page.before(way) }
@@ -4550,14 +4554,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let touched = pageAsHeTouched.flatMap { was in now.map { $0.isWithinHalfAScreen(of: was) } ?? true ? was : nil }
         dragMark += 1
         let drag = HisDrag(number: dragMark, seen: touched ?? now, finger: fingerWatch.at)
+        // Under the loading sign the page has nothing to move, and the model counts no drag (`noteDrag`).
+        let movesNothing = showsLoadingSign
         // Counted already, and the only one Readium has named no page since: the page he found is the one he had.
-        if (weakModel?.dragsNotReported ?? 0) <= 1 {
+        if !movesNothing, (weakModel?.dragsNotReported ?? 0) <= 1 {
             for earlier in hisDrags { measure(earlier) }
             aPageOfHisIsNamed(on: drag.seen)
         }
         hisDrags = hisDrags.suffix(19) + [drag]
         guard drag.seen != nil else {
             drag.way.leaps += 1
+            if movesNothing { drag.told = drag.way }
             drag.measured = true
             return
         }
@@ -4571,7 +4578,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     // A chapter he swiped into can be long in loading: the page is his all the same.
                     let since = gone ?? .now
                     gone = since
-                    guard ContinuousClock.now - since < .seconds(5) else { drag.way.leaps += 1; break }
+                    guard ContinuousClock.now - since < .seconds(5) else {
+                        drag.way.leaps += 1
+                        if self.toldAsItLoads { drag.told = drag.way }
+                        break
+                    }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
@@ -9029,6 +9040,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var pageIsSilentForTest = false
     /// Tests: Readium's reports of the page don't come.
     var losesReportsForTest = false
+    /// Tests: the page's loading sign, held up.
+    func holdLoadingSignForTest(_ up: Bool) { heldSends = up ? .max : 0 }
     /// `pageStillFollows`: the scroll view has yet to go where the finger took it.
     func fingerLiftsForTest(pageStillFollows: Bool = false) {
         if fingerWatch.isDown { hisFingerLifts() }
