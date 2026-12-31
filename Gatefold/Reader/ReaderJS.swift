@@ -151,18 +151,13 @@ enum ReaderJS {
     (function () {
       if (window.gatefold) { return true; }
       const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
-      // Vertical text that scrolls, "rl" or "lr" for the side it goes on to, or null: the way the page itself is set, as
-      // Readium reads it. Such a page scrolls freely sideways and is one page, however many columns the reader's pages have.
+      // Vertical text that scrolls, "rl" or "lr" for the side it goes on to, or null: the way its body is set, which
+      // is what WebKit scrolls a page by, whatever its root says. Such a page scrolls freely sideways and is one page, however many columns the reader's pages have.
       // Vertical text in pages, or on fixed ones, isn't.
       function vertical() {
-        const root = document.documentElement;
-        if (root.style.getPropertyValue("--USER__view").trim() !== "readium-scroll-on") { return null; }
-        const mode = getComputedStyle(root).writingMode;
+        if (document.documentElement.style.getPropertyValue("--USER__view").trim() !== "readium-scroll-on") { return null; }
+        const mode = getComputedStyle(document.body).writingMode;
         return mode === "vertical-rl" ? "rl" : mode === "vertical-lr" ? "lr" : null;
-      }
-      // Whether its lines run down too: a page that scrolls sideways can still hold lines that run across.
-      function linesRunDown() {
-        return vertical() !== null && getComputedStyle(document.body).writingMode.startsWith("vertical");
       }
       function rightToLeft() {
         const lines = vertical();
@@ -240,7 +235,7 @@ enum ReaderJS {
       }
       // Scan a column from its top-left for the first character.
       function first(x0, x1) {
-        if (linesRunDown()) { return inVertical(false); }
+        if (vertical()) { return inVertical(false); }
         const h = window.innerHeight;
         for (let y = 6; y < h - 6; y += 10) {
           for (let x = x0 + 4; x < x1 - 4; x += 14) {
@@ -252,7 +247,7 @@ enum ReaderJS {
       }
       // And from the bottom-right for the last.
       function last(x0, x1) {
-        if (linesRunDown()) { return inVertical(true); }
+        if (vertical()) { return inVertical(true); }
         const h = window.innerHeight;
         for (let y = h - 6; y > 6; y -= 10) {
           for (let x = x1 - 4; x > x0 + 4; x -= 14) {
@@ -302,7 +297,7 @@ enum ReaderJS {
             letter.setEnd(node, i + 1);
             return letter.getBoundingClientRect();
           };
-          const at = box(start), down = linesRunDown();
+          const at = box(start), down = vertical() !== null;
           const gone = down && vertical() === "rl" ? x0 > -Infinity && at.left >= window.innerWidth - 1 : at.right <= x0 + 1;
           if (gone || at.bottom <= 0) {
             let next = offset;
@@ -428,6 +423,7 @@ enum ReaderJS {
           return 1;
         },
         // The chapter's columns and the screen's place in them, for page numbers (`ScreenPageGeometry`).
+        startsAtTheRight: rightToLeft,
         geometry: function () {
           const se = document.scrollingElement;
           return JSON.stringify({ w: se.scrollWidth, l: se.scrollLeft, v: window.innerWidth,
@@ -1117,6 +1113,8 @@ enum ReaderJS {
 
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
+    /// Whether the page scrolls sideways from its right side, where `scrollX` is 0 and runs below it.
+    static let startsAtTheRight = "window.gatefold ? window.gatefold.startsAtTheRight() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
     /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
     static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"
@@ -1228,7 +1226,7 @@ enum ReaderJS {
     /// paragraphs aren't measured.
     static let columnsLaidOut = """
         (function(){var s=getComputedStyle(document.documentElement),n=parseInt(s.columnCount,10),W=window.innerWidth;
-        if(s.writingMode.indexOf('vertical')===0&&document.documentElement.style.getPropertyValue('--USER__view').trim()==='readium-scroll-on')return [isNaN(n)?0:n,0,0,W];var
+        if(document.body&&getComputedStyle(document.body).writingMode.indexOf('vertical')===0&&document.documentElement.style.getPropertyValue('--USER__view').trim()==='readium-scroll-on')return [isNaN(n)?0:n,0,0,W];var
         wide=0,right=0,k=0,ps=document.querySelectorAll('p');
         for(var i=0;i<ps.length&&k<20;i++){if((ps[i].textContent||'').length<=200)continue;k++;
         var rs=ps[i].getClientRects();for(var j=0;j<rs.length;j++){var r=rs[j];if(r.width>wide)wide=r.width;

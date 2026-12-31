@@ -107,10 +107,12 @@ enum RightToLeftBook {
         return try write(chapter, language: "ar", title: "Right to left")
     }
 
+    enum Page: String, CaseIterable { case fromItsRight, fromItsLeft, down, downWithAWideTable }
+
     /// The same in Japanese, which Readium sets in vertical text: columns from the right, scrolled sideways. Every word is
     /// numbered and spaced, so each is found in one place. Not `spaced`: no space, as Japanese is printed, but one wide one
-    /// late in each paragraph. `runsDown`: the chapter's own style sets it across the page, and it scrolls down.
-    static func writeVertical(spaced: Bool = true, runsDown: Bool = false) throws -> URL {
+    /// late in each paragraph. `page`: the way the chapter's own style sets it, over Readium's.
+    static func writeVertical(spaced: Bool = true, page: Page = .fromItsRight) throws -> URL {
         var count = 1000
         guard spaced else {
             let chapter = (0..<20).map { _ in
@@ -121,8 +123,14 @@ enum RightToLeftBook {
         let chapter = (1...120).map { paragraph in
             "<p>\(paragraph). " + (1...40).map { _ in count += 1; return "窓辺の本\(count) " }.joined() + "</p>"
         }.joined()
-        return try write((runsDown ? "<style>html:root { writing-mode: horizontal-tb !important; }</style>" : "") + chapter,
-                         language: "ja", title: "Vertical")
+        let mode = switch page {
+        case .fromItsRight: ""
+        case .fromItsLeft: "vertical-lr"
+        case .down, .downWithAWideTable: "horizontal-tb"
+        }
+        let style = mode.isEmpty ? "" : "<style>html:root, html:root body { writing-mode: \(mode) !important; -webkit-writing-mode: \(mode) !important; }</style>"
+        let table = page == .downWithAWideTable ? "<div style=\"width: 900px\">1</div>" : ""
+        return try write(style + table + chapter, language: "ja", title: "Vertical")
     }
 
     private static func write(_ chapter: String, language: String, title: String) throws -> URL {

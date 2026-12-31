@@ -1296,13 +1296,18 @@ import WebKit
             try await Task.sleep(for: .seconds(1))
         }
 
-        var lookedAt: CGFloat?, left: CGFloat?
+        var lookedAt: CGFloat?, left: CGFloat?, strayed: CGFloat = 0, watch: NSKeyValueObservation?
+        defer { watch?.invalidate() }
         host.beforeLateLookLooksForTest = {
             guard lookedAt == nil, let scroll = try? Self.scrollView(host) else { return }
             if slides {
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x - 2 * scroll.bounds.width, y: scroll.contentOffset.y), animated: false)
             }
-            left = Self.into(scroll)
+            let stood = Self.into(scroll)
+            left = stood
+            watch = scroll.observe(\.contentOffset) { scroll, _ in
+                MainActor.assumeIsolated { strayed = max(strayed, abs(Self.into(scroll) - stood)) }
+            }
             lookedAt = await Self.across(words, host)
         }
         defer { host.beforeLateLookLooksForTest = nil }
@@ -1317,7 +1322,7 @@ import WebKit
             try #require(off < -scroll.bounds.width, "setup: the page slid until his words were \(off) pt across the screen")
         } else {
             let stood = try #require(left)
-            #expect(abs(Self.into(scroll) - stood) < 2, "a page already on his words moved from \(stood) to \(Self.into(scroll)) pt in")
+            #expect(strayed < 2, "a page already on his words, \(stood) pt in, moved by \(strayed) pt")
         }
         let measured = await Self.across(words, host)
         let start = try #require(measured)
@@ -1360,8 +1365,7 @@ import WebKit
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
     }
 
-    /// The scroll view is elsewhere and the page never hears of it: it still reads his words, and they aren't said to be on
-    /// the screen (#1709).
+    /// The page never tells its scroll view's place: the look still ends, and words off the screen aren't called on it (#1709).
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aVerticalPageThatNeverHearsOfAMoveIsNotCalledHisPlace() async throws {
         let (rig, words) = try await Self.halfWayAcross("vertical-deaf")
         defer { rig.model.close(); rig.window.isHidden = true }
@@ -1384,36 +1388,50 @@ import WebKit
         #expect(shows || !model.anchorCheck.hasPrefix("anchor-visible"), "his words are \(start) pt across the screen: \(model.anchorCheck)")
     }
 
-    /// A chapter set to run down in a book of vertical text is judged down the page, as the book's others are across it.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
-    func aVerticalBooksPageAgreesTheWayItScrolls(runsDown: Bool) async throws {
-        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical(runsDown: runsDown))
-        let rig = try await LastResortHostTests.rig("vertical-agrees-\(runsDown)", of: book, inScroll: true)
+    /// A chapter in a book of vertical text is judged the way it scrolls: from its right, from its left, or down, with a
+    /// table wider than the screen or none (#1709).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: RightToLeftBook.Page.allCases)
+    func aVerticalBooksPageAgreesTheWayItScrolls(_ page: RightToLeftBook.Page) async throws {
+        let book = try await BookOpener.shared.open(try RightToLeftBook.writeVertical(page: page))
+        let rig = try await LastResortHostTests.rig("vertical-agrees-\(page.rawValue)", of: book, inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let host = rig.host
         try #require(host.navigator.settings.verticalText, "setup: the book is set in vertical text")
-        let scroll = try Self.scrollView(host)
+        let scroll = try Self.scrollView(host), runsDown = page == .down || page == .downWithAWideTable
         let long = await Self.waitFor(30) {
             runsDown ? scroll.contentSize.height > 3 * scroll.bounds.height : scroll.contentSize.width > 3 * scroll.bounds.width
         }
         try #require(long, "setup: the chapter is \(scroll.contentSize) on a screen of \(scroll.bounds.size)")
+        if page == .downWithAWideTable {
+            try #require(scroll.contentSize.width > scroll.bounds.width + 1, "setup: the table is wider than the screen")
+        }
         let web = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view))
+        let still = await host.scrollsAgreeForTest(web)
+        #expect(still.heardByThePage == true && still.heardByTheScrollView == true, "a still page at its start: \(still)")
 
         let axis = runsDown ? "scrollY" : "scrollX"
-        _ = try await web.evaluateJavaScript(Self.deaf(axis))
-        let by = runsDown ? CGPoint(x: 0, y: scroll.bounds.height) : CGPoint(x: -scroll.bounds.width, y: 0)
-        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + by.x, y: scroll.contentOffset.y + by.y), animated: false)
+        let was = try await web.evaluateJavaScript(Self.deaf(axis)) as? Double
+        let by = scroll.bounds.width * (page == .fromItsRight ? -1 : 1)
+        let to = runsDown ? CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + scroll.bounds.height)
+            : CGPoint(x: scroll.contentOffset.x + by, y: scroll.contentOffset.y)
+        scroll.setContentOffset(to, animated: false)
         let apart = await host.scrollsAgreeForTest(web)
         #expect(apart.heardByThePage == false, "a page a screen off its scroll view was said to agree")
-        _ = try await web.evaluateJavaScript("delete window.\(axis); true")
+        let now = try await web.evaluateJavaScript(Self.hears(axis)) as? Double
+        try #require(now != nil && now != was, "setup: the page tells its own scroll again, \(String(describing: now))")
         let together = await host.scrollsAgreeForTest(web)
-        #expect(together.heardByThePage == true)
-        #expect(together.heardByTheScrollView == true)
+        #expect(together.heardByThePage == true && together.heardByTheScrollView == true, "a page that heard of its move: \(together)")
     }
 
     /// The page goes on answering `axis` as it is now, as a page does that has yet to hear of its scroll view's move.
     private static func deaf(_ axis: String) -> String {
-        "(() => { const was = window.\(axis); Object.defineProperty(window, '\(axis)', { get: () => was, configurable: true }); return true; })()"
+        """
+        (() => { const was = window.\(axis); window.gatefoldHears = Object.getOwnPropertyDescriptor(window, '\(axis)');
+        Object.defineProperty(window, '\(axis)', { get: () => was, configurable: true }); return was; })()
+        """
+    }
+    private static func hears(_ axis: String) -> String {
+        "(() => { Object.defineProperty(window, '\(axis)', window.gatefoldHears); return window.\(axis); })()"
     }
 
     /// A book of vertical text half way into its chapter, and his words there.

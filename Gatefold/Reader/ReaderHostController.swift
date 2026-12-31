@@ -4301,9 +4301,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     private func pageAlong() -> PageAlong? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
-        // Vertical text scrolls freely, as Scroll does, but sideways; a chapter of such a book can still run down.
+        // Vertical text scrolls freely, as Scroll does, but sideways; a chapter of such a book can still run
+        // down: he reads the way it has more screens.
         let scroll = web.scrollView
-        let across = pagesRunAcross || navigator.settings.verticalText && scroll.contentSize.width > scroll.bounds.width + 1
+        let screen = scroll.bounds.size, content = scroll.contentSize
+        let across = pagesRunAcross
+            || navigator.settings.verticalText && content.width * screen.height >= content.height * screen.width
         return PageAlong(web: ObjectIdentifier(web), across: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
                          down: Double(scroll.contentOffset.y),
                          length: Double(across ? scroll.contentSize.width : scroll.contentSize.height),
@@ -8279,17 +8282,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// a native scroll, the script on its scroll events (`ReaderJS.scrollReaches`), since WebKit tells the page later;
     /// after the script's, the scroll view on its `contentOffset` (KVO), since the scroll view hears of it later.
     ///
-    /// A book of vertical text scrolls sideways, but a chapter in it can be set to run down: both ways are asked.
+    /// A book of vertical text scrolls sideways, but a chapter in it can be set to run down, or from its left: the page
+    /// says which side it starts from, and each way it can scroll is asked.
     private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover) async -> Bool? {
-        let sideways = await scrollsAgree(web, after: moved, across: scrollsAcross)
-        guard sideways == true, scrollsAcross, !pagesRunAcross else { return sideways }
-        return await scrollsAgree(web, after: moved, across: false)
+        let rtl = navigator.settings.readingProgression == .rtl
+        guard scrollsAcross, !pagesRunAcross else { return await scrollsAgree(web, after: moved, across: scrollsAcross, rtl: rtl) }
+        guard let side = await ask(web, ReaderJS.startsAtTheRight, within: .seconds(1)) else { return nil }
+        let scroll = web.scrollView
+        let down = scroll.contentSize.height > scroll.bounds.height + 1
+        if !down || scroll.contentSize.width > scroll.bounds.width + 1 {
+            let sideways = await scrollsAgree(web, after: moved, across: true, rtl: side == "null" ? rtl : side == "true")
+            guard sideways == true else { return sideways }
+        }
+        return down ? await scrollsAgree(web, after: moved, across: false, rtl: rtl) : true
     }
 
-    private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover, across: Bool) async -> Bool? {
+    private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover, across: Bool, rtl: Bool) async -> Bool? {
         if scriptsDeadForTest { return nil }
         let scroll = web.scrollView
-        let rtl = navigator.settings.readingProgression == .rtl
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
@@ -8312,15 +8322,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .page:
             guard let json = await ask(web, across ? "window.scrollX" : "window.scrollY", within: .seconds(1)),
                   let to = Double(json) else { return nil }
-            return await scrollViewReaches(web, pageScroll: to, across: across)
+            return await scrollViewReaches(web, pageScroll: to, across: across, rtl: rtl)
         }
     }
 
     /// True once the scroll view shows the page at `to`, the page's own scroll (`window.scrollX` or `scrollY`, as its
     /// pages run), heard on its `contentOffset` (KVO); false if it doesn't within a second.
-    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double, across: Bool? = nil) async -> Bool {
+    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double, across: Bool? = nil, rtl: Bool? = nil) async -> Bool {
         let scroll = web.scrollView
-        let across = across ?? scrollsAcross, rtl = navigator.settings.readingProgression == .rtl
+        let across = across ?? scrollsAcross, rtl = rtl ?? (navigator.settings.readingProgression == .rtl)
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
