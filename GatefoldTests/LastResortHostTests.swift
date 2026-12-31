@@ -558,20 +558,24 @@ import WebKit
 
     /// A book opened within half a second of its web view being made shows its first chapter in that web view, as one
     /// opened later does. The chapter was asked for on top of the warm page's own load, which was then answered and
-    /// never committed: only the fresh page showed it, seconds later (#1733). The later open is here to compare with.
-    @Test(.timeLimit(.minutes(6)), .noPageCount, arguments: WebViewAge.allCases)
-    func aBookOpenedAsItsWebViewIsMadeShowsItsFirstChapterInIt(_ age: WebViewAge) async throws {
+    /// never committed: only the fresh page showed it, seconds later (#1733).
+    ///
+    /// It shows it as soon as the later open does too, both timed from the web view being made, the best of two each. The
+    /// chapter waits for the warm page, at most 8 s: a wait that ran that long though the page was up fails here.
+    @Test(.timeLimit(.minutes(10)), .noPageCount)
+    func aBookOpenedAsItsWebViewIsMadeShowsItsFirstChapterInIt() async throws {
         // Before the warm-up is forgotten: none of its pieces may make or move the web view meanwhile.
         let opening = WebWarmup.bookIsOpening
         WebWarmup.bookIsOpening = true
         defer { WebWarmup.bookIsOpening = opening }
         @MainActor final class Seen {
             var web: WKWebView?
-            var made = ContinuousClock.now, asked = ContinuousClock.now
+            var made = ContinuousClock.now
             var inPageAt: Duration?, wasComingUp = false, loadedAt: Duration?, replaced = false
             var watch: Task<Void, Never>?
         }
-        for n in 1...2 {
+        var best: [WebViewAge: Duration] = [:]
+        for (age, n) in WebViewAge.allCases.flatMap({ age in (1...2).map { (age, $0) } }) {
             WebWarmup.forgetForTest()
             NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
             try #require(!EPUBNavigatorViewController.hasWarmWebView, "premise: no web view is kept")
@@ -585,7 +589,6 @@ import WebKit
                 } else {
                     seen.web = EPUBNavigatorViewController.prewarmWebView() as? WKWebView
                 }
-                seen.asked = .now
             }, beforeLoad: { host in
                 let first = host.navigator
                 seen.watch = Task {
@@ -597,7 +600,7 @@ import WebKit
                         if host.navigator !== first {
                             seen.replaced = true
                         } else if first.spreadLoads.contains(where: { $0.webView === seen.web && $0.isLoaded }) {
-                            seen.loadedAt = .now - seen.asked
+                            seen.loadedAt = .now - seen.made
                         }
                         try? await Task.sleep(for: .milliseconds(10))
                     }
@@ -606,12 +609,16 @@ import WebKit
             defer { rig.model.close(); rig.window.isHidden = true }
             seen.watch?.cancel()
             await seen.watch?.value
-            print("EARLYTAKE \(age) \(n): in the page \(seen.inPageAt.map { "\($0)" } ?? "never") after it was made, coming up \(seen.wasComingUp); loaded \(seen.loadedAt.map { "\($0)" } ?? "never") after the open, replaced \(seen.replaced)")
+            print("EARLYTAKE \(age) \(n): in the page \(seen.inPageAt.map { "\($0)" } ?? "never") after it was made, coming up \(seen.wasComingUp); loaded \(seen.loadedAt.map { "\($0)" } ?? "never") after it was made, replaced \(seen.replaced)")
             if age == .justMade {
                 try #require(seen.wasComingUp, "premise: the book took the web view while its warm page was coming up")
             }
-            #expect(!seen.replaced, "the first chapter never came in the web view the book took, and a fresh page took its place")
-            #expect(seen.loadedAt != nil, "the first chapter loaded in the web view the book took")
+            #expect(!seen.replaced, "\(age): the first chapter never came in the web view the book took, and a fresh page took its place")
+            #expect(seen.loadedAt != nil, "\(age): the first chapter loaded in the web view the book took")
+            if let loaded = seen.loadedAt { best[age] = min(best[age] ?? loaded, loaded) }
+        }
+        if let early = best[.justMade], let later = best[.upAlready] {
+            #expect(early < later + .seconds(3), "opened as its web view was made, its first chapter came \(early) after that; opened later, \(later)")
         }
     }
 
