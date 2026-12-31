@@ -4284,6 +4284,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return (notRead(), true)
     }
 
+    func lookOnceHeLetsGo(of anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> (visible: VisibleRange?, leftToHim: Bool) {
+        await lookOnOnePage(anchor, read: nil, current: stillWanted)
+    }
+
     /// One read of the page, only when it holds his words and is of the page the scroll view shows; nothing is moved.
     private func wordsReadOnScreen(_ anchor: ReadingAnchor, text: String) async -> VisibleRange? {
         if !pagesRunAcross {

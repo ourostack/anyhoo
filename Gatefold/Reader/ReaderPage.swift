@@ -123,6 +123,9 @@ protocol ReaderPage: AnyObject {
     /// (`bringScreen`), at once when it already shows them. The page as read then: it holds his words, or the put-back
     /// failed and the caller decides how long to try again. Nil from a page with no screen of its own to bring.
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange?
+    /// The restore's look at one page, once his hand is off it. `visible` holds his words only when they are known to be on
+    /// the screen; `leftToHim`: they aren't, and his hand came back.
+    func lookOnceHeLetsGo(of anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> (visible: VisibleRange?, leftToHim: Bool)
     /// A jump's landing put on the spread a restore of its place would show (`SpreadSettler`, `.restore`). True when
     /// its moves put the words at the top of the left page (a column break at them), so the page's first words begin
     /// with them from then on (gatefold#562).
@@ -159,6 +162,7 @@ extension ReaderPage {
     func pageIsWordless() async -> Bool { false }
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { nil }
+    func lookOnceHeLetsGo(of anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> (visible: VisibleRange?, leftToHim: Bool) { (nil, false) }
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
@@ -263,4 +267,11 @@ struct ScreenNow: Equatable {
     var viewportWidth: Double
     /// Where the screen is down the chapter, when its pages run down (Scroll): nothing moves sideways to tell a place by.
     var down: ScreenPageGeometry.Down?
+
+    /// The same place in the same chapter, give or take the few points it takes to tell a drag down a chapter.
+    func isWhereItWas(_ before: ScreenNow) -> Bool {
+        guard path == before.path, abs(scrollLeft - before.scrollLeft) < 1, (down == nil) == (before.down == nil) else { return false }
+        guard let down, let was = before.down else { return true }
+        return abs(down.top - was.top) < 24
+    }
 }

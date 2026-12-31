@@ -3881,27 +3881,54 @@ final class ReaderModel {
     }
 
     /// His words weren't known to be on the screen as a restore ended with his hand on the page. They are looked for once he
-    /// lets go, unless he moved: a turn is his, and a page he dragged is judged where its drag ends (anyhoo#1708).
+    /// lets go, as the restore looks, and again if his hand comes back meanwhile. A turn, or a page he dragged elsewhere, is
+    /// his; a drag that ends where it began moved nothing (anyhoo#1708).
     func lookAgainOnceHeLetsGo(of words: ReadingAnchor) {
-        let move = moves, reflow = reflowCount, dragsNow = drags
+        let move = moves, reflow = reflowCount, swipes = swipesReported
         wordsLeftLooks += 1
         let look = wordsLeftLooks
         wordsLeftLook = look
+        let stands: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return !self.isClosed && self.keeper.reflowing == nil && self.wordsLeftLook == look && self.keeper.anchor == words
+                && self.moves == move && self.swipesReported == swipes && self.reflowCount == reflow
+        }
+        let left = page?.screenNow(), dragsAsLeft = drags
         Task { [weak self] in
             defer { if self?.wordsLeftLook == look { self?.wordsLeftLook = nil } }
-            while true {
-                guard let self, let page = self.page, !self.isClosed, self.keeper.reflowing == nil,
-                      self.wordsLeftLook == look, self.keeper.anchor == words, self.moves == move, self.reflowCount == reflow else { return }
-                if self.dragMovesThePage, page.isMovingUnderHisHand || self.drags != dragsNow {
-                    _ = self.givesWayToHisHand(words, afterRestore: true)
-                    return
+            var rest = left, dragsBefore = dragsAsLeft
+            while stands(), let self, let page = self.page {
+                var dragged = false
+                while stands(), page.isUnderHisHand {
+                    if self.dragMovesThePage, page.isMovingUnderHisHand || self.drags != dragsBefore { dragged = true }
+                    if !dragged { rest = page.screenNow() ?? rest }
+                    try? await Task.sleep(for: .milliseconds(50))
                 }
-                if !page.isUnderHisHand { break }
-                try? await Task.sleep(for: .milliseconds(50))
+                self.letGoOfATap("held as the restore ended")
+                if self.dragMovesThePage, dragged || self.touchedSinceLocation || self.drags != dragsBefore {
+                    // What the drag was is told by its own end first, which can come a moment after the hand has gone.
+                    for _ in 0..<20 where stands() && self.touchedSinceLocation && !page.isUnderHisHand {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    guard stands() else { return }
+                    if page.isUnderHisHand { continue }
+                    guard let from = rest, let now = page.screenNow(), now.isWhereItWas(from) else {
+                        _ = self.givesWayToHisHand(words, afterRestore: true)
+                        return
+                    }
+                    dragsBefore = self.drags
+                    if self.touchedSinceLocation { self.dragMovedNothing(named: nil) }
+                }
+                guard stands() else { return }
+                if let jump = self.hisNewestJump, !jump.isBack, self.leftAPageUnread(jump) { return }
+                self.wordsOwed = nil
+                let found = await page.lookOnceHeLetsGo(of: words, stillWanted: { [weak self] in stands() && self?.touchedSinceLocation == false })
+                guard stands() else { return }
+                if found.leftToHim || self.touchedSinceLocation { continue }
+                self.rejudgeReflow(found.visible, reflow: reflow)
+                self.refreshBookmarkState(found.visible)
+                return
             }
-            guard let self else { return }
-            self.letGoOfATap("held as the restore ended")
-            await self.lookAgainInNewColumns()
         }
     }
     /// The wait for his hand, and the look after it. Until it ends, a leaf that has laid back takes no words from the page:
