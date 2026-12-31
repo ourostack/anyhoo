@@ -2214,6 +2214,10 @@ final class ReaderModel {
     /// His hand has moved the page, or is moving it, since it was last named or since he followed the newest link: where it is
     /// now is up to him. A tap moves nothing.
     private var hasMovedThePageByHand: Bool { dragsSinceLocation > 0 || page?.isUnderHisHand == true || hasLeftTheLinkByHand }
+    /// The same as he leaves: a finger resting on the page has moved nothing, and a leaf he has lifted has.
+    private var hasDraggedThePageSinceTheLink: Bool {
+        dragsSinceLocation > 0 || page?.isMovingUnderHisHand == true || page?.leafUp != nil || hasLeftTheLinkByHand
+    }
     private var hasLeftTheLinkByHand: Bool { linkInsideFile.map { $0.move == moves && $0.isLeftByHand } == true }
 
     /// Puts the screen on the spot of the link he followed, if it is on another page. True once it is there, or is to stay
@@ -4632,7 +4636,7 @@ final class ReaderModel {
         if link.isEntry, let shown = pageOfAJumpNotReported { return shown }
         // Back across a layout change, the screen can still be on the page he left: until it is known to show the link's spot,
         // that spot is his place, or where the file's text puts it.
-        if link.isBack, linkCrossedALayoutChange, !hasMovedThePageByHand {
+        if link.isBack, linkCrossedALayoutChange, !hasDraggedThePageSinceTheLink {
             if let there = whereTheLinkGoes, linksFoundSpot == nil || !screenHolds(there) { return (there, link.move, link.from) }
             if linksFoundSpot == nil { return nil }
         }
@@ -4662,7 +4666,7 @@ final class ReaderModel {
     /// His link is back across a layout change, its page not kept yet, and neither the page nor the file's text says where it goes.
     private var isLinksPlaceUnknown: Bool {
         guard let link = linkInsideFile, link.move == moves, link.isBack, linkCrossedALayoutChange else { return false }
-        return !hasMovedThePageByHand && !isOffTheLinksPage && linksFoundSpot == nil && link.target == nil && recordedMoves != moves
+        return !hasDraggedThePageSinceTheLink && !isOffTheLinksPage && linksFoundSpot == nil && link.target == nil && recordedMoves != moves
     }
 
     /// His newest jump is back with no place known for it, and its page is still to be kept (`keepPageOnceShown`): the page on
@@ -4707,19 +4711,12 @@ final class ReaderModel {
     }
 
     /// The page of a link that crossed a layout change is on the screen: the running head and the scrubber name it from now,
-    /// though it is saved only once it stands. With its spot not read yet, a page by where the file's text puts it, and nearer
-    /// that than the page he left.
+    /// though it is saved only once it stands. Not before its spot is read: the page he left can be as near where the file's
+    /// text puts it.
     private func nameTheLinksPage() {
         guard let link = linkInsideFile, link.move == moves, !link.isNamed, linkCrossedALayoutChange, !hasMovedThePageByHand,
               let named = page?.currentLocation, let shown = placeAsShown(naming: named) ?? (screenShows(named) ? named : nil),
-              ContentsIndex.sameResource(shown.href.string, link.href) else { return }
-        if let found = linksFoundSpot {
-            guard let spot = found.spot, screenHolds(spot) else { return }
-        } else {
-            guard let at = shown.locations.progression, let to = link.target?.locations.progression, let from = link.from,
-                  let screen = screenInItsFile(link.href), abs(to - at) <= screen * 1.5,
-                  !ContentsIndex.sameResource(from.href.string, link.href) || from.locations.progression.map({ abs(to - at) < abs($0 - at) }) == true else { return }
-        }
+              ContentsIndex.sameResource(shown.href.string, link.href), let spot = linksFoundSpot?.spot, screenHolds(spot) else { return }
         linkInsideFile?.isNamed = true
         location = shown
         refreshAheadTab()
