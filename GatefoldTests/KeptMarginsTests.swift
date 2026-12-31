@@ -17,8 +17,10 @@ struct KeptMarginsTests {
     }
 
     @Test func theOpeningsMarginsStayWhileNothingTheyComeFromHasChanged() {
-        let opened = ReaderModel.epubPreferences(ReaderPreferences(), theme: .daylight, columns: .one, viewWidth: 402).pageMargins
-        let fresh = ReaderModel.epubPreferences(ReaderPreferences(), theme: .sage, columns: .one, viewWidth: 466).pageMargins
+        let opened = ReaderModel.epubPreferences(ReaderPreferences(), theme: .daylight, columns: .one, viewWidth: 402,
+                                                readingProgression: nil, pageTurn: .curl).pageMargins
+        let fresh = ReaderModel.epubPreferences(ReaderPreferences(), theme: .sage, columns: .one, viewWidth: 466,
+                                                readingProgression: nil, pageTurn: .curl).pageMargins
         // The premise: the same step, and different margins worked out for each width.
         #expect(basis(width: 402) == basis(width: 466))
         #expect(opened != fresh)
@@ -47,8 +49,10 @@ struct JustifyAlignmentTests {
     @Test func offSetsTheTextRaggedAndOnJustifiesIt() {
         var prefs = ReaderPreferences()
         prefs.justify = false
-        #expect(ReaderModel.epubPreferences(prefs, theme: .daylight, columns: .one, viewWidth: 466).textAlign == .start)
+        #expect(ReaderModel.epubPreferences(prefs, theme: .daylight, columns: .one, viewWidth: 466,
+                                            readingProgression: nil, pageTurn: .curl).textAlign == .start)
         prefs.justify = true
-        #expect(ReaderModel.epubPreferences(prefs, theme: .daylight, columns: .one, viewWidth: 466).textAlign == .justify)
+        #expect(ReaderModel.epubPreferences(prefs, theme: .daylight, columns: .one, viewWidth: 466,
+                                            readingProgression: nil, pageTurn: .curl).textAlign == .justify)
     }
 }

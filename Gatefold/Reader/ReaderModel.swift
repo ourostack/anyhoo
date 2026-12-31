@@ -451,8 +451,10 @@ final class ReaderModel {
             return
         }
         let openingWidth = layout.pageFrame.width > 0 ? layout.pageFrame.width : 402
-        let opening = Self.epubPreferences(prefs, theme: prefs.resolvedTheme(systemIsDark: false), columns: .one, viewWidth: openingWidth, language: Self.hyphenationLanguage(publication),
-                                           fixedLayout: publication.metadata.layout == .fixed)
+        let openingPageTurn = Self.effectivePageTurn(prefs, reduceMotion: false, publication: publication)
+        let opening = Self.epubPreferences(prefs, theme: prefs.resolvedTheme(systemIsDark: false), columns: .one, viewWidth: openingWidth,
+                                           readingProgression: Self.epubReadingProgression(publication), pageTurn: openingPageTurn,
+                                           language: Self.hyphenationLanguage(publication), fixedLayout: publication.metadata.layout == .fixed)
         let openingBand = Self.marginBand(columns: .one, viewWidth: openingWidth)
         marginsLaidFor = openingBand
         appliedPageMargins = opening.pageMargins
@@ -493,7 +495,7 @@ final class ReaderModel {
     /// The leaf the last change of posture plays (`PostureLeaf`), set as the layout changes: the host lifts the
     /// unfold's leaf only when this is `.unfold`.
     @ObservationIgnored private(set) var postureLeaf: PostureLeaf?
-    var pageTurn: PageTurnStyle { preferences.effectivePageTurn(reduceMotion: reduceMotion) }
+    var pageTurn: PageTurnStyle { Self.effectivePageTurn(preferences, reduceMotion: reduceMotion, publication: publication) }
     /// The book's words flow to fit the page; a fixed-layout page is a picture fitted to the screen.
     var isReflowable: Bool { publication.metadata.layout != .fixed }
     /// A reflowable book scrolling: its page can stay at the screen's top with its text inset below the camera
@@ -695,8 +697,9 @@ final class ReaderModel {
     /// What the book's pages are cut by now; nil in scroll, which has no pages.
     var screenLayout: ScreenPageLayout? {
         let prefs = preferences
-        guard prefs.pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
-        let epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width)
+        guard pageTurn != .scroll, !readingOrderHrefs.isEmpty else { return nil }
+        let epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width,
+                                        readingProgression: Self.epubReadingProgression(publication), pageTurn: pageTurn)
         return ScreenPageLayout(width: layout.pageFrame.width, height: layout.pageFrame.height,
                                 columnsPerScreen: layout.columns == .two && isReflowable ? 2 : 1, fontScale: prefs.fontScale,
                                 lineHeight: epub.lineHeight ?? 0, margins: appliedPageMargins ?? epub.pageMargins ?? 1,
@@ -8803,11 +8806,13 @@ final class ReaderModel {
 
     func setPreferences(_ change: (inout ReaderPreferences) -> Void) {
         let before = preferences
+        let beforePageTurn = Self.effectivePageTurn(before, reduceMotion: reduceMotion, publication: publication)
         app.preferences.update(bookID, change)
         let after = preferences
+        let afterPageTurn = Self.effectivePageTurn(after, reduceMotion: reduceMotion, publication: publication)
         let reflows = before.font != after.font || before.fontScale != after.fontScale
             || before.lineSpacing != after.lineSpacing || before.margins != after.margins
-            || before.justify != after.justify || (before.pageTurn == .scroll) != (after.pageTurn == .scroll)
+            || before.justify != after.justify || (beforePageTurn == .scroll) != (afterPageTurn == .scroll)
         if reflows { pendingReflowReason = .typography }
         // Page furniture is drawn over the page, not in it: the web view never hears of it.
         var bare = after
@@ -8825,6 +8830,7 @@ final class ReaderModel {
     func applyPreferences(reflow: Bool) {
         let prefs = preferences
         var epub = Self.epubPreferences(prefs, theme: theme, columns: layout.columns, viewWidth: layout.pageFrame.width,
+                                        readingProgression: Self.epubReadingProgression(publication), pageTurn: pageTurn,
                                         language: Self.hyphenationLanguage(publication), fixedLayout: publication.metadata.layout == .fixed)
         let band = Self.marginBand(columns: layout.columns, viewWidth: layout.pageFrame.width)
         let basis = MarginsBasis(choice: prefs.margins, columns: layout.columns, band: band)
@@ -8845,7 +8851,31 @@ final class ReaderModel {
         publication.metadata.language ?? Language(code: .bcp47("en"))
     }
 
-    static func epubPreferences(_ prefs: ReaderPreferences, theme: ReaderTheme, columns: GatefoldCore.ColumnCount, viewWidth: CGFloat, language: Language? = nil, fixedLayout: Bool = false) -> EPUBPreferences {
+    private static func epubReadingProgression(_ publication: Publication) -> ReadiumNavigator.ReadingProgression? {
+        switch publication.metadata.readingProgression {
+        case .ltr: .ltr
+        case .rtl: .rtl
+        case .auto: nil
+        }
+    }
+
+    private static func usesVerticalText(_ publication: Publication) -> Bool {
+        let language = hyphenationLanguage(publication)
+        let code = language.code.bcp47.lowercased()
+        let languageCode = language.removingRegion().code.bcp47.lowercased()
+        let isCJK = ["ja", "ko", "zh"].contains(languageCode)
+        let languageIsRTL = ["ar", "fa", "he", "zh-hant", "zh-tw"].contains(code)
+        let progression = epubReadingProgression(publication) ?? (languageIsRTL ? .rtl : .ltr)
+        return isCJK && progression == .rtl
+    }
+
+    private static func effectivePageTurn(_ prefs: ReaderPreferences, reduceMotion: Bool, publication: Publication) -> PageTurnStyle {
+        usesVerticalText(publication) ? .scroll : prefs.effectivePageTurn(reduceMotion: reduceMotion)
+    }
+
+    static func epubPreferences(_ prefs: ReaderPreferences, theme: ReaderTheme, columns: GatefoldCore.ColumnCount, viewWidth: CGFloat,
+                                readingProgression: ReadiumNavigator.ReadingProgression?, pageTurn: PageTurnStyle,
+                                language: Language? = nil, fixedLayout: Bool = false) -> EPUBPreferences {
         // Each choice keeps a share of the page's width (Classic Apple Books' measure on an iPad page),
         // a spread's pages included.
         let choice: PageMargins = prefs.margins
@@ -8867,7 +8897,8 @@ final class ReaderModel {
             // so each page keeps a book's measure.
             pageMargins: margins,
             publisherStyles: false,
-            scroll: prefs.pageTurn == .scroll,
+            readingProgression: readingProgression,
+            scroll: pageTurn == .scroll,
             // Gatefold lays a reflowable book's spread out itself, in one page's columns. Readium's own spread
             // (`.auto`, its default) pairs only fixed-layout pages, yet flipping it on a turn of the iPad threw
             // the page away and loaded the chapter again: 6 s and more behind a frozen leaf, a right page blank,
