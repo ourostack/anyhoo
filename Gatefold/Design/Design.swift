@@ -219,8 +219,8 @@ enum LaunchOptions {
     /// bar is up, and of nothing covered while it is hidden, in place of the screen's own report: what the open Duo
     /// held upright reports, so the reader's answer to it is tested without a hinge (`DuoLayoutUITests`).
     static var fakeStatusColumn: Bool { isUITest && defaults.bool(forKey: "GatefoldStatusColumn") }
-    /// UI tests only: the shelf is told of a camera at the header's trailing end, 58 pt deep, as on the open Duo, which
-    /// no UI test can hold open: a place worth saving, on any screen (anyhoo#1732).
+    /// UI tests only: the shelf is told of a camera at the header's trailing end. It is as deep as the open Duo's, 58 pt,
+    /// so a screen whose own place is 0 has one worth saving (`ReopenFailsUITests`, anyhoo#1732).
     static var shelfCamera: Bool { isUITest && defaults.bool(forKey: "GatefoldShelfCamera") }
     /// UI tests only: `reader.lineFrames` lists where every line of text on screen stands, in window points.
     static var lineFramesProbe: Bool { isUITest && defaults.bool(forKey: "GatefoldLineFramesProbe") }
