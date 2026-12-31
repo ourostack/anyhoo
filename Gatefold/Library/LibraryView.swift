@@ -69,8 +69,8 @@ struct LibraryView: View, Equatable {
                 outer.size.width, outer.safeAreaInsets.trailing, CGFloat(occlusions.count)]
     }
 
-    /// Numbered: build 13 measured some bands too low, and builds before 3 saved an iPad's strip with no clock in it
-    /// (anyhoo#1732), which nothing measured later would correct.
+    /// Numbered, so places saved wrong are dropped: under 1, build 13 measured some bands too low; under 2, an iPad's
+    /// strip was saved with no clock in it (anyhoo#1732), which nothing measured later would correct.
     private static let dropPrefix = "GatefoldHeaderDrop3-"
     private static func dropKey(_ width: CGFloat) -> String { "\(dropPrefix)\(Int(width))" }
 
@@ -1441,9 +1441,9 @@ private struct ShelfRoom: Equatable {
 /// takes the drop this width had last, and what is measured there waits: an iPad's strip for the clock, with no clock
 /// in it, counts as something to drop below (anyhoo#1732). It is used once the clock is back, for a camera's strip measures
 /// the same with and without one. A measurement is saved for the next launch once it has stood in view for half a second
-/// with iOS's clock shown, or for ten seconds: iOS brings its clock back in its own time, and with nothing measured at the
-/// top the shelf starts from what was saved, so a strip saved before the clock was in it would leave the shelf too low
-/// from then on. A modifier, so only it (not the shelf) is re-evaluated when the shelf goes in and out of view.
+/// with iOS's clock shown: iOS brings its clock back in its own time, and with nothing measured at the top the shelf starts
+/// from what was saved, so a strip saved before the clock was in it would leave the shelf too low from then on. With no
+/// clock in ten seconds, nothing is saved. A modifier, so only it (not the shelf) is re-evaluated when the shelf goes in and out of view.
 private struct HeldUnderCover: ViewModifier {
     let width: CGFloat
     /// The measurements, or nil until the shelf has been measured.
@@ -1494,7 +1494,7 @@ private struct HeldUnderCover: ViewModifier {
                     let settled = ownWindow.map { $0.clockShown || $0.noClockHere } ?? true
                     withClock = settled ? withClock + 1 : 0
                 }
-                keep(values)
+                if withClock == 10 { keep(values) }
             }
     }
 }

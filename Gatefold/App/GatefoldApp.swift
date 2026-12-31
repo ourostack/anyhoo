@@ -994,12 +994,10 @@ struct RootView: View {
                 app.reopenQueuedTurn = nil
                 app.reopenCurl.reset()
                 BookOpener.forgetTap()
-                let message = FriendlyError.message(for: error)
-                app.library.openError = message
-                // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
+                // The shelf says why, so the picture of his page goes from over it: no reader is coming to lift it.
                 await bringClockBack()
-                // A book opened in another window meanwhile took the words away before he could see them here.
-                if app.library.openError == nil { app.library.openError = message }
+                // Said only now, with him here: every window shares the words, and one he opens a book in takes them away.
+                app.library.openError = FriendlyError.message(for: error)
                 reopenPicture = nil
                 clockReturns = false
             }

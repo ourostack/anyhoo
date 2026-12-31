@@ -15,7 +15,7 @@ final class ReopenFailsUITests: XCTestCase {
         // From nothing saved: a wrong place an earlier run left would be taken for the usual one.
         let usual = shelfTopAtAnOrdinaryLaunch(app, extra: ["-GatefoldReset", "YES"])
         // iOS takes its time over the clock, as on a loaded iPad, and what is measured until then isn't the shelf's place.
-        reopenThatWillFail(app) { _ in ["-GatefoldClockBackLate", "2.2"] }
+        reopenThatWillFail(app) { _ in ["-GatefoldClockBackLate", "1.5"] }
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
@@ -52,7 +52,13 @@ final class ReopenFailsUITests: XCTestCase {
 
         // What it measured with the clock hidden isn't kept: the next launch's shelf stands where it always did.
         XCTAssertEqual(shelfTopAtAnOrdinaryLaunch(app), usual, accuracy: 1, "the next launch's shelf stands elsewhere")
+        // And its place once settled was kept: the next launch's shelf is there from the start, so it never drops in view.
+        XCTAssertNotNil(ordinaryDrops.first, "the shelf's header was never placed")
+        XCTAssertEqual(ordinaryDrops.first, ordinaryDrops.last, "the shelf dropped into place in view: \(ordinaryDrops)")
     }
+
+    /// Each drop the shelf's header was given in the last ordinary launch.
+    private var ordinaryDrops: [String] = []
 
     /// Where the shelf's Add stands once an ordinary launch has settled.
     private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication, extra: [String] = []) -> CGFloat {
@@ -62,7 +68,8 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
         sleep(3)
         let top = add.frame.minY
-        print("REOPENFAILS ordinary launch: Add at \(top)")
+        ordinaryDrops = (app.descendants(matching: .any)["library.reopenAway"].firstMatch.value as? String ?? "").split(separator: " ").map(String.init)
+        print("REOPENFAILS ordinary launch: Add at \(top), its drops \(ordinaryDrops)")
         app.quit()
         return top
     }
