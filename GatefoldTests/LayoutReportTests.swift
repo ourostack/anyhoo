@@ -2044,7 +2044,8 @@ final class DriftingPage: ReaderPage {
         case .notAtAllTheChapterBefore: (8100.0, 9000.0, 10)
         }
         let page = try shows(left, of: length, in: file, "words on the screen once it could be read")
-        let held = grows.rawValue.hasPrefix("notAtAll")
+        // Swiped back into, it ends on its last page, however long it grows.
+        let held = grows.rawValue.hasPrefix("notAtAll") || [.onePageOfTheChapterBefore, .threePagesOfTheChapterBefore].contains(grows)
         if closes {
             try await Task.sleep(for: .milliseconds(500))
             f.model.close()
@@ -2060,6 +2061,126 @@ final class DriftingPage: ReaderPage {
         #expect(saved()?.href == expected.href)
         #expect(abs((saved()?.locations.progression ?? -1) - (expected.locations.progression ?? 0)) < 0.000_1,
                 "saved at \(saved()?.locations.progression ?? -1)")
+    }
+
+    enum AfterASwipeBack: String, CaseIterable {
+        case readsOn, namedUnderHisHand, neverNamed, laidOutInParts, closes, swipesOnAgain, tapsMeanwhile, springsBackOnceItGrew, springsBackAsItGrows, springsBackOnceSaved, leavesTheAppAndReturns, leavesTheAppForLong, readsOnFromAJump
+    }
+
+    /// Readium names a chapter slow to load at its start, then takes the page to its end, where a swipe back always lands. His
+    /// touch was spent on the start, so the start stayed his place (gatefold#128).
+    @Test(arguments: AfterASwipeBack.allCases)
+    func aSwipeBackIntoASlowChapterKeepsItsLastPage(_ then: AfterASwipeBack) async throws {
+        let f = try await Self.open()
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        func saved() -> Locator? {
+            f.app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        }
+        func isSaved(_ place: Locator) -> Bool {
+            guard let now = saved(), now.href == place.href else { return false }
+            return abs((now.locations.progression ?? -1) - (place.locations.progression ?? -1)) < 0.000_1
+        }
+        func shows(_ left: Double, of length: Double = 9000, in file: Int, _ words: String) throws -> Locator {
+            let href = try #require(AnyURL(string: f.publication.readingOrder[file].url().string))
+            let place = Locator(href: href, mediaType: .xhtml,
+                                locations: .init(progression: left / length, totalProgression: 0.30 + Double(file - 10) * 0.03 + left / length / 100))
+            f.page.words = words
+            f.page.currentLocation = place
+            f.page.screen = ScreenNow(path: "/" + place.href.string, scrollLeft: left, scrollWidth: length, viewportWidth: 900)
+            return place
+        }
+        func swipes() -> ReaderModel.DragMark {
+            let mark = f.model.markBeforeADrag()
+            f.model.noteInteraction()
+            f.model.noteDrag()
+            return mark
+        }
+        _ = swipes()
+        let first = try shows(0, in: 11, Self.nextWords)
+        await f.model.locationDidChange(first)
+        for _ in 0..<200 where !isSaved(first) { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(isSaved(first), "setup: his swipe to a chapter's start kept no place")
+
+        if then == .readsOnFromAJump {
+            let target = try shows(4500, in: 11, "words where he jumped to")
+            await f.model.go(to: target, rememberBack: true)
+            await f.model.locationDidChange(target)
+            for _ in 0..<200 where !isSaved(target) { try await Task.sleep(for: .milliseconds(25)) }
+            try #require(isSaved(target) && f.model.showJumpBack && f.model.turnsSinceJump == 0, "setup: the jump left no way back")
+        }
+        let mark = swipes()
+        let length = [.laidOutInParts, .springsBackOnceItGrew, .springsBackAsItGrows].contains(then) ? 2700.0 : 9000
+        f.page.underHisHand = then == .namedUnderHisHand
+        await f.model.locationDidChange(try shows(0, of: length, in: 10, "words at the start of the chapter before"))
+        f.page.underHisHand = false
+        f.model.dragRested(.turned, since: mark, length: length)
+        try await Task.sleep(for: .milliseconds(300))
+        var last = then == .springsBackAsItGrows ? try shows(1800, of: 2700, in: 10, "words on the last page laid out")
+            : try shows(8100, in: 10, "words on the last page of the chapter before")
+        if then != .neverNamed, then != .readsOnFromAJump { await f.model.locationDidChange(last) }
+        if then == .tapsMeanwhile { f.model.noteInteraction() }
+        if then == .springsBackOnceSaved {
+            f.app.library.recordPlace(bookID: ReaderSyncTests.frankenstein.fastHash, locatorJSON: try last.jsonString(),
+                                      totalProgression: 0.3, progression: 0.9, at: Date())
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        if then == .closes { f.model.close() }
+        var written = 0
+        if then == .leavesTheAppAndReturns || then == .leavesTheAppForLong {
+            _ = f.model.owedPlaceOnLeaving()
+            #expect(isSaved(last), "saved at \(saved()?.locations.progression ?? -1) as he left the app")
+            if then == .leavesTheAppForLong { f.model.awayTime = 0 }
+            f.app.library.onPlaceRecorded = { _ in written += 1 }
+        }
+        if then == .springsBackOnceItGrew {
+            let again = swipes()
+            f.model.dragsSprangBack(since: again)
+            f.model.dragRested(.sprangBack, since: again, length: 9000)
+        }
+        if then == .springsBackOnceSaved {
+            // Pictures above the page load as he drags, and bring other words to it.
+            let again = swipes()
+            _ = try shows(8100, of: 18000, in: 10, "words from before his page")
+            f.model.dragRested(.sprangBack, since: again, length: 18000, grewMeanwhile: true)
+            try await Task.sleep(for: .seconds(5.5))
+        }
+        if then == .springsBackAsItGrows {
+            final class Web {}
+            let web = Web()
+            func stand(_ x: CGFloat, of length: CGFloat) -> ReaderHostController.PageStand {
+                .init(web: ObjectIdentifier(web), numbers: [0, 0, 900, 900, x, 0, length, 900])
+            }
+            let again = swipes()
+            var judge = ReaderHostController.DragJudge(rest: stand(1800, of: 2700))
+            judge.look(at: stand(1750, of: 2700), hand: .moving, drags: 1)
+            for _ in 0..<2 { judge.look(at: stand(1800, of: 9000), hand: .off, drags: 1) }
+            // Readium stops taking the page to the chapter's end once he touches it.
+            last = try shows(1800, in: 10, "words on the last page laid out")
+            ReaderHostController.dragCameToRest(judge, at: stand(1800, of: 9000), rest: stand(1800, of: 2700), since: again, in: f.model)
+        }
+        if then == .swipesOnAgain {
+            _ = swipes()
+            await f.model.locationDidChange(try shows(0, in: 11, Self.nextWords))
+        }
+        let expected = then == .swipesOnAgain ? first : last
+        for _ in 0..<400 where !isSaved(expected) { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(isSaved(expected), "saved at \(saved()?.locations.progression ?? -1) of \(saved()?.href.string ?? "nothing")")
+        if then == .leavesTheAppAndReturns {
+            for _ in 0..<240 where written == 0 { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(saved()?.text.highlight == "words on the last page of the chapter before", "his page was saved without its words")
+            #expect(written > 0, "the page written as he left was never saved again with its exact position")
+        }
+        if then == .leavesTheAppForLong {
+            try await Task.sleep(for: .seconds(6))
+            #expect(written == 0, "his page was written again when he came back, over what he read elsewhere")
+        }
+        if then == .readsOnFromAJump {
+            #expect(f.model.turnsSinceJump == 1, "one swipe counted as \(f.model.turnsSinceJump) towards hiding Back")
+        }
+        guard then == .swipesOnAgain else { return }
+        try await Task.sleep(for: .seconds(5))
+        #expect(isSaved(first), "the page he had swiped on from was saved over the one he swiped to")
     }
 
     /// Whose page a drag in slide ended on: his only when his hand moved it there (anyhoo#1677).
