@@ -274,7 +274,7 @@ enum WebWarmup {
             WKWebsiteDataStore.default().fetchDataRecords(ofTypes: [WKWebsiteDataTypeCookies]) { _ in }
         }
         await nextFrame()
-        await beforeTheWindowForTest?()
+        if run == mine { await beforeTheWindowForTest?() }
         if bookIsOpening || run != mine { return }
         // A web view's first trip into a window loads WebKit's window-side services (Screen Time's page
         // controller among them) on the main thread; pay that here, not on the first open.
