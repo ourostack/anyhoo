@@ -1675,18 +1675,26 @@ private final class HeldJumpPage: ReaderPage {
 
     /// A jump lands on a page not reported yet, where he taps for the next jump, and the layout changes. That one refused, he
     /// keeps the page the first one brought him to: his tap for the second doesn't make it the layout's.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func aPageAJumpLandedOnOutlivesTheTapForAJumpRefused(restoreFirst: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+    func aPageAJumpLandedOnOutlivesTheTapForAJumpRefused(restoreFirst: Bool, wordsRead: Bool) async throws {
         let (model, page, app) = try await open()
         defer { model.close() }
         model.reflowReportWindow = 0
+        await model.captureAnchor()
+        let opened = try #require(model.keeper.anchor?.href)
         let (first, target) = try await jump(model, page)
+        page.holdWords = !wordsRead
         page.land()
-        await first.value
+        if wordsRead { await first.value } else { try await until { !page.wordsHeld.isEmpty } }
         model.noteInteraction()
         let second = Task { _ = await model.go(toProgression: 0.3, rememberBack: true) }
         try await until { page.out == 1 }
         try #require(page.out == 1, "setup: the next jump is out")
+        if !wordsRead {
+            try #require(model.keeper.anchor?.href == opened, "setup: the words of the page he jumped to are still to be read")
+            page.answerWords()
+            await first.value
+        }
         let reads = page.wordReads
         await model.locationDidChange(target)
         try await until { page.wordReads > reads }
