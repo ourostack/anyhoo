@@ -4546,6 +4546,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         judge.look(at: stand, hand: .resting, drags: model.drags)
         restBeforeDrag = (stand, model.markBeforeADrag(), judge)
         var reflow = model.reflowNumber
+        var markedInAReflow = model.keeper.reflowing != nil
         restingWatch = Task { [weak self] in
             var fingerSeen = false
             for look in 0... {
@@ -4559,8 +4560,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 fingerSeen = true
                 guard !self.isMovingUnderHisHand, let now = self.pageStand() else { continue }
                 // The iPad turned under his finger: a drag from here on is judged in the layout it brought.
-                if model.reflowNumber != reflow {
+                // Again once it has settled: only then is there a place for the drag to go back to.
+                let reflowing = model.keeper.reflowing != nil
+                if model.reflowNumber != reflow || (markedInAReflow && !reflowing) {
                     reflow = model.reflowNumber
+                    markedInAReflow = reflowing
                     self.restBeforeDrag = (now, model.markBeforeADrag(), DragJudge(rest: now))
                 }
                 self.restBeforeDrag?.judge.look(at: now, hand: .resting, drags: model.drags)
