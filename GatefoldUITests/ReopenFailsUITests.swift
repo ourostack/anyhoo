@@ -8,19 +8,12 @@ import XCTest
 final class ReopenFailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// After a failure too: the next test, or this one's next repeat, launches the app again.
-    override func tearDown() { MainActor.assumeIsolated { [launches] in launches.quit() } }
-
-    private let launches = Launches()
-    private var app: XCUIApplication { launches.app }
-
     func testABookThatCannotReopenIsSaidOnTheShelf() throws {
+        let app = XCUIApplication()
         let any = app.descendants(matching: .any)
         let picture = any["reader.reopenPicture"].firstMatch
-        // From nothing saved: a wrong place an earlier run left would be taken for the usual one.
-        let usual = shelfTopAtAnOrdinaryLaunch(extra: ["-GatefoldReset", "YES"])
         // iOS takes its time over the clock, as on a loaded iPad, and what is measured until then isn't the shelf's place.
-        reopenThatWillFail { _ in ["-GatefoldClockBackLate", "1.5"] }
+        reopenThatWillFail(app) { _ in ["-GatefoldClockBackLate", "1.5"] }
         let clockOver = clock("page", until: { $0 == 0 }, within: 3)
         XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
         XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
@@ -40,7 +33,6 @@ final class ReopenFailsUITests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCTAssertGreaterThanOrEqual(top, CGFloat(InkBlock.statusBar), "the shelf stands where the clock goes")
         }
-        XCTAssertEqual(top, usual, accuracy: 1, "the shelf stands elsewhere than at an ordinary launch")
         // It took its place under the picture: once in view it never moved.
         let tops = any["library.tops"].firstMatch.value as? String ?? ""
         print("REOPENFAILS shelf: tops \(tops), Add at \(top)")
@@ -53,29 +45,35 @@ final class ReopenFailsUITests: XCTestCase {
 
         trouble.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
-        launches.quit()
+        app.quit()
 
-        // What it measured with the clock hidden isn't kept: the next launch's shelf stands where it always did.
-        XCTAssertEqual(shelfTopAtAnOrdinaryLaunch(), usual, accuracy: 1, "the next launch's shelf stands elsewhere")
-        // And its place once settled was kept: the next launch's shelf is there from the start, so it never drops in view.
+        // Its place once settled was kept: the next launch's shelf is there from the start, so it never drops in view.
+        let next = shelfTopAtAnOrdinaryLaunch(app)
         XCTAssertNotNil(ordinaryDrops.first, "the shelf's header was never placed")
         XCTAssertEqual(ordinaryDrops.first, ordinaryDrops.last, "the shelf dropped into place in view: \(ordinaryDrops)")
+
+        // Where the shelf always stands, from nothing saved: what the launches above saved would be taken for it. Measured
+        // last: on the Duo, with this as a run's first launch, xcodebuild never started the second (anyhoo#1732, 3 of 3).
+        let usual = shelfTopAtAnOrdinaryLaunch(app, extra: ["-GatefoldReset", "YES"])
+        XCTAssertEqual(top, usual, accuracy: 1, "the shelf stood elsewhere than at an ordinary launch")
+        // What it measured with the clock hidden wasn't kept.
+        XCTAssertEqual(next, usual, accuracy: 1, "the next launch's shelf stood elsewhere")
     }
 
     /// Each drop the shelf's header was given in the last ordinary launch.
     private var ordinaryDrops: [String] = []
 
     /// Where the shelf's Add stands once an ordinary launch has settled.
-    private func shelfTopAtAnOrdinaryLaunch(extra: [String] = []) -> CGFloat {
+    private func shelfTopAtAnOrdinaryLaunch(_ app: XCUIApplication, extra: [String] = []) -> CGFloat {
         app.launchArguments = Self.common + extra
-        launches.launch()
+        app.launch()
         let add = app.descendants(matching: .any)["library.import"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf never came up")
         sleep(3)
         let top = add.frame.minY
         ordinaryDrops = (app.descendants(matching: .any)["library.reopenAway"].firstMatch.value as? String ?? "").split(separator: " ").map(String.init)
         print("REOPENFAILS ordinary launch: Add at \(top), its drops \(ordinaryDrops)")
-        launches.quit()
+        app.quit()
         return top
     }
 
@@ -85,9 +83,10 @@ final class ReopenFailsUITests: XCTestCase {
     /// place while nothing stands in its way.
     func testAReopenThatFailsWhileHeIsAwayShowsTheShelfInItsPlace() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the shelf measures its place only below a camera")
+        let app = XCUIApplication()
         let any = app.descendants(matching: .any)
         // Saved by the safe width, which a camera at the side makes narrower than the window.
-        reopenThatWillFail { app in (0...120).flatMap { ["-GatefoldHeaderDrop3-\(Int(app.frame.width) - $0)", "90"] } }
+        reopenThatWillFail(app) { app in (0...120).flatMap { ["-GatefoldHeaderDrop3-\(Int(app.frame.width) - $0)", "90"] } }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let over = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
         over.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
@@ -113,6 +112,7 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertTrue(told.dropFirst(2).contains("90"), "the shelf never started from the wrong place")
         XCTAssertEqual(tops.split(separator: " ").first, "clock", "iOS says its clock is hidden over the shelf")
         XCTAssertEqual(tops.split(separator: " ").count, 2, "the shelf moved in view: its title's top was \(tops)")
+        app.quit()
     }
 
     private static let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
@@ -120,7 +120,7 @@ final class ReopenFailsUITests: XCTestCase {
 
     /// A page read and left, then the app launched to reopen it and unable to, 15 s in: its picture stands meanwhile.
     /// `extra`: more launch arguments for the reopen, asked for while the page is up.
-    private func reopenThatWillFail(extra: (XCUIApplication) -> [String] = { _ in [] }) {
+    private func reopenThatWillFail(_ app: XCUIApplication, extra: (XCUIApplication) -> [String] = { _ in [] }) {
         let any = app.descendants(matching: .any)
         let common = Self.common + ["-GatefoldAllowReopen", "YES"]
         let picture = any["reader.reopenPicture"].firstMatch
@@ -130,16 +130,16 @@ final class ReopenFailsUITests: XCTestCase {
             // Reading, then away: the picture of the page is kept, once the page is ready to be drawn.
             app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
                                             "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldGoTo", "0.31"]
-            launches.launch()
+            app.launch()
             XCTAssertNotNil(CoverLift.lifted(app, "REOPENFAILS attempt \(attempt)"), "the page never came up")
             let more = extra(app)
             XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
             sleep(6)
-            launches.quit()
+            app.quit()
 
             // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
             app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"] + more
-            launches.launch()
+            app.launch()
             stood = picture.waitForExistence(timeout: 15)
             if !stood { print("REOPENFAILS attempt \(attempt): no picture was kept") }
         }
@@ -161,30 +161,5 @@ final class ReopenFailsUITests: XCTestCase {
             }
             return ink
         }
-    }
-}
-
-/// The app's launches, apart from the test: `tearDown` runs outside the main actor, and may not send the test there.
-@MainActor
-private final class Launches {
-    let app = XCUIApplication()
-    /// When the app that is up was launched.
-    private var launched: Date?
-
-    func launch() {
-        quit()
-        launched = Date()
-        app.launch()
-    }
-
-    /// On the Duo, xcodebuild never started the next launch when the app had been up only 33 s before it was quit, and
-    /// always did from 40 s (anyhoo#1732's runs, and main's of 2026-12-31).
-    func quit() {
-        guard let launched else { return }
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            Thread.sleep(forTimeInterval: max(0, 50 - Date().timeIntervalSince(launched)))
-        }
-        app.quit()
-        self.launched = nil
     }
 }
