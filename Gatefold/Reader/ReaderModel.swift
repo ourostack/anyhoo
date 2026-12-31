@@ -2572,7 +2572,7 @@ final class ReaderModel {
             guard ContentsIndex.sameResource(from, to) else {
                 self.hisJump?.outlivedItsVeil = true
                 // A layout change over by now gave way to it, and no other may come to put his words back.
-                if out.restoreGaveWay, self.keeper.reflowing == nil { self.judgeAJumpPastItsVeil() }
+                if self.keeper.reflowing == nil { self.judgeAJumpARestoreGaveWayTo() }
                 return
             }
             while self.strayJump?.jump == jump, self.page?.isLoadingChapter == true, !self.isClosed { await self.jumpBeat() }
@@ -3910,7 +3910,9 @@ final class ReaderModel {
         if pickedJump != nil { Task { [weak self] in await self?.findPicked() } }
         // A jump of his not yet kept still has its own report to come, and that one is his; with none to come after all,
         // reports are the layout's again (`hisJumpEnds`).
+        if visible == nil { theRestoreGaveWayToHisJump() }
         judgeAJumpPastItsVeil()
+        judgeAJumpARestoreGaveWayTo()
         aHungJumpOwesNothing()
         if !placeOwed {
             if hisNewestJump == nil || hisNewestJump?.hangs == true || recordedMoves == moves { layoutOnly = true } else { hisJump?.reflowEnded = true }
@@ -6261,6 +6263,42 @@ final class ReaderModel {
             hisJumpHangs(jump.count)
         }
     }
+
+    /// A layout change has ended without his words on screen, his newest jump, to another chapter, still out. Asked for only
+    /// once the layout was changing, it never had a restore give way to it by name (`takeJumpUnderReflow`), or was taken to
+    /// hang before this one ended: his words are owed all the same if it hangs.
+    private func theRestoreGaveWayToHisJump() {
+        guard var jump = hisNewestJump, !jump.isBack, !jump.arrived, moves != backMove, hisJumpGoesToAnotherChapter,
+              jump.turns == beneathTurns else { return }
+        hisJump?.restoreGaveWay = !jump.hangs
+        guard jump.hangs else { return }
+        jump.restoreGaveWay = true
+        hisWordsStand(after: jump)
+    }
+
+    /// No other layout change may come to put his words back after one that gave way to a jump now past its veil. With neither
+    /// his chapter nor the jump's in view, it is judged once one is.
+    private func judgeAJumpARestoreGaveWayTo() {
+        guard isReflowable, let jump = hisNewestJump, jump.restoreGaveWay, jump.outlivedItsVeil, !jump.hangs, !jump.isBack else { return }
+        if isAChapterInView(of: jump) { return judgeAJumpPastItsVeil() }
+        guard jumpAwaitingAChapter != jump.count else { return }
+        jumpAwaitingAChapter = jump.count
+        Task { [weak self] in
+            while let self, !self.isClosed, self.keeper.reflowing == nil,
+                  self.hisNewestJump.map({ $0.count == jump.count && !$0.isBack && !$0.hangs }) == true {
+                if self.isAChapterInView(of: jump) { self.judgeAJumpPastItsVeil(); break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if self?.jumpAwaitingAChapter == jump.count { self?.jumpAwaitingAChapter = nil }
+        }
+    }
+    /// The chapter `jump` was asked from, or the one it goes to, is in view.
+    private func isAChapterInView(of jump: HisJump) -> Bool {
+        guard let path = page?.chapterInView else { return false }
+        return [jump.from, jump.toward].contains { $0.map { ScreenPageGeometry.document(path, isChapter: $0) } == true }
+    }
+    /// The jump `judgeAJumpARestoreGaveWayTo` waits for a chapter to judge by.
+    @ObservationIgnored private var jumpAwaitingAChapter: Int?
 
     /// The other chapter a jump once taken to hang goes to is in view, though the jump isn't back: the words of the page he
     /// left are no longer looked for, or they would come back over it.

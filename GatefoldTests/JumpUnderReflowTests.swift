@@ -1582,6 +1582,97 @@ private final class HeldJumpPage: ReaderPage {
     }
     @MainActor private final class HeldBeats { var on = true }
 
+    nonisolated enum AskedMidChange: String, CaseIterable { case veilOutlastsTheChange, veilLetsGoFirst, afterTheRestoreLooked, itsChapterComes }
+    /// He asks for the jump while the layout is changing, so the restore gives way to it. It hangs: his words are looked for,
+    /// whichever of the veil and the layout change ends first, and the page the layout names next is never his place. Not once
+    /// the jump's chapter is there.
+    @Test(.timeLimit(.minutes(1)), arguments: AskedMidChange.allCases, [false, true])
+    func hisWordsComeBackWhenAJumpAskedMidChangeHangs(_ how: AskedMidChange, inScroll: Bool) async throws {
+        let held = HeldBeats()
+        let (model, page, app) = try await open(jumpBeat: { while held.on { try? await Task.sleep(for: .milliseconds(5)) }; await Task.yield() })
+        defer { held.on = false; model.close() }
+        if inScroll {
+            model.setPreferences { $0.pageTurn = .scroll }
+            await model.captureAnchor()
+        }
+        model.reflowReportWindow = 0
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        let savedBefore = savedPlace(app)?.locations.progression
+        let found = await ReaderSyncTests.locate(model.publication, 0.6)
+        let target = try #require(found)
+        page.chapterInView = old.href.string
+        beginReflow(model)
+        if how == .afterTheRestoreLooked { model.takeTurnUnderReflow() }
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        try #require(page.out == 1 && model.jumpsPastTheVeil == before && model.keeper.reflowing != nil, "setup: asked for as the layout changes")
+        let looks = page.lookedForWords.count
+        if how == .veilLetsGoFirst {
+            held.on = false
+            try await until { model.jumpsPastTheVeil == before + 1 }
+        }
+        try #require(startRestore(model) == nil, "setup: the restore gives way to the jump")
+        if how == .itsChapterComes { page.chapterInView = target.href.string }
+        held.on = false
+        try await until { model.jumpsPastTheVeil == before + 1 }
+        try #require(model.jumpsPastTheVeil == before + 1, "setup: the veil let go")
+        if how == .itsChapterComes {
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!page.lookedForWords.dropFirst(looks).contains(words), "his old words were looked for over the chapter he asked for")
+            page.land(naming: target)
+            await jump.value
+            await model.locationDidChange(target)
+            try await until { savedPlace(app)?.href == target.href }
+            #expect(savedPlace(app)?.href == target.href, "the slow jump isn't his place")
+            return
+        }
+        try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+        #expect(page.lookedForWords.dropFirst(looks).contains(words), "his words weren't looked for")
+        try await Task.sleep(for: .milliseconds(100))
+        let again = page.lookedForWords.count
+        let moved = old.copy(locations: { $0.progression = max(0, ($0.progression ?? 0) - 0.01) })
+        page.currentLocation = moved
+        await model.locationDidChange(moved)
+        try await until { page.lookedForWords.dropFirst(again).contains(words) }
+        #expect(page.lookedForWords.dropFirst(again).contains(words), "the layout moved once more and his words weren't looked for")
+        #expect(model.keeper.anchor == words, "the layout's page took his words")
+        #expect(savedPlace(app)?.locations.progression == savedBefore, "the layout's page was kept as his place")
+        page.refuse()
+        await jump.value
+    }
+
+    /// No chapter is in view as the veil lets go of a jump the restore gave way to. Once his own is, his words are looked for,
+    /// with no report or layout change needed; not when the jump's comes instead.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [nil, "/blank"] as [String?])
+    func hisWordsAreLookedForOnceHisChapterIsBackInView(hisComesBack: Bool, inViewMeanwhile: String?) async throws {
+        let held = HeldBeats()
+        let (model, page, _) = try await open(jumpBeat: { while held.on { try? await Task.sleep(for: .milliseconds(5)) }; await Task.yield() })
+        defer { held.on = false; model.close() }
+        let words = try #require(model.keeper.anchor), old = try #require(page.currentLocation), before = model.jumpsPastTheVeil
+        let found = await ReaderSyncTests.locate(model.publication, 0.6)
+        let target = try #require(found)
+        page.chapterInView = old.href.string
+        let jump = Task { await model.go(to: target, rememberBack: true) }
+        try await until { page.out == 1 }
+        beginReflow(model)
+        try #require(startRestore(model) == nil, "setup: the restore gives way to the jump")
+        page.chapterInView = inViewMeanwhile
+        let looks = page.lookedForWords.count
+        held.on = false
+        try await until { model.jumpsPastTheVeil == before + 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(model.jumpsPastTheVeil == before + 1 && !page.lookedForWords.dropFirst(looks).contains(words), "setup: the veil let go with no chapter in view")
+        page.chapterInView = hisComesBack ? old.href.string : target.href.string
+        if hisComesBack {
+            try await until { page.lookedForWords.dropFirst(looks).contains(words) }
+        } else {
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        #expect(page.lookedForWords.dropFirst(looks).contains(words) == hisComesBack)
+        page.refuse()
+        await jump.value
+    }
+
     enum WayToAnotherChapter: CaseIterable { case jump, link, entry, offer }
     /// The layout names its page `off` from his, with the veil still up or after it let go, while a report still counts as
     /// the restore's own (`atOnce`) or later.
