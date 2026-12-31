@@ -241,15 +241,21 @@ final class RotationRepro: XCTestCase {
         app.launch()
         _ = settle()
         func savedWords() -> String { probe("reader.savedWords") ?? "" }
-        func swipe(by points: CGFloat) {
-            let from = el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        func swipe(by points: CGFloat, from x: CGFloat = 0.6) {
+            let from = el("reader.page").coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -points, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         func swipeOn(_ when: String) -> String {
             let page = vtext, words = savedWords()
-            swipe(by: el("reader.page").frame.width * 0.55)
+            // The page misses the first 16 to 30 pt of a drag. At 0.55 of the page that left 15 to 29 pt past halfway, and
+            // once it sprang back (#1677).
+            swipe(by: el("reader.page").frame.width * 0.75, from: 0.9)
             let saved = readsUntil(reads: 120, hangGuard: 40) { let now = savedWords(); return !now.isEmpty && now != words && vtext != page }
-            XCTAssertTrue(saved.ok, "\(when): a swipe that turned the page saved its words")
+            if !saved.ok, vtext == page {
+                XCTFail("\(when): a swipe over three quarters of the page turned it")
+            } else {
+                XCTAssertTrue(saved.ok, "\(when): a swipe that turned the page saved its words")
+            }
             _ = settle(quiet: 4, hangGuard: 20)
             return savedWords()
         }
