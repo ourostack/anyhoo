@@ -7116,6 +7116,9 @@ final class ReaderModel {
     /// `reflowCount` as those words were last read off the page: `anchorLocator` is a place in that layout.
     @ObservationIgnored private var anchorReflow = 0
 
+    /// He has gone to a page since the words of his place were read: they are still those of the page before.
+    var hisPageIsUnread: Bool { anchorSwipes < swipesReported || anchorMove < moves }
+
     private func wordsRead(move: Int, swipes: Int) {
         anchorMove = max(anchorMove, move)
         anchorSwipes = max(anchorSwipes, swipes)

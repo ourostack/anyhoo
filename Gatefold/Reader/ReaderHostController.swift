@@ -4208,6 +4208,19 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return (visible, surface.pinned && settled.wordsOnLeft)
     }
 
+    /// The spread on screen when it is of another chapter than his words', where they can't be found to be put on the left;
+    /// nil when it is of theirs, or can't be told, or he went there himself and its words are still to be read (anyhoo#1758).
+    private func anotherChapterOnScreen(insteadOf anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
+        guard !isFixedLayout, !navigator.settings.verticalText, stillWanted(), weakModel?.hisPageIsUnread != true,
+              let screen = await screenWhenSized(within: .seconds(1)),
+              !ScreenPageGeometry.document(screen.path, isChapter: anchor.href), stillWanted() else { return nil }
+        let (shown, _) = await LaidOutPage.read({ await self.pictureReadAsNoWords(await self.liveVisibleRange(), anchor) },
+                                                beat: { try? await Task.sleep(for: .milliseconds(160)) }, current: stillWanted)
+        guard stillWanted(), let shown, shown.text != nil, !shown.contains(anchor) else { return nil }
+        readerLog.notice("spread: a late layout left another chapter on the screen")
+        return shown
+    }
+
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         // A restore placing his words, or another late look, is already moving this page: the report
         // its moves brought is not a new reason to move it.
@@ -4220,8 +4233,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let moved = await keepOnLeft(anchor, purpose: placing ? .restore : .recheck, current: stillWanted)?.visible
             if moved != nil {
                 readerLog.notice("spread: a late layout had moved his words; put back on the left page")
+                return moved
             }
-            return moved
+            return await anotherChapterOnScreen(insteadOf: anchor, stillWanted: stillWanted)
         }
         // One page: his words are on it, or the restore's jump to them is made again. Back upright on CI's loaded
         // iPad, Readium laid the page out in one column after the restore had found his words, and kept its own
@@ -4313,14 +4327,24 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var visible = await pictureReadAsNoWords(await liveVisibleRange(), anchor)
         guard stillWanted() else { return visible }
         if let shown = visible, shown.text != nil, !shown.contains(anchor) {
-            let words = await self.place(of: text, on: nil, near: anchor.progression) ?? saved.locations.progression
+            // Only his own chapter says where they are: another can hold the same words.
+            let inHisChapter: @MainActor () async -> Double? = {
+                if let now = self.screenNow(), !ScreenPageGeometry.document(now.path, isChapter: anchor.href) { return nil }
+                return await self.place(of: text, on: nil, near: anchor.progression)
+            }
+            var words = await inHisChapter()
             guard stillWanted() else { return visible }
             var picture: UIView?
             if !pageCovered, settlePicture == nil {
                 if holdSettlePicture() { picture = settlePicture } else { noteVisibleMove("late look, words put on screen") }
             }
             let landing = await RestoreLanding.land(
-                go: { _ = await self.navigator.go(to: saved.copy(locations: { $0.progression = words }), options: .init(animated: false)) },
+                go: {
+                    if words == nil { words = await inHisChapter() }
+                    guard stillWanted() else { return }
+                    let at = words ?? saved.locations.progression
+                    _ = await self.navigator.go(to: saved.copy(locations: { $0.progression = at }), options: .init(animated: false))
+                },
                 read: { await self.pictureReadAsNoWords(await self.liveVisibleRange(), anchor) },
                 beat: { try? await Task.sleep(for: .milliseconds(160)) },
                 arrived: { $0.contains(anchor) },
@@ -5570,7 +5594,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The first words on the page the reader is on.
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
-        await Self.onSpread { try await self.readAnchor() }
+        await beforeWordsAreReadForTest?()
+        return await Self.onSpread { try await self.readAnchor() }
     }
 
     /// The first words on the page beneath a turn that has just moved, at the page's own start in its chapter (the
@@ -8729,6 +8754,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var beforeOnePageLookForTest: (@MainActor () async -> Void)?
     /// Tests: called once a restore on a spread has placed it, before it looks at the screen.
     var beforeSpreadLookForTest: (@MainActor () async -> Void)?
+    /// Called before a page's first words are read as his place.
+    var beforeWordsAreReadForTest: (@MainActor () async -> Void)?
     /// Tests: a finger rests on the page.
     var fingerRestsForTest = false
     /// Tests: how many restores have placed the page.

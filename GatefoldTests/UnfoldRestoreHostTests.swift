@@ -592,4 +592,69 @@ import WebKit
         let moved = try await Self.screenHolds(words, host)
         #expect(!moved, "a page that couldn't be read was moved")
     }
+
+    /// Unfolded to a spread in his chapter, and where the next one starts.
+    private static func unfoldedBeforeTheNextChapter(_ rig: LastResortHostTests.Rig, _ style: PageTurnStyle) async throws -> (words: String, next: Locator) {
+        try await turning(style, rig)
+        let words = try await halfWayIn(rig)
+        try await openOnASpread(rig)
+        let holds = try await screenHolds(words, rig.host)
+        try #require(holds, "setup: his words are on the screen once unfolded")
+        let here = try #require(rig.host.navigator.currentLocation), order = rig.model.readingOrderHrefs
+        let at = try #require(order.firstIndex(of: here.href.string))
+        try #require(at + 1 < order.count, "setup: there is a chapter after his")
+        let next = try #require(AnyURL(string: order[at + 1]))
+        return (words, Locator(href: next, mediaType: here.mediaType, locations: .init(progression: 0)))
+    }
+
+    private static func isInChapter(_ chapter: Locator, _ host: ReaderHostController) -> Bool {
+        host.screenNow().map { ScreenPageGeometry.document($0.path, isChapter: chapter.href.string) } == true
+    }
+
+    /// anyhoo#1758: after the unfold is placed the page goes to the next chapter with no move of his.
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [PageTurnStyle.slide, .curl])
+    func anotherChapterLeftOnTheScreenAfterAnUnfoldGivesWayToHisWords(_ style: PageTurnStyle) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-other-chapter-\(style)")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let (words, next) = try await Self.unfoldedBeforeTheNextChapter(rig, style)
+        let anchor = try #require(model.keeper.anchor)
+
+        _ = await host.navigator.go(to: next, options: .init(animated: false))
+        let left = await Self.waitFor(20) { Self.isInChapter(next, host) }
+        try #require(left, "setup: the screen shows the next chapter")
+        let back = await Self.waitFor(20) {
+            guard host.screenNow().map({ ScreenPageGeometry.document($0.path, isChapter: anchor.href) }) == true else { return false }
+            return await Self.screenShows(words, host) == true
+        }
+        #expect(back, "his words came back; the screen shows \(host.screenNow()?.path ?? "nothing")")
+        #expect(model.keeper.anchor == anchor, "his place is still his words")
+    }
+
+    /// A chapter he swiped to is his page, though its words are still being read as the late look comes.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aChapterHeSwipedToStaysWhileItsWordsAreRead() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-swiped-chapter")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let (_, next) = try await Self.unfoldedBeforeTheNextChapter(rig, .slide)
+        let anchor = try #require(model.keeper.anchor)
+
+        var held = true, reading = false
+        host.beforeWordsAreReadForTest = {
+            reading = true
+            while held, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        defer { held = false; host.beforeWordsAreReadForTest = nil }
+        model.noteInteraction()
+        model.noteDrag()
+        _ = await host.navigator.go(to: next, options: .init(animated: false))
+        let there = await Self.waitFor(20) { reading && Self.isInChapter(next, host) }
+        try #require(there, "setup: he is in the next chapter, its words not read yet")
+        try #require(model.keeper.anchor == anchor, "setup: his place still has the words before")
+
+        let look = await host.keepWordsOnPage(anchor, placing: true, stillWanted: { true })
+        #expect(look == nil, "the late look took his page for one the layout left")
+        try await Task.sleep(for: .seconds(1))
+        #expect(Self.isInChapter(next, host), "he is still in the chapter he swiped to")
+    }
 }
