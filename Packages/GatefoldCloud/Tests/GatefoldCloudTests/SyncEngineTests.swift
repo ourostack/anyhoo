@@ -656,9 +656,12 @@ struct PositionSyncTests {
             await cloud.push(ReadingPosition(cfi: cfi, totalProgression: progression, updated: utc(time)), for: book)
             await cloud.flushOutbox()
         }
-        #expect(try await cloud.remotePosition(for: book)?.source == .gatefold, "the place before the newest")
-        #expect(try await cloud.remotePosition(for: book)?.source == .gatefold, "a place sent as a percent alone")
-        #expect(try await cloud.remotePosition(for: book)?.source != .gatefold, "a percent this device never sent")
+        let beforeNewest = try await cloud.remotePosition(for: book)?.source
+        #expect(beforeNewest == .gatefold, "the place before the newest")
+        let asPercent = try await cloud.remotePosition(for: book)?.source
+        #expect(asPercent == .gatefold, "a place sent as a percent alone")
+        let neverSent = try await cloud.remotePosition(for: book)?.source
+        #expect(neverSent != nil && neverSent != .gatefold, "a percent this device never sent")
     }
 
     /// A place Anyhoo sent from another device comes back as PocketBook's own apps' do, and is no place of this one's.
@@ -669,11 +672,13 @@ struct PositionSyncTests {
         let cloud = second.cloud()
         await cloud.push(position, for: CloudBook(fastHash: frankenstein))
         await cloud.flushOutbox()
-        let sent = try #require(await second.transport.requests("POST", "/books/read-position").first?.json["pointer_pb"] as? String)
+        let pointer = await second.transport.requests("POST", "/books/read-position").first?.json["pointer_pb"] as? String
+        let sent = try #require(pointer)
 
         let first = Harness(places: InMemoryPushedPlaces())
         await first.transport.on("GET", "/fileops/info", place("epubcfi(/6/16[item9]!/4/2[pgepubid00007]/2/1:0)", percent: 9))
-        let back = try #require(try await first.cloud().remotePosition(for: CloudBook(fastHash: frankenstein)))
+        let answer = try await first.cloud().remotePosition(for: CloudBook(fastHash: frankenstein))
+        let back = try #require(answer)
         #expect(back.source == .pocketBookNative)
         #expect(back.pointer == sent)
     }

@@ -286,7 +286,8 @@ struct ChapterStartsOnThePageTests {
         if column > 0 {
             _ = try await web.evaluateJavaScript("document.scrollingElement.scrollLeft = \((rightToLeft ? -400 : 400) * column); 0")
         }
-        let json = try #require(try await web.evaluateJavaScript(ReaderJS.geometry(startsOf: ids, fileIsListed: listed)) as? String)
+        let answer = try await web.evaluateJavaScript(ReaderJS.geometry(startsOf: ids, fileIsListed: listed)) as? String
+        let json = try #require(answer)
         struct Found: Decodable { var w: Double; var l: Double; var starts: [String: [Double?]]? }
         let found = try JSONDecoder().decode(Found.self, from: Data(json.utf8))
         let measured = (found.starts ?? [:]).compactMapValues { ScreenPageGeometry.MeasuredStart($0) }
