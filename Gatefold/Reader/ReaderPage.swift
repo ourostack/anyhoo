@@ -35,6 +35,9 @@ protocol ReaderPage: AnyObject {
     /// False in vertical text, whose words can be on the screen and not be read there (#1709): such a page is neither his
     /// words lost nor a picture.
     var canReadItsWords: Bool { get }
+    /// Where pages turn, the scroll view stands part way from one to the next: the words read first are at its left edge,
+    /// and can be half way through the page he is leaving.
+    var isBetweenPages: Bool { get }
     /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
     var dragMark: Int { get }
     /// `dragMark` for a look that starts now: a drag still under way counts as one after it.
@@ -174,6 +177,7 @@ extension ReaderPage {
     }
     var holdsHisJump: Bool { false }
     var canReadItsWords: Bool { true }
+    var isBetweenPages: Bool { false }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}

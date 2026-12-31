@@ -720,6 +720,9 @@ import WebKit
         let model = rig.model, host = rig.host
         _ = try await Self.halfWayIn(rig)
         let anchor = try #require(model.keeper.anchor)
+        // Reported, the page he swiped to would be his place, and nothing would be left to count.
+        host.losesReportsForTest = true
+        defer { host.losesReportsForTest = false }
         let mark = host.dragMark
 
         var his: CGFloat?
@@ -753,9 +756,9 @@ import WebKit
         host.lateLookStartsForTest = {
             guard !silent else { return }
             silent = true
-            host.scriptsDeadForTest = true
+            host.pageIsSilentForTest = true
         }
-        defer { host.lateLookStartsForTest = nil; host.scriptsDeadForTest = false }
+        defer { host.lateLookStartsForTest = nil; host.pageIsSilentForTest = false }
         let placed = host.restoresPlacedForTest
         Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false, screenLags: false)
         let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
@@ -763,7 +766,7 @@ import WebKit
         #expect(!model.anchorCheck.hasPrefix("anchor-visible") && !model.anchorCheck.hasPrefix("anchor-lost"),
                 "the check says \(model.anchorCheck) of a page that never answered")
 
-        host.scriptsDeadForTest = false
+        host.pageIsSilentForTest = false
         try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back")
         let holds = await Self.waitFor(20) { await Self.screenShows(words, host) == true }
         #expect(holds, "his words are back on the scroll view's spread")
@@ -1289,5 +1292,37 @@ import WebKit
         host.fingerLiftsForTest()
         let moved = await host.hisHandMovedThePage(since: mark, stillWanted: { true })
         #expect(moved == drags, "a finger that \(drags ? "scrolled 0.4 of a screen" : "only rested") was \(moved ? "" : "not ")taken for a move of his")
+    }
+
+    /// A Japanese picture book's fixed pages can be read, though Readium calls the book vertical text. The layout leaves
+    /// another page on the screen under his resting thumb: it stays while he holds it, and his is back once he lifts (#1690).
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aThumbLiftedFromAFixedJapanesePageHasHisPageBack() async throws {
+        let book = try await BookOpener.shared.open(try FacingPagesBook.write(language: "ja", rightToLeft: true))
+        let rig = try await LastResortHostTests.rig("fixed-japanese", of: book, inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        try #require(host.isFixedLayout && host.navigator.settings.verticalText, "setup: fixed pages, in a book set in vertical text")
+        func page(_ number: Int) throws -> Locator {
+            Locator(href: try #require(AnyURL(string: book.readingOrder[number].url().string)), mediaType: .xhtml, locations: .init(progression: 0))
+        }
+        let his = try page(3), another = try page(6)
+        await model.go(to: his, rememberBack: false)
+        let read = await Self.waitFor(30) { model.keeper.anchor?.text?.contains("page 3") == true && host.currentLocation?.href.string == his.href.string }
+        try #require(read, "setup: his page was read, not \(model.keeper.anchor?.text ?? "nothing")")
+        try await Task.sleep(for: .seconds(1))
+
+        host.losesReportsForTest = true
+        defer { host.losesReportsForTest = false }
+        _ = await host.navigator.go(to: another, options: .init(animated: false))
+        let left = await Self.waitFor(20) { await host.liveVisibleRange()?.text?.contains("page 6") == true }
+        try #require(left, "setup: another page is on the screen")
+        host.fingerDownForTest()
+        defer { host.fingerLiftsForTest() }
+        await model.lookAgainInNewColumns()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await host.liveVisibleRange()?.text?.contains("page 6") == true, "the page moved under his thumb")
+        host.fingerLiftsForTest()
+        let back = await Self.waitFor(20) { await host.liveVisibleRange()?.text?.contains("page 3") == true }
+        #expect(back, "his page is back once he lifts")
     }
 }

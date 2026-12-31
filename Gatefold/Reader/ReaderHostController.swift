@@ -4262,7 +4262,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private(set) var lookEnd = LateLookEnd.judged
-    var canReadItsWords: Bool { !navigator.settings.verticalText }
+    var canReadItsWords: Bool { isFixedLayout || !navigator.settings.verticalText }
+    var isBetweenPages: Bool {
+        guard let page = pageAlong(), page.turnsPages, page.screen > 0 else { return false }
+        let part = page.across.truncatingRemainder(dividingBy: page.screen) / page.screen
+        return min(abs(part), 1 - abs(part)) > 0.05
+    }
 
     /// Where the page on the screen is in its chapter.
     private struct PageAlong {
@@ -5436,6 +5441,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// What's on screen now, with its start and end from the web view's own columns rather than Readium's last
     /// report, which lags a layout (gatefold#58); as `visibleRange` when the columns can't be read in its chapter.
     func liveVisibleRange() async -> VisibleRange? {
+        if pageIsSilentForTest { return nil }
         guard let shown = await visibleRange() else { return nil }
         let chapter = shown.href.split(separator: "#", maxSplits: 1).first.map(String.init) ?? shown.href
         let live: (Double, Double)? = await Self.onSpread {
@@ -5453,6 +5459,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Where `quote` is in the resource on screen, as a progression; nil when it isn't there.
     func progression(of quote: String) async -> Double? {
+        if pageIsSilentForTest { return nil }
         return await Self.onSpread {
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
@@ -8703,6 +8710,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if let at = fingerWatch.at { fingerWatch.at = CGPoint(x: at.x - across, y: at.y - down) }
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x + across, y: scroll.contentOffset.y + down), animated: false)
     }
+    /// Tests: the page answers nothing asked of its words or its place.
+    var pageIsSilentForTest = false
     /// Tests: Readium's reports of the page don't come.
     var losesReportsForTest = false
     /// `pageStillFollows`: the scroll view has yet to go where the finger took it.
