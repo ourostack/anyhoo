@@ -3229,7 +3229,7 @@ final class ReaderModel {
         writeOnItsWay.flatMap { $0.move == newestWrittenMove && $0.write == placeWrites ? $0.place : nil }
     }
 
-    private func writeAtOnce(_ place: Locator, _ json: String, as what: String) {
+    private func writeAtOnce(_ place: Locator, _ json: String, position: ReadingPosition? = nil, as what: String) {
         placeRecords += 1
         if LaunchOptions.isUITest {
             savedPlaceProbe = Self.probeTag(place)
@@ -3237,7 +3237,7 @@ final class ReaderModel {
         }
         keepingPicked(with: place, json) {
             app.library.recordPlace(bookID: bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
-                                    progression: place.locations.progression ?? 0, at: Date())
+                                    progression: place.locations.progression ?? 0, position: position, at: Date())
         }
         app.library.flushPushes()
         readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(what, privacy: .public), at once, at \(Self.placeTag(place), privacy: .public)")
@@ -4802,9 +4802,31 @@ final class ReaderModel {
                 }
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
                 readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
-                return await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true,
-                                                         readOnCounted: isBack && self.swipesReported > mark.swipes)
+                await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true,
+                                             readOnCounted: isBack && self.swipesReported > mark.swipes)
+                return await self.saveTheWords(of: now, left)
             }
+        }
+    }
+
+    /// The page his hand left (`now`) was saved without its words: a slow web page still answered from where it was a moment
+    /// before, between two pages. It is asked again until it has caught up, unless he moves on, and the words are saved with the page.
+    private func saveTheWords(of now: Locator, _ left: PageHisHandLeft) async {
+        let write = placeWrites, savedAt = Date()
+        func isStillOwed() -> Bool {
+            !isClosed && keeper.reflowing == nil && drags == left.drags && moves == left.mark.move && reflowCount == left.mark.reflow
+                && placeWrites == write && Date().timeIntervalSince(savedAt) < awayTime
+                && keptPlace.map { Self.samePage($0, now) && $0.text.highlight == nil } == true
+        }
+        for _ in 0..<20 {
+            guard isStillOwed() else { return }
+            if withItsWords(now) == nil { await captureAnchor(ifStill: isStillOwed) }
+            if let page = withItsWords(now), let json = try? page.jsonString() {
+                let exact = await mapper?.position(for: BookLocation(page), at: Date())
+                guard isStillOwed() else { return }
+                return writeAtOnce(page, json, position: exact, as: "the words of the page his hand left")
+            }
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 

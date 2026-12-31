@@ -1744,6 +1744,29 @@ final class DriftingPage: ReaderPage {
         #expect(kept.text.highlight == Self.restingWords, "the page his hand left was saved without its words")
     }
 
+    /// A slow web page still answers from between two pages as the page his hand left is saved. Its words are saved once it has
+    /// caught up (anyhoo#1677).
+    @Test func thePageHisHandLeftGetsItsWordsOnceTheWebPageCatchesUp() async throws {
+        let drag = try await Self.namedMidway(rests: 0.5)
+        let f = drag.f
+        defer { f.model.close() }
+        f.page.words = "words read between two pages"
+        f.page.currentLocation = drag.at(0.5 - 240.0 / 9000)
+        f.page.beforeAnchor = {
+            f.page.beforeAnchor = nil
+            f.page.words = Self.restingWords
+            f.page.currentLocation = drag.at(0.5)
+        }
+        drag.letsGo(.turned)
+        var kept = try #require(try await drag.saved(0.5), "the page his hand left was never saved")
+        #expect(kept.text.highlight == nil, "setup: its words were saved at once")
+        for _ in 0..<120 where kept.text.highlight == nil {
+            try await Task.sleep(for: .milliseconds(25))
+            kept = try #require(try await drag.saved(0.5), "the page his hand left is no longer saved")
+        }
+        #expect(kept.text.highlight == Self.restingWords, "the page his hand left never got its words")
+    }
+
     enum OthersWords: String, CaseIterable { case readAsHeTouchesAgain, readOnThePageBefore }
 
     /// Words that may be another page's never go with the page his hand left (anyhoo#1677).
