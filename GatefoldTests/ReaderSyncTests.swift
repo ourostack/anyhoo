@@ -44,6 +44,7 @@ final class ScriptedPage: ReaderPage {
     var isLoadingChapter: Bool { loadingChapter }
     /// His hand moves the page: a slide's swipe under way.
     var isUnderHisHand = false
+    var isMovingUnderHisHand = false
     /// The page he lifted a leaf from, while the web view shows the page beneath it.
     var leafUp: LeafUp?
     /// Reports a jump's page before the jump returns, as Readium can.
