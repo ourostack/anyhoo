@@ -301,10 +301,6 @@ enum WebWarmup {
     private static func putInWindow(_ web: UIView, _ mine: Int) {
         // Only while it is Readium's kept one: a book that took it holds it in its page, and moved into the window and
         // out again its first chapter may never show (#1733).
-        guard EPUBNavigatorViewController.hasWarmWebView, web === EPUBNavigatorViewController.prewarmWebView() else {
-            readerLog.notice("launch: web warm-up's web view stays out of the window; a book took it or it was let go")
-            return
-        }
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         OwnLaunchWork.measure("web warm-up: window") {
             web.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
