@@ -3892,8 +3892,8 @@ final class ReaderModel {
     private func letGoOfATapBeforeHisJump() {
         guard let before = touchedBeforeJump, before.drags == 0 || !dragMovesThePage else { return }
         touchedBeforeJump = nil
-        // Nor was a page reported since the jump his: the layout named it.
-        guard let page = swipeReportedInJump, page.jump == before.jump, page.touched else { return }
+        // Nor was a page reported since the layout changed his: the layout named it.
+        guard let page = swipeReportedInJump, page.jump == before.jump, page.touched, page.afterALayout else { return }
         swipeReportedInJump = nil
         if let unkept = swipeUnkept, Self.samePage(unkept.place, page.place) { swipeUnkept = nil }
     }
@@ -4910,12 +4910,15 @@ final class ReaderModel {
            !isLateLandingReport(locator) {
             // His swipe from just before the jump, or the page his last jump landed on, reported only now: his place again
             // should this jump never go.
-            let touched = touchedBeforeJump?.jump == hisSteps
             // With a layout change since the jump, his last jump's page or the page before both, laid out anew.
             let laidOutAnew = awaitedJump.map { $0.move == moves && isRelaid(since: $0) && !isWhereAnEarlierMoveWent(locator, before: $0) } == true
-            if touched || (landedUnreportedBefore == hisSteps && !laidOutAnew), Self.pageMoved(lastReported, locator) {
+            let landed = landedUnreportedBefore == hisSteps && !laidOutAnew
+            // The tap that asked for this jump didn't bring the page his last one landed on.
+            let touched = touchedBeforeJump.map { $0.jump == hisSteps && !(landed && ($0.drags == 0 || !dragMovesThePage)) } == true
+            if touched || landed, Self.pageMoved(lastReported, locator) {
                 swipeUnkept = (locator, moves - 1, report)
-                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched)
+                swipeReportedInJump = SwipeInJump(place: locator, jump: hisSteps, touched: touched,
+                                                    afterALayout: awaitedJump.map { $0.move == moves && isRelaid(since: $0) } == true)
                 awaitedJump?.turnedSwipeAway = true
                 Task { await takeWordsOfTheSwipeInHisJump() }
             } else if ofAnEarlierMove {
@@ -6139,7 +6142,7 @@ final class ReaderModel {
         let owed = touchedBeforeJump.flatMap { $0.jump == replaced ? $0 : nil }
         let touches = touchesSinceLocation + (owed?.touches ?? 0), drags = dragsSinceLocation + (owed?.drags ?? 0)
         touchedBeforeJump = touches > 0 ? (hisSteps, touches, drags) : nil
-        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, touched: $0.touched, words: $0.words) : nil }
+        swipeReportedInJump = swipeReportedInJump.flatMap { $0.jump == replaced ? SwipeInJump(place: $0.place, jump: hisSteps, touched: $0.touched, afterALayout: $0.afterALayout, words: $0.words) : nil }
         touchesSinceLocation = 0
         return hisSteps
     }
@@ -6155,6 +6158,8 @@ final class ReaderModel {
         let place: Locator
         let jump: Int
         let touched: Bool
+        /// Reported with the layout changed, or changing, since he asked: the layout can have named it.
+        let afterALayout: Bool
         var words: Locator?
     }
     @ObservationIgnored private var swipeReportedInJump: SwipeInJump?

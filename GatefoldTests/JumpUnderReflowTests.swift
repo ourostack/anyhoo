@@ -1661,10 +1661,8 @@ private final class HeldJumpPage: ReaderPage {
         await model.locationDidChange(swiped)
         try #require(startRestore(model) == nil, "setup: the restore gives way")
         let there = namedAnew ? swiped.copy(locations: { $0.progression = ($0.progression ?? 0) + 0.01 }) : swiped
-        if namedAnew {
-            page.currentLocation = there
-            await model.locationDidChange(there)
-        }
+        // Its report still to come.
+        page.currentLocation = there
         let looks = page.lookedForWords.count
         page.refuse()
         await jump.value
@@ -1673,6 +1671,34 @@ private final class HeldJumpPage: ReaderPage {
         page.answerWords()
         try await until { savedPlace(app)?.locations.progression == there.locations.progression }
         #expect(savedPlace(app)?.locations.progression == there.locations.progression, "the page he swiped to wasn't saved")
+    }
+
+    /// A jump lands on a page not reported yet, where he taps for the next jump, and the layout changes. That one refused, he
+    /// keeps the page the first one brought him to: his tap for the second doesn't make it the layout's.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aPageAJumpLandedOnOutlivesTheTapForAJumpRefused(restoreFirst: Bool) async throws {
+        let (model, page, app) = try await open()
+        defer { model.close() }
+        model.reflowReportWindow = 0
+        let (first, target) = try await jump(model, page)
+        page.land()
+        await first.value
+        model.noteInteraction()
+        let second = Task { _ = await model.go(toProgression: 0.3, rememberBack: true) }
+        try await until { page.out == 1 }
+        try #require(page.out == 1, "setup: the next jump is out")
+        let reads = page.wordReads
+        await model.locationDidChange(target)
+        try await until { page.wordReads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+        beginReflow(model)
+        if restoreFirst { _ = startRestore(model) }
+        page.refuse()
+        await second.value
+        if !restoreFirst { _ = startRestore(model) }
+        try await until { savedPlace(app)?.href.string == target.href.string }
+        #expect(model.keeper.anchor?.href == target.href.string, "the next layout change would lose the page he jumped to")
+        #expect(savedPlace(app)?.href.string == target.href.string, "the page he jumped to wasn't kept")
     }
 
     /// His tap for the jump, mid-change, isn't a swipe: the page the layout names next isn't his, and his words are looked for
