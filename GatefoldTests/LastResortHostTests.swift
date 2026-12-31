@@ -654,7 +654,7 @@ import WebKit
         let inTheZoom = how != .opened && how != .reopened
         final class Seen { var first: EPUBNavigatorViewController?; var waited = false, loaded = false; var made: Bool?; var launches = 0 }
         let seen = Seen()
-        let rig = try await Self.rig("stalls-opening-\(how)", savedAt: neverOpened ? nil : start) { seen.first = $0.navigator } open: { model in
+        let rig = try await Self.rig("stalls-opening-\(how)", savedAt: neverOpened ? nil : start, beforeLoad: { seen.first = $0.navigator }) { model in
             guard inTheZoom, let host = model.hostController else { return await model.load() }
             @MainActor func until(_ limit: Duration, _ done: () -> Bool) async {
                 let end = ContinuousClock.now + limit
