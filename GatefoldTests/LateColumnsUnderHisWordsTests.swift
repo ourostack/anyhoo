@@ -27,6 +27,7 @@ final class RelaidPage: ReaderPage {
     }
     var lookEnd = LateLookEnd.judged
     var canReadItsWords = true
+    var isBetweenPages = false
     /// The late look's own read of the page, once it has put his words back.
     var lookReads: VisibleRange?
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { lookReads }
@@ -194,9 +195,11 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    /// A thumb resting on the page through a restore that never read it: once he lifts it, his words are looked for (#1690).
-    @Test func aThumbLiftedFromAPageNeverReadHasHisWordsLookedFor() async throws {
-        let (model, page, _) = try await Self.openAtTheStart("thumb")
+    /// A thumb resting on the page through a restore that never read it: once he lifts it, his words are looked for. Words
+    /// read part way through a swipe before the unfold are too: the side he left them on was the old layout's (#1690).
+    @Test(arguments: [false, true]) func aThumbLiftedFromAPageNeverReadHasHisWordsLookedFor(readPartWay: Bool) async throws {
+        let (model, page, _) = try await Self.openAtTheStart("thumb", betweenPages: readPartWay)
+        page.isBetweenPages = false
         page.hisHandHoldsThePage = true
         let before = page.wordsPutBack.count
         _ = await model.finishRestore(visible: Self.unread(page)) { true }
@@ -264,7 +267,7 @@ final class RelaidPage: ReaderPage {
     }
 
     /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
-    private static func openAtTheStart(_ name: String) async throws -> (ReaderModel, RelaidPage, Locator) {
+    private static func openAtTheStart(_ name: String, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
@@ -276,6 +279,7 @@ final class RelaidPage: ReaderPage {
         let start = Locator(href: href, mediaType: .xhtml, locations: .init(progression: 0.05, totalProgression: 0.29))
         let his = Locator(href: href, mediaType: .xhtml, locations: .init(progression: 0.162162, totalProgression: 0.30))
         let page = RelaidPage(at: start, words: startWords)
+        page.isBetweenPages = betweenPages
         let model = ReaderModel(book: book, publication: publication, app: app, page: page)
         await model.load()
         model.noteInteraction()

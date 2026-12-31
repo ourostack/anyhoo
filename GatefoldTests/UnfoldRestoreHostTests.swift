@@ -956,11 +956,11 @@ import WebKit
     }
 
     enum AfterTheReport: CaseIterable {
-        case rests, restsAfterOverlappingReads, restsAfterAnEarlierRead, restsOnASecondPage, dragsOn, finishesTheSwipe, finishesFromLess, springsBack
+        case rests, restsAfterOverlappingReads, restsAfterAnEarlierRead, restsOnASecondPage, dragsOn, finishesTheSwipe, finishesFromLess, springsBack, springsBackAndIsReported
         var first: CGFloat {
             switch self {
             case .rests, .restsAfterOverlappingReads, .restsAfterAnEarlierRead, .restsOnASecondPage, .dragsOn: 1
-            case .finishesTheSwipe, .springsBack: 0.6
+            case .finishesTheSwipe, .springsBack, .springsBackAndIsReported: 0.6
             case .finishesFromLess: 0.4
             }
         }
@@ -970,7 +970,7 @@ import WebKit
             case .dragsOn: 1
             case .finishesTheSwipe: 0.4
             case .finishesFromLess: 0.6
-            case .springsBack: -0.6
+            case .springsBack, .springsBackAndIsReported: -0.6
             }
         }
     }
@@ -1031,6 +1031,13 @@ import WebKit
         } else {
             try await Task.sleep(for: .seconds(4))
             #expect(abs(scroll.contentOffset.x - start - width * (after.first + after.then)) < 2, "the page he dragged to stays")
+            if after == .springsBackAndIsReported {
+                // Told late, once the look after he let go is over.
+                host.losesReportsForTest = false
+                await model.locationDidChange(try #require(host.navigator.currentLocation))
+                try await Task.sleep(for: .seconds(3))
+                #expect(abs(scroll.contentOffset.x - start) < 2, "the page he let go of stays once it is reported")
+            }
         }
     }
 
@@ -1296,9 +1303,10 @@ import WebKit
 
     /// A Japanese picture book's fixed pages can be read, though Readium calls the book vertical text. The layout leaves
     /// another page on the screen under his resting thumb: it stays while he holds it, and his is back once he lifts (#1690).
-    @Test(.timeLimit(.minutes(4)), .noPageCount) func aThumbLiftedFromAFixedJapanesePageHasHisPageBack() async throws {
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
+    func aThumbLiftedFromAFixedJapanesePageHasHisPageBack(duringTheLook: Bool) async throws {
         let book = try await BookOpener.shared.open(try FacingPagesBook.write(language: "ja", rightToLeft: true))
-        let rig = try await LastResortHostTests.rig("fixed-japanese", of: book, inSlide: true)
+        let rig = try await LastResortHostTests.rig("fixed-japanese-\(duringTheLook)", of: book, inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         try #require(book.metadata.layout == .fixed && host.navigator.settings.verticalText, "setup: fixed pages, in a book set in vertical text")
@@ -1316,9 +1324,16 @@ import WebKit
         _ = await host.navigator.go(to: another, options: .init(animated: false))
         let left = await Self.waitFor(20) { await host.liveVisibleRange()?.text?.contains("page 6") == true }
         try #require(left, "setup: another page is on the screen")
-        host.fingerDownForTest()
         defer { host.fingerLiftsForTest() }
-        await model.lookAgainInNewColumns()
+        if duringTheLook {
+            let look = Task { await model.lookAgainInNewColumns() }
+            await Task.yield()
+            host.fingerDownForTest(tellsTheModel: true)
+            await look.value
+        } else {
+            host.fingerDownForTest()
+            await model.lookAgainInNewColumns()
+        }
         try await Task.sleep(for: .milliseconds(500))
         #expect(await host.liveVisibleRange()?.text?.contains("page 6") == true, "the page moved under his thumb")
         host.fingerLiftsForTest()

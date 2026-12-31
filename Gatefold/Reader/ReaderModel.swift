@@ -3665,8 +3665,13 @@ final class ReaderModel {
         wordsMayNotBeHis.map { $0.reflow == reflowCount && $0.words == keeper.anchor } ?? false
     }
 
-    /// The words held, when they were read with the page part way through a swipe (`isBetweenPages`).
-    @ObservationIgnored private var wordsReadBetweenPages: ReadingAnchor?
+    /// The words held, when they were read with the page part way through a swipe (`isBetweenPages`), and the reflow then.
+    @ObservationIgnored private var wordsReadBetweenPages: (words: ReadingAnchor, reflow: Int)?
+    /// Read part way through a swipe that sprang back, his words can start on a spread's right page: he let go of that
+    /// spread, so they stay on their side and are only looked for on the screen. A new layout places them as ever.
+    private func staysOnTheSideHeLeft(_ anchor: ReadingAnchor) -> Bool {
+        wordsReadBetweenPages.map { $0.words == anchor && $0.reflow == reflowCount } ?? false
+    }
 
     private var hisWordsWaitForHisHand: Bool { waitsForHisHand && handWatch?.placing == true }
 
@@ -3738,8 +3743,7 @@ final class ReaderModel {
     }
 
     /// `placing`: his words are placed as a restore places them.
-    /// `whereTheyAre`: his words are only brought to the screen, on whichever side of a spread they are.
-    func lookAgainInNewColumns(placing: Bool = true, whereTheyAre: Bool = false) async {
+    func lookAgainInNewColumns(placing: Bool = true) async {
         guard let anchor = keeper.anchor, anchor.text != nil, !isClosed, keeper.reflowing == nil else { return }
         if let jump = hisNewestJump, !jump.isBack, leftAPageUnread(jump) { return }
         let movesNow = moves
@@ -3767,7 +3771,7 @@ final class ReaderModel {
         }
         let number = placingLookBegins()
         defer { placingLookEnds(number) }
-        let moved = whereTheyAre ? nil : await page?.keepWordsOnPage(anchor, placing: placing, stillWanted: stillWanted)
+        let moved = staysOnTheSideHeLeft(anchor) ? nil : await page?.keepWordsOnPage(anchor, placing: placing, stillWanted: stillWanted)
         guard !ended() else { return }
         let shown = await wordsOnScreen(anchor, after: moved, stillWanted: stillWanted)
         guard !ended() else { return }
@@ -3801,7 +3805,8 @@ final class ReaderModel {
         let number = afterRestore ? placingLookBegins() : nil
         Task { [weak self] in
             defer { self?.placingLookEnds(number) }
-            let moved = await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted)
+            let staysOnItsSide = self?.staysOnTheSideHeLeft(anchor) == true
+            let moved = staysOnItsSide ? nil : await self?.page?.keepWordsOnPage(anchor, placing: afterRestore, stillWanted: stillWanted)
             guard let self else { return }
             // As in `lookAgainInNewColumns`: a touch of his ends the look, not the claim his words have on the page.
             let ended: @MainActor () -> Bool = {
@@ -3812,7 +3817,7 @@ final class ReaderModel {
                 }
                 return true
             }
-            guard !ended(), let moved else { return }
+            guard !ended(), staysOnItsSide || moved != nil else { return }
             // A put-back that moved the page ends on the screen too (gatefold#793's path), once: no cover waits here.
             let after = await self.page?.wordsOnScreen(anchor, stillWanted: stillWanted) ?? moved
             guard !ended() else { return }
@@ -3848,8 +3853,7 @@ final class ReaderModel {
             self.touchesSinceLocation = 0
             self.draggedSinceReflow = false
             self.dragOwesItsPage = false
-            // Read part way through a swipe that sprang back, they can start on a spread's right page, where he left them.
-            await self.lookAgainInNewColumns(placing: placing, whereTheyAre: self.wordsReadBetweenPages == anchor)
+            await self.lookAgainInNewColumns(placing: placing)
         }, movesNow, reflow, placing)
     }
     @ObservationIgnored private var handWatch: (task: Task<Void, Never>, move: Int, reflow: Int, placing: Bool)?
@@ -6412,7 +6416,8 @@ final class ReaderModel {
         if keeper.anchor == anchor {
             anchorLocator = anchorLoc
             anchorReflow = reflowCount
-            wordsReadBetweenPages = betweenPages ? anchor : nil
+            // He can start to drag while the page answers.
+            wordsReadBetweenPages = betweenPages || page?.isBetweenPages == true ? (anchor, reflowCount) : nil
             wordsRead(move: move, swipes: swipes)
             anchorsTaken += 1
             dragsReachedIt?(true)
