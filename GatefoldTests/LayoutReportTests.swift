@@ -1758,13 +1758,14 @@ final class DriftingPage: ReaderPage {
             f.page.currentLocation = drag.at(0.5)
         }
         drag.letsGo(.turned)
-        var kept = try #require(try await drag.saved(0.5), "the page his hand left was never saved")
-        #expect(kept.text.highlight == nil, "setup: its words were saved at once")
-        for _ in 0..<120 where kept.text.highlight == nil {
+        var kept = try await drag.saved(0.5)
+        try #require(kept != nil, "the page his hand left was never saved")
+        #expect(kept?.text.highlight == nil, "setup: its words were saved at once")
+        for _ in 0..<120 where kept?.text.highlight == nil {
             try await Task.sleep(for: .milliseconds(25))
-            kept = try #require(try await drag.saved(0.5), "the page his hand left is no longer saved")
+            kept = try await drag.saved(0.5)
         }
-        #expect(kept.text.highlight == Self.restingWords, "the page his hand left never got its words")
+        #expect(kept?.text.highlight == Self.restingWords, "the page his hand left never got its words")
     }
 
     enum OthersWords: String, CaseIterable { case readAsHeTouchesAgain, readOnThePageBefore }
