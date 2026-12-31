@@ -42,6 +42,10 @@ final class AppModel {
     }
     /// UI tests only: whether iOS had its clock on the screen as that picture went.
     var clockShownProbe = false
+    /// UI tests only: how many whole seconds that picture waited for him to come back, and whether iOS showed its clock then.
+    var reopenAwayProbe = ""
+    /// UI tests only: each drop the shelf's header was given.
+    var shelfDropProbe: [Int] = []
     /// The covers the shelf shows now, most of each in view, by book: a book can show twice (Reading Now and All
     /// Books). A reader opened for one of them zooms from it; any other comes up without the zoom, which with no
     /// cover in view grew out of the middle of the shelf. Not observed: only an open reads it.

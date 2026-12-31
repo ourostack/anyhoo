@@ -23,7 +23,7 @@ final class ReopenFailsUITests: XCTestCase {
         XCTAssertTrue(trouble.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
         XCTAssertTrue(app.staticTexts["Couldn't open that book"].firstMatch.exists, "in words")
         XCTAssertEqual(app.alerts.count, 0, "nothing opens over the shelf")
-        XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 10), "the picture of the page is gone")
         XCTAssertTrue(any["library.import"].firstMatch.isHittable, "the shelf can be used")
         XCTAssertGreaterThan(clock("shelf", until: { $0 > 0 }, within: 5), 0, "the clock is back over the shelf")
         XCTAssertGreaterThan(clock("shelf-later", until: { $0 == 0 }, within: 2), 0, "the clock left the shelf again")
@@ -45,6 +45,16 @@ final class ReopenFailsUITests: XCTestCase {
         trouble.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
         app.quit()
+
+        // What it measured with the clock hidden isn't kept: the next launch's shelf stands where this one's did.
+        app.launchArguments = Self.common
+        app.launch()
+        XCTAssertTrue(any["library.import"].firstMatch.waitForExistence(timeout: 30), "the shelf never came up")
+        sleep(3)
+        let next = any["library.import"].firstMatch.frame.minY
+        print("REOPENFAILS next launch: Add at \(next)")
+        XCTAssertEqual(next, top, accuracy: 1, "the next launch's shelf stands elsewhere")
+        app.quit()
     }
 
     /// The reopen fails while Notification Center is over the app: the picture stands until he is back, and the shelf is in
@@ -55,7 +65,8 @@ final class ReopenFailsUITests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the shelf measures its place only below a camera")
         let app = XCUIApplication()
         let any = app.descendants(matching: .any)
-        reopenThatWillFail(app) { ["-GatefoldHeaderDrop2-\(Int($0.frame.width))", "90"] }
+        // Saved by the safe width, which a camera at the side makes narrower than the window.
+        reopenThatWillFail(app) { app in (0...120).flatMap { ["-GatefoldHeaderDrop2-\(Int(app.frame.width) - $0)", "90"] } }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let over = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
         over.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
@@ -69,20 +80,29 @@ final class ReopenFailsUITests: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
         app.activate()
         XCTAssertTrue(any["library.trouble"].firstMatch.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
-        XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
+        XCTAssertTrue(any["reader.reopenPicture"].firstMatch.waitForNonExistence(timeout: 10), "the picture of the page is gone")
         sleep(3)
+        let told = (any["library.reopenAway"].firstMatch.value as? String ?? "").split(separator: " ")
         let tops = any["library.tops"].firstMatch.value as? String ?? ""
         print("REOPENFAILS away: tops \(tops)")
+        print("REOPENFAILS away: seconds, clock, then the shelf's drops: \(told)")
+        // Longer than the wait lasts with him here, so it was still standing for him.
+        XCTAssertGreaterThanOrEqual(told.first.flatMap { Int($0) } ?? 0, 4, "the picture didn't wait for him, or he was never away")
+        XCTAssertEqual(told.dropFirst().first, "no-clock", "iOS's clock stood over the picture while he was away")
+        XCTAssertTrue(told.dropFirst(2).contains("90"), "the shelf never started from the wrong place")
+        XCTAssertEqual(tops.split(separator: " ").first, "clock", "iOS says its clock is hidden over the shelf")
         XCTAssertEqual(tops.split(separator: " ").count, 2, "the shelf moved in view: its title's top was \(tops)")
         app.quit()
     }
+
+    private static let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
+                                 "-GatefoldSignedIn", "YES"]
 
     /// A page read and left, then the app launched to reopen it and unable to, 15 s in: its picture stands meanwhile.
     /// `extra`: more launch arguments for the reopen, asked for while the page is up.
     private func reopenThatWillFail(_ app: XCUIApplication, extra: (XCUIApplication) -> [String] = { _ in [] }) {
         let any = app.descendants(matching: .any)
-        let common = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldSkipWelcome", "YES",
-                      "-GatefoldSignedIn", "YES", "-GatefoldAllowReopen", "YES"]
+        let common = Self.common + ["-GatefoldAllowReopen", "YES"]
         let picture = any["reader.reopenPicture"].firstMatch
         // A quit soon after leaving can come before the picture is written: reading and leaving is done again then.
         var stood = false

@@ -450,6 +450,8 @@ struct RootView: View {
     @State private var reopenLooked = false
     /// The reopen failed: iOS's clock is back, and the picture stands until the shelf beneath it has moved down for it.
     @State private var clockReturns = false
+    /// The reopen failed, so a turn asked of the picture has no page to come.
+    @State private var reopenFailed = false
     private var clockHidden: Bool { reopenPicture != nil && !clockReturns }
     /// This window, and where the shelf's title stands in it: an iPad can show two, each with its own clock and shelf.
     @State private var ownWindow = OwnWindow()
@@ -507,7 +509,7 @@ struct RootView: View {
         .overlay {
             if let picture = reopenPicture, reader?.reopenPicture != nil || reader == nil {
                 ReopenPictureView(image: picture.image, leaf: picture.meta.navigatorFrame, isSpread: picture.meta.columns == 2,
-                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl, onTurn: { app.queueReopenTurn(forward: $0) })
+                                  theme: ReaderTheme(rawValue: picture.meta.theme) ?? .vellum, curl: app.reopenCurl, onTurn: { !reopenFailed && app.queueReopenTurn(forward: $0) })
                     .onAppear {
                         readerLog.notice("reopen: his page on screen at \(LaunchClock.sinceLaunch, privacy: .public) s after launch (saved \(picture.meta.savedAt.formatted(.iso8601), privacy: .public))")
                     }
@@ -555,6 +557,12 @@ struct RootView: View {
                     .opacity(0.01)
                     .accessibilityIdentifier("library.tops")
                     .accessibilityValue(([app.clockShownProbe ? "clock" : "no-clock"] + app.shelfTopProbe.map(String.init)).joined(separator: " "))
+                    .allowsHitTesting(false)
+                Text("reopen away")
+                    .font(.system(size: 1))
+                    .opacity(0.01)
+                    .accessibilityIdentifier("library.reopenAway")
+                    .accessibilityValue(([app.reopenAwayProbe] + app.shelfDropProbe.map(String.init)).joined(separator: " "))
                     .allowsHitTesting(false)
             }
         }
@@ -725,20 +733,26 @@ struct RootView: View {
     /// this window's clock is shown and its title has stood still for a quarter of a second, and never more than about
     /// three seconds: on a loaded iPad iOS still had it hidden after half a second, and the title dropped in view. A phone
     /// on its side has no clock to wait for: half a second then. Away from the app the title only stands still because the
-    /// shelf's new place waits for him (`HeldUnderCover`), so the wait begins once the window is active.
+    /// shelf's new place waits for him (`HeldUnderCover`), and the picture can still be seen, behind an alert or in the app
+    /// switcher: the clock stays hidden and the wait begins once the window is active.
     private func bringClockBack() async {
         guard reopenPicture != nil else { return }
-        clockReturns = true
+        let failed = ContinuousClock.now
+        var clockAway = false
         var top = shelfTitle.top
         var still = 0
         var looks = 0
-        var began = ContinuousClock.now
+        var began = failed
         while still < 15, ContinuousClock.now - began < .seconds(3) {
-            try? await Task.sleep(for: .milliseconds(17))
-            if let scene = ownWindow.window?.windowScene, [.foregroundInactive, .background].contains(scene.activationState) {
+            let away = ownWindow.window?.windowScene.map { [.foregroundInactive, .background].contains($0.activationState) } ?? false
+            if clockReturns == away { clockReturns = !away }
+            guard !away else {
+                clockAway = clockAway || clockShown
+                try? await Task.sleep(for: .milliseconds(100))
                 (still, looks, began) = (0, 0, .now)
                 continue
             }
+            try? await Task.sleep(for: .milliseconds(17))
             looks += 1
             still = shelfTitle.top == top && (clockShown || (noClockHere && looks > 15)) ? still + 1 : 0
             top = shelfTitle.top
@@ -747,6 +761,7 @@ struct RootView: View {
         if LaunchOptions.isUITest {
             app.clockShownProbe = clockShown
             app.shelfTopProbe = [Int(top)]
+            app.reopenAwayProbe = "\(Int((began - failed) / .seconds(1))) \(clockAway ? "clock" : "no-clock")"
         }
     }
 
@@ -964,16 +979,19 @@ struct RootView: View {
                 }
             } catch {
                 readerLog.notice("open: \(book.id, privacy: .public) failed after \(Date().timeIntervalSince(asked), privacy: .public) s: \(String(describing: type(of: error)), privacy: .public)")
-                await bringClockBack()
-                app.library.openError = FriendlyError.message(for: error)
-                // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
+                // What every window shares goes before the wait below, which lasts as long as he is away from this one: by
+                // then he may be opening a book in another. The turn asked of the picture, the next book would take for
+                // its own.
+                reopenFailed = true
                 if book.id == app.reopenBookID { app.reopenBookID = nil }
-                reopenPicture = nil
-                clockReturns = false
-                // And a turn asked of it, which the next book would take for its own.
                 app.reopenQueuedTurn = nil
                 app.reopenCurl.reset()
                 BookOpener.forgetTap()
+                app.library.openError = FriendlyError.message(for: error)
+                // The shelf says so, so the picture of his page goes from over it: no reader is coming to lift it.
+                await bringClockBack()
+                reopenPicture = nil
+                clockReturns = false
             }
         }
         return true

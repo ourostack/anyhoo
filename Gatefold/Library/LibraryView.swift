@@ -69,17 +69,19 @@ struct LibraryView: View, Equatable {
                 outer.size.width, outer.safeAreaInsets.trailing, CGFloat(occlusions.count)]
     }
 
-    private func applyHeader(_ values: [CGFloat]) {
+    /// `keep`: this drop is what this width has with iOS's clock as it will be, so the next launch starts from it.
+    private func applyHeader(_ values: [CGFloat], keep: Bool) {
         // Measurements arrive after the first layout (the camera band later still): apply them
         // without animation, and until the system has reported its regions, start from the band
         // this screen width had last time. (Versioned: build 13 measured some bands too low.)
         let key = "GatefoldHeaderDrop2-\(Int(values[1]))"
         var drop = values[0]
-        if values[3] > 0 { UserDefaults.standard.set(Double(drop), forKey: key) }
+        if values[3] > 0 { if keep { UserDefaults.standard.set(Double(drop), forKey: key) } }
         else { drop = CGFloat(UserDefaults.standard.double(forKey: key)) }
         #if DEBUG
         readerLog.notice("shelf header: drop \(drop, privacy: .public) from \(Int(values[3]), privacy: .public) occlusions")
         #endif
+        if LaunchOptions.isUITest { app.shelfDropProbe.append(Int(drop)) }
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
@@ -120,8 +122,8 @@ struct LibraryView: View, Equatable {
                 // the header row runs from 0 to the safe width. A status column beside the safe area isn't in the row
                 // and doesn't move it. Here, not on the shelf, so a region that moves as the iPad turns (its camera's,
                 // run 47613310878) changes nothing but this while a book covers the shelf.
-                .modifier(HeldUnderCover(width: width, values: headerValues(outer)) { values in
-                    applyHeader(values)
+                .modifier(HeldUnderCover(width: width, values: headerValues(outer)) { values, keep in
+                    applyHeader(values, keep: keep)
                 })
         }
         .overlay(alignment: .topLeading) {
@@ -1424,38 +1426,45 @@ private struct ShelfRoom: Equatable {
 /// or out, the new drop re-laid out the whole shelf under the book. A new width applies at once, so the close's zoom
 /// lands on a shelf laid out at the screen's size. Under a reopening page's picture, with iOS's clock hidden, the header
 /// takes the drop this width had last, and what is measured there waits: an iPad's strip for the clock, with no clock
-/// in it, counts as something to drop below (anyhoo#1732). A modifier, so only it (not the shelf) is re-evaluated when the
+/// in it, counts as something to drop below (anyhoo#1732). It is used once the clock is back, for a camera's strip measures
+/// the same with and without one, but not saved: with nothing measured at the top, the shelf starts from what was saved, and
+/// would stand too low from then on. A modifier, so only it (not the shelf) is re-evaluated when the
 /// shelf goes in and out of view.
 private struct HeldUnderCover: ViewModifier {
     let width: CGFloat
     /// The measurements, or nil until the shelf has been measured.
     let values: [CGFloat]?
-    let apply: ([CGFloat]) -> Void
+    let apply: ([CGFloat], _ keep: Bool) -> Void
     @Environment(\.shelfInView) private var shelfInView
     @Environment(\.clockHiddenOverShelf) private var clockHidden
     private var inView: Bool { shelfInView && !clockHidden }
     /// A reference, so holding a value doesn't invalidate anything.
     @State private var hold = Hold()
 
-    init(width: CGFloat, values: [CGFloat]?, apply: @escaping ([CGFloat]) -> Void) {
+    init(width: CGFloat, values: [CGFloat]?, apply: @escaping ([CGFloat], _ keep: Bool) -> Void) {
         self.width = width
         self.values = values
         self.apply = apply
     }
 
-    private final class Hold { var held = HeldWhileCovered<[CGFloat]>() }
+    private final class Hold {
+        var held = HeldWhileCovered<[CGFloat]>()
+        /// The waiting measurement was taken with iOS's clock hidden.
+        var clockless = false
+    }
 
     func body(content: Content) -> some View {
         content
             .onChange(of: values, initial: true) { _, values in
                 guard let values else { return }
+                hold.clockless = clockHidden
                 if clockHidden {
                     _ = hold.held.offer(values, shown: false, resized: false)
-                    if values[1] != width { apply([0, values[1], values[2], 0]) }
-                } else if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now) }
+                    if values[1] != width { apply([0, values[1], values[2], 0], true) }
+                } else if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now, true) }
             }
             .onChange(of: inView) { _, shown in
-                if shown, let waited = hold.held.revealed() { apply(waited) }
+                if shown, let waited = hold.held.revealed() { apply(waited, !hold.clockless) }
             }
     }
 }
