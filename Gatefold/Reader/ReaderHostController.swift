@@ -669,8 +669,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var columns = 1
     var showsTwoPages: Bool { columns == 2 }
 
+    /// Where the book was opened; nil for one never opened before. His place until Readium first reports one.
+    private let openedAt: Locator?
+
     init(model: ReaderModel, publication: Publication, initialLocation: Locator?, preferences: EPUBPreferences) throws {
         self.weakModel = model
+        openedAt = initialLocation
         self.publication = publication
         self.preferences = preferences
         counterLimit = Self.countersInTests ?? LaunchOptions.counters ?? Self.counters
@@ -1445,7 +1449,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// with the scroll view never moved, at 0 of 13940 pt (PR run 47817842620, gatefold#1140). It waits for the
     /// agreement again instead (`screenWhenSized`, on KVO, nothing polled), and says false if the screen still can't be
     /// read.
-    func bringScreen(to place: Locator) async -> Bool {
+    /// A move of his while it waited owns the page: the scroll view is left where that move has it (anyhoo#1608).
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
+        let steps = weakModel?.hisSteps
         // Put on a spread by the page's own width only (gatefold#1079).
         await screenTakesThePagesWidth()
         #if DEBUG
@@ -1458,18 +1464,29 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("screen: bringScreen read no screen once the scroll view took the page's width, nor within \(Self.landingScreenWait, privacy: .public); it never came")
             return false
         }
-        guard ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        guard weakModel?.hisSteps == steps, ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
         // His words' spread is the one that holds them, on its left page or its right (`ScreenPageGeometry.holds`).
         let shows: @MainActor () -> Bool = { [weak self] in
             guard let self, let now = self.screenNow() else { return false }
+            if let down = now.down { return down.shows(progression) }
             return ScreenPageGeometry.holds(progression: progression, scrollWidth: now.scrollWidth,
                                             scrollLeft: now.scrollLeft, viewportWidth: now.viewportWidth)
         }
         if shows() { return true }
-        let width = scroll.bounds.width, content = scroll.contentSize.width
-        guard width > 0, content > width else { return false }
-        let x = fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
-                                                                  viewportWidth: Double(width)), in: scroll)
+        let offset: CGPoint
+        if let down = screen.down {
+            // His finger on the page, or its glide after it, has the page. So does a scroll of his that has ended:
+            // Readium tells of it, and it counts as his move, only 0.3 s later.
+            guard !scroll.isTracking, !scroll.isDecelerating, from.map({ abs($0 - down.top) <= 1 }) ?? true else { return false }
+            let y = down.top(for: progression)
+            offset = CGPoint(x: scroll.contentOffset.x, y: y > 0 ? y : -scroll.adjustedContentInset.top)
+        } else {
+            let width = scroll.bounds.width, content = scroll.contentSize.width
+            guard width > 0, content > width else { return false }
+            offset = CGPoint(x: fromChapterStart(ScreenPageGeometry.screenHolding(progression: progression, scrollWidth: Double(content),
+                                                                                  viewportWidth: Double(width)), in: scroll),
+                             y: scroll.contentOffset.y)
+        }
         var picture: UIView?
         let seen = !pageCovered && settlePicture == nil
         if seen, holdSettlePicture() { picture = settlePicture }
@@ -1482,7 +1499,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             try? await Task.sleep(for: Self.landingScreenWait)
             once.resume(shows())
         }
-        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+        scroll.setContentOffset(offset, animated: false)
         if shows() { once.resume(true) }
         let came = await withCheckedContinuation { once.wait($0) } ?? false
         watch.invalidate()
@@ -1765,6 +1782,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private var zoomOver = true
     /// The zoom's end if the reader's appearance never says so: past the slowest measured (1.81 s).
     static let zoomBound: Duration = .seconds(3)
+    #if DEBUG
+    /// Tests: the zoom's bound for this book, so a zoom lasts as long as the test needs however slow the machine is.
+    var zoomBoundForTest: Duration?
+    private var zoomLimit: Duration { zoomBoundForTest ?? Self.zoomBound }
+    #else
+    private var zoomLimit: Duration { Self.zoomBound }
+    #endif
     /// A web view behind the page launched a page process after his tap, and the process hasn't yet asked for its first
     /// page: the next waits for that ask (`launchIsOver`), not for a time. A launch took 1.05 to 1.99 s on CI's iPad
     /// (probe run 47985940163).
@@ -1862,7 +1886,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var due: [ContinuousClock.Instant] = []
         if let ended = lastTurnEnded, turnsBusy, !quietWaiters.isEmpty || !restWaiters.isEmpty { due.append(ended + Self.turnQuiet) }
         if !restWaiters.isEmpty, let tapped = tappedWarmAt {
-            if !zoomOver { due.append(tapped + Self.zoomBound) }
+            if !zoomOver { due.append(tapped + zoomLimit) }
             if let launch = launchUnderWay { due.append(launch.at + Self.launchBound) }
         }
         guard let soonest = due.min() else { return }
@@ -1876,7 +1900,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     private func restTimerRang() {
         let now = deadlines.now
-        if !zoomOver, let tapped = tappedWarmAt, now - tapped >= Self.zoomBound {
+        if !zoomOver, let tapped = tappedWarmAt, now - tapped >= zoomLimit {
             zoomOver = true
             readerLog.notice("open: the reader hadn't appeared \(Int(Self.zoomBound / .milliseconds(1)), privacy: .public) ms after his tap; the zoom counts as over")
             GatefoldTelemetry.shared.capture("gatefold_rest_bound", properties: ["bound": .string("zoom")])
@@ -2676,9 +2700,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard let model = weakModel, model.scrollUnreported, pageShown, !curl.isActive,
               let here = navigator.currentLocation, let web = Self.webViewOnScreen(in: navigator.view) else { return }
         web.scrollView.setContentOffset(web.scrollView.contentOffset, animated: false)
+        let jumpsBack = model.hisJumpsBack
+        readWordsUnderTurn(on: here, in: web, model) { $0.takeScrollUnderTurn($1, jumpsBack: jumpsBack) }
+    }
+
+    /// The first words on the screen, read before the window's new size reaches the page.
+    private func readWordsUnderTurn(on here: Locator, in web: WKWebView, _ model: ReaderModel, take: @escaping @MainActor (ReaderModel, Locator) -> Void) {
         let href = here.href.string
         let anchors = model.contents.fragments(in: href)
-        let answer = ScriptAnswer(), jumpsBack = model.hisJumpsBack
+        let answer = ScriptAnswer()
         web.evaluateJavaScript(ReaderJS.install) { _, _ in }
         web.evaluateJavaScript("JSON.stringify([\(ReaderJS.anchor(column: 0, contentsAnchors: anchors)), \(ReaderJS.pageRange)])") { value, _ in
             answer.give(value as? String)
@@ -2693,12 +2723,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                   let words = try? JSONDecoder().decode(Words.self, from: Data(wordsJSON.utf8)),
                   let range = try? JSONDecoder().decode(Range.self, from: Data(rangeJSON.utf8)),
                   ScreenPageGeometry.document(range.doc, isChapter: href) else {
-                readerLog.notice("reflow: his scroll as the device turned could not be read; the restore keeps the anchor it had")
+                readerLog.notice("reflow: the page as the device turned could not be read; the restore keeps the anchor it had")
                 return
             }
-            model.takeScrollUnderTurn(here.copy(
+            take(model, here.copy(
                 locations: { $0.fragments = []; $0.progression = range.s },
-                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }), jumpsBack: jumpsBack)
+                text: { $0 = Locator.Text(after: nil, before: words.before, highlight: words.highlight) }))
         }
     }
 
@@ -4427,6 +4457,37 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return distance(from: rest) < last.grown(as: self).distance(from: rest) - 0.5
         }
     }
+    /// Where the page stood at one frame of a drag in slide.
+    struct SlideLook {
+        let stand: PageStand, at: TimeInterval, finger: Bool
+    }
+    /// Where a swipe he has let go of comes to rest: a whole page of the chapter on the screen, by its offset, or the chapter it slides to.
+    enum SwipeEnd: Equatable {
+        case page(CGFloat), otherChapter
+    }
+    /// `looks`: the last frames, oldest first. `restX`: where a page at rest stands in the reader.
+    static func swipeEnd(at now: PageStand, _ looks: [SlideLook], time: TimeInterval, restX: CGFloat) -> SwipeEnd {
+        let width = now.numbers[2], x = now.numbers[4], pages = width > 0 ? x / width : 0, off = now.numbers[0] - restX
+        var before = looks.last { $0.stand.web == now.web && now.shift(from: $0.stand) >= 0.5 }
+        // Just let go of: a slow finger leaves the page to the nearer side, a flick sends it on (0.3 pt a millisecond, as UIKit about does).
+        if let look = before, look.finger, now.shift(from: look.stand) < 300 * max(time - look.at, 0.001) { before = nil }
+        if abs(off) >= 0.5 {
+            // Between two chapters, this one the nearer.
+            if let before, abs(off) > abs(before.stand.numbers[0] - restX) { return .otherChapter }
+            return .page(pages.rounded() * width)
+        }
+        let went = before.map { x - $0.stand.numbers[4] } ?? 0
+        let whole = went > 0 ? (pages - 0.01).rounded(.up) : went < 0 ? (pages + 0.01).rounded(.down) : pages.rounded()
+        // Never past the chapter's end, where a swipe can bounce.
+        return .page(CGFloat(signOf: whole, magnitudeOf: min(abs(whole) * width, max(0, now.length - width))))
+    }
+    /// Whether that is the page he began on. `startIsShown`: its chapter is partly on the screen.
+    static func isStart(_ start: PageStand, whereItEnds end: SwipeEnd, at now: PageStand, startIsShown: Bool) -> Bool {
+        switch end {
+        case .otherChapter: start.web != now.web && startIsShown
+        case .page(let x): start.web == now.web && abs(x - start.numbers[4]) < 1
+        }
+    }
     /// Tells, from looks at the page from his finger going down until a drag in slide comes to rest, whether he turned it or the layout moved it.
     struct DragJudge {
         enum Hand { case moving, resting, off }
@@ -4530,6 +4591,18 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var dragged: CGFloat = 0
     }
     private var watchedDrag: WatchedDrag?
+    /// The last frames of the drag watched, for a turn of the iPad to tell which way the page slides.
+    private var slideLooks: [SlideLook] = []
+    private var slideLink: CADisplayLink?
+    @objc private func slideTick() {
+        guard watchedDrag != nil, !closed else {
+            slideLink?.invalidate()
+            slideLink = nil
+            return
+        }
+        guard let stand = pageStand() else { return }
+        slideLooks = Array(slideLooks.suffix(3)) + [SlideLook(stand: stand, at: CACurrentMediaTime(), finger: isFingerOnThePage)]
+    }
 
     private func noteWhereThePageRests() {
         guard springBackWatch == nil else {
@@ -4576,6 +4649,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         restBeforeDrag = nil
         restingWatch?.cancel()
         watchedDrag = WatchedDrag(rest: rest.stand, mark: rest.mark, judge: rest.judge, handSeen: isUnderHisHand, drags: model.drags)
+        slideLooks = []
+        slideLink?.invalidate()
+        slideLink = CADisplayLink(target: self, selector: #selector(slideTick))
+        slideLink?.add(to: .main, forMode: .common)
         springBackWatch = Task { [weak self] in
             var last: PageStand?
             var looksAtALoad = 0
@@ -4609,10 +4686,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
     private func dragCameToRest(_ watched: WatchedDrag, at stand: PageStand, in model: ReaderModel) {
-        let end = watched.judge.end(at: stand)
-        readerLog.notice("touch: a drag last seen \(Int(watched.dragged), privacy: .public) pt from where the page had rested \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
-        Self.takeBackADragThatSprangBack(watched.judge, at: stand, rest: watched.rest, since: watched.mark, in: model)
-        if let end { model.dragRested(end, since: watched.mark, length: stand.length) }
+        readerLog.notice("touch: a drag last seen \(Int(watched.dragged), privacy: .public) pt from where the page had rested")
+        Self.dragCameToRest(watched.judge, at: stand, rest: watched.rest, since: watched.mark, in: model)
+    }
+    static func dragCameToRest(_ judge: DragJudge, at stand: PageStand, rest: PageStand, since mark: ReaderModel.DragMark, in model: ReaderModel) {
+        let end = judge.end(at: stand)
+        readerLog.notice("touch: the drag \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
+        takeBackADragThatSprangBack(judge, at: stand, rest: rest, since: mark, in: model)
+        model.dragCameToRest(turned: judge.turned(endingAt: stand), end: end, since: mark, length: stand.length, inAnotherChapter: stand.web != rest.web)
     }
 
     /// Readium names a page before the watch above has seen the page rest twice: a drag that has sprung back by now is taken
@@ -4638,14 +4719,64 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var judge = watched.judge
         judge.look(at: stand, hand: isMovingUnderHisHand ? .moving : isUnderHisHand ? .resting : .off, drags: model.drags)
         let start = judge.start.web == stand.web ? judge.start.grown(as: stand) : judge.start
-        let back = held ? !judge.turned(endingAt: stand) : stand.isGoingBack(to: start, last: watched.touchedAgain ? nil : watched.fingerOff)
+        let end = Self.swipeEnd(at: stand, slideLooks, time: CACurrentMediaTime(), restX: start.numbers[0])
+        // The layout can have left his page between two, where no swipe ends: nearer to it is on its way back.
+        let endsAtStart = start.isWholePage(asAt: start)
+            ? Self.isStart(start, whereItEnds: end, at: stand, startIsShown: isShown(start.web))
+            : stand.isGoingBack(to: start, last: watched.touchedAgain ? nil : watched.fingerOff)
+        let back = held ? !judge.turned(endingAt: stand) : endsAtStart || stand.isSame(as: start)
             || (watched.handSeen && model.drags == watched.drags && !isUnderHisHand && judge.restsUnturned(at: stand, lastOff: watched.fingerOff))
-        guard back else { return false }
+        guard back else {
+            guard held else {
+                endTheSwipeAsHeTurns(on: end, at: stand)
+                return false
+            }
+            // His swipe before this drag is saved. The drag counts if he lets go of it past half a page.
+            guard model.namedTheSwipeBefore(watched.mark) else { return false }
+            springBackWatch?.cancel()
+            springBackWatch = nil
+            watchedDrag = nil
+            model.swipeEndsNowAsHeTurns(asNamed: true, dragged: howFarAlong(stand, from: start))
+            return true
+        }
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
-        model.dragsSprangBack(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest))
+        if model.dragSprangBackAsHeTurns(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest)) {
+            if start.web == stand.web {
+                endTheSwipeAsHeTurns(on: .page(start.numbers[4]), at: stand, held: held)
+            } else {
+                model.swipeEndsNowAsHeTurns(asNamed: true)
+            }
+        }
         return held
+    }
+
+    /// He has let go of a swipe that turns the page, and it isn't saved: the page it is going to is put on the screen now, and its
+    /// words read, before the new layout. One still sliding out of its chapter has no page here, only the one Readium named.
+    /// `held`: his finger still has the page, on a drag that has turned none since that swipe.
+    private func endTheSwipeAsHeTurns(on end: SwipeEnd, at stand: PageStand, held: Bool = false) {
+        guard let model = weakModel, model.holdsASwipe, pageShown, let web = Self.webViewOnScreen(in: navigator.view),
+              ObjectIdentifier(web) == stand.web else { return }
+        guard case .page(let x) = end else {
+            model.swipeEndsNowAsHeTurns(inAnotherChapter: true)
+            return
+        }
+        if !held { web.scrollView.setContentOffset(CGPoint(x: x, y: stand.numbers[5]), animated: false) }
+        guard let place = model.swipeEndsNowAsHeTurns() else { return }
+        readWordsUnderTurn(on: place, in: web, model) { $0.takeSwipeWordsAsHeTurns($1) }
+    }
+    /// How much further into its chapter the page is than at `start`; nil in another chapter.
+    private func howFarAlong(_ stand: PageStand, from start: PageStand) -> Double? {
+        guard start.web == stand.web, let web = Self.webViewOnScreen(in: navigator.view), ObjectIdentifier(web) == stand.web else { return nil }
+        func along(_ stand: PageStand) -> Double { fromChapterStart(Double(stand.numbers[4]), in: web.scrollView) }
+        return along(stand) - along(start)
+    }
+    private func isShown(_ web: ObjectIdentifier) -> Bool {
+        guard let page = navigator.viewIfLoaded else { return false }
+        return Self.webViewsOnScreen(in: page).contains {
+            ObjectIdentifier($0) == web && $0.convert($0.bounds, to: page).intersection(page.bounds).width >= 0.5
+        }
     }
 
     /// His finger had the page as the iPad turned: its drag counts once he lets go of it past half a page in the new layout, and never if it springs back.
@@ -4681,6 +4812,21 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return false
     }
 
+    func comeToRestNow() {
+        if weakModel?.pageTurn == .slide {
+            _ = judgeTheDragAsHeTurns()
+            springBackWatch?.cancel()
+            springBackWatch = nil
+            watchedDrag = nil
+            return
+        }
+        guard let scroll = Self.webViewOnScreen(in: navigator.view)?.scrollView, scroll.isDecelerating else { return }
+        // Stopped past the chapter's edge, it would stay there.
+        let inset = scroll.adjustedContentInset, at = scroll.contentOffset
+        func within(_ at: CGFloat, _ start: CGFloat, _ end: CGFloat) -> CGFloat { min(max(at, -start), max(-start, end)) }
+        scroll.setContentOffset(CGPoint(x: within(at.x, inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width),
+                                        y: within(at.y, inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)), animated: false)
+    }
     var isUnderHisHand: Bool { leafUp != nil || hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view)) }
     var isMovingUnderHisHand: Bool {
         leafUp != nil || hisHandOnThePage(viewIfLoaded == nil ? nil : Self.webViewOnScreen(in: navigator.view), resting: false)
@@ -8548,6 +8694,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var countPausedForTest: Bool { countPausedForTurns }
     /// Tests: what launches behind the page still waits for rest after his tap, one at a time (`tappedWarmAt`).
     var tapHeldForTest: Bool { tappedWarmAt != nil }
+    /// Tests: a stalled load's fresh page waits for rest after his tap (`replaceStalled`).
+    var stalledPageWaitsForTest: Bool { restWaiters.contains { $0.kind == Self.stalledPageKind } }
     /// Tests: a turn is under way.
     var isTurningForTest: Bool { isTurning }
     /// Tests: the counters this host has made, each a web view with its own web content process.
@@ -9385,6 +9533,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             readerLog.notice("chapter load: load \(id, privacy: .public)'s wait had the main thread held more than \(StalledLoads<Int>.heldMs, privacy: .public) ms; it waits again, since only time main answered counts (gatefold#858)")
             if let next = due.next { waitOnStalled(id, for: next) }
         case .replace:
+            #if DEBUG
+            asStalledIsReplacedForTest?()
+            #endif
             replaceStalled(load, inView: inView)
             if let next = due.next { waitOnStalled(id, for: next) }
         case .message:
@@ -9427,6 +9578,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             markForTest("reader.stalledLoad", "replaced 1, gone")
         }
     }
+
+    private static let stalledPageKind = "stalled load's fresh page"
+    #if DEBUG
+    /// Tests: run just before a stalled load's fresh page is asked for.
+    var asStalledIsReplacedForTest: (() -> Void)?
+    /// Tests: run once the fresh page's place has been looked up, before the page is asked for.
+    var asStalledPlaceIsFoundForTest: (() -> Void)?
+    /// Tests: whether the last stalled load's fresh page was asked for; nil until that is settled.
+    private(set) var stalledPageMadeForTest: Bool?
+    #endif
 
     /// Load `id` stood still `StalledLoads.replaceAfter` past its answer: a fresh page for the same place is loaded in the
     /// standby slot, in new web views and so a new page process, and swapped in once it has loaded, if load `id` still
@@ -9495,13 +9656,37 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's start.
-            var target = jumpTarget ?? self.currentLocation
-            if jumpTarget == nil, inView, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
-               let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
-                nonisolated(unsafe) let publication = self.publication
-                target = await publication.locate(link)
-            }
+            // In the zoom after his tap on a warm book, or beside another launch, it waits for rest here, not in
+            // `prepareStandby`, whose late page nothing would swap in: 3 s for the zoom and 4 s for a launch at most,
+            // before the message at 10 s. His place and all it asks below are read after the wait (gatefold#1733).
+            // A tap that lands while the place is looked up is waited for too, and the place read again.
+            let mustWait = { !EPUBNavigatorViewController.hasWarmWebView && self.launchMustWait }
+            var rested = false
+            var launch: Int?
+            var target: Locator?
+            repeat {
+                if mustWait() {
+                    launch = await self.untilRest(Self.stalledPageKind)
+                    rested = true
+                }
+                // His place: the jump's, or the page in view's, or for a page in view not yet placed, its chapter's
+                // start. Until Readium first reports a place the book is still opening, and the load is its first
+                // chapter's, though no page is in view yet: his place is where the book was opened (gatefold#1733).
+                let opening = self.currentLocation == nil && self.frontPage == 0
+                target = jumpTarget ?? self.currentLocation ?? (opening ? self.openedAt : nil)
+                if jumpTarget == nil, inView || opening, let file, target.map({ Self.fileName($0.href.string) != file }) ?? true,
+                   let link = self.publication.readingOrder.first(where: { Self.fileName($0.href) == file }) {
+                    nonisolated(unsafe) let publication = self.publication
+                    target = await publication.locate(link)
+                }
+                if target == nil, opening, let first = self.publication.readingOrder.first {
+                    nonisolated(unsafe) let publication = self.publication
+                    target = await publication.locate(first)
+                }
+                #if DEBUG
+                self.asStalledPlaceIsFoundForTest?()
+                #endif
+            } while !rested && mustWait()
             let wanted = { [weak self] in
                 guard let self else { return false }
                 // A turn into the chapter waits on its spinner under the curl (`renderedSnapshot`): the swap lands it, as a
@@ -9509,13 +9694,27 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 return !self.closed && self.navigator === watched && stillHis()
                     && self.stallStandby?.id == id && !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true)
             }
-            guard let target, !self.closed, self.navigator === watched, stillHis(),
-                  !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true) else {
-                readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: it loaded, or he moved on, first")
+            guard let target else {
+                readerLog.error("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: there is no place to load")
+                self.launchSettled(launch)
                 jumpEnded()
                 return
             }
-            self.makeStandby(at: target)
+            let slotIsAnothers = jumpTarget == nil && (self.reloadJumping || self.neverPlacedReloading || self.tryingAgain)
+            guard !self.closed, self.navigator === watched, stillHis(), !slotIsAnothers,
+                  !(watched.spreadLoads.first { $0.id == id }?.isLoaded ?? true) else {
+                readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page wasn't made: it loaded, or he moved on, first")
+                #if DEBUG
+                self.stalledPageMadeForTest = false
+                #endif
+                self.launchSettled(launch)
+                jumpEnded()
+                return
+            }
+            #if DEBUG
+            self.stalledPageMadeForTest = true
+            #endif
+            self.prepareStandby(at: target, rested: rested, launch: launch)
             guard self.standby?.locator == target else {
                 readerLog.notice("chapter load: load \(id, privacy: .public)'s fresh page couldn't be made")
                 jumpEnded()
