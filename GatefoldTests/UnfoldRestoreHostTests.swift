@@ -1301,7 +1301,7 @@ import WebKit
         let rig = try await LastResortHostTests.rig("fixed-japanese", of: book, inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
-        try #require(host.isFixedLayout && host.navigator.settings.verticalText, "setup: fixed pages, in a book set in vertical text")
+        try #require(book.metadata.layout == .fixed && host.navigator.settings.verticalText, "setup: fixed pages, in a book set in vertical text")
         func page(_ number: Int) throws -> Locator {
             Locator(href: try #require(AnyURL(string: book.readingOrder[number].url().string)), mediaType: .xhtml, locations: .init(progression: 0))
         }
