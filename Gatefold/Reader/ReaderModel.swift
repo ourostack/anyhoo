@@ -3727,6 +3727,35 @@ final class ReaderModel {
         return wordsOwed != nil
     }
 
+    /// His words weren't known to be on the screen as a restore ended with his hand on the page. They are looked for once he
+    /// lets go, unless he moved: a turn is his, and a page he dragged is judged where its drag ends (anyhoo#1708).
+    func lookAgainOnceHeLetsGo(of words: ReadingAnchor) {
+        let move = moves, reflow = reflowCount, dragsNow = drags
+        wordsLeftLooks += 1
+        let look = wordsLeftLooks
+        wordsLeftLook = look
+        Task { [weak self] in
+            defer { if self?.wordsLeftLook == look { self?.wordsLeftLook = nil } }
+            while true {
+                guard let self, let page = self.page, !self.isClosed, self.keeper.reflowing == nil,
+                      self.wordsLeftLook == look, self.keeper.anchor == words, self.moves == move, self.reflowCount == reflow else { return }
+                if self.dragMovesThePage, page.isMovingUnderHisHand || self.drags != dragsNow {
+                    _ = self.givesWayToHisHand(words, afterRestore: true)
+                    return
+                }
+                if !page.isUnderHisHand { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self else { return }
+            self.letGoOfATap("held as the restore ended")
+            await self.lookAgainInNewColumns()
+        }
+    }
+    /// The wait for his hand, and the look after it. Until it ends, a leaf that has laid back takes no words from the page:
+    /// it can still be one without his.
+    @ObservationIgnored private var wordsLeftLook: Int?
+    @ObservationIgnored private var wordsLeftLooks = 0
+
     func lookAgainInNewColumns() async {
         guard let anchor = keeper.anchor, anchor.text != nil, !isClosed, keeper.reflowing == nil else { return }
         if let jump = hisNewestJump, !jump.isBack, leftAPageUnread(jump) { return }
@@ -5451,6 +5480,7 @@ final class ReaderModel {
     /// The page a leaf laid back on is on the screen again. His words on it stay his, wherever down it they are: its first
     /// words can lie on the page before once the Duo opens (anyhoo#1698). Off it, or with none, the page's first are taken.
     func takeWordsLaidBackOn() async {
+        guard wordsLeftLook == nil else { return }
         if let laid = leafLaidBack, laid.move == moves, let words = laid.words, let shown = await page?.visibleRange(),
            shown.verdict(for: words) == .visible {
             guard laid.move == moves, keeper.reflowing == nil, keeper.anchor != words else { return }

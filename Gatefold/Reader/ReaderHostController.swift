@@ -3908,6 +3908,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if placingGeneration == generation { placingGeneration = -1 }
             if let moved { after = moved }
         }
+        // One page is judged on the screen too, as a spread is above.
+        var leftToHisHand: ReadingAnchor?
+        if columns == 1, let target, current() {
+            placingGeneration = generation
+            await beforeOnePageLookForTest?()
+            let look = await lookOnOnePage(target, read: after, current: current)
+            if placingGeneration == generation { placingGeneration = -1 }
+            after = look.visible
+            if look.leftToHim { leftToHisHand = target }
+        }
         // UI tests: whether the screen (the scroll view, not the page's script) shows his words as the restore calls
         // the page placed, for Real unfold's verdict. Numbers only.
         if LaunchOptions.isUITest, columns == 2, current(),
@@ -3946,6 +3956,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return current() && !Task.isCancelled ? late : nil
         }
         guard finished, generation == reflowGeneration, !Task.isCancelled else { return }
+        if let leftToHisHand { model.lookAgainOnceHeLetsGo(of: leftToHisHand) }
         reflowStage("columns", generation: generation)
         let shownNumber = model.reflowNumber
         // Settled now, not when the swing below has played: the 12 s watchdog took a slow, finished
@@ -4214,6 +4225,39 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         return landing.range
     }
 
+    /// The restore's look at the screen when it shows one page: `wordsOnScreen`, ended by his hand on the page, which is then
+    /// his to move. `visible` holds his words only when they were found on the screen. `leftToHim`: they weren't, with his hand
+    /// there, so they are looked for once he lets go.
+    private func lookOnOnePage(_ anchor: ReadingAnchor, read: VisibleRange?,
+                               current: @escaping @MainActor () -> Bool) async -> (visible: VisibleRange?, leftToHim: Bool) {
+        guard !isFixedLayout, !navigator.settings.verticalText,
+              let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return (read, false) }
+        var handCame = false, leaf = false
+        let handIsOff: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            if self.isUnderHisHand { handCame = true }
+            if self.leafUp != nil || self.dragging { leaf = true }
+            return !handCame
+        }
+        let shown = await wordsOnScreen(anchor, stillWanted: { current() && handIsOff() })
+        guard current() else { return (read, false) }
+        func notRead() -> VisibleRange? { (shown ?? read).map { VisibleRange(href: $0.href, start: $0.start, end: $0.end, text: nil) } }
+        if handIsOff() { return (shown ?? notRead(), false) }
+        // Under a leaf the web view can be on the page beneath, which says nothing of the page he is on.
+        var seen: VisibleRange?, holds = false
+        if !leaf {
+            var agrees = true
+            if !pagesRunAcross, let web = Self.webViewOnScreen(in: navigator.view) { agrees = await scrollsAgree(web, after: .scrollView) == true }
+            seen = await liveVisibleRange()
+            if pagesRunAcross { holds = await screenHolds(text, at: seen?.start ?? anchor.progression).holds == true } else { holds = agrees }
+            _ = handIsOff()
+        }
+        guard current() else { return (read, false) }
+        if holds, !leaf, let seen, seen.text != nil, seen.contains(anchor) { return (seen, false) }
+        readerLog.notice("late look: his hand has the page and his words aren't known to be on the screen; looked for again once he lets go")
+        return (notRead(), true)
+    }
+
     /// After moves judged from the page's script, his words on the spread the scroll view shows (gatefold#793's one
     /// path). Main run 46780060763's iPad: the late look put his words "on the left page" by the script's measure, the
     /// check a millisecond later read the spread before his, and the cover lifted on it. Read once: words on the page
@@ -4223,6 +4267,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         guard let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
               let saved = weakModel?.locator(for: anchor) else { return await liveVisibleRange() }
+        // Down a chapter the script's read is the only one of the screen, so it is made once the script has heard where the
+        // scroll view is. Across, the scroll view itself is looked at below.
+        if !pagesRunAcross, !navigator.settings.verticalText, let web = Self.webViewOnScreen(in: navigator.view) {
+            _ = await scrollsAgree(web, after: .scrollView)
+        }
         var visible = await liveVisibleRange()
         guard stillWanted() else { return visible }
         if let shown = visible, shown.text != nil, !shown.contains(anchor) {
@@ -4242,6 +4291,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 if stillWanted() { await releaseSettlePicture(current: stillWanted) } else { dropSettlePicture() }
             }
             visible = landing.range
+            if !pagesRunAcross, let web = Self.webViewOnScreen(in: navigator.view) { _ = await scrollsAgree(web, after: .page) }
             readerLog.notice("late look: his words were off the page as the script read it; put back with \(landing.jumps, privacy: .public) jumps, his words \(landing.range?.contains(anchor) == true, privacy: .public)")
         }
         guard stillWanted(), let shown = visible, shown.contains(anchor) else { return visible }
@@ -4384,7 +4434,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// His drag of the page or his turn is under way, or his finger is on the page's own scroll view (a slide's swipe).
     private func hisHandOnThePage(_ web: WKWebView?, resting: Bool = true) -> Bool {
-        if dragging || isTurning { return true }
+        if dragging || isTurning || (resting && fingerRestsForTest) { return true }
         // The web view's own scroll view, and Readium's around it, which a slide's swipe into another chapter moves.
         var view: UIView? = web?.scrollView
         while let now = view {
@@ -8490,6 +8540,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var pageTakesBackTheMoveForTest = false
     /// Tests: asked just before a restore judges whether the page shows his place.
     var beforeRestoreJudgesForTest: (@MainActor () async -> Void)?
+    /// Tests: called once a restore on one page has placed it, before it looks at the screen.
+    var beforeOnePageLookForTest: (@MainActor () async -> Void)?
+    /// Tests: a finger rests on the page.
+    var fingerRestsForTest = false
     /// Tests: how many restores have placed the page.
     private(set) var restoresPlacedForTest = 0
     /// Tests: how many times the late look has brought the scroll view to his words' spread, and how many late looks
