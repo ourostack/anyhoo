@@ -105,8 +105,10 @@ private final class HeldJumpPage: ReaderPage {
     }
     func refuse() { held.removeFirst().resume(returning: false) }
 
+    /// Pages of a new layout that open with the words another place had in the old one.
+    var sameWordsAs: [Double: Double] = [:]
     /// The number first: words are found on a page by their opening ones, so two pages opening alike pass for one.
-    private func words(_ here: Locator) -> String { "\(here.locations.progression ?? -1) is where these words are in \(here.href.string)" }
+    private func words(_ here: Locator) -> String { "\(here.locations.progression.map { sameWordsAs[$0] ?? $0 } ?? -1) is where these words are in \(here.href.string)" }
     func visibleRange() async -> VisibleRange? {
         guard let here = shown ?? currentLocation else { return nil }
         let start = here.locations.progression ?? 0
@@ -564,6 +566,39 @@ private final class HeldJumpPage: ReaderPage {
         #expect(model.keeper.anchor.map { $0.text != nil && abs($0.progression - 0.05) < 0.0001 } == true, "the next layout change puts back an estimate, not the words he reads")
     }
 
+    nonisolated enum VerticalHang: String, CaseIterable { case waits, refused, thenNamed }
+    /// In vertical text a link hangs with only the page he left named, at its place in the new layout: his place and his words
+    /// stand, refused or not, and the link's page is kept once it is named.
+    @Test(.timeLimit(.minutes(1)), arguments: VerticalHang.allCases) func aHungLinkInVerticalTextLeavesHisWordsUntilItsPageIsNamed(_ how: VerticalHang) async throws {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(inScroll: true, fragment: "chap04", jumpBeat: { try? await Task.sleep(for: .milliseconds(1)) })
+        defer { model.close() }
+        page.element = -2
+        let before = savedPlace(app)?.locations.progression, words = try #require(model.keeper.anchor)
+        let leftNow = try #require(left.locations.progression)
+        page.sameWordsAs = [leftNow: words.progression]
+        _ = startRestore(model)
+        page.screen = nil
+        await model.locationDidChange(left)
+        try await until { page.spotReads > 0 }
+        try await Task.sleep(for: .milliseconds(900))
+        try #require(page.out == 1, "setup: the link's go is still out")
+        #expect(savedPlace(app)?.locations.progression == before, "the page he left was saved as the link's")
+        #expect(model.keeper.anchor == words)
+        if how == .thenNamed {
+            page.currentLocation = heading
+            await model.locationDidChange(heading)
+            try await until { isSaved(heading, app) }
+            #expect(isSaved(heading, app), "saved \(savedPlace(app)?.locations.progression ?? -1)")
+            return page.land(naming: heading)
+        }
+        if how == .refused { page.refuse() } else { page.land(naming: left) }
+        await jump.value
+        guard how == .refused else { return }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(savedPlace(app)?.locations.progression == before, "a link that never went changed his saved place")
+        #expect(model.keeper.anchor == words, "a link that never went changed the words put back")
+    }
+
     /// The link is back during the layout change, and he leaves before the screen is put on its page: the book reopens on the
     /// link's page, not the one he left.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func leavingBeforeTheLinksPageIsUpSavesTheLinksPage(inScroll: Bool) async throws {
@@ -628,11 +663,11 @@ private final class HeldJumpPage: ReaderPage {
         #expect(isSaved(heading, app), "the link's page wasn't saved: \(savedPlace(app)?.locations.progression ?? -1)")
     }
 
-    nonisolated enum HungLink: String, CaseIterable { case inPages, inScroll, stillChanging, screenUnread, noReport, rightHandPage, namedAfterTheHang, longAfter }
+    nonisolated enum HungLink: String, CaseIterable { case inPages, inScroll, stillChanging, screenUnread, noReport, rightHandPage, namedAfterTheHang, longAfter, overHisOldPlace }
     /// The link's page is on the screen, but the link's go never returns: that page is saved all the same.
     @Test(.timeLimit(.minutes(1)), arguments: HungLink.allCases) func aLinksPageIsSavedThoughItsGoNeverReturnsAfterALayoutChange(_ how: HungLink) async throws {
         var held = false
-        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(inScroll: how == .inScroll, jumpBeat: {
+        let (model, page, app, jump, left, heading) = try await tapALinkAsTheLayoutChanges(headingAt: how == .overHisOldPlace ? -0.01 : nil, inScroll: how == .inScroll, jumpBeat: {
             repeat { try? await Task.sleep(for: .milliseconds(1)) } while held
         }, beforeTheTap: { held = true })
         defer { model.close() }
@@ -672,6 +707,14 @@ private final class HeldJumpPage: ReaderPage {
         }
         try await until { isKept() }
         #expect(isKept(), "the link's page was lost: \(savedPlace(app)?.locations.progression ?? -1)")
+        if how == .overHisOldPlace {
+            beginReflow(model)
+            if let putsBack = startRestore(model) {
+                #expect(abs(putsBack.progression - (heading.locations.progression ?? -1)) < 0.0001, "the next layout change puts back \(putsBack.progression)")
+                model.keeper.restoreDidComplete()
+                model.reflowDidFinish(visible: await page.visibleRange())
+            }
+        }
         page.land(naming: heading)
         await jump.value
         #expect(isKept())
@@ -692,11 +735,15 @@ private final class HeldJumpPage: ReaderPage {
         try await Task.sleep(for: .milliseconds(300))
         #expect(isSaved(heading, app), "the late go saved \(savedPlace(app)?.locations.progression ?? -1)")
         #expect(isShown(heading, on: page), "the late go put him back on the page he left")
+        beginReflow(model)
+        let putsBack = startRestore(model)?.progression
+        #expect(putsBack.map { abs($0 - 0.05) < 0.0001 } == true, "the next layout change puts back \(putsBack ?? -1)")
     }
 
     /// The link's spot is on the page he taps it on, and the link is refused: his place and his words stand.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRefusedLinkToASpotOnHisPageLeavesHisWords(hangsFirst: Bool) async throws {
-        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(movedBy: -0.01, jumpBeat: hangsFirst ? { try? await Task.sleep(for: .milliseconds(1)) } : nil)
+    @Test(.timeLimit(.minutes(1)), arguments: [(false, -0.01), (true, -0.01), (false, -0.07), (true, -0.07)])
+    func aRefusedLinkToASpotOnHisPageLeavesHisWords(hangsFirst: Bool, movedBy: Double) async throws {
+        let (model, page, app, jump, left, _) = try await tapALinkAsTheLayoutChanges(movedBy: movedBy, jumpBeat: hangsFirst ? { try? await Task.sleep(for: .milliseconds(1)) } : nil)
         defer { model.close() }
         page.element = (left.locations.progression ?? 0) + 0.015
         let saved = savedPlace(app)?.locations.progression, words = try #require(model.keeper.anchor)
