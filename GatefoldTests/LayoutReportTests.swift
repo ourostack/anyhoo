@@ -2514,7 +2514,10 @@ final class DriftingPage: ReaderPage {
         case .scrubber: await f.model.go(toProgression: total, rememberBack: true)
         case .bookmark:
             let anchor = ReadingAnchor(href: d.chapter.href.string, progression: held, text: ReaderJS.normalize(stoppedAt))
-            await f.model.go(to: Bookmark(id: UUID(), anchor: anchor, title: "", totalProgression: total, created: .now))
+            var marks = BookmarkList()
+            _ = marks.toggle(at: anchor, visible: VisibleRange(href: anchor.href, start: held, end: held), title: "", totalProgression: total)
+            let mark = try #require(marks.items.first)
+            await f.model.go(to: mark)
         }
         try await Task.sleep(for: .milliseconds(2000))
         #expect(d.saved == held && d.kept?.text.highlight == stoppedAt, "his place is \(d.saved ?? -1), not \(held)")
