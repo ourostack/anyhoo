@@ -138,6 +138,15 @@ public enum InkBlock {
         return (0..<min(max(top, 0), height) * width).count(where: { gray[$0] < ink && !corners.contains($0) })
     }
 
+    /// The pixels of ink in the part `x`, `y` of `gray`. Nil for no picture.
+    static func inkWithin(gray: [UInt8], width: Int, height: Int, x: Range<Int>, y: Range<Int>) -> Int? {
+        guard width > 0, height > 0, gray.count >= width * height else { return nil }
+        let x = x.clamped(to: 0..<width)
+        return y.clamped(to: 0..<height).reduce(0) { sum, row in
+            sum + x.count(where: { gray[row * width + $0] < ink })
+        }
+    }
+
     /// Ink nine rows in ten deep is no column of words.
     private static func isSolid(_ ink: Int, height: Int) -> Bool { Double(ink) >= 0.9 * Double(height) }
 
@@ -200,10 +209,24 @@ extension InkBlock {
     /// Points along the screen's top edge where the iPad's clock and battery stand.
     public static let statusBar = 28.0
 
-    /// The ink of the clock and battery (`inkAlongTop(gray:)`) in a picture of the screen `points` in size, drawn as
-    /// `ratio(points:)` draws it.
+    /// Where the time stands on the iPhone Duo's screen, 466 by 678 points: at its right edge, over the page's first
+    /// words, and above them here (measured on anyhoo's probe run 52884283837). Its battery and signal, below the time,
+    /// stand among the words, so they aren't looked for.
+    static let duoClock = (x: 388..<448, y: 84..<95)
+
+    /// Whether a screen `points` in size, upright, keeps its clock at its side: the Duo's outer screen, wide for a
+    /// phone, narrow for an iPad.
+    static func clockIsAtTheSide(points: CGSize) -> Bool {
+        points.width < 600 && points.width / points.height > 0.6
+    }
+
+    /// The ink of the clock and battery in a picture of the upright screen `points` in size, drawn as `ratio(points:)`
+    /// draws it: along the top (`inkAlongTop(gray:)`), or on the Duo the time at its side.
     public static func statusBarInk(points: CGSize, draw: (CGContext, CGRect) -> Void) -> Int? {
         guard let (gray, w, h) = gray(points: points, draw: draw) else { return nil }
+        if clockIsAtTheSide(points: points) {
+            return inkWithin(gray: gray, width: w, height: h, x: duoClock.x, y: duoClock.y)
+        }
         return inkAlongTop(gray: gray, width: w, height: h, top: Int(statusBar))
     }
 

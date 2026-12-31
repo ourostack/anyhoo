@@ -65,7 +65,7 @@ final class ReopenFailsUITests: XCTestCase {
             let shot = XCUIScreen.main.screenshot()
             let ink = ReopenPictureTurnUITests.statusBarInk(shot.image) ?? -1
             guard done(ink) || Date().timeIntervalSince(start) >= seconds else { continue }
-            print("REOPENFAILS clock: \(ink) points of ink along the top")
+            print("REOPENFAILS clock: \(ink) points of ink where it stands")
             if let dir = ProcessInfo.processInfo.environment["GATEFOLD_PROOF_SHOTS"] {
                 try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
                 let name = "reopen-fails-\(name)-clock-\(ink).jpg"

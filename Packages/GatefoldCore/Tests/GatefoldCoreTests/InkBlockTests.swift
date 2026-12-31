@@ -264,6 +264,25 @@ struct InkBlockScreenTests {
         #expect(ink(clock: true) == 240)
     }
 
+    /// The Duo's clock stands at its right edge, over the page's words (anyhoo#1732): neither those words nor the
+    /// shelf's title along the top are taken for it.
+    @Test func theDuosClockIsTheInkAtItsSide() {
+        func ink(clock: Bool) -> Int? {
+            InkBlock.statusBarInk(points: CGSize(width: 466, height: 678)) { ctx, rect in
+                ctx.setFillColor(gray: 1, alpha: 1)
+                ctx.fill(rect)
+                ctx.setFillColor(gray: 0, alpha: 1)
+                ctx.fill(CGRect(x: 20, y: 12, width: 400, height: 30))
+                ctx.fill(CGRect(x: 24, y: 97, width: 418, height: 500))
+                if clock { ctx.fill(CGRect(x: 400, y: 87, width: 36, height: 12)) }
+            }
+        }
+        #expect(ink(clock: false) == 0)
+        #expect(ink(clock: true) == 288)
+        #expect(!InkBlock.clockIsAtTheSide(points: CGSize(width: 744, height: 1133)))
+        #expect(!InkBlock.clockIsAtTheSide(points: CGSize(width: 402, height: 874)))
+    }
+
     /// The context's origin is its top left, as UIKit draws: ink drawn at the top is at the top.
     @Test func inkDrawnAtTheTopIsNotLeftOut() {
         let ratio = InkBlock.ratio(points: CGSize(width: 100, height: 100), leavingOutBottom: 50) { ctx, rect in
