@@ -12,7 +12,7 @@ if [[ -n "${ASC_KEY_PATH:-}" ]]; then
 fi
 xcodegen generate
 xcodebuild archive -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" \
+  -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" GATEFOLD_PUBLISHED=YES \
   -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 xcodebuild -exportArchive -archivePath "$out/Gatefold.xcarchive" \
   -exportOptionsPlist distribution/ExportOptions.testflight.plist -exportPath "$out/export" \

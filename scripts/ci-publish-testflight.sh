@@ -94,7 +94,7 @@ echo "Publishing Gatefold $version ($build) from $(git rev-parse --short HEAD)"
 xcodegen generate
 xcodebuild archive -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/Gatefold.xcarchive" \
-  -xcconfig "$GATEFOLD_SIGNING_XCCONFIG" CURRENT_PROJECT_VERSION="$build" MARKETING_VERSION="$version" > "$out/archive.log" 2>&1 \
+  -xcconfig "$GATEFOLD_SIGNING_XCCONFIG" CURRENT_PROJECT_VERSION="$build" MARKETING_VERSION="$version" GATEFOLD_PUBLISHED=YES > "$out/archive.log" 2>&1 \
   || { tail -80 "$out/archive.log"; fail "archive failed"; }
 xcodebuild -exportArchive -archivePath "$out/Gatefold.xcarchive" -exportPath "$out/export" \
   -exportOptionsPlist "$GATEFOLD_EXPORT_OPTIONS_PLIST" > "$out/export.log" 2>&1 \
@@ -103,6 +103,8 @@ ipa="$out/export/Gatefold.ipa"
 [[ -f "$ipa" ]] || fail "no IPA at $ipa"
 ipa_build="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract CFBundleVersion raw -o - - 2>/dev/null || true)"
 [[ "$ipa_build" == "$build" ]] || fail "the IPA is build ${ipa_build:-unknown}, expected $build"
+ipa_published="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract GatefoldPublished raw -o - - 2>/dev/null || true)"
+[[ "$ipa_published" == YES ]] || fail "the IPA isn't marked as published (GATEFOLD_PUBLISHED), so its copies would report nothing"
 shasum -a 256 "$ipa" | tee "$out/Gatefold.ipa.sha256"
 
 # 3. Upload. A non-zero exit from altool is a failed upload, except in two cases where the build did reach App

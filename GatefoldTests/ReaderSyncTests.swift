@@ -1262,6 +1262,28 @@ final class ScriptedPage: ReaderPage {
         f.model.close()
     }
 
+    /// He takes the offer as a turn's leaf falls: the turn is the older move, so its leaf landing before the jump is sent
+    /// doesn't call it off (anyhoo#1546).
+    @Test func catchUpTakenAsATurnsLeafFallsStillLands() async throws {
+        let f = try await Self.make(remote: { pub, mapper in
+            try await Self.inkPadPlace(pub, mapper, index: 12, percent: 40)
+        }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
+        await f.model.load()
+        try #require(f.model.suggestion != nil, "the Cloud's place is offered")
+        let left = try #require(f.page.currentLocation?.href.string)
+        var landings = 0
+        f.page.onPromote = { [model = f.model, page = f.page] in
+            page.dropStandby()
+            landings += 1
+            if landings == 1 { model.userTurnedPage() }
+        }
+        f.model.turnCommitted()
+        await f.model.acceptSuggestion()
+        try #require(landings > 0, "setup: the leaf landed before the jump was sent")
+        #expect(f.page.currentLocation?.href.string != left, "the turn's landing called off the offer he took after it")
+        f.model.close()
+    }
+
     /// A landing settle moves the page to its words through the place they resolve to. Resolved to the
     /// page he left (the last place captured), its moves went nowhere: on CI's iPad the Cloud's words
     /// stayed pinned off the spread and every reopen showed another one (#46's reviewer leg, 5 of 5).
