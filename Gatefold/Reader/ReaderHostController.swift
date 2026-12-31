@@ -4669,7 +4669,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let end = judge.end(at: stand)
         readerLog.notice("touch: the drag \(end.map { $0 == .turned ? "moved the page" : "sprang back" } ?? "ended on a page the layout moved", privacy: .public)")
         takeBackADragThatSprangBack(judge, at: stand, rest: rest, since: mark, in: model)
-        model.dragCameToRest(turned: judge.turned(endingAt: stand), end: end, since: mark, length: stand.length)
+        model.dragCameToRest(turned: judge.turned(endingAt: stand), end: end, since: mark, length: stand.length, inAnotherChapter: stand.web != rest.web)
     }
 
     /// Readium names a page before the watch above has seen the page rest twice: a drag that has sprung back by now is taken
@@ -4703,14 +4703,27 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let back = held ? !judge.turned(endingAt: stand) : endsAtStart || stand.isSame(as: start)
             || (watched.handSeen && model.drags == watched.drags && !isUnderHisHand && judge.restsUnturned(at: stand, lastOff: watched.fingerOff))
         guard back else {
-            if !held { endTheSwipeAsHeTurns(on: end, at: stand) }
-            return false
+            guard held else {
+                endTheSwipeAsHeTurns(on: end, at: stand)
+                return false
+            }
+            // His swipe before this drag is saved. The drag counts if he lets go of it past half a page.
+            guard model.namedTheSwipeBefore(watched.mark) else { return false }
+            springBackWatch?.cancel()
+            springBackWatch = nil
+            watchedDrag = nil
+            model.swipeEndsNowAsHeTurns(asNamed: true)
+            return true
         }
         springBackWatch?.cancel()
         springBackWatch = nil
         watchedDrag = nil
         if model.dragSprangBackAsHeTurns(since: watched.mark, afterALayout: !judge.turned(endingAt: start) && !start.isSame(as: watched.rest)) {
-            endTheSwipeAsHeTurns(on: start.web == stand.web ? .page(start.numbers[4]) : .otherChapter, at: stand, held: held)
+            if start.web == stand.web {
+                endTheSwipeAsHeTurns(on: .page(start.numbers[4]), at: stand, held: held)
+            } else {
+                model.swipeEndsNowAsHeTurns(asNamed: true)
+            }
         }
         return held
     }
