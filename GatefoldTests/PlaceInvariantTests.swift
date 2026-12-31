@@ -1170,6 +1170,36 @@ import Testing
         f.model.close()
     }
 
+    /// His next swipe is under way as the page he tapped to is saved, with Readium naming the reloaded file's start: that
+    /// page is his place, neither the start nor the point between two pages (gatefold#152).
+    @Test func aTapTurnSavedUnderHisNextSwipeKeepsItsPage() async throws {
+        let f = try await S.make(remote: { _, _ in nil }, startAt: 0.05)
+        defer { f.model.close() }
+        f.model.setPreferences { $0.pageTurn = .slide }
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        await f.model.locationDidChange(opened)
+        func at(_ progression: Double) -> Locator {
+            opened.copy(locations: { $0.progression = progression; $0.position = nil }, text: { $0 = Locator.Text() })
+        }
+        f.page.screen = f.page.screenShowing(at(0.9))
+        f.page.screen?.scrollLeft += 0.4 * ScriptedPage.viewport
+        f.page.anchorReadsAt = at(0.91)
+        f.page.anchorText = "stand-in words between two pages"
+        f.page.namesAnchorWords = true
+        f.page.currentLocation = at(0)
+        let before = saved(f)
+        f.model.userTurnedPage()
+        f.page.isUnderHisHand = true
+        f.page.isMovingUnderHisHand = true
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        await waitWhile { saved(f) == before }
+        let kept = try #require(saved(f).flatMap { try? Locator(jsonString: $0) }, "no place kept")
+        #expect(abs((kept.locations.progression ?? 0) - 0.9) < 0.001, "kept at \(kept.locations.progression ?? -1), not the page he tapped to")
+        #expect(kept.text.highlight != "stand-in words between two pages", "words read between two pages were kept as his page's")
+    }
+
     /// A leaf of his is up, or laid back with the web view still on the page beneath it, in the next file or this one: his
     /// page is the one he lifted the leaf from, whether Readium names it or the file's start.
     /// Laid back, nothing is read off the screen: Readium's place stands.

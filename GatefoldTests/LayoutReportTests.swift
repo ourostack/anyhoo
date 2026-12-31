@@ -1793,7 +1793,9 @@ final class DriftingPage: ReaderPage {
     }
 
     /// The page Back leads to is named under a drag: only turning to it takes Back away.
-    @Test(arguments: [false, true]) func backGoesOnlyWhenHeTurnsToItsPage(turns: Bool) async throws {
+    /// `namedLate`: Readium still names a point midway through the drag as the page comes to rest.
+    @Test(arguments: [(false, false), (true, false), (true, true)])
+    func backGoesOnlyWhenHeTurnsToItsPage(turns: Bool, namedLate: Bool) async throws {
         let d = try await DragPages(), f = d.f
         defer { f.model.close() }
         let far = d.chapter.copy(locations: { $0.progression = 0.6; $0.totalProgression = 0.336 })
@@ -1808,9 +1810,14 @@ final class DriftingPage: ReaderPage {
         try await Task.sleep(for: .milliseconds(1000))
         let end = turns ? 0.5 : 0.6
         d.move(to: turns ? 0.52 : 0.58)
-        d.shows(end, turns ? Self.nextWords : "words where he jumped to")
+        let place = d.shows(end, turns ? Self.nextWords : "words where he jumped to")
+        if namedLate { f.page.currentLocation = place.copy(locations: { $0.progression = 0.52; $0.totalProgression = 0.3352 }) }
         d.comesToRest(at: end)
         try await Task.sleep(for: .milliseconds(1500))
+        if namedLate {
+            f.page.currentLocation = place
+            await f.model.locationDidChange(place)
+        }
         #expect(d.saved == end, "his place is \(d.saved ?? -1)")
         #expect((f.model.backLocator == nil) == turns, turns ? "Back leads to the page he is on" : "a drag that turned nothing took Back away")
         if !turns { #expect(f.model.showJumpBack, "a drag that turned nothing hid the way back") }

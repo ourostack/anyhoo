@@ -4966,10 +4966,7 @@ final class ReaderModel {
         guard let screen = page?.screenNow(), screen.down == nil, screen.viewportWidth > 0, screen.scrollWidth > 0,
               let shown = placeAsShown(on: screen, naming: nil) else { return nil }
         let left = (abs(screen.scrollLeft + points) / screen.viewportWidth).rounded() * screen.viewportWidth
-        let whole = shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
-        // Readium works out a page's place in the book its own way. Back knows its page by that number.
-        guard let named = page?.currentLocation, Self.samePage(named, whole), let total = named.locations.totalProgression else { return whole }
-        return whole.copy(locations: { $0.totalProgression = total })
+        return shownLocator(shown, at: min(max(left / screen.scrollWidth, 0), 1))
     }
 
     /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's. `leavesTouches`: all of them are.
@@ -5504,7 +5501,9 @@ final class ReaderModel {
         // Not while Back's trip lands on it: that one's way back replaces it when the jump is done.
         // (A trip slower than its reads is freed first, and its way back briefly clears here until
         // `publishBack` puts the new one up.)
-        if goingBack == nil, let back = backLocator, abs((back.locations.totalProgression ?? 0) - (reported.locations.totalProgression ?? totalProgression)) < 0.0001 {
+        // A page read off the screen has its place in the book worked out another way than Readium's, so it is known by its page.
+        if goingBack == nil, let back = backLocator, Self.samePage(back, reported)
+            || abs((back.locations.totalProgression ?? 0) - (reported.locations.totalProgression ?? totalProgression)) < 0.0001 {
             readerLog.notice("back: on its own place, cleared")
             backLocator = nil
         }
