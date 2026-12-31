@@ -1793,7 +1793,7 @@ final class DriftingPage: ReaderPage {
         #expect(d.saved == 0.6, "his place is \(d.saved ?? -1)")
         let pushed = await sync.pushed
         let last = try #require(pushed.last?.0)
-        #expect(last.cfi != nil && abs(last.progression - 0.336) < 0.000_1, "the Cloud never got his page's exact position: \(last)")
+        #expect(last.cfi != nil && abs(last.totalProgression - 0.336) < 0.000_1, "the Cloud never got his page's exact position: \(last)")
     }
 
     /// A drag that turns nothing reads no words, sends nothing and leaves the book where it was on the shelf.
