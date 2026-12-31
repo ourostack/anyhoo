@@ -2495,10 +2495,11 @@ final class DriftingPage: ReaderPage {
         var total = 0.336, target = d.chapter.copy(locations: { $0.progression = 0.6; $0.totalProgression = 0.336 })
         if jump != .search {
             // The scrubber and a bookmark find their own page from how far through the book they are.
+            nonisolated(unsafe) let publication = f.publication
             var found: Locator?
             for step in 0..<1000 where found == nil {
                 total = Double(step) / 1000
-                guard let page = await f.publication.locate(progression: total), page.href.string == d.chapter.href.string,
+                guard let page = await publication.locate(progression: total), page.href.string == d.chapter.href.string,
                       let along = page.locations.progression, (0.6..<0.9).contains(along) else { continue }
                 found = page
             }
