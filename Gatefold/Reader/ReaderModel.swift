@@ -3919,7 +3919,7 @@ final class ReaderModel {
     }
 
     /// His words are being put back, or will be once he lets go: a page the layout reports meanwhile isn't his place.
-    private var hisWordsAreBeingPlaced: Bool {
+    var hisWordsAreBeingPlaced: Bool {
         hisWordsWaitForHisHand || placingLook.map { $0.move == moves && $0.reflow == reflowCount } == true
     }
 
@@ -4961,7 +4961,8 @@ final class ReaderModel {
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
         // Readium's own report of the page just reported as it stands, coming in late (`reportedAsItStands`): taken in
         // full, but its landing check is not counted.
-        var landingCheckCounts = true
+        // Nor is a layout's page's under his finger: however often it is named, his words are looked for once he lets go.
+        var landingCheckCounts = !(isLayoutsUnderHisHand && page?.hisHandHoldsThePage == true)
         if let stood = reportedAsItStands {
             reportedAsItStands = nil
             if !hisMove, !duringTurn, !leaving, !touchedSinceLocation, stood.reflow == reflowCount, keeper.reflowing == nil,
