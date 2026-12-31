@@ -75,7 +75,7 @@ final class ReaderModel {
     /// he has read on `JumpBack.turnsToKeep` turns or taken it.
     private(set) var showJumpBack = false
     /// Turns since the way back came up.
-    @ObservationIgnored private var turnsSinceJump = 0
+    @ObservationIgnored private(set) var turnsSinceJump = 0
     @ObservationIgnored private var slipTask: Task<Void, Never>?
     /// The end leaf, once the reader turns past the story's last page.
     private(set) var endLeaf: EndLeaf?
@@ -4674,7 +4674,11 @@ final class ReaderModel {
         namedUnderHisHand = nil
         let taken = named?.his.flatMap { $0.report > mark.report ? $0.place : nil }
         if end == .sprangBack, var before, before.drags == mark.drags {
-            if abs(before.length - length) < 1 {
+            // One he swiped back to is told by its place at the chapter's end, however long that has grown.
+            let isSwipedBackTo = before.end == .turned && before.mark.reported.map { from in
+                (wholePageOnScreen() ?? page?.currentLocation).map { isEarlierChapter($0, than: from) } == true
+            } == true
+            if abs(before.length - length) < 1 || isSwipedBackTo {
                 (before.drags, before.touches) = (drags, touchesMade)
                 before.taken = taken ?? before.taken
                 return keepPageHisHandLeft(before)
@@ -4703,7 +4707,8 @@ final class ReaderModel {
                       self.moves == mark.move, self.reflowCount == mark.reflow else { return }
                 guard let now = self.wholePageOnScreen(), let screen = self.page?.screenNow() else { continue }
                 let isBack = left.end == .turned && mark.reported.map { self.isEarlierChapter(now, than: $0) } == true
-                let isTaken = (isBack ? self.keptPlace : left.taken).map { Self.samePage($0, now) } == true
+                // Written without words as he left the app and came back, it is still to be saved with them.
+                let isTaken = (isBack ? self.keptPlace.flatMap { $0.text.highlight == nil ? nil : $0 } : left.taken).map { Self.samePage($0, now) } == true
                 // A swipe back ends on the chapter's last page, however long the chapter has grown.
                 let isHis = !isTaken && (isBack || !left.onlyIfBack) && (abs(screen.scrollWidth - left.length) < 1
                     || (isBack && abs(screen.scrollLeft) + screen.viewportWidth >= screen.scrollWidth - 1))
@@ -4728,7 +4733,8 @@ final class ReaderModel {
                 }
                 self.dragsSinceLocation = max(self.dragsSinceLocation, 1)
                 readerLog.notice("place: the page his hand left is his; another was named under his hand (\(Self.placeTag(now), privacy: .public))")
-                return await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true)
+                return await self.locationDidChange(now, leavesTouchesSince: touches, atRest: true,
+                                                         readOnCounted: isBack && self.swipesReported > mark.swipes)
             }
         }
     }
@@ -4760,10 +4766,11 @@ final class ReaderModel {
 
     /// `leavesTouchesSince`: a count of `touchesMade`; the touches made after it are the next report's. `leavesTouches`: all of them are.
     /// `atRest`: the page is read off the screen as it rests (`dragRested`), and Readium can still name it from midway through the drag.
+    /// `readOnCounted`: the swipe that ends on this page was counted as reading on when its chapter's start was named.
     /// `writtenAs`: what the place write's log line calls the place, in place of "his move" (a place he never moved to).
     func locationDidChange(_ locator: Locator, duringTurn: Bool = false, hisMove: Bool = false, placeOnly: Bool = false,
                            leaving: Bool = false, writtenAs: String? = nil, asGiven: Bool? = nil, leavesOpenAfter pageMove: Int? = nil,
-                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false) async {
+                           leavesTouchesSince touchesBefore: Int? = nil, leavesTouches: Bool = false, atRest: Bool = false, readOnCounted: Bool = false) async {
         let pagesHisHandLeft = self.pagesHisHandLeft
         let ownTouches = touchesSinceLocation - laterTouches(than: touchesBefore), ownDrags = dragsSinceLocation
         locationReports += 1
@@ -5127,7 +5134,7 @@ final class ReaderModel {
         let swiped = touchedAtReport && readerMoved && !fromLayout && Self.pageMoved(reportedBefore, locator)
         // With Back still out, nothing need have been reported since its move: a drag that moved the page is a swipe all the same.
         let swipedDuringBack = swipeReported && goingBack != nil && moves == backMove
-        if swiped && (noMoveOfOurs || swipedDuringBack) { readOnAfterJump() }
+        if swiped, noMoveOfOurs || swipedDuringBack, !readOnCounted { readOnAfterJump() }
         // A stale tap can make the start of Back's own chapter look swiped to. A drag there from further in that chapter is his.
         let draggedInItsFile = swipeReported && reportedBefore.map { ContentsIndex.sameResource($0.href.string, locator.href.string) } == true
         let isBacksOwnStart = moves == backMove && !draggedInItsFile && (locator.locations.progression ?? 0) == 0
@@ -5432,14 +5439,14 @@ final class ReaderModel {
 
     /// What was counted before a drag of the page in slide, for `dragsSprangBack` to go back to.
     struct DragMark {
-        fileprivate let drags: Int, touches: Int, reflow: Int, move: Int, report: Int
+        fileprivate let drags: Int, touches: Int, reflow: Int, move: Int, report: Int, swipes: Int
         fileprivate let reported: Locator?
         fileprivate let sinceReflow: Bool, owesItsPage: Bool, at: Date?, words: ReadingAnchor?
         fileprivate let offAFailedPage: (file: String, move: Int, reflow: Int)?
     }
     enum DragEnd { case turned, sprangBack }
     func markBeforeADrag() -> DragMark {
-        DragMark(drags: drags, touches: touchesMade, reflow: reflowCount, move: moves, report: locationReports, reported: lastReported, sinceReflow: draggedSinceReflow,
+        DragMark(drags: drags, touches: touchesMade, reflow: reflowCount, move: moves, report: locationReports, swipes: swipesReported, reported: lastReported, sinceReflow: draggedSinceReflow,
                  owesItsPage: dragOwesItsPage, at: draggedAt, words: wordsAsHeDragged, offAFailedPage: dragOffAFailedPage)
     }
 
