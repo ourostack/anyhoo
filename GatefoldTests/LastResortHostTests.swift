@@ -27,11 +27,14 @@ import WebKit
 
     /// `reopening`: the library of an earlier rig of this name, for its book opened again. `savedAt`: his kept place in
     /// the book, which it opens at. `beforeLoad` is run once the host is made, before its page loads. `open` opens it.
-    static func rig(_ name: String, inScroll: Bool = false, reopening: AppModel? = nil, savedAt: Locator? = nil,
+    /// `of`: another book than Pride and Prejudice, whose first contents entry is the rig's.
+    static func rig(_ name: String, of other: Publication? = nil, inScroll: Bool = false, inSlide: Bool = false, inFade: Bool = false,
+                    reopening: AppModel? = nil, savedAt: Locator? = nil,
                     beforeLoad: (ReaderHostController) -> Void = { _ in },
                     open: @escaping @MainActor (ReaderModel) async -> Void = { await $0.load() }) async throws -> Rig {
         try #require(OneHostAtATime.isMyTurn, "a suite that opens a reader on screen needs `.oneHostAtATime`")
-        let publication = try await HighlightTests.publication()
+        let publication: Publication
+        if let other { publication = other } else { publication = try await HighlightTests.publication() }
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
@@ -49,6 +52,8 @@ import WebKit
         let book = try #require(app.library.book(name))
         // Before the reader is made: its page is laid out with the settings it opens with.
         if inScroll { app.preferences.update(book.id) { $0.pageTurn = .scroll } }
+        if inSlide { app.preferences.update(book.id) { $0.pageTurn = .slide } }
+        if inFade { app.preferences.update(book.id) { $0.pageTurn = .fade } }
         let model = ReaderModel(book: book, publication: publication, app: app)
         let host = try #require(model.hostController)
         beforeLoad(host)
@@ -66,7 +71,7 @@ import WebKit
             try await Task.sleep(for: .milliseconds(100))
         }
         try #require(ready, "the book opened within 2 min: page shown \(model.pageReady), \(model.toc.count) contents entries")
-        let entry = try #require(model.toc.first { $0.link.href.contains("pgepubid00295") }, "Chapter XXXVII is in the contents")
+        let entry = try #require(model.toc.first { other != nil || $0.link.href.contains("pgepubid00295") }, "Chapter XXXVII is in the contents")
         // The open's own start-up can hold main for seconds on CI: the page count makes its counters just after the
         // first page shows, and in probe run 46604330946 neither a 100 ms look nor the sign's ran for 3.4 s after a jump
         // made then. The jump waits for main to answer on time for 1 s, so the tests measure the jump, not the open (that

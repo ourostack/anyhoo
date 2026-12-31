@@ -2,6 +2,15 @@ import CoreGraphics
 import GatefoldCore
 import ReadiumShared
 
+/// How a late look for his words ended.
+enum LateLookEnd: Equatable {
+    case judged
+    /// His hand had the page before his words were known to be on the screen; his drags after `since` say whose page it is.
+    case leftToHisHand(since: Int)
+    /// The page never answered.
+    case unanswered
+}
+
 /// What the reader model asks of the page on screen. `ReaderHostController` is the real one;
 /// unit tests drive the model's landing, settling and sync bookkeeping through a scripted one.
 @MainActor
@@ -23,6 +32,27 @@ protocol ReaderPage: AnyObject {
     var isMovingUnderHisHand: Bool { get }
     /// A page is about to be named: a slide's drag that has sprung back by now is told to the model first.
     func judgeADragAtRest()
+    /// As `isUnderHisHand`, and for a finger resting on a page he can see, in every page style.
+    var hisHandHoldsThePage: Bool { get }
+    /// How the last `wordsOnScreen` ended.
+    var lookEnd: LateLookEnd { get }
+    /// False in vertical text, whose words can be on the screen and not be read there (#1709): such a page is neither his
+    /// words lost nor a picture.
+    var canReadItsWords: Bool { get }
+    /// Where pages turn, the scroll view stands part way from one to the next: the words read first are at its left edge,
+    /// and can be half way through the page he is leaving.
+    var isBetweenPages: Bool { get }
+    /// The number of his last drag in slide or Scroll, to ask `hisHandMovedThePage` about those after it.
+    var dragMark: Int { get }
+    /// `dragMark` for a look that starts now: a drag still under way counts as one after it.
+    var dragMarkForALook: Int { get }
+    /// The page's words are about to be read as his place: called once they are, it counts his drags from there.
+    /// `newWords`: false when the words he already had are still on it.
+    func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)?
+    /// His drags left the page where his hand found it: a page elsewhere on the screen is a layout's.
+    var hisDragsSprangBack: Bool { get }
+    /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
+    func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
     /// web view then shows the page beneath, which is not his until the turn lands.
     var leafUp: LeafUp? { get }
@@ -150,6 +180,8 @@ extension ReaderPage {
         return .taken
     }
     var holdsHisJump: Bool { false }
+    var canReadItsWords: Bool { true }
+    var isBetweenPages: Bool { false }
     func dropHeldJump(_ why: RefusedJumps.Drop) {}
     func whenSettled(_ then: @escaping @MainActor () -> Void) { then() }
     func keepKeys() {}
@@ -161,6 +193,13 @@ extension ReaderPage {
     var isUnderHisHand: Bool { false }
     var isMovingUnderHisHand: Bool { false }
     func judgeADragAtRest() {}
+    var hisHandHoldsThePage: Bool { isUnderHisHand }
+    var lookEnd: LateLookEnd { .judged }
+    var dragMark: Int { 0 }
+    var dragMarkForALook: Int { dragMark }
+    func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? { nil }
+    var hisDragsSprangBack: Bool { false }
+    func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
     var fileThatDidntLoad: String? { nil }

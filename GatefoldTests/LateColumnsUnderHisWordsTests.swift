@@ -16,6 +16,23 @@ final class RelaidPage: ReaderPage {
     var offset: Double = 8256
     /// Each look that put his words back (`keepWordsOnPage`): whether it may place them as a restore would.
     private(set) var putBacks: [Bool] = []
+    private(set) var wordsPutBack: [String?] = []
+    /// Runs as a look begins to put his words back.
+    var onPutBack: (() -> Void)?
+    /// His finger rests on the page, and moves nothing.
+    var hisHandHoldsThePage = false
+    func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
+        while hisHandHoldsThePage, stillWanted() { try? await Task.sleep(for: .milliseconds(20)) }
+        return false
+    }
+    var lookEnd = LateLookEnd.judged
+    var canReadItsWords = true
+    var isBetweenPages = false
+    /// Runs as the page is asked for its first words.
+    var onRead: (() -> Void)?
+    /// The late look's own read of the page, once it has put his words back.
+    var lookReads: VisibleRange?
+    func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? { lookReads }
     /// What a put-back leaves on screen, and where.
     var putBackLeaves: (words: String, at: Locator)?
 
@@ -54,6 +71,7 @@ final class RelaidPage: ReaderPage {
 
 
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
+        onRead?()
         guard let here = currentLocation else { return nil }
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(words))
         return (anchor, here.copy(text: { $0 = Locator.Text(highlight: self.words) }))
@@ -61,6 +79,8 @@ final class RelaidPage: ReaderPage {
 
     func keepWordsOnPage(_ anchor: ReadingAnchor, placing: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         putBacks.append(placing)
+        wordsPutBack.append(anchor.text)
+        onPutBack?()
         guard let putBackLeaves else { return nil }
         words = putBackLeaves.words
         currentLocation = putBackLeaves.at
@@ -151,6 +171,151 @@ final class RelaidPage: ReaderPage {
         #expect(model.keeper.anchor?.text == anchor.text, "his anchor was read again from the page laid out anew while its width was unsized: \(model.keeper.anchor?.text ?? "none")")
         #expect(page.putBacks == [true], "his words were put back \(page.putBacks.count) times (placing: \(page.putBacks)), not once as a restore places them")
         model.close()
+    }
+
+    enum Columns: CaseIterable { case onTime, late, lateUnderATap, lateUnderAThumb }
+
+    /// A slow launch can leave the words held at the chapter's start while his page is on screen (gatefold#143). A restore
+    /// and a late look that never read the page say nothing of whose words they are: the page's own report is where he is.
+    @Test(arguments: Columns.allCases) func aPageNeverReadIsNotTakenBackToTheChaptersStart(_ columns: Columns) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("unread")
+        page.lookEnd = .unanswered
+        if columns == .lateUnderATap { page.onPutBack = { model.noteInteraction() } }
+        page.hisHandHoldsThePage = columns == .lateUnderAThumb
+        _ = await model.finishRestore(visible: Self.unread(page)) { columns != .onTime }
+        page.lookEnd = .judged
+        page.onPutBack = nil
+        try await Task.sleep(for: .milliseconds(1300))
+        let before = page.wordsPutBack.count
+        page.words = Self.hisWords
+        page.currentLocation = his
+        await model.locationDidChange(his)
+        page.hisHandHoldsThePage = false
+        try await Task.sleep(for: .milliseconds(300))
+        let after = page.wordsPutBack.dropFirst(before)
+        #expect(!after.contains(ReaderJS.normalize(Self.startWords)), "the chapter's start was put back over his page")
+        #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his words are \(model.keeper.anchor?.text ?? "none"), not his page's")
+        model.close()
+    }
+
+    /// A thumb resting on the page through a restore that never read it: once he lifts it, his words are looked for. Words
+    /// read part way through a swipe before the unfold are too: the side he left them on was the old layout's (#1690).
+    @Test(arguments: [false, true]) func aThumbLiftedFromAPageNeverReadHasHisWordsLookedFor(readPartWay: Bool) async throws {
+        let (model, page, _) = try await Self.openAtTheStart("thumb", betweenPages: readPartWay)
+        page.isBetweenPages = false
+        page.hisHandHoldsThePage = true
+        let before = page.wordsPutBack.count
+        _ = await model.finishRestore(visible: Self.unread(page)) { true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(page.wordsPutBack.count == before, "the page was moved under his thumb")
+        page.hisHandHoldsThePage = false
+        for _ in 0..<200 where page.wordsPutBack.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(page.wordsPutBack.dropFirst(before).first == ReaderJS.normalize(Self.startWords), "his words were not looked for once he let go")
+        model.close()
+    }
+
+    /// Words read part way through a swipe that sprang back stay on the side of the spread he left them on when that page is
+    /// reported late. A layout that lands late, with no reflow, places them as a restore does (#1690).
+    @Test(arguments: [false, true], [false, true])
+    func wordsReadPartWayThroughASwipeStayUntilANewLayout(laidOutAgain: Bool, dragsAsThePageAnswers: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("part-way")
+        let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
+        page.lookReads = shown
+        _ = await model.finishRestore(visible: shown) { true }
+        // Past the time in which a report is the reflow's own.
+        try await Task.sleep(for: .milliseconds(1300))
+        if dragsAsThePageAnswers { page.onRead = { page.isBetweenPages = true } } else { page.isBetweenPages = true }
+        let read = await model.captureAnchor()
+        try #require(read != nil, "setup: his words were read")
+        page.onRead = nil
+        page.isBetweenPages = false
+        try #require(model.landingChecks < 3, "setup: a report still has his words looked for")
+        let before = page.putBacks.count
+        if laidOutAgain { page.width = 41280 }
+        await model.locationDidChange(try #require(page.currentLocation))
+        for _ in 0..<(laidOutAgain ? 500 : 50) where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Array(page.putBacks.dropFirst(before)) == (laidOutAgain ? [true] : []))
+        #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.startWords), "his place is still his words")
+        model.close()
+    }
+
+    /// Vertical text's words can be on the screen and not be read there. After a late look that read none, a report of the
+    /// page as it is, or a touch that ended the look, has them placed anew only in a page whose words can be read (#1690).
+    @Test(arguments: [false, true], [false, true])
+    func aPageWhoseWordsCantBeReadIsLeftAsItIs(canRead: Bool, touchedDuringTheLook: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("cant-read")
+        page.canReadItsWords = canRead
+        page.lookReads = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: nil)
+        if touchedDuringTheLook { page.onPutBack = { page.hisHandHoldsThePage = true; model.noteInteraction() } }
+        // The restore read no words either, and not on his page: what it read says nothing for the late look.
+        let restored = VisibleRange(href: his.href.string, start: 0.5, end: 0.53, text: nil)
+        _ = await model.finishRestore(visible: restored) { true }
+        page.onPutBack = nil
+        /// Put-backs that place his words as a restore does; a book just opened has its landing checked by another kind.
+        func placed() -> Int { page.putBacks.filter { $0 }.count }
+        let before = placed()
+        try #require(before > 0, "setup: the late look ran")
+        if touchedDuringTheLook {
+            page.hisHandHoldsThePage = false
+        } else {
+            // Past the time in which a report is the reflow's own.
+            try await Task.sleep(for: .milliseconds(1300))
+            await model.locationDidChange(try #require(page.currentLocation))
+        }
+        for _ in 0..<(canRead ? 500 : 100) where placed() == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect((placed() > before) == canRead, "his words were placed anew \(placed() - before) times after the look")
+        #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.startWords), "his place is still his words")
+        model.close()
+    }
+
+    /// His thumb rests on a page of vertical text as its columns land late: nothing moves it until he lifts, and then his
+    /// words are placed, as they are with no thumb there (#1690).
+    @Test func aThumbLiftedFromVerticalTextHasHisWordsPlaced() async throws {
+        let (model, page, his) = try await Self.openAtTheStart("vertical-thumb")
+        page.canReadItsWords = false
+        page.hisHandHoldsThePage = true
+        let before = page.putBacks.count
+        let restored = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
+        _ = await model.finishRestore(visible: restored) { true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(page.putBacks.count == before, "the page was moved under his thumb")
+        page.hisHandHoldsThePage = false
+        for _ in 0..<500 where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(page.putBacks.dropFirst(before).first == true, "his words were not placed once he let go")
+        model.close()
+    }
+
+    static let startWords = "the words at the start of the chapter"
+
+    /// The restore's read of a page that never answered.
+    private static func unread(_ page: RelaidPage) -> VisibleRange {
+        var unread = VisibleRange(href: page.currentLocation?.href.string ?? "", start: 0, end: 0, text: nil)
+        unread.screenUnknown = true
+        return unread
+    }
+
+    /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
+    private static func openAtTheStart(_ name: String, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
+        let sync = StubSync()
+        await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
+        await sync.setRemote(nil)
+        let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
+        await app.library.refresh()
+        let publication = try await ReaderSyncTests.publication()
+        let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+        let href = try #require(AnyURL(string: publication.readingOrder[10].url().string))
+        let start = Locator(href: href, mediaType: .xhtml, locations: .init(progression: 0.05, totalProgression: 0.29))
+        let his = Locator(href: href, mediaType: .xhtml, locations: .init(progression: 0.162162, totalProgression: 0.30))
+        let page = RelaidPage(at: start, words: startWords)
+        page.isBetweenPages = betweenPages
+        let model = ReaderModel(book: book, publication: publication, app: app, page: page)
+        await model.load()
+        model.noteInteraction()
+        await model.locationDidChange(start)
+        try #require(model.keeper.anchor?.text == ReaderJS.normalize(startWords), "the start's words were read")
+        model.keeper.reflowWillBegin(.rotation)
+        model.reflowDidBegin()
+        return (model, page, his)
     }
 
     /// The scroll view as it is (`screenAsItIs`) can still have the width of the document a reused or handed-on web view

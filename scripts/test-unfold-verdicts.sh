@@ -112,6 +112,7 @@ $(L 22:47:48.507 "reflow check (restore): anchor-unread 2 columns 2")
 EOF
 verdicts unread 6 0 0 0
 expect unread "exit code" "$(cat "$work/unread/code")" 1
+expect unread "says why" "$(says unread "::error::a posture change's check couldn't read the page or tell that the screen showed it, so it proved nothing")" 1
 place wordless <<EOF
 $(L 22:47:48.507 "reflow check (restore): anchor-wordless 2 columns 2")
 EOF

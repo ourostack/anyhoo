@@ -1248,8 +1248,8 @@ final class LateReportPage: ReaderPage {
 }
 
 /// A synthetic picture book of ten fixed pages.
-private enum FacingPagesBook {
-    static func write() throws -> URL {
+enum FacingPagesBook {
+    static func write(language: String = "en", rightToLeft: Bool = false) throws -> URL {
         let pages = 0..<10
         func page(_ body: String, viewport: Bool = true) -> String {
             """
@@ -1267,11 +1267,11 @@ private enum FacingPagesBook {
         add("book.opf", """
         <?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">\
         <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">anyhoo-facing</dc:identifier>\
-        <dc:title>Facing pages</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>\
+        <dc:title>Facing pages</dc:title><dc:language>\(language)</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>\
         <meta property="rendition:layout">pre-paginated</meta></metadata>\
         <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\
         \(pages.map { "<item id=\"p\($0)\" href=\"p\($0).xhtml\" media-type=\"application/xhtml+xml\"/>" }.joined())</manifest>\
-        <spine>\(pages.map { "<itemref idref=\"p\($0)\"/>" }.joined())</spine></package>
+        <spine\(rightToLeft ? " page-progression-direction=\"rtl\"" : "")>\(pages.map { "<itemref idref=\"p\($0)\"/>" }.joined())</spine></package>
         """)
         add("nav.xhtml", page("<nav epub:type=\"toc\"><ol><li><a href=\"p0.xhtml\">Start</a></li></ol></nav>", viewport: false))
         for i in pages { add("p\(i).xhtml", page("<p>The picture on page \(i), and a line of words under it.</p>")) }
