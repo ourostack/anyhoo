@@ -3197,7 +3197,7 @@ final class DriftingPage: ReaderPage {
     }
 
     enum AfterASwipeBack: String, CaseIterable {
-        case readsOn, namedUnderHisHand, neverNamed, laidOutInParts, closes, swipesOnAgain, tapsMeanwhile, springsBackOnceItGrew, springsBackAsItGrows, leavesTheAppAndReturns, leavesTheAppForLong, readsOnFromAJump
+        case readsOn, namedUnderHisHand, neverNamed, laidOutInParts, closes, swipesOnAgain, tapsMeanwhile, springsBackOnceItGrew, springsBackAsItGrows, springsBackOnceSaved, leavesTheAppAndReturns, leavesTheAppForLong, readsOnFromAJump
     }
 
     /// Readium names a chapter slow to load at its start, then takes the page to its end, where a swipe back always lands. His
@@ -3253,6 +3253,10 @@ final class DriftingPage: ReaderPage {
             : try shows(8100, in: 10, "words on the last page of the chapter before")
         if then != .neverNamed, then != .readsOnFromAJump { await f.model.locationDidChange(last) }
         if then == .tapsMeanwhile { f.model.noteInteraction() }
+        if then == .springsBackOnceSaved {
+            f.app.library.recordPlace(bookID: ReaderSyncTests.frankenstein.fastHash, locatorJSON: try last.jsonString(),
+                                      totalProgression: 0.3, progression: 0.9, at: Date())
+        }
         try await Task.sleep(for: .milliseconds(500))
         if then == .closes { f.model.close() }
         var written = 0
@@ -3266,6 +3270,13 @@ final class DriftingPage: ReaderPage {
             let again = swipes()
             f.model.dragsSprangBack(since: again)
             f.model.dragRested(.sprangBack, since: again, length: 9000)
+        }
+        if then == .springsBackOnceSaved {
+            // Pictures above the page load as he drags, and bring other words to it.
+            let again = swipes()
+            _ = try shows(8100, of: 18000, in: 10, "words from before his page")
+            f.model.dragRested(.sprangBack, since: again, length: 18000, grewMeanwhile: true)
+            try await Task.sleep(for: .seconds(5.5))
         }
         if then == .springsBackAsItGrows {
             final class Web {}
