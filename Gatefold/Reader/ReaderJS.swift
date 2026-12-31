@@ -726,6 +726,13 @@ enum ReaderJS {
           }
           return false;
         },
+        // The page has no words on it, on either side of a spread, and draws a picture. One answer for both, so a text read
+        // that failed is never taken for a page without words (anyhoo#1706).
+        onlyAPicture: function () {
+          const w = window.innerWidth;
+          if (document.readyState !== "complete" || (twoPages() ? first(0, w / 2) || first(w / 2, w) : first(0, w))) { return false; }
+          return this.visiblePicture();
+        },
       };
       // WebKit's first layout of a chapter in columns can leave a table row a line too tall (the title page's
       // "London / George Allen." row, 95 points for 62, on 19 of 20 searches on CI's folded Duo, probe run
@@ -1034,6 +1041,7 @@ enum ReaderJS {
         """
     static let columns = "window.gatefold ? window.gatefold.columns() : null"
     static let visiblePicture = "window.gatefold ? window.gatefold.visiblePicture() : null"
+    static let onlyAPicture = "window.gatefold ? window.gatefold.onlyAPicture() : null"
 
     static func progressionOf(_ quote: String) -> String {
         let q = (try? JSONEncoder().encode(quote)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""

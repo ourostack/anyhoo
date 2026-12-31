@@ -569,4 +569,27 @@ import WebKit
         let still = await Self.waitFor(5) { await Self.showsOnlyAPicture(host) }
         #expect(still, "he is still on a picture")
     }
+
+    /// A page whose words couldn't be read isn't one without words, though a picture is drawn on it: it is left where it is.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aPageThatCouldNotBeReadIsNotTakenForAPicture() async throws {
+        let rig = try await LastResortHostTests.rig("unread-picture")
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+        let anchor = try #require(model.keeper.anchor)
+        try #require(anchor.text != nil, "setup: his place has words")
+        let off = Self.scrollBackASpread(host) && Self.scrollBackASpread(host)
+        try #require(off, "setup: the page was left two before his")
+        _ = await host.navigator.evaluateJavaScript("""
+        document.body.insertAdjacentHTML('beforeend', '<svg xmlns="http://www.w3.org/2000/svg" style="position: fixed; right: 0; bottom: 0; width: 40vw; height: 40vh;"><rect width="100%" height="100%" fill="gray"></rect></svg>');
+        window.gatefold.visibleText = () => null; true
+        """)
+        let unread = await Self.waitFor(10) { await Self.showsOnlyAPicture(host) }
+        try #require(unread, "setup: a picture is drawn and the words can't be read")
+
+        let shown = await host.wordsOnScreen(anchor, stillWanted: { true })
+        #expect(shown?.text == nil, "a page that couldn't be read was called one without words")
+        let moved = try await Self.screenHolds(words, host)
+        #expect(!moved, "a page that couldn't be read was moved")
+    }
 }

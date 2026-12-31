@@ -4208,8 +4208,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // place, the page before his (gatefold#482). Read once the scroll stands on one page: read as it moved, the look
         // held the page before his and his own, and found his words "on screen" (gatefold#678).
         let beat: () async -> Void = { try? await Task.sleep(for: .milliseconds(160)) }
-        let (read, looks) = await LaidOutPage.readOnePage({ await self.liveVisibleRange() }, beat: beat, current: stillWanted)
-        let shown = await pictureReadAsNoWords(read, anchor)
+        let (shown, looks) = await LaidOutPage.readOnePage({ await self.pictureReadAsNoWords(await self.liveVisibleRange(), anchor) },
+                                                           beat: beat, current: stillWanted)
         readerLog.notice("page: a late look read the page \(looks, privacy: .public) times, \(shown?.text?.count ?? -1, privacy: .public) characters, his words \(shown?.contains(anchor) == true, privacy: .public)")
         guard stillWanted(), let shown, shown.text != nil, !shown.contains(anchor),
               let locator = weakModel?.locator(for: anchor) else { return nil }
@@ -4394,18 +4394,19 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     /// A page read with no text is one that couldn't be read, or one that shows only a picture. The second shows none of his
-    /// words, and says so with an empty text, as a screen known to be off them does; the first keeps none and moves nothing
+    /// words, and says so with an empty text, as a screen known to be off them does; the first is left as it was read
     /// (anyhoo#1706).
     private func pictureReadAsNoWords(_ read: VisibleRange?, _ anchor: ReadingAnchor) async -> VisibleRange? {
         guard let read, read.text == nil, !isFixedLayout, !navigator.settings.verticalText,
               let text = anchor.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-              await pictureMeasure() == true else { return read }
+              await showsOnlyAPicture() == true else { return read }
         // Read again: its words can have come since.
         guard var again = await liveVisibleRange() else { return read }
         guard again.text == nil else { return again }
-        // His words lie on this page, not read yet.
-        if again.href == anchor.href, let at = await place(of: text, on: again, near: anchor.progression),
+        // His words lie on this page, not read yet. Down a chapter the range can start where the page was before.
+        if pagesRunAcross, again.href == anchor.href, let at = await place(of: text, on: again, near: anchor.progression),
            at >= again.start - 0.0001, at < again.end { return again }
+        guard await showsOnlyAPicture() == true else { return again }
         again.text = ""
         return again
     }
@@ -5356,6 +5357,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             let navigator = self.navigator // the one on screen now, on each try
             _ = try await navigator.answer(ReaderJS.install)
             return try await navigator.answer(ReaderJS.visiblePicture) as? Bool
+        }
+    }
+
+    /// The page on screen has a picture and no words (`ReaderJS.onlyAPicture`), nil when it can't be asked.
+    private func showsOnlyAPicture() async -> Bool? {
+        return await Self.onSpread {
+            let navigator = self.navigator // the one on screen now, on each try
+            _ = try await navigator.answer(ReaderJS.install)
+            return try await navigator.answer(ReaderJS.onlyAPicture) as? Bool
         }
     }
 
