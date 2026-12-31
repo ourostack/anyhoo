@@ -111,9 +111,10 @@ struct LibraryBook: Identifiable, Codable, Equatable {
 
     /// Remembers the earliest place another device left, so the end leaf can tell where the read began.
     mutating func noteOtherDevice(_ position: ReadingPosition?) {
-        guard let position, position.source != .gatefold, position.totalProgression > 0 else { return }
+        guard let position, position.source != .gatefold else { return }
         // On the first pages he may have only looked in, or begun again: neither says the read began there, or that it didn't.
-        guard position.totalProgression > 0.005 else { countsReading = false; return }
+        // The Cloud rounds up, so its 1% is anywhere on them. A book never opened there has no place at all.
+        guard ReadingPercent.whole(position.totalProgression) > 1 else { countsReading = false; return }
         let isEarlier = otherSince.map { position.updated < $0 } ?? true
         if isEarlier || (position.updated == otherSince && position.isSurelyNotOurs) {
             otherSince = position.updated

@@ -212,8 +212,15 @@ import WebKit
         let (again, f) = try await shelf()
         open(again, f, at: Self.monday, to: 0.9)
         _ = finish(again, f)
-        again.update(f) { $0.noteOtherDevice(place(0.003, at: Self.friday.addingTimeInterval(86400), pointer: pointer)) }
+        again.update(f) { $0.noteOtherDevice(place(0.01, at: Self.friday.addingTimeInterval(86400), pointer: pointer)) }
         #expect(finish(again, f) == Self.untold, "begun again there, on the first pages")
+
+        for percent in [0, 0.01] {
+            let (looked, g) = try await shelf()
+            looked.update(g) { $0.noteOtherDevice(place(percent, at: Self.monday, pointer: pointer)) }
+            open(looked, g, at: Self.friday, to: 0.9)
+            #expect(finish(looked, g) == Self.untold, "only looked in there: the Cloud's percent for the first pages, rounded up")
+        }
 
         let (never, d) = try await shelf()
         never.update(d) { $0.noteOtherDevice(place(0.4, at: .distantPast, pointer: pointer)) }
@@ -363,6 +370,14 @@ struct ChapterStartsOnThePageTests {
         <div><svg class="plate"><rect width="40" height="40"/></svg></div><h2 id="c1">One</h2><p>The words of the first.</p>
         """, ["c1"])
         #expect(geometry.starts["c1"] == .init(column: 0, isPartway: false), "\(json)")
+    }
+
+    /// The title didn't fit under the plate, and nothing in the book parts them.
+    @Test func aPlateThatFillsThePageBeforeATitleIsNobodysForSure() async throws {
+        let (geometry, json) = try await measure("""
+        <div><svg style="display: block; width: 300px; height: 395px"><rect width="300" height="395"/></svg></div><h2 id="c1">One</h2><p>The words of the first.</p>
+        """, ["c1"])
+        #expect(geometry.starts["c1"] == .init(column: 1, isPartway: false, earliest: .init(column: 0, isPartway: false)), "\(json)")
     }
 
     /// A letter that ends Chapter One, or an epigraph of Chapter Two's, inside a file.

@@ -165,13 +165,13 @@ import Testing
     }
 
     /// Read on both, whichever read last: neither knows the days the whole read took (anyhoo#1712).
-    @Test func aBookReadOnTwoDevicesClaimsNoDaysOnEither() async throws {
+    @Test(arguments: [0, 0.003, 0.2]) func aBookReadOnTwoDevicesClaimsNoDaysOnEither(onThePad: Double) async throws {
         let phone = device("iPhone"), pad = device("iPad")
         let dir = try shared()
         try put("emma", in: dir)
         try await phone.folder.watch(dir)
         try await pad.folder.watch(dir)
-        for (device, progression, at) in [(pad, 0.2, t0), (phone, 0.7, t0.addingTimeInterval(60))] {
+        for (device, progression, at) in [(pad, onThePad, t0), (phone, 0.7, t0.addingTimeInterval(60))] {
             let id = try #require(device.store.books.first?.id)
             device.store.decideCountsReading(id)
             device.store.recordPlace(bookID: id, locatorJSON: locator(progression), totalProgression: progression, progression: 0, at: at)

@@ -467,6 +467,11 @@ enum ReaderJS {
             return false;
           };
 
+          // Whether `node` is on the page `opens` is on, under it: a page the title didn't fit on ends below its top.
+          const sharesPage = function (opens, node) {
+            return !breaksBetween(node, opens) && place(node, false).top >= place(opens, false).bottom - 1;
+          };
+
           const places = ids.map(function (id) { return { id: id, el: document.getElementById(id) || document.getElementsByName(id)[0] }; })
             .filter(function (p) { return p.el && document.body.contains(p.el); })
             .sort(function (a, b) { return a.el === b.el ? 0 : follows(b.el, a.el) ? -1 : 1; });
@@ -529,7 +534,7 @@ enum ReaderJS {
             let early = null, afterEarly = null, quoted = false;
             const top = first;
             // A picture or a centred line can end the last chapter, unless the file starts with it on the title's own page.
-            if (sure && (above || last || breaksBetween(sure, first))) {
+            if (sure && (above || last || !sharesPage(first, sure))) {
               early = first;
               first = sure;
               before = null;
