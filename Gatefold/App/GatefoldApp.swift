@@ -505,6 +505,10 @@ struct RootView: View {
                     }
             }
         }
+        // As the reader does over his page: iOS's clock and battery stood over the picture, then went as the reader came
+        // up, 4 s later on a busy iPad (anyhoo#1732).
+        .statusBarHidden(reopenPicture != nil)
+        .persistentSystemOverlays(reopenPicture != nil ? .hidden : .automatic)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             lookForReopenPicture(size: size)
             refitReopenPicture()
@@ -845,6 +849,7 @@ struct RootView: View {
         Task {
             defer { opening = false }
             do {
+                if let hold = LaunchOptions.holdReopenOpen, book.id == app.reopenBookID { try await Task.sleep(for: .seconds(hold)) }
                 if LaunchOptions.openFails { throw CocoaError(.fileReadCorruptFile) }
                 let publication = try await BookOpener.shared.open(url)
                 let parsed = Date()

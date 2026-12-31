@@ -248,6 +248,22 @@ struct InkBlockScreenTests {
         #expect(band > 300 && band < 360)
     }
 
+    /// iOS's clock over a page (anyhoo#1732): its ink is told from the words below it and from the screen's rounded corners.
+    @Test func theClockIsTheInkAlongTheTop() {
+        func ink(clock: Bool) -> Int? {
+            InkBlock.statusBarInk(points: CGSize(width: 200, height: 300)) { ctx, rect in
+                ctx.setFillColor(gray: 1, alpha: 1)
+                ctx.fill(rect)
+                ctx.setFillColor(gray: 0, alpha: 1)
+                ctx.fill(CGRect(x: 40, y: 60, width: 120, height: 200))
+                ctx.fill(CGRect(x: 0, y: 0, width: 5, height: 5))
+                if clock { ctx.fill(CGRect(x: 20, y: 10, width: 30, height: 8)) }
+            }
+        }
+        #expect(ink(clock: false) == 0)
+        #expect(ink(clock: true) == 240)
+    }
+
     /// The context's origin is its top left, as UIKit draws: ink drawn at the top is at the top.
     @Test func inkDrawnAtTheTopIsNotLeftOut() {
         let ratio = InkBlock.ratio(points: CGSize(width: 100, height: 100), leavingOutBottom: 50) { ctx, rect in

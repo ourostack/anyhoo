@@ -130,6 +130,14 @@ public enum InkBlock {
         return inkColumns(gray: gray, width: width, height: height).filter { isSolid($0, height: height) }.count
     }
 
+    /// The pixels of ink in the first `top` rows of `gray`, the screen's rounded corners left out: iOS's clock and
+    /// battery, where a page keeps its margin. Nil for no picture.
+    public static func inkAlongTop(gray: [UInt8], width: Int, height: Int, top: Int) -> Int? {
+        guard width > 0, height > 0, gray.count >= width * height else { return nil }
+        let corners = screenCorners(gray: gray, width: width, height: height)
+        return (0..<min(max(top, 0), height) * width).count(where: { gray[$0] < ink && !corners.contains($0) })
+    }
+
     /// Ink nine rows in ten deep is no column of words.
     private static func isSolid(_ ink: Int, height: Int) -> Bool { Double(ink) >= 0.9 * Double(height) }
 
@@ -187,6 +195,16 @@ extension InkBlock {
     public static func solidColumns(points: CGSize, draw: (CGContext, CGRect) -> Void) -> Int? {
         guard let (gray, w, h) = gray(points: points, draw: draw) else { return nil }
         return solidColumns(gray: gray, width: w, height: h)
+    }
+
+    /// Points along the screen's top edge where the iPad's clock and battery stand.
+    public static let statusBar = 28.0
+
+    /// The ink of the clock and battery (`inkAlongTop(gray:)`) in a picture of the screen `points` in size, drawn as
+    /// `ratio(points:)` draws it.
+    public static func statusBarInk(points: CGSize, draw: (CGContext, CGRect) -> Void) -> Int? {
+        guard let (gray, w, h) = gray(points: points, draw: draw) else { return nil }
+        return inkAlongTop(gray: gray, width: w, height: h, top: Int(statusBar))
     }
 
     private static func gray(points: CGSize, draw: (CGContext, CGRect) -> Void) -> ([UInt8], Int, Int)? {

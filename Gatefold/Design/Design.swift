@@ -495,6 +495,11 @@ enum LaunchOptions {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenPicture") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenPicture")
     }
+    /// UI tests only: a reopen reads its book this many seconds late, so his page's picture stands alone meanwhile.
+    static var holdReopenOpen: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldHoldReopenOpen") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldHoldReopenOpen")
+    }
     /// UI tests only: main is held this many seconds once a reopen has asked for its reader (`ReopenCover.stall`).
     static var reopenStall: Double? {
         guard isUITest, defaults.object(forKey: "GatefoldReopenStall") != nil else { return nil }

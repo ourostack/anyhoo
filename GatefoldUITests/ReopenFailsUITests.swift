@@ -1,7 +1,8 @@
 import XCTest
 
 /// A book reopened at launch that can't be read says so on the shelf, over nothing, and the picture of its page goes:
-/// nothing opens over the screen that the reader didn't ask for (anyhoo#1352).
+/// nothing opens over the screen that the reader didn't ask for (anyhoo#1352). Until then the picture stands as the page
+/// does, with no clock over it, and the clock is back with the shelf (anyhoo#1732).
 @MainActor
 final class ReopenFailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -21,15 +22,21 @@ final class ReopenFailsUITests: XCTestCase {
         sleep(3)
         app.quit()
 
-        // Back at launch, and the book can't be read.
-        app.launchArguments = common + ["-GatefoldOpenFails", "YES"]
+        // Back at launch, and the book can't be read, found out late: his page's picture stands alone meanwhile.
+        app.launchArguments = common + ["-GatefoldOpenFails", "YES", "-GatefoldHoldReopenOpen", "15"]
         app.launch()
+        let picture = any["reader.reopenPicture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 15), "his page's picture never showed")
+        let clockOver = clock("page", until: { $0 == 0 }, within: 3)
+        XCTAssertTrue(picture.exists, "the picture went before the clock could be judged")
+        XCTAssertEqual(clockOver, 0, "iOS's clock and battery stand over his page's picture")
         let trouble = any["library.trouble"].firstMatch
         XCTAssertTrue(trouble.waitForExistence(timeout: 60), "the shelf says the book couldn't be opened")
         XCTAssertTrue(app.staticTexts["Couldn't open that book"].firstMatch.exists, "in words")
         XCTAssertEqual(app.alerts.count, 0, "nothing opens over the shelf")
         XCTAssertFalse(any["reader.reopenPicture"].firstMatch.exists, "the picture of the page is gone")
         XCTAssertTrue(any["library.import"].firstMatch.isHittable, "the shelf can be used")
+        XCTAssertGreaterThan(clock("shelf", until: { $0 > 0 }, within: 5), 0, "the clock is back over the shelf")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "couldnt-reopen"; shot.lifetime = .keepAlways
         add(shot)
@@ -37,5 +44,22 @@ final class ReopenFailsUITests: XCTestCase {
         trouble.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 5), "Close takes it away")
         app.quit()
+    }
+
+    /// The ink of iOS's clock and battery on the screen, looked at until `done` or for `seconds`, kept as last seen.
+    private func clock(_ name: String, until done: (Int) -> Bool, within seconds: TimeInterval) -> Int {
+        let start = Date()
+        while true {
+            let shot = XCUIScreen.main.screenshot()
+            let ink = ReopenPictureTurnUITests.statusBarInk(shot.image) ?? -1
+            guard done(ink) || Date().timeIntervalSince(start) >= seconds else { continue }
+            print("REOPENFAILS clock: \(ink) points of ink along the top")
+            if let dir = ProcessInfo.processInfo.environment["GATEFOLD_PROOF_SHOTS"] {
+                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                let name = "reopen-fails-\(name)-clock-\(ink).jpg"
+                try? shot.image.jpegData(compressionQuality: 0.8)?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            }
+            return ink
+        }
     }
 }
