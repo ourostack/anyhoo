@@ -5243,9 +5243,10 @@ final class ReaderModel {
                 guard let self, !Task.isCancelled, self.newestWrittenMove == keeping, self.placeWrites == write,
                       self.placeRecords == recordsBefore else { return }
                 readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: move \(keeping, privacy: .public) kept before its position is mapped: its chapter is slow to read")
+                let held = self.holdsPlaceUnderHisHand()
                 self.keepingPicked(with: here, json) {
                     self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: reported.locations.totalProgression ?? 0,
-                                                 progression: reported.locations.progression ?? 0, at: now)
+                                                 progression: reported.locations.progression ?? 0, at: now, held: held)
                 }
                 self.placeKeptUnmappedFor = max(self.placeKeptUnmappedFor, keeping)
             }
@@ -5273,6 +5274,7 @@ final class ReaderModel {
             readerLog.notice("place write [r\(self.readerNumber, privacy: .public)]: \(writtenAs ?? "his move", privacy: .public) (\(here.text.highlight != nil ? "his first words" : "Readium's boundary", privacy: .public)) \(Self.placeTag(here), privacy: .public); reported \(Self.placeTag(locator), privacy: .public); move \(self.moves, privacy: .public), touched \(self.touchedSinceLocation, privacy: .public), layoutOnly \(self.layoutOnly, privacy: .public)")
             placeRecords += 1
             placeWrittenFor = max(placeWrittenFor, keeping)
+            let held = !leaving && holdsPlaceUnderHisHand()
             keepingPicked(with: here, json) {
                 app.library.recordPlace(
                     bookID: bookID,
@@ -5280,7 +5282,8 @@ final class ReaderModel {
                     totalProgression: reported.locations.totalProgression ?? 0,
                     progression: reported.locations.progression ?? 0,
                     position: exact.map { var p = $0; p.totalProgression = reported.locations.totalProgression ?? p.totalProgression; return p },
-                    at: now
+                    at: now,
+                    held: held
                 )
             }
         }
@@ -5329,6 +5332,8 @@ final class ReaderModel {
         guard dragMovesThePage, page?.showsLoadingSign != true else { return }
         dragOffAFailedPage = page?.fileThatDidntLoad.map { ($0, moves, reflowCount) }
         guard dragOffAFailedPage == nil else { return }
+        // The layout changed under his resting finger: he scrolls from where it left him.
+        if pageTurn == .scroll, dragsSinceLocation == 0, placeBeforeAScroll?.reflow != reflowCount { placeBeforeAScroll = placeBeforeADrag() }
         countDrag(underThisReflow: true)
     }
     /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
@@ -5456,7 +5461,13 @@ final class ReaderModel {
         let place: Locator, page: Locator?, location: Locator?, words: ReadingAnchor?, wordsAt: Locator?, readOn: ScreenNow?
         let wordsReflow: Int, hasMoved: Bool, recorded: Int, move: Int, reflow: Int, writes: Int, reports: Int, screen: ScreenNow?
         /// What he picked beside the place, and the way back from his last jump. Nil to leave them as they are.
-        let beside: (picked: PickedOnSpread?, withoutWords: PickedOnSpread?, turnsSinceJump: Int, showsBack: Bool, backGaveUp: Bool)?
+        let beside: (picked: PickedOnSpread?, withoutWords: PickedOnSpread?, turnsSinceJump: Int, back: Locator?, showsBack: Bool, backGaveUp: Bool)?
+        /// The book, when it had no place.
+        var placeless: LibraryBook?
+        /// It was still being written, perhaps without its exact position yet.
+        var isBeingWritten = false
+        /// Its first words weren't read yet, and are to be saved with it.
+        var owesWords = false
     }
     /// The page his last swipe reached, at rest under his finger before that swipe is saved.
     fileprivate final class PageStillToBeSaved {
@@ -5472,10 +5483,12 @@ final class ReaderModel {
         guard !isWarming, keeper.reflowing == nil, dragsSinceLocation == 0, moveUnkept == nil, pageHisHandLeft == nil, swipeBeingSaved == nil,
               !placeOwed, !recordingOwed, !hasMoved || recordedMoves == moves,
               let place = writeStillToCome ?? keptPlace ?? anchorLocator ?? location else { return nil }
+        let book = app.library.book(bookID), writing = writeStillToCome != nil
         return PlaceBeforeADrag(place: place, page: keptPage, location: location, words: keeper.anchor, wordsAt: anchorLocator, readOn: anchorReadOn,
                                 wordsReflow: anchorReflow, hasMoved: hasMoved, recorded: recordedMoves, move: moves, reflow: reflowCount,
                                 writes: placeWrites, reports: locationReports, screen: page?.screenNow(),
-                                beside: (app.library.book(bookID)?.picked, pickedWithoutWords, turnsSinceJump, showJumpBack, backGaveUp))
+                                beside: (book?.picked, pickedWithoutWords, turnsSinceJump, backLocator, showJumpBack, backGaveUp),
+                                placeless: book?.locatorJSON == nil && !writing ? book : nil, isBeingWritten: writing)
     }
 
     private func pageStillToBeSaved() -> PageStillToBeSaved? {
@@ -5500,7 +5513,8 @@ final class ReaderModel {
                                 words: rested.words?.anchor ?? (isKeptAnchor ? keeper.anchor : nil),
                                 wordsAt: rested.words?.place ?? (isKeptAnchor ? anchorLocator : nil),
                                 readOn: rested.screen, wordsReflow: mark.reflow, hasMoved: true, recorded: mark.move, move: mark.move,
-                                reflow: mark.reflow, writes: placeWrites, reports: mark.report, screen: rested.screen, beside: nil)
+                                reflow: mark.reflow, writes: placeWrites, reports: mark.report, screen: rested.screen, beside: nil,
+                                isBeingWritten: true, owesWords: place.text.highlight == nil)
     }
 
     /// The drag begun at `mark` turned no page: a place taken on the way gives way to the one he had, however often the layout
@@ -5526,6 +5540,7 @@ final class ReaderModel {
         anchorSwipes = swipesReported
         swipeUnkept = nil
         namedUnderHisHand = nil
+        pageHisHandLeft = nil
         draggedSinceReflow = false
         dragOwesItsPage = false
         carriedTouch = nil
@@ -5539,13 +5554,10 @@ final class ReaderModel {
             anchorLocator = before.wordsAt
             anchorReadOn = before.readOn
             anchorReflow = before.wordsReflow
-        } else if keeper.anchor != nil {
+        } else if keeper.anchor != nil || before.owesWords {
             keeper.userSettled(on: ReadingAnchor(href: before.place.href.string, progression: before.place.locations.progression ?? 0, text: nil))
             anchorLocator = before.place
-            if page?.screenNow() == before.screen {
-                let putBack = putBacks
-                Task { [weak self] in await self?.captureAnchor { self?.putBacks == putBack && self?.page?.screenNow() == before.screen } }
-            }
+            if page?.screenNow() == before.screen { readWordsPutBack(before) }
         }
         keptPage = before.page
         location = before.location
@@ -5553,22 +5565,19 @@ final class ReaderModel {
         recordedMoves = before.recorded
         layoutOnly = true
         readerLog.notice("place: his drag turned no page; the place before it stands (\(Self.placeTag(before.place), privacy: .public))")
-        if let json = try? before.place.jsonString(), json != app.library.book(bookID)?.locatorJSON {
-            writeAtOnce(before.place, json, as: "the place before a drag that turned nothing", flushes: false)
-            let write = placeWrites, records = placeRecords
-            Task { [weak self] in
-                guard let exact = await self?.mapper?.position(for: BookLocation(before.place), at: Date()), let self,
-                      self.placeWrites == write, self.placeRecords == records else { return }
-                let picked = self.app.library.book(self.bookID)?.picked
-                self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: before.place.locations.totalProgression ?? 0,
-                                             progression: before.place.locations.progression ?? 0, position: exact, at: Date())
-                self.app.library.keepPicked(picked, bookID: self.bookID)
+        if let book = before.placeless {
+            if app.library.book(bookID)?.locatorJSON != nil {
+                placeRecords += 1
+                app.library.forgetPlace(bookID: bookID, before: book)
             }
+        } else {
+            writePutBack(before.place, isBeingWritten: before.isBeingWritten)
         }
         if let beside = before.beside {
             app.library.keepPicked(beside.picked, bookID: bookID)
             pickedWithoutWords = beside.withoutWords
             turnsSinceJump = beside.turnsSinceJump
+            if backLocator == nil { backLocator = beside.back }
             if beside.showsBack, !showJumpBack, backLocator != nil {
                 withAnimation(Motion.chrome) { (showJumpBack, backGaveUp) = (true, beside.backGaveUp) }
             }
@@ -5576,6 +5585,44 @@ final class ReaderModel {
         // The layout can have moved the page off them.
         if before.words != nil { recheckLanding(afterRestore: true, owed: true) }
         Task { [weak self] in self?.refreshBookmarkState(await self?.page?.visibleRange()) }
+        return true
+    }
+
+    /// `place` is saved again if another was since, with its exact position once its chapter is read.
+    private func writePutBack(_ place: Locator, isBeingWritten: Bool = false) {
+        guard let json = try? place.jsonString() else { return }
+        if json != app.library.book(bookID)?.locatorJSON {
+            writeAtOnce(place, json, as: "the place before a drag that turned nothing", flushes: false)
+        } else {
+            app.library.sendHeldPlace(bookID: bookID)
+            guard isBeingWritten else { return }
+        }
+        let write = placeWrites, records = placeRecords
+        Task { [weak self] in
+            await self?.mappingWait()
+            guard let exact = await self?.mapper?.position(for: BookLocation(place), at: Date()), let self,
+                  self.placeWrites == write, self.placeRecords == records else { return }
+            let picked = self.app.library.book(self.bookID)?.picked
+            self.app.library.recordPlace(bookID: self.bookID, locatorJSON: json, totalProgression: place.locations.totalProgression ?? 0,
+                                         progression: place.locations.progression ?? 0, position: exact, at: Date())
+            self.app.library.keepPicked(picked, bookID: self.bookID)
+        }
+    }
+
+    private func readWordsPutBack(_ before: PlaceBeforeADrag) {
+        let count = putBacks, write = placeWrites
+        Task { [weak self] in
+            let anchor = await self?.captureAnchor { self?.putBacks == count && self?.page?.screenNow() == before.screen }
+            guard anchor != nil, before.owesWords, let self, !self.isClosed, self.placeWrites == write, self.moves == before.move,
+                  let words = self.anchorLocator, words.href == before.place.href, words.text.highlight != nil else { return }
+            self.writePutBack(before.place.copy(text: { $0 = words.text }))
+        }
+    }
+
+    /// His finger still drags the page about to be saved: it may turn out to be no page of his.
+    private func holdsPlaceUnderHisHand() -> Bool {
+        guard dragMovesThePage, page?.isMovingUnderHisHand == true, !isClosed else { return false }
+        watchForHisHandToLetGo()
         return true
     }
 
@@ -5617,7 +5664,9 @@ final class ReaderModel {
                 self.hisHandLetGo(at: now)
                 break
             }
-            self?.handWatch = nil
+            guard let self else { return }
+            self.handWatch = nil
+            self.app.library.sendHeldPlace(bookID: self.bookID)
         }
     }
 
