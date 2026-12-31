@@ -580,12 +580,17 @@ import WebKit
         try #require(anchor.text != nil, "setup: his place has words")
         let off = Self.scrollBackASpread(host) && Self.scrollBackASpread(host)
         try #require(off, "setup: the page was left two before his")
-        _ = await host.navigator.evaluateJavaScript("""
-        document.body.insertAdjacentHTML('beforeend', '<svg xmlns="http://www.w3.org/2000/svg" style="position: fixed; right: 0; bottom: 0; width: 40vw; height: 40vh;"><rect width="100%" height="100%" fill="gray"></rect></svg>');
-        window.gatefold.visibleText = () => null; true
+        // Along the whole chapter, so it is on this page wherever the page's script has it.
+        let drawn = await host.navigator.evaluateJavaScript("""
+        window.gatefold.visibleText = () => null;
+        document.body.insertAdjacentHTML('beforeend', '<svg xmlns="http://www.w3.org/2000/svg" style="position: absolute; left: 0; top: 0; max-width: none; width: ' + document.documentElement.scrollWidth + 'px; height: 50vh;"><rect width="100%" height="100%" fill="gray"></rect></svg>'); true
         """)
         let unread = await Self.waitFor(10) { await Self.showsOnlyAPicture(host) }
-        try #require(unread, "setup: a picture is drawn and the words can't be read")
+        if !unread {
+            let read = await host.liveVisibleRange(), picture = await host.pictureMeasure()
+            Issue.record("setup: a picture is drawn (\(String(describing: picture))) and the words can't be read (\(read?.text?.count ?? -1) characters); the script answered \(drawn)")
+            return
+        }
 
         let shown = await host.wordsOnScreen(anchor, stillWanted: { true })
         #expect(shown?.text == nil, "a page that couldn't be read was called one without words")
