@@ -2,6 +2,9 @@ import CoreGraphics
 import GatefoldCore
 import ReadiumShared
 
+/// Who took the page to the one Readium now names (`whoBroughtThePage`).
+enum PageBringer { case hisHand, layout, unknown }
+
 /// How a late look for his words ended.
 enum LateLookEnd: Equatable {
     case judged
@@ -51,6 +54,16 @@ protocol ReaderPage: AnyObject {
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)?
     /// His drags left the page where his hand found it: a page elsewhere on the screen is a layout's.
     var hisDragsSprangBack: Bool { get }
+    /// The page he swiped to is his place from here: `hisDragsSprangBack` asks of his drags since.
+    func hisSwipeIsSaved()
+    /// Readium names another page than the last: whether his hand took the page there since one of his was last named, or a
+    /// layout did. `hisDragIsUnreported`: a drag of his has had no page named since.
+    func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer
+    /// His place is the page on the screen, however it came to be: `whoBroughtThePage` asks of his hand from here on.
+    func hisPlaceStandsHere()
+    /// A reflow has ended: what moved the page while it ran was the layout, but for a drag of his begun meanwhile
+    /// (`hisDragIsUnreported`), whose page is still to be named.
+    func reflowPlacedThePage(hisDragIsUnreported: Bool)
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -199,6 +212,10 @@ extension ReaderPage {
     var dragMarkForALook: Int { dragMark }
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? { nil }
     var hisDragsSprangBack: Bool { false }
+    func hisSwipeIsSaved() {}
+    func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer { .unknown }
+    func hisPlaceStandsHere() {}
+    func reflowPlacedThePage(hisDragIsUnreported: Bool) {}
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }

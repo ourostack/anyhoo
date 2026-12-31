@@ -2957,15 +2957,20 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
         dropStandbyPage()
         stopCounting()
+        var swipedBefore: Bool?
         // A turn of his that has let go and not landed counts as made: its landing is that turn, and the restore
         // puts back its page, never the one before it (gatefold#534).
         if model.keeper.reflowing == nil {
             // The reflow puts back the place he had reached, so none of the way he dragged before it counts. Off the glass,
             // his swipe is over: the page it was still bringing is laid out anew.
+            swipedBefore = !hisDragsSprangBack
+            toldAt = nil
+            toldAsItLoads = false
             for drag in hisDrags {
                 measure(drag)
                 drag.place = drag.way
                 drag.found = drag.way
+                drag.told = drag.way
                 drag.reflows += 1
                 drag.finger = fingerWatch.at
                 drag.spent = 0
@@ -2974,7 +2979,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             dragMarkAtReflow = dragMark - (hisDrags.last?.measured == false && aDragIsUnderWay ? 1 : 0)
         }
         model.keeper.reflowWillBegin(reason, move: model.reflowMove())
-        model.reflowDidBegin()
+        model.reflowDidBegin(swipedBefore: swipedBefore)
         if !curl.isActive {
             let page = navigator.view!
             if reflowCover == nil, let container = page.superview, let turned = takeTurnCover(frame: page.frame) {
@@ -4287,7 +4292,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// Where the page on the screen is in its chapter.
     private struct PageAlong {
-        let web: ObjectIdentifier, across: Double, down: Double, length: Double, screen: Double, runsAcross: Bool, turnsPages: Bool
+        let web: ObjectIdentifier
+        private(set) var across: Double, down: Double
+        let length: Double, screen: Double, runsAcross: Bool, turnsPages: Bool
         private func moved(from other: PageAlong) -> Double {
             guard web == other.web, runsAcross == other.runsAcross else { return .infinity }
             let offset = hypot(across - other.across, down - other.down)
@@ -4295,6 +4302,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // Laid out again meanwhile: the page kept its offset, or its way into the chapter.
             let was = runsAcross ? other.across : other.down, now = runsAcross ? across : down
             return min(offset, abs(now - was / other.length * length))
+        }
+        /// This page, `way` less far through its chapter.
+        func before(_ way: Double) -> PageAlong {
+            var page = self
+            if runsAcross { page.across -= way } else { page.down -= way }
+            return page
         }
         /// The least his hand moves the page to bring another place: in Scroll, less than a line of text, and more than a
         /// finger rolls as it rests or lifts.
@@ -4312,6 +4325,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if abs(now - was) < screen { return now - was }
             return abs(along) < screen / 2 ? 0 : along
         }
+        func isWholePages(_ way: Double) -> Bool { screen > 0 && abs((way / screen).rounded() - way / screen) < 0.02 }
         func isWithinHalfAScreen(of other: PageAlong) -> Bool { abs(length - other.length) < 1 && moved(from: other) < screen / 2 }
     }
     private func pageAlong() -> PageAlong? {
@@ -4337,8 +4351,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var way = Way()
         /// `way` where his place was last read. Set, never subtracted: reads of one page can overlap.
         var place = Way()
-        /// `way` as the drag began, or as the last reflow did.
+        /// `way` as the drag began, as the last reflow did, or as a page he swiped to was last saved.
         var found = Way()
+        /// `way` as Readium last named a page he had gone to.
+        var told = Way()
         var went: Double { way.along - place.along }
         var elsewhere: Bool { way.leaps != place.leaps }
         /// The reflows that began during it.
@@ -4351,6 +4367,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// What the page may go beyond his finger: it takes up a drag some 10 pt after the finger began it.
         var slack = 10.0
     }
+    /// Where the page would be had his hand alone moved it since the page he had was last named; nil when that isn't known.
+    private var toldAt: PageAlong?
+    /// A page of his was named while its chapter was still loading: the way there, measured once it is up, is told already.
+    private var toldAsItLoads = false
     private(set) var dragMark = 0
     /// `dragMark` as the last reflow began: the place it puts back has every drag up to here in it.
     private var dragMarkAtReflow = 0
@@ -4393,15 +4413,83 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
-    /// His drags since the last reflow, and the last of them alone, left the page where his hand found it: a page elsewhere
-    /// on the screen is a layout's. False when nothing was measured.
+    /// His drags since the last reflow, or since a page he swiped to was saved, left the page where his hand found it: a page
+    /// elsewhere on the screen is a layout's. A swipe can come in several drags, and end on the page it once left: none of
+    /// them, with those after it, may have taken the page anywhere. False when nothing was measured.
     var hisDragsSprangBack: Bool {
-        guard let page = pageAlong(), let last = hisDrags.last else { return false }
-        for drag in hisDrags { measure(drag) }
-        func small(_ drags: [HisDrag]) -> Bool {
-            drags.allSatisfy { $0.way.leaps == $0.found.leaps } && abs(drags.reduce(0) { $0 + $1.way.along - $1.found.along }) < page.leastMove
+        guard let page = pageAlong(), !hisDrags.isEmpty else { return false }
+        var way = 0.0
+        for drag in hisDrags.reversed() {
+            measure(drag)
+            way += drag.way.along - drag.found.along
+            guard drag.way.leaps == drag.found.leaps, abs(way) < page.leastMove else { return false }
         }
-        return small([last]) && small(hisDrags)
+        return true
+    }
+
+    func hisSwipeIsSaved() {
+        for drag in hisDrags {
+            measure(drag)
+            drag.found = drag.way
+        }
+        aPageOfHisIsNamed(on: pageAlong())
+    }
+
+    private func aPageOfHisIsNamed(on page: PageAlong?) {
+        for drag in hisDrags { drag.told = drag.way }
+        toldAt = page
+        toldAsItLoads = page == nil
+    }
+
+    func hisPlaceStandsHere() {
+        for drag in hisDrags { measure(drag) }
+        aPageOfHisIsNamed(on: pageAlong())
+    }
+
+    func reflowPlacedThePage(hisDragIsUnreported: Bool) {
+        guard hisDragIsUnreported else { return hisPlaceStandsHere() }
+        let way = wayNotTold
+        toldAt = way.flatMap { way in pageAlong()?.before(way) }
+    }
+
+    /// How far his hand has taken the page since one of his was last named; nil when it took him to another chapter's.
+    private var wayNotTold: Double? {
+        for drag in hisDrags { measure(drag) }
+        guard hisDrags.allSatisfy({ $0.way.leaps == $0.told.leaps }) else { return nil }
+        return hisDrags.reduce(0) { $0 + $1.way.along - $1.told.along }
+    }
+
+    /// The way the page went is his hand's and the layouts' together: what his hand doesn't account for is theirs.
+    func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer {
+        guard !hisDrags.isEmpty else { return .unknown }
+        guard let page = pageAlong() else {
+            if hisDragIsUnreported { aPageOfHisIsNamed(on: nil) }
+            return .unknown
+        }
+        guard let way = wayNotTold else {
+            aPageOfHisIsNamed(on: page)
+            return .hisHand
+        }
+        let his = abs(way) >= page.leastMove
+        guard let went = toldAt.flatMap({ page.went(from: $0) }) else {
+            if his {
+                aPageOfHisIsNamed(on: page)
+                return .hisHand
+            }
+            toldAt = page.before(way)
+            // A finger down since before the unfold has moved nothing since: another page is the layout's.
+            return hisDrags.allSatisfy { $0.reflows > 0 } ? .layout : .unknown
+        }
+        let layouts = abs(went - way)
+        // A page he pulls can spring back until he lets go of it, and a short way down a chapter is no page of its own.
+        let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
+        if his ? canComeToNothing && layouts >= page.screen / 2 : layouts >= page.leastMove {
+            // Where pages turn, the rest of his swipe can still make this way a page of his.
+            if page.turnsPages { toldAt = page.before(way) } else { aPageOfHisIsNamed(on: page) }
+            return .layout
+        }
+        if his || hisDragIsUnreported { aPageOfHisIsNamed(on: page) } else { toldAt = page.before(way) }
+        return his ? .hisHand : .unknown
     }
 
     /// Counts how far the page went since it was last looked at, if his hand moved it. While his finger is down the page
@@ -4417,6 +4505,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             drag.way.leaps += 1
             drag.finger = fingerWatch.at
             drag.spent = 0
+            if toldAsItLoads { aPageOfHisIsNamed(on: now) }
             return true
         }
         guard moving || wasMoving else { return true }
@@ -4461,6 +4550,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let touched = pageAsHeTouched.flatMap { was in now.map { $0.isWithinHalfAScreen(of: was) } ?? true ? was : nil }
         dragMark += 1
         let drag = HisDrag(number: dragMark, seen: touched ?? now, finger: fingerWatch.at)
+        // Counted already, and the only one Readium has named no page since: the page he found is the one he had.
+        if (weakModel?.dragsNotReported ?? 0) <= 1 {
+            for earlier in hisDrags { measure(earlier) }
+            aPageOfHisIsNamed(on: drag.seen)
+        }
         hisDrags = hisDrags.suffix(19) + [drag]
         guard drag.seen != nil else {
             drag.way.leaps += 1
