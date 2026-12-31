@@ -1,129 +1,82 @@
 name: Ouro Feel on every iPhone
-
-# Every screen, upright and on its side, on six iPhones from the largest to an SE (FeelEveryScreenUITests): nothing
-# under the clock, a bar or a floating button, and words whole, off the sides and meant for people. Ouro UI for Apple's
-# feel-phones.yml builds once and runs the phones. Main's shards have only an iPad and a Duo, so no other run sees an
-# iPhone's own shapes.
-#
-# On each TestFlight build once it is out, by hand, and on a pull request that changes the walk itself: the enterprise's
-# Macs are few ("macOS lanes" in app.yml), so it takes two at a time and never holds up a build. A run of its own: inside
-# TestFlight's, a red phone made a build that went out look as if it hadn't, and kept its screenshots from being made
-# (runs 52014284751 and 52018650862, gatefold#1433).
-
+# A probe for anyhoo#1706, never merged: the reader's layout tests. It ends green whatever they say; the verdict is in the summary and the artifact.
 on:
-  workflow_run:
-    workflows: [TestFlight]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/feel-phones.yml
-      - GatefoldUITests/FeelEveryScreenUITests.swift
-      - GatefoldUITests/FixedLayoutBook.swift
-      - GatefoldUITests/FixedLayoutUITests.swift
-
 permissions:
   contents: read
-
 concurrency:
-  group: feel-phones-${{ github.event.workflow_run.id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  group: probe-1706-${{ github.ref }}
 jobs:
-  # A TestFlight run's own head is main's tip as it started, not the commit it published: that one is in its record. A
-  # green run with no record published nothing (GitHub wouldn't cancel it), so nothing is walked.
-  which:
-    name: Which commit to walk
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      deployments: read
-    outputs:
-      ref: ${{ steps.ref.outputs.ref }}
-      walk: ${{ steps.ref.outputs.walk }}
+  probe:
+    name: A picture is not his page
+    runs-on: xcode-27
+    timeout-minutes: 240
+    continue-on-error: true
+    env:
+      TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "3"
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PUBLISHER: ${{ github.event.workflow_run.id }}
+      - uses: ./.github/actions/select-xcode
+      - name: Start an iPhone Duo booting
+        run: python3 -I scripts/ci-simulator.py start probe-1706 "iPhone Duo"
+      - name: Tools
         run: |
-          set -euo pipefail
-          ref=""
-          if [[ "$EVENT" == workflow_run ]]; then
-            ref="$(python3 -I scripts/ci-testflight-builds.py of-run "$PUBLISHER")"
-            [[ -n "$ref" ]] || { echo "TestFlight run $PUBLISHER published no build, so there is nothing to walk." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
-            echo "Walking the build published from ${ref:0:7}." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          { echo "ref=$ref"; echo "walk=true"; } >> "$GITHUB_OUTPUT"
-
-  feel:
-    name: Ouro Feel
-    needs: which
-    if: needs.which.outputs.walk == 'true'
-    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
-    with:
-      name: Anyhoo
-      app-ref: ${{ needs.which.outputs.ref }}
-      project: Gatefold.xcodeproj
-      scheme: Gatefold
-      only-testing: GatefoldUITests/FeelEveryScreenUITests
-      runner: xcode-27
-      at-once: 2
-      prepare: |
-        xcodebuild -downloadComponent MetalToolchain
-        xcodegen generate
-
-  # A fixed-layout book on one iPhone, upright and on its side, where the two pages of a pair are shortest (#75). The
-  # iPad and the Duo have it in app.yml's shards.
-  fixed-layout:
-    name: Fixed-layout book
-    needs: which
-    if: needs.which.outputs.walk == 'true'
-    permissions: { contents: read, issues: write } # a phone that stalls goes on an issue here (ouro-ui-apple#558)
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
-    with:
-      name: Anyhoo fixed layout
-      app-ref: ${{ needs.which.outputs.ref }}
-      project: Gatefold.xcodeproj
-      scheme: Gatefold
-      only-testing: >-
-        GatefoldUITests/FixedLayoutUITests/testUpright
-        GatefoldUITests/FixedLayoutUITests/testOnItsSide
-      phones: '["iPhone 17"]'
-      runner: xcode-27
-      prepare: |
-        xcodebuild -downloadComponent MetalToolchain
-        xcodegen generate
-
-  # The main pages of the build that's out, compared with the last ones saved: pages, buttons, and taps to a book. What grew goes in
-  # this run's summary (ouro-ui-apple#578). After the walk, whatever it found, so one run never takes a third Mac.
-  pages:
-    name: Save the pages
-    needs: [which, feel]
-    if: ${{ !cancelled() && needs.which.outputs.walk == 'true' }}
-    permissions: { contents: read, issues: write, actions: read }
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
-    with:
-      name: Anyhoo pages
-      pages-only: true
-      app-ref: ${{ needs.which.outputs.ref }}
-      project: Gatefold.xcodeproj
-      scheme: Gatefold
-      only-testing: GatefoldUITests/PagesUITests
-      phones: '["iPhone 17"]'
-      runner: xcode-27
-      prepare: |
-        xcodebuild -downloadComponent MetalToolchain
-        xcodegen generate
-      # All that the reader of the pages' words is told, a model that has never seen the app (ouro-ui-apple#744).
-      purpose: an app for reading your own books, which keeps your place in each on your iPhone, your iPad and your e-reader
-      reader: somebody who reads books on their iPhone and on a PocketBook e-reader
-    secrets:
-      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          xcodebuild -downloadComponent MetalToolchain
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          mkdir -p "$RUNNER_TEMP/out"
+          cat > "$RUNNER_TEMP/build.sh" <<'SH'
+          set -eo pipefail
+          xcodegen generate
+          xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
+            -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/out/build-$1.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/out/build-$1.log" | sort -u | head -20; exit 1; }
+          SH
+          cat > "$RUNNER_TEMP/test.sh" <<'SH'
+          # test.sh <leg> <what to run>: never fails; its verdict goes to the summary.
+          log="$RUNNER_TEMP/out/$1.log"
+          xcodebuild test-without-building -xctestrun "$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)" -destination "$DESTINATION" \
+            "${@:2}" -parallel-testing-enabled YES -parallel-testing-worker-count 1 -resultBundlePath "$RUNNER_TEMP/$1.xcresult" > "$log" 2>&1
+          code=$?
+          { echo "## $1 ($(git rev-parse --short HEAD)): xcodebuild ended $code"; echo '```'
+            grep -aE '(✔|✘) (Test|Suite)|Test run with|ENDEDJUMP' "$log" | grep -aE '✘|Test run with|aFold|aPicture|anUnfold|aPageOff|aPageThat|aDrag|LateLook' | cut -c1-600 | head -200
+            echo '```'; } | tee -a "$RUNNER_TEMP/out/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+          SH
+      - name: Build
+        run: |
+          bash "$RUNNER_TEMP/build.sh" main
+      - name: The iPhone Duo finished booting
+        timeout-minutes: 30
+        env:
+          CI_SIMULATOR_BUDGET: "1740"
+        run: python3 -I scripts/ci-simulator.py wait probe-1706 "iPhone Duo" 1200
+      - name: The tests
+        timeout-minutes: 90
+        run: bash "$RUNNER_TEMP/test.sh" main -only-testing:GatefoldTests/UnfoldRestoreHostTests
+      - name: The unread page with the words left out of the picture's answer
+        if: always()
+        timeout-minutes: 60
+        run: |
+          git checkout -- Gatefold
+          python3 -I - <<'PY'
+          p = "Gatefold/Reader/ReaderJS.swift"
+          s = open(p).read()
+          a = 'if (document.readyState !== "complete" || (twoPages() ?'
+          assert s.count(a) == 1
+          open(p, "w").write(s.replace(a, 'if (document.readyState !== "complete" || false && (twoPages() ?'))
+          PY
+          bash "$RUNNER_TEMP/build.sh" anypicture
+          bash "$RUNNER_TEMP/test.sh" anypicture -only-testing:GatefoldTests/UnfoldRestoreHostTests
+      - name: Every failure, with its file and line
+        if: always()
+        continue-on-error: true
+        run: |
+          for leg in main anypicture; do
+            python3 -I scripts/ci-failures.py --report "$RUNNER_TEMP/out/failures-$leg.md" "$RUNNER_TEMP/$leg.xcresult" || true
+          done
+          for leg in main anypicture; do echo "# $leg"; cat "$RUNNER_TEMP/out/failures-$leg.md" 2>/dev/null || echo "none written"; done > "$RUNNER_TEMP/out/failures.md"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-1706
+          path: ${{ runner.temp }}/out
