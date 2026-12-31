@@ -114,26 +114,42 @@ final class ReopenUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["library.grid"].waitForExistence(timeout: 30), "Close over the picture goes back to the shelf")
     }
 
-    func testGoneLastReadBookReleasesItsPictureToTheShelf() {
-        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES",
-                                        "-GatefoldOpenBook", "gutenberg-pride-and-prejudice", "-GatefoldNoWarm", "YES"]
+    /// The book he was reading isn't here at the next launch, though the picture of his page is: the picture had nothing
+    /// to lift it and stayed over the shelf (anyhoo#1741). The shelf shows, and can be used.
+    func testThePictureOfABookThatIsNotHereGivesWayToTheShelf() throws {
+        let book = "gutenberg-pride-and-prejudice"
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldDownloadAll", "YES", "-GatefoldOpenBook", book]
         app.launch()
-        XCTAssertFalse(waitForText(timeout: 90) { !$0.isEmpty }.isEmpty, "the page came up before leaving")
+        XCTAssertFalse(waitForText(timeout: 90) { !$0.isEmpty }.isEmpty, "the page never came up")
         sleep(3)
         XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
         sleep(3)
         app.quit()
 
-        app.launchArguments = common + ["-GatefoldFakeScenario", "empty", "-GatefoldNoWarm", "YES"]
+        // The shelf starts over with every book in the Cloud and none here. The picture is kept in Caches, which a
+        // reset leaves alone.
+        app.launchArguments = common + ["-GatefoldReset", "YES", "-GatefoldNoWarm", "YES"]
         app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["book.\(book)"].firstMatch.waitForExistence(timeout: 60), "the shelf lists the book")
+        sleep(3)
+        app.quit()
+
+        // Back with that book as the one left open (the setting the reset forgot, `AppModel.openBookID`). The index is
+        // held back so the picture is up before the shelf can say the book isn't here.
+        app.launchArguments = common + ["-reopenBook", book, "-GatefoldHoldIndexDecodeMs", "2000", "-GatefoldNoWarm", "YES"]
+        app.launch()
+        let found = app.descendants(matching: .any)["launch.reopenPictureFound"].firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 30), "the launch looked for a picture of his page")
+        XCTAssertEqual(found.value as? String, "yes", "the picture was there to stay over the shelf")
         let picture = app.descendants(matching: .any)["reader.reopenPicture"].firstMatch
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 20), "the picture of a book that isn't here stays over the shelf")
         let add = app.descendants(matching: .any)["library.import"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 60), "the empty shelf is ready")
-        XCTAssertFalse(picture.exists, "a gone last-read book has no picture over the shelf")
-        XCTAssertTrue(add.isHittable, "the shelf's add button can be used")
+        XCTAssertTrue(add.waitForExistence(timeout: 30), "the shelf is up")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "shelf-not-picture"; shot.lifetime = .keepAlways
+        self.add(shot)
         add.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["library.import.appleBooks"].waitForExistence(timeout: 30),
-                      "the shelf's add menu opens")
+        XCTAssertTrue(app.descendants(matching: .any)["library.import.files"].firstMatch.waitForExistence(timeout: 30), "the shelf can be used")
     }
 
     /// For the film only (skipped otherwise): Gatefold is launched by the host as it would be from the

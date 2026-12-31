@@ -74,6 +74,23 @@ final class AppModel {
     /// The book being reopened at launch, until its reader is up.
     var reopenBookID: String?
 
+    /// The book being reopened can't open: it has left the shelf, or its file isn't here and isn't on its way (a
+    /// download that failed or was stopped included). False until the shelf's index is decoded, which isn't waited for.
+    var reopenHasNoBook: Bool {
+        guard let id = reopenBookID, library.onDeviceCount != nil else { return false }
+        guard let book = library.book(id) else { return true }
+        return !book.isOnDevice && library.state(of: book) != .downloading
+    }
+
+    /// The shelf, not his page: the book being reopened isn't asked for any more, nor is a turn asked of its picture.
+    /// A book asked for since stays asked for.
+    func giveUpReopening() {
+        if openBookID == reopenBookID { openBookID = nil }
+        reopenBookID = nil
+        reopenQueuedTurn = nil
+        reopenCurl.reset()
+    }
+
     /// Books just taken in from outside the Cloud, for the shelf to say so. A new value each time, so the
     /// same book handed over twice is still answered.
     struct Arrival: Equatable {
