@@ -525,7 +525,9 @@ import WebKit
         try #require(done && off, "setup: the fold left the page off his words under his finger")
         // Any report of the page the fold left is in by now.
         try await Task.sleep(for: .seconds(1))
-        try #require(!model.anchorCheck.hasPrefix("anchor-visible"), "setup: his words are off the page")
+        try #require(!model.anchorCheck.hasPrefix("anchor-visible"), "setup: the check doesn't find his words")
+        let before = await host.liveVisibleRange()
+        try #require(before?.text != nil && before?.contains(anchor) == false, "setup: his words are off the page")
         model.noteInteraction()
         model.noteDrag()
         try await Task.sleep(for: .milliseconds(300))
@@ -546,6 +548,7 @@ import WebKit
         try await Self.openOnASpread(rig)
 
         var off = false, again = false
+        var underHim: CGPoint?
         host.beforeOnePageLookForTest = {
             guard !off else { return }
             off = Self.scrollBackASpread(host)
@@ -554,6 +557,7 @@ import WebKit
         host.afterLateLookMoveForTest = { _ in
             guard off, !again else { return }
             again = Self.scrollBackASpread(host)
+            underHim = ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView.contentOffset
             host.fingerRestsForTest = true
             model.noteInteraction()
         }
@@ -567,6 +571,8 @@ import WebKit
         try #require(touched, "setup: he touched the page again during the look")
         try await Task.sleep(for: .seconds(1))
         #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "under his finger the check says \(model.anchorCheck)")
+        let scroll = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)?.scrollView)
+        #expect(scroll.contentOffset == underHim, "the page stays still under his finger")
 
         host.fingerRestsForTest = false
         let back = await Self.waitFor(20) { model.anchorCheck.hasPrefix("anchor-visible") }

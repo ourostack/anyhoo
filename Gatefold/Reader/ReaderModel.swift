@@ -3887,18 +3887,19 @@ final class ReaderModel {
         let move = moves, reflow = reflowCount, swipes = swipesReported
         wordsLeftLooks += 1
         let look = wordsLeftLooks
-        wordsLeftLook = look
+        wordsLeftLook = (look, move, swipes, reflow)
         let stands: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return !self.isClosed && self.keeper.reflowing == nil && self.wordsLeftLook == look && self.keeper.anchor == words
+            return !self.isClosed && self.keeper.reflowing == nil && self.wordsLeftLook?.number == look && self.keeper.anchor == words
                 && self.moves == move && self.swipesReported == swipes && self.reflowCount == reflow
         }
-        let left = page?.screenNow(), dragsAsLeft = drags
+        // Where the page rested before a drag; nil once a drag is under way unseen, which only its own end can tell of.
+        let atRest: @MainActor (ReaderPage) -> ScreenNow? = { $0.isMovingUnderHisHand ? nil : $0.screenNow() }
+        let left = page.flatMap { atRest($0) }, dragsAsLeft = drags
         Task { [weak self] in
-            defer { if self?.wordsLeftLook == look { self?.wordsLeftLook = nil } }
-            var rest = left, dragsBefore = dragsAsLeft
+            defer { if self?.wordsLeftLook?.number == look { self?.wordsLeftLook = nil } }
+            var rest = left, dragsBefore = dragsAsLeft, dragged = false
             while stands(), let self, let page = self.page {
-                var dragged = false
                 while stands(), page.isUnderHisHand {
                     if self.dragMovesThePage, page.isMovingUnderHisHand || self.drags != dragsBefore { dragged = true }
                     if !dragged { rest = page.screenNow() ?? rest }
@@ -3907,16 +3908,20 @@ final class ReaderModel {
                 self.letGoOfATap("held as the restore ended")
                 if self.dragMovesThePage, dragged || self.touchedSinceLocation || self.drags != dragsBefore {
                     // What the drag was is told by its own end first, which can come a moment after the hand has gone.
-                    for _ in 0..<20 where stands() && self.touchedSinceLocation && !page.isUnderHisHand {
+                    for _ in 0..<20 where stands() && (self.touchedSinceLocation || page.screenNow() == nil) && !page.isUnderHisHand {
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                     guard stands() else { return }
                     if page.isUnderHisHand { continue }
-                    guard let from = rest, let now = page.screenNow(), now.isWhereItWas(from) else {
+                    let isBack = page.screenNow().map { now in
+                        rest.map(now.isWhereItWas) ?? (!self.touchedSinceLocation || self.isWhereTheScrollBegan(now))
+                    }
+                    guard isBack == true else {
                         _ = self.givesWayToHisHand(words, afterRestore: true)
                         return
                     }
                     dragsBefore = self.drags
+                    dragged = false
                     if self.touchedSinceLocation { self.dragMovedNothing(named: nil) }
                 }
                 guard stands() else { return }
@@ -3924,7 +3929,11 @@ final class ReaderModel {
                 self.wordsOwed = nil
                 let found = await page.lookOnceHeLetsGo(of: words, stillWanted: { [weak self] in stands() && self?.touchedSinceLocation == false })
                 guard stands() else { return }
-                if found.leftToHim || self.touchedSinceLocation { continue }
+                if found.leftToHim || self.touchedSinceLocation {
+                    // The look may have moved the page: a drag from here starts where it is now.
+                    rest = self.drags == dragsBefore ? atRest(page) : nil
+                    continue
+                }
                 self.rejudgeReflow(found.visible, reflow: reflow)
                 self.refreshBookmarkState(found.visible)
                 return
@@ -3933,7 +3942,11 @@ final class ReaderModel {
     }
     /// The wait for his hand, and the look after it. Until it ends, a leaf that has laid back takes no words from the page:
     /// it can still be one without his.
-    @ObservationIgnored private var wordsLeftLook: Int?
+    @ObservationIgnored private var wordsLeftLook: (number: Int, move: Int, swipes: Int, reflow: Int)?
+    /// Over once he has gone elsewhere or the page is laid out again, even if a jump of its look never returns.
+    private var looksOnceHeLetsGo: Bool {
+        wordsLeftLook.map { $0.move == moves && $0.swipes == swipesReported && $0.reflow == reflowCount } ?? false
+    }
     @ObservationIgnored private var wordsLeftLooks = 0
 
     func lookAgainInNewColumns() async {
@@ -3962,7 +3975,7 @@ final class ReaderModel {
               let anchor = keeper.anchor, anchor.text != nil, owed || landingChecks < 3 else { return }
         // They are looked for once he lets go of the page (`lookAgainOnceHeLetsGo`), and it doesn't move under his finger
         // until then. `owed` comes as he lets go.
-        guard owed || wordsLeftLook == nil else { return }
+        guard owed || !looksOnceHeLetsGo else { return }
         wordsOwed = nil
         guard !givesWayToHisHand(anchor, afterRestore: afterRestore) else { return }
         if counts { landingChecks += 1 }
@@ -5755,7 +5768,7 @@ final class ReaderModel {
     /// The page a leaf laid back on is on the screen again. His words on it stay his, wherever down it they are: its first
     /// words can lie on the page before once the Duo opens (anyhoo#1698). Off it, or with none, the page's first are taken.
     func takeWordsLaidBackOn() async {
-        guard wordsLeftLook == nil else { return }
+        guard !looksOnceHeLetsGo else { return }
         if let laid = leafLaidBack, laid.move == moves, let words = laid.words, let shown = await page?.visibleRange(),
            shown.verdict(for: words) == .visible {
             guard laid.move == moves, keeper.reflowing == nil, keeper.anchor != words else { return }
