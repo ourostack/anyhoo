@@ -95,23 +95,29 @@ import json, sys
 try: print(next((d["state"] for v in json.load(sys.stdin)["devices"].values() for d in v if d["udid"] == sys.argv[1]), "Missing"))
 except ValueError: print("Unknown")' "$1"
 }
-# The first-boot jobs in quiet-sim.labels are kept from starting at all (`simctl boot --disabledJob`, gatefold#404):
-# started, they held the runner's load at 600 to 900 and froze it for 2 to 6 min, long enough that GitHub lost the
-# job and cancelled it from outside. ci-simulator.py still removes any that run (a retry's `bootstatus -b` boots
-# without these flags).
-QUIET_JOBS=()
+# The first-boot jobs in quiet-sim.labels never start on a device this script makes: their labels go, before its first
+# boot, into the file where the device's launchd keeps what `launchctl disable` turned off, which it reads at every boot
+# (ouro-ui-apple's run 52133623187). `simctl boot --disabledJob`, used here before, is accepted and does nothing. Started,
+# they held the runner's load at 600 to 900 and froze it for 2 to 6 min, long enough that GitHub lost the job and
+# cancelled it from outside (gatefold#404). The file is named by UDID, so a clone needs its own. ci-simulator.py still
+# removes any that run. On a GitHub-hosted runner only, which one job has to itself.
+OFF_DIR="${BOOT_SIM_OFF_DIR:-/private/var/tmp}"
 quiet_labels="${BOOT_SIM_QUIET_LABELS:-$(dirname "$0")/quiet-sim.labels}"
-if [[ -r $quiet_labels ]]; then
-  while IFS= read -r line || [[ -n $line ]]; do
-    line="${line%%#*}"; line="${line//[[:space:]]/}"
-    if [[ -n $line ]]; then QUIET_JOBS+=("--disabledJob=$line"); fi
-  done < "$quiet_labels"
-else
-  echo "boot-sim.sh: no $quiet_labels; every first-boot job starts" >&2
-fi
+[[ -r $quiet_labels ]] || echo "boot-sim.sh: no $quiet_labels; every first-boot job starts" >&2
+never_start() {
+  [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && -r $quiet_labels ]] || return 0
+  python3 -I - "$quiet_labels" "$OFF_DIR/com.apple.CoreSimulator.SimDevice.$1" >&2 <<'PY' || echo "$1: its first-boot jobs could not be turned off; they start" >&2
+import pathlib, plistlib, sys
+names = [n for n in (l.split("#")[0].strip() for l in open(sys.argv[1])) if n]
+d = pathlib.Path(sys.argv[2])
+d.mkdir(parents=True, exist_ok=True)
+(d / "disabled.plist").write_bytes(plistlib.dumps({n: True for n in names}))
+print(f"{d.name}: {len(names)} first-boot jobs turned off before the boot")
+PY
+}
 try_boot() {
-  # ${arr[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
-  xcrun simctl boot "$1" ${QUIET_JOBS[@]+"${QUIET_JOBS[@]}"} >&2 || true
+  never_start "$1"
+  xcrun simctl boot "$1" >&2 || true
   # Every slice's output is kept: a "Failed" printed in a slice that was then cut off still fails the boot (#57).
   now; local began=$NOW code=124 rest slice asked="" all="" boot=-b
   while :; do

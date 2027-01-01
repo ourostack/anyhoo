@@ -42,7 +42,6 @@ com.apple.triald
 # engagement, Apple Intelligence's models, News and Family. Gatefold uses none of them.
 com.apple.icloudmailagent
 com.apple.ScreenTimeAgent
-com.apple.gamed
 com.apple.intelligenceplatformd
 com.apple.modelmanagerd
 com.apple.newsd
@@ -56,7 +55,6 @@ com.apple.apsd
 com.apple.findmy.findmylocated
 com.apple.remindd
 com.apple.passd
-com.apple.assistantd
 com.apple.fitcore
 com.apple.ap.adprivacyd
 com.apple.financed

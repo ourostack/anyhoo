@@ -552,6 +552,14 @@ def quiet(udid, labels=QUIET_LABELS):
         return
     end = time.time() + min(QUIET_LIMIT, left() - 5)
     began, free_before = time.time(), free_memory()
+    # Kept from starting before the boot (boot-sim.sh), they are usually not there: one list says so.
+    listed = _ask(end, "spawn", udid, "launchctl", "list", bound=QUIET_ASK_CALL)
+    loaded = {line.split("\t")[-1].strip() for line in listed.stdout.splitlines()[1:]} if listed else set()
+    if loaded:
+        names = [n for n in names if n in loaded]
+        if not names:
+            print(f"quieted {udid}: none of the first-boot jobs is loaded, asked in {int(time.time() - began)} s", file=sys.stderr)
+            return
     paths, root_took, plan_note = runtime_plists(udid, names, end)
     lock = threading.Lock()
     # The jobs with no plist start at once; the bootout's leftovers join the queue when it ends (`settled`).
