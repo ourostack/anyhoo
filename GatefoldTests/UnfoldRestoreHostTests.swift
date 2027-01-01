@@ -1544,7 +1544,7 @@ import WebKit
         #expect(saved, "and the place saved")
     }
 
-    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, namedAfterHeLifts, afterResting, beforeItIsNamed, rollingAfterResting }
+    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, touchingAgainAtOnce, namedAfterHeLifts, afterResting, beforeItIsNamed, rollingAfterResting }
 
     /// In Scroll his finger moves the page a line or a few, as the phone unfolds or after, and the layout takes it screens
     /// away. The page it brings isn't his (#1727, #1728).
@@ -1590,9 +1590,10 @@ import WebKit
             host.fingerDragsForTest(down: -20)
         } else if scrolls != .asItUnfolds {
             for step in [-8, -20, -20] {
-                if scrolls == .liftingBetween {
+                if [.liftingBetween, .touchingAgainAtOnce].contains(scrolls) {
                     host.fingerLiftsForTest()
-                    try await Task.sleep(for: .milliseconds(100))
+                    // At once: too soon for the page to be seen at rest with his hand off it.
+                    if scrolls == .liftingBetween { try await Task.sleep(for: .milliseconds(100)) } else { await Task.yield() }
                     host.fingerDownForTest(tellsTheModel: true)
                 }
                 host.fingerDragsForTest(down: CGFloat(step))
@@ -1613,6 +1614,42 @@ import WebKit
         #expect(Self.hisWords(model) == words, "and still his place")
         let saved = await Self.saves(words, model)
         #expect(saved, "and the place saved")
+    }
+
+    /// The layout takes the page away under a short scroll of his. He touches it again at once and scrolls more than half a
+    /// screen the other way: where that scroll ends is his place, whatever the short one took off it.
+    @Test(.timeLimit(.minutes(4)), .noPageCount) func aLongScrollBackAfterAShortOneIsHis() async throws {
+        let rig = try await LastResortHostTests.rig("unfold-long-scroll-back", inScroll: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        model.reflowReportWindow = 0
+        let words = try await Self.halfWayDown(rig)
+        host.losesReportsForTest = true
+        defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
+        try await Self.unfoldAndSettle(rig)
+        try await Task.sleep(for: .milliseconds(1300))
+        let height = try Self.scrollView(host).bounds.height
+        host.fingerDownForTest(tellsTheModel: true)
+        host.fingerDragsForTest(down: -0.2 * height)
+        try await Task.sleep(for: .milliseconds(300))
+        try Self.layoutMoves(host, down: -2 * height)
+        try await Task.sleep(for: .milliseconds(500))
+        try await Self.reports(rig)
+        #expect(Self.hisWords(model) == words, "the layout's page isn't his place")
+        host.fingerLiftsForTest()
+        await Task.yield()
+        host.fingerDownForTest(tellsTheModel: true)
+        host.fingerDragsForTest(down: 0.6 * height)
+        try await Task.sleep(for: .milliseconds(300))
+        try await Self.reports(rig)
+        let his = try await Self.firstWords(host)
+        try #require(!words.contains(his), "setup: he scrolled to other words")
+        host.fingerLiftsForTest()
+        let kept = await Self.waitFor(20) { Self.hisWords(model)?.contains(his) == true }
+        #expect(kept, "where he scrolled to is his place")
+        try await Task.sleep(for: .milliseconds(1300))
+        let stays = await Self.showsDown(his, host)
+        #expect(stays == true, "and stays on the screen")
     }
 
     enum ScrollAsTheyComeBack: String, CaseIterable { case asThePictureFades, touchedAsThePictureFades, asTheScreenIsRead, asTheyAreMeasured }

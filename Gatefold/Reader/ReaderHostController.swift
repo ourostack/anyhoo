@@ -4607,7 +4607,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let layouts = abs(went - way)
         guard abs(way) >= page.leastMove else { return layoutBroughtThePage || layouts >= page.leastMove }
         // A page he pulls can spring back until he lets go of it, and a short way down a chapter is no page of its own.
-        let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
+        // His last scroll is far enough on its own, though one before it went the other way.
+        let last = hisDrags.last.map { $0.way.along - $0.told.along } ?? 0
+        let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : max(abs(way), abs(last)) < page.screen / 2
         return canComeToNothing && (layoutBroughtThePage || layouts >= page.screen / 2)
     }
 
@@ -4738,8 +4740,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let movesNothing = showsLoadingSign
         // Counted already, and the only one Readium has named no page since: the page he found is the one he had.
         // On a page the layout brought, his words not back yet, this drag goes on from the one before it.
-        // So does one begun by a finger already resting there as the layout brought it.
-        let goesOn = layoutBroughtThePage && (weakModel?.hisWordsAreBeingPlaced == true || weakModel?.restsOnANamedPage == true)
+        // So does one begun by a finger already resting there as the layout brought it, or back on it as soon as it was lifted.
+        let goesOn = layoutBroughtThePage && (weakModel?.hisWordsAreBeingPlaced == true || weakModel?.holdsANamedPage == true)
         if !movesNothing, !goesOn, (weakModel?.dragsNotReported ?? 0) <= 1 {
             let isTheLayouts = aLayoutMovedThePageHeRestsOn
             for earlier in hisDrags { measure(earlier) }
