@@ -2498,7 +2498,9 @@ jobs:
   unit-retry:
     name: Unit tests (iPhone Duo), once more
     needs: [changes, build, unit]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}
+    # `launch` is written only when `unit` failed. Its result isn't asked: with the `continue-on-error` of a scratch run
+    # it reads success, and a probe that gave its Mac back to its queued build ended with no test run.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.unit.outputs.launch == 'true' }}
     runs-on: xcode-27
     # Unit tests' lanes, which it shares: it runs only after `unit` ended (see "macOS lanes" at the top of app.yml).
     # Never cancel-in-progress.
