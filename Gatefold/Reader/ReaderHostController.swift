@@ -4486,8 +4486,22 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     var aLayoutBroughtThePage: Bool {
-        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold, abs(way) < page.leastMove else { return false }
-        return layoutBroughtThePage || toldAt.flatMap { page.went(from: $0) }.map { abs($0 - way) >= page.leastMove } == true
+        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold else { return false }
+        return isTheLayouts(page, way: way, went: toldAt.flatMap { page.went(from: $0) } ?? way)
+    }
+    private func isTheLayouts(_ page: PageAlong, way: Double, went: Double) -> Bool {
+        let layouts = abs(went - way)
+        guard abs(way) >= page.leastMove else { return layoutBroughtThePage || layouts >= page.leastMove }
+        // A page he pulls can spring back until he lets go of it, and a short way down a chapter is no page of its own.
+        let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
+        return canComeToNothing && (layoutBroughtThePage || layouts >= page.screen / 2)
+    }
+
+    func hisDragCameToNothing() {
+        guard !hisDrags.isEmpty, let way = wayNotTold else { return }
+        // What the layouts moved meanwhile is still theirs.
+        toldAt = toldAt?.before(-way)
+        for drag in hisDrags { drag.told = drag.way }
     }
 
     /// How far his hand has taken the page since one of his was last named; nil when it took him to another chapter's.
@@ -4518,10 +4532,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             // A finger down since before the unfold has moved nothing since: another page is the layout's.
             return hisDrags.allSatisfy { $0.reflows > 0 } ? .layout : .unknown
         }
-        let layouts = abs(went - way)
-        // A page he pulls can spring back until he lets go of it, and a short way down a chapter is no page of its own.
-        let canComeToNothing = page.turnsPages ? isUnderHisHand && !page.isWholePages(way) : abs(way) < page.screen / 2
-        if his ? canComeToNothing && (layoutBroughtThePage || layouts >= page.screen / 2) : layoutBroughtThePage || layouts >= page.leastMove {
+        if isTheLayouts(page, way: way, went: went) {
             // The rest of his swipe or scroll can still make this way a page of his.
             toldAt = page.before(way)
             layoutBroughtThePage = true

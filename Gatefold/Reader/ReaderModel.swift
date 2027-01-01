@@ -5260,7 +5260,7 @@ final class ReaderModel {
         let keptAnotherWay = hisMove || duringTurn || placeOnly || atRest || moves != movesAtLastReport
         if keptAnotherWay, !leaving, keeper.reflowing == nil { page?.hisPlaceStandsHere() }
         let isLayoutsUnderHisHand = !keptAnotherWay && !leaving && isLayoutsPageUnderHisHand(locator)
-        if isLayoutsUnderHisHand, page?.isUnderHisHand != true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
+        if isLayoutsUnderHisHand, namedMidDrag != nil, page?.isUnderHisHand != true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
         if !hisMove, !duringTurn, !leaving, keeper.reflowing == nil { letGoOfATouchAsHisWordsArePlaced() }
         if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
         if !hisMove, !duringTurn, leafLaidBack?.move == moves { letGoOfATap("since a leaf laid back") }
@@ -5808,6 +5808,8 @@ final class ReaderModel {
     /// In curl and fade the page moves only by a turn (`userTurnedPage`), never under the finger, so a
     /// drag there (one that springs back, or runs up the page) is no scroll.
     func noteDrag() {
+        // One reached in a hold that is over.
+        if namedMidDrag == nil { _ = takeThePageHeReached() }
         drags += 1
         // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
@@ -6156,6 +6158,8 @@ final class ReaderModel {
     }
 
     private func hisHandLetGo(at screen: ScreenNow?, shows: WordsShown) {
+        let isTheLayouts = page?.aLayoutBroughtThePage == true, reached = takeThePageHeReached()
+        if isTheLayouts, let reached { return putBackThePageHeReached(reached) }
         let named = namedMidDrag, before = wordsBeforeTheTurn, dragged = isHeldPageDragged
         let isBack = screen.map(isWhereTheScrollBegan) == true, namedAtRest = namedUnderAFingerAtRest
         letGoOfThePageNamedMidDrag()
@@ -6165,7 +6169,7 @@ final class ReaderModel {
             anchorReflow = before.reflow
             return dragMovedNothing(named: nil)
         }
-        if before != nil, shows == .others, dragged, !isBack, page?.aLayoutBroughtThePage == true, let words = anchorLocator, words.text.highlight != nil {
+        if before != nil, shows == .others, dragged, !isBack, isTheLayouts, let words = anchorLocator, words.text.highlight != nil {
             return putBackThePageHeReached(words)
         }
         if before != nil, shows == .ofTheScroll, let words = anchorLocator {
@@ -6204,6 +6208,7 @@ final class ReaderModel {
     /// No move of his: the page named meanwhile was the layout's, or one on the way. His touch is let go of, and the words of
     /// his place are put back if a layout moved the page off them.
     private func dragMovedNothing(named: Locator?, atRest: Bool = false) {
+        page?.hisDragCameToNothing()
         if touchedSinceLocation { touchesSinceLocation = 0 }
         reflowTouches = 0
         dragOwesItsPage = false
@@ -6224,17 +6229,19 @@ final class ReaderModel {
 
     /// In slide, the drag begun at `mark` is over. `end`: nil when the page it ended on, or the words there, are the layout's.
     func dragCameToRest(turned: Bool, end: DragEnd?, since mark: DragMark, length: Double, inAnotherChapter: Bool = false) {
+        let reached = takeThePageHeReached()
         guard let named = namedMidDrag else {
             return dragRested(end ?? (inAnotherChapter ? .turned : .sprangBack), since: mark, length: length, grewMeanwhile: end == nil)
         }
         let namedAtRest = namedUnderAFingerAtRest
         letGoOfThePageNamedMidDrag()
-        if moves == mark.move, page?.aLayoutBroughtThePage == true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
+        if moves == mark.move, page?.aLayoutBroughtThePage == true, let reached { return putBackThePageHeReached(reached) }
         let turned = turned && end != .sprangBack
         // A layout change since has kept the swipe owed then (`keepSwipeUnderReflow`).
         let owes = mark.owesASwipe && (reflowCount == mark.reflow || owesASwipeFromBefore)
         guard turned || owes, moves == mark.move else {
             namedUnderHisHand = nil
+            page?.hisDragCameToNothing()
             return leaveToTheLayout(named, atRest: namedAtRest)
         }
         // Sprung back with his last swipe's page not saved: that is the page he is back on. The wait for a chapter Readium is
@@ -6345,6 +6352,7 @@ final class ReaderModel {
     /// the way back is still to be named), or if a reflow or a move of his came between. `afterALayout`: the page was seen to be
     /// moved by the layout and not by him, so a page named meanwhile is the layout's (anyhoo#1688).
     func dragsSprangBack(since mark: DragMark, afterALayout: Bool = false) {
+        page?.hisDragCameToNothing()
         let sprang = drags - mark.drags
         guard !isClosed, pageTurn == .slide, sprang > 0, reflowCount == mark.reflow, moves == mark.move,
               afterALayout || lastReported.map({ Self.pageMoved(mark.reported, $0) }) != true else { return }

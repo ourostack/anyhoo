@@ -69,6 +69,8 @@ protocol ReaderPage: AnyObject {
     func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool)
     /// The page on the screen is one a layout brought since a page of his was last named, and his hand has gone nowhere since.
     var aLayoutBroughtThePage: Bool { get }
+    /// His drag left him where it began, though a page can have been named on its way: what moves the page next isn't its rest.
+    func hisDragCameToNothing()
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -227,6 +229,7 @@ extension ReaderPage {
     func hisPlaceStandsHere() {}
     func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool) {}
     var aLayoutBroughtThePage: Bool { false }
+    func hisDragCameToNothing() {}
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
