@@ -1,3 +1,4 @@
+import DiagnosticsKit
 import Foundation
 import GatefoldCloud
 import GatefoldCore
@@ -62,7 +63,7 @@ struct GatefoldTelemetryTests {
             let sent = Box()
             let suite = "telemetry-test-\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: suite))
-            let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+            let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                               defaults: defaults, send: { sent.requests.append($0) })
             telemetry.capture(DownloadReport(stage: .transfer))
             let body = try #require(sent.requests.first?.httpBody)
@@ -79,7 +80,7 @@ struct GatefoldTelemetryTests {
     @Test func everyReportSaysWhatKindOfDeviceSentIt() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-class-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.deviceClass = .foldable
         telemetry.capture(DownloadReport(stage: .transfer))
@@ -142,7 +143,7 @@ struct GatefoldDownloadTapTelemetryTests {
     @Test func theTapIsSentAsItsOwnEvent() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-tap-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.capture("gatefold_download_tap",
                           properties: GatefoldTelemetry.tapProperties(state: .cloudOnly, hasCloudCopy: true, secondsDownloading: nil))
@@ -161,7 +162,7 @@ struct GatefoldPlaceTelemetryTests {
         "remote_ahead", "remote_source", "trigger", "sign_in_renewed", "signed_in_again", "sign_in_expired", "background_expired",
         "attempts", "seconds_since_turn", "queued", "had_kept_password", "resign_in_error_kind",
     ]
-    static let config = GatefoldTelemetry.Configuration(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!)
+    static let config = GatefoldTelemetry.Configuration(apiKey: "phc_test", host: URL(string: "https://example.invalid")!)
 
     static func event(_ request: URLRequest?) throws -> (name: String?, properties: [String: Any]) {
         let body = try #require(request?.httpBody)
@@ -287,6 +288,16 @@ struct GatefoldPlaceTelemetryTests {
         #expect(event.properties["reason"] as? String == "background_expired")
         #expect(event.properties["background_expired"] as? Bool == true)
         #expect(event.properties["app_phase"] as? String == "background")
+    }
+
+    /// A day's opens and freezes, as iOS measured them: times in wide steps, and the version they came from.
+    @Test func aDaysOpensAndFreezesAreSentInSteps() throws {
+        let day = try #require(AppSpeed(version: "1.1.0", opens: [.init(from: 600, to: 700, count: 3)],
+                                        freezes: [.init(from: 1900, to: 2000, count: 1)]))
+        #expect(GatefoldTelemetry.speedProperties(day) == [
+            "opens": .int(3), "open_ms_median": .int(1000), "open_ms_slowest": .int(1000),
+            "freezes": .int(1), "freeze_ms_longest": .int(4000), "measured_version": .string("1.1.0"),
+        ])
     }
 
     /// Turns counted when he leaves the app are kept and sent at the next launch or return, once; none counted, none kept.
@@ -623,7 +634,7 @@ struct GatefoldPlaceTelemetryTests {
     @Test func aSheetsOpenIsSentWithNothingElse() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-test-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.captureSheetOpen(.contents, longestMs: 41, firstOfSheet: false, firstSheet: false)
         #expect(sent.requests.count == 1)
