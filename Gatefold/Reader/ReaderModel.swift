@@ -3704,12 +3704,12 @@ final class ReaderModel {
     @ObservationIgnored private var swipeUnsavedAtReflow: Bool?
     /// The reflow has put his words back on the screen, or no drag of his took the page anywhere since it began: one from before it brings
     /// no page any more, though his finger is still down, and the next page named is the layout's (#1727). A swipe not saved
-    /// before it is saved now, at the words put back.
+    /// before it is saved now, at the words put back. A scroll read as the device turned is judged once he lifts (`hisHandLetGo`).
     private func letGoOfTheDragsBeforeTheReflow() {
         guard let swiped = swipeUnsavedAtReflow else { return }
         swipeUnsavedAtReflow = nil
         guard touchedSinceLocation, dragsSinceLocation > 0, drags == dragsAtReflow, dragMovesThePage, !placeOwed, !isClosed, !isWarming,
-              keeper.anchor?.text != nil, restoredMove == moves || page?.hisDragsSprangBack == true else { return }
+              wordsBeforeTheTurn == nil, keeper.anchor?.text != nil, restoredMove == moves || page?.hisDragsSprangBack == true else { return }
         touchesSinceLocation = 0
         readerLog.notice("reflow: his drag from before it is over; the page it was on is put back")
         guard swiped, let words = anchorLocator else { return }
@@ -6163,13 +6163,13 @@ final class ReaderModel {
         let named = namedMidDrag, before = wordsBeforeTheTurn, dragged = isHeldPageDragged
         let isBack = screen.map(isWhereTheScrollBegan) == true, namedAtRest = namedUnderAFingerAtRest
         letGoOfThePageNamedMidDrag()
-        if let before, shows == .his {
+        if let before, shows == .his, !isTheLayouts {
             if let words = before.words { keeper.userSettled(on: words) }
             anchorLocator = before.place
             anchorReflow = before.reflow
             return dragMovedNothing(named: nil)
         }
-        if before != nil, shows == .others, dragged, !isBack, isTheLayouts, let words = anchorLocator, words.text.highlight != nil {
+        if before != nil, shows != .ofTheScroll, dragged, !isBack, isTheLayouts, let words = anchorLocator, words.text.highlight != nil {
             return putBackThePageHeReached(words)
         }
         if before != nil, shows == .ofTheScroll, let words = anchorLocator {
