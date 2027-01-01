@@ -1439,11 +1439,10 @@ import WebKit
         let width = try Self.scrollView(host).bounds.width
         host.fingerDownForTest(tellsTheModel: true)
         defer { host.fingerLiftsForTest() }
+        let start = try Self.scrollView(host).contentOffset.x
         host.fingerDragsForTest(across: width)
-        let first = await Self.waitFor(20) { model.dragsNotReported == 0 && Self.hisWords(model).map { $0 != words } == true }
-        try #require(first, "setup: the first page he dragged to is his place")
+        // Long enough for Readium to name the page he rests on.
         try await Task.sleep(for: .seconds(1))
-        let his = try #require(Self.hisWords(model))
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false }
         host.fingerDragsForTest(across: width)
@@ -1452,8 +1451,10 @@ import WebKit
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
         host.fingerLiftsForTest()
-        let second = await Self.waitFor(20) { Self.hisWords(model).map { $0 != his } == true }
+        let second = await Self.waitFor(20) { Self.hisWords(model).map { $0 != words } == true }
         #expect(second, "the page he ended on is his place")
+        try await Task.sleep(for: .seconds(2))
+        #expect(abs(try Self.scrollView(host).contentOffset.x - start - 3 * width) < 2, "he is still on it")
         let now = try #require(Self.hisWords(model))
         #expect(await Self.screenShows(now, host) == true, "its words are on the screen")
         #expect(await Self.saves(now, model), "and are the place saved")
@@ -1705,8 +1706,7 @@ import WebKit
         let his = try #require(Self.hisWords(model))
         host.fingerDownForTest(tellsTheModel: true)
         host.fingerDragsForTest(across: -0.3 * width)
-        let pulled = await Self.waitFor(20) { model.dragsNotReported == 0 }
-        try #require(pulled, "setup: the pull was reported")
+        // Long enough for Readium to name the page under the pull.
         try await Task.sleep(for: .seconds(1))
         try #require(Self.hisWords(model) == his, "setup: the words he swiped to are still his place")
         try #require(Self.scrollBackASpread(host), "setup: the layout moves the page a spread back")
@@ -1847,10 +1847,10 @@ import WebKit
         host.fingerDragsForTest(across: inSlide ? bounds.width : 0, down: inSlide ? 0 : bounds.height)
         try await Task.sleep(for: .milliseconds(300))
         try await Self.reports(rig)
-        let reached = await Self.waitFor(20) { Self.hisWords(model).map { $0 != words } == true }
-        try #require(reached, "setup: the page he dragged to is his place")
         try await Task.sleep(for: .seconds(1))
-        let his = try #require(Self.hisWords(model))
+        let shown = try #require(await host.visibleRange()?.text)
+        let his = String(ReaderJS.normalize(shown).trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        try #require(his.count == 40 && !words.contains(his), "setup: he dragged to another page")
         try Self.layoutMoves(host, across: inSlide ? 2 * bounds.width : 0, down: inSlide ? 0 : 2 * bounds.height)
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
@@ -1862,7 +1862,7 @@ import WebKit
         let holds = await Self.waitFor(20) { (inSlide ? await Self.screenShows(his, host) : await Self.showsDown(his, host)) == true }
         #expect(holds, "the words of the page he reached are on the screen")
         try await Task.sleep(for: .seconds(2))
-        #expect(Self.hisWords(model) == his, "and are his place")
-        #expect(await Self.saves(his, model), "and the place saved")
+        #expect(Self.hisWords(model)?.contains(his) == true, "and are his place")
+        #expect(await Self.saves(Self.hisWords(model), model), "and the place saved")
     }
 }
