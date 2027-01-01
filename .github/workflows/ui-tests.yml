@@ -39,7 +39,7 @@ on:
         type: string
         default: "true"
       pr_when:
-        description: The group of paths whose change runs this shard's PR list (smoke, place-undo, place-jumps, taps)
+        description: The group of paths whose change runs this shard's PR list (smoke, smoke-tap, place-undo, place-jumps, taps)
         type: string
         default: ""
       fired:

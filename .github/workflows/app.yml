@@ -45,7 +45,7 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 # (gatefold#42). The jobs run unless `changes` said "only Markdown", and a failed `build` turns them red at the wait
 # instead of letting them skip, which would count as a pass. A failed `changes` leaves `full` empty, which runs the full
 # lists. A pull request that changes how a shard runs (ui-tests.yml's shard job or its inputs, or what this workflow
-# passes it) runs the full lists; any other CI change App's macOS jobs run takes the canary, one smoke shard per device
+# passes it) runs the full lists; any other CI change App's macOS jobs run takes the canary, one smoke shard per device and the iPad's tap
 # (`changes`, "canary"). One that edits a UI test class runs it in the smoke shard of each device main runs it on
 # (`edited-ipad`, `edited-duo`).
 
@@ -330,8 +330,8 @@ jobs:
             # crash prints nothing) counts as a change: it fails closed.
             # "canary": the change reaches App's macOS jobs, but not how a shard runs (a helper they run or load, a step
             # of one of their jobs that isn't a shard, a workflow they call other than ui-tests.yml), and nothing else
-            # it touches reaches the app's build. Then one canary shard per device runs, each device's smoke shard with
-            # its pull-request list (`fired` smoke, `full` false, below), with Build for testing, and the unit tests and
+            # it touches reaches the app's build. Then each device's smoke shard and the iPad's tap (`smoke-tap`) run with
+            # their pull-request lists (`fired` smoke and smoke-tap, `full` false, below), with Build for testing, and the unit tests and
             # the Release build only when the change reaches them (`ci-orchestration.py reaches`; `unit`, `release`):
             # the change runs on Macs before main, without every shard, and main's full run is its full test. On
             # 2026-12-01 16 CI pull-request runs ran every shard, 1,072 Mac min each against a canary's 58, and #792
@@ -351,7 +351,7 @@ jobs:
               if [ "$orchestration" = canary ] && [ -s compile.txt ] && ! grep -qvE "$nobuild" compile.txt; then
                 moved="$(python3 -I scripts/ci-orchestration.py lists compile.txt --base "$BASE" || true)"
                 if [ "$moved" = same ]; then
-                  echo "::notice::Only helpers of App's macOS jobs changed, and every shard's list is as it was: one canary shard per device runs on this pull request, not every shard."
+                  echo "::notice::Only helpers of App's macOS jobs changed, and every shard's list is as it was: each device's smoke shard and the iPad's tap run on this pull request, not every shard."
                   canary=true
                   # The unit tests and the Release build: only when the change reaches them. Fail closed: they run.
                   for part in "unit unit,unit-retry,unit-2,unit-2-retry,unit-3,unit-3-retry,build" "release release"; do
@@ -1166,7 +1166,7 @@ jobs:
               PlaceUndoUITests
             skip: >-
               PlaceUndoUITests/testATapWhileAJumpIsUnderWayLandsWhereHeChose PlaceUndoUITests/testATapAboveYourPageClosesItAndKeepsThePage PlaceUndoUITests/testAChaptersFirstPageTurnsBackByTapAndBySwipe PlaceUndoUITests/testAJumpIsOneTapToUndoWithTheControlsHidden PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter
-            # On a pull request: the iPad smoke's other test, on every app change: a tap turns back (66 to 78 s).
+            # On a pull request that runs the short lists: the iPad smoke's other test, a tap turns back (66 to 78 s).
             pr_tests: >-
               PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly
             pr_when: smoke-tap
@@ -1297,7 +1297,7 @@ jobs:
             skip: ""
             pr_tests: >-
               NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace
-            # On a pull request: iPad smoke, on every app change: open, leave and reopen on his page (183 to 216 s). One
+            # On a pull request that runs the short lists: iPad smoke: open, leave and reopen on his page (183 to 216 s). One
             # test, to stay under ten minutes; ipad-undo-rest has the other (#1782).
             pr_when: smoke
             cold: false

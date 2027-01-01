@@ -173,7 +173,7 @@ def run_jobs(api, run, timeouts):
     shard_jobs = [(SHARD_JOB.match(j["name"]), j) for j in jobs]
     shard_jobs = [(m.group("shard"), j) for m, j in shard_jobs if m]
     if not shard_jobs:
-        # Picked, but its shard jobs don't exist yet (they appear a few seconds after `changes` ends): all waiting.
+        # Picked, but its shard jobs don't exist yet (they appear once the build is nearly done): all waiting.
         shard_jobs = [(s, {"status": "pending"}) for s in picks]
     # A retry waits in RETRY_LANE, not the lane its first try was picked; so does a shard rerun by hand in a later
     # attempt than the one that picked (app.yml's shard callers, `changes` output `attempt`).
