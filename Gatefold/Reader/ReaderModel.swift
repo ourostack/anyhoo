@@ -6592,8 +6592,9 @@ final class ReaderModel {
     private var hisNewestJump: HisJump? { hisJump.flatMap { $0.count == hisSteps ? $0 : nil } }
     /// His newest jump is on its way: not back, and not given up.
     private var hisJumpIsOut: Bool { hisNewestJump.map { !$0.isBack && !$0.hangs } ?? false }
-    /// A jump of his hasn't come back, so the page may still move to it, even long after (`hangs`).
-    var hisJumpMayStillLand: Bool { hisNewestJump.map { !$0.isBack } ?? false }
+    /// The words of his newest jump's page aren't taken yet, so the scroll view may still show the page he left: the jump
+    /// may land long after (`hangs`), and one that is back can be ahead of the scroll view.
+    var hisJumpIsUnsettled: Bool { hisNewestJump != nil }
 
     /// His newest jump is on its way or back, its page's words not yet taken, and he hasn't been told it didn't go.
     var hisJumpStands: Bool { hisNewestJump != nil && !backGaveUp }

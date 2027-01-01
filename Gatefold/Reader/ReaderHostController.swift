@@ -2968,8 +2968,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// restore let it stand (App run 53043232212). One noted before is kept while nothing of his moved the page since.
     private func noteScrollBeforeReflow() {
         guard let model = weakModel, model.keeper.reflowing == nil else { return }
-        // A jump counts as his step when he asks for it, so one landing after this would look like the layout's move.
-        guard !pagesRunAcross, !model.hisJumpMayStillLand, lastSize != .zero, let now = screenAsItIs(), let down = now.down else {
+        // A jump counts as his step when he asks for it, so the page he left, noted after that, would be put back over it.
+        guard !pagesRunAcross, !model.hisJumpIsUnsettled, lastSize != .zero, let now = screenAsItIs(), let down = now.down else {
             scrollBefore = nil
             return
         }

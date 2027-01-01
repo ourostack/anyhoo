@@ -13,7 +13,7 @@ import WebKit
     private static let reading = CGSize(width: 951, height: 669), wide = CGSize(width: 1221, height: 669)
 
     enum Trip: CaseIterable {
-        /// The page goes back once his words have been gone to in the wide page, as in the run that failed.
+        /// The page goes back before the wide one is placed.
         case atOnce
         /// The wide page is placed before the page goes back.
         case settled
@@ -81,12 +81,13 @@ import WebKit
             jump = Task { await model.go(to: start.copy(locations: { $0.progression = 0.2 }), rememberBack: false) }
             while model.hisSteps == steps { await Task.yield() }
         }
-        let jumpWasOut = model.hisJumpMayStillLand
+        let jumpWasUnsettled = model.hisJumpIsUnsettled
+        try #require(jumpWasUnsettled == (trip == .withAJumpOut), "his jump was still to settle as the page widened")
         let placed = host.restoresPlacedForTest
         resize(Self.wide)
         await jump?.value
         if trip == .atOnce {
-            try await until("the wide page moved") { web.scrollView.bounds.width == Self.wide.width && abs(web.scrollView.contentOffset.y - before) > 1 }
+            try await until("the page took the wide size") { web.scrollView.bounds.width == Self.wide.width }
         } else {
             try await until("the wide page was placed") { model.keeper.reflowing == nil && host.restoresPlacedForTest > placed }
         }
@@ -94,12 +95,17 @@ import WebKit
         let again = host.restoresPlacedForTest
         resize(Self.reading)
         try await until("the page was placed at its first size") { model.keeper.reflowing == nil && host.restoresPlacedForTest > again }
+        // A later look at the page must leave it there too.
+        try await Task.sleep(for: .seconds(2))
         let after = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)).scrollView.contentOffset.y
-        print("ROUND TRIP \(trip): \(before) pt, \(wide) wide, \(after) back, unsettled \(stillMoving), jump out \(jumpWasOut)")
+        let words = try #require(model.keeper.anchor)
+        let shown = try #require(await host.visibleRange())
+        print("ROUND TRIP \(trip): \(before) pt, \(wide) wide, \(after) back, unsettled \(stillMoving), jump unsettled \(jumpWasUnsettled)")
         if trip == .withAJumpOut {
             #expect(after < before - 1000, "his jump was undone: \(before) pt before it, \(after) pt after")
         } else {
             #expect(abs(after - before) < 1, "the page came back \(after - before) pt from where he was reading")
+            #expect(shown.contains(words), "his words read as off the page they were taken from")
         }
     }
 }
