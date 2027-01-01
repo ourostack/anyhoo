@@ -4478,10 +4478,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         aPageOfHisIsNamed(on: pageAlong())
     }
 
-    func reflowPlacedThePage(hisDragIsUnreported: Bool) {
-        guard hisDragIsUnreported else { return hisPlaceStandsHere() }
+    func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool) {
+        guard hisDragIsUnreported || !hisWordsAreOnIt else { return hisPlaceStandsHere() }
         let way = wayNotTold
         toldAt = way.flatMap { way in pageAlong()?.before(way) }
+        if !hisWordsAreOnIt, toldAt != nil { layoutBroughtThePage = true }
+    }
+
+    var aLayoutBroughtThePage: Bool {
+        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold, abs(way) < page.leastMove else { return false }
+        return layoutBroughtThePage || toldAt.flatMap { page.went(from: $0) }.map { abs($0 - way) >= page.leastMove } == true
     }
 
     /// How far his hand has taken the page since one of his was last named; nil when it took him to another chapter's.

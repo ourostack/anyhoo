@@ -64,8 +64,11 @@ protocol ReaderPage: AnyObject {
     /// His place is the page on the screen, however it came to be: `whoBroughtThePage` asks of his hand from here on.
     func hisPlaceStandsHere()
     /// A reflow has ended: what moved the page while it ran was the layout, but for a drag of his begun meanwhile
-    /// (`hisDragIsUnreported`), whose page is still to be named.
-    func reflowPlacedThePage(hisDragIsUnreported: Bool)
+    /// (`hisDragIsUnreported`), whose page is still to be named. `hisWordsAreOnIt`: false when his hand had the page before
+    /// his words were known to be on it: where it stands, but for his own way, is then the layout's.
+    func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool)
+    /// The page on the screen is one a layout brought since a page of his was last named, and his hand has gone nowhere since.
+    var aLayoutBroughtThePage: Bool { get }
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -222,7 +225,8 @@ extension ReaderPage {
     func hisSwipeIsSaved() {}
     func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer { .unknown }
     func hisPlaceStandsHere() {}
-    func reflowPlacedThePage(hisDragIsUnreported: Bool) {}
+    func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool) {}
+    var aLayoutBroughtThePage: Bool { false }
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
