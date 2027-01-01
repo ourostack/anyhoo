@@ -23,9 +23,9 @@ It asks in 60 s slices, so a bootstatus that missed the end of the boot costs on
 Before it passes, `wait` checks that the device is still Booted and its runtime is still listed as available: a
 runtime that fails to mount ("Malformed bundle") can vanish after the boot, and the test launch then fails with
 "runtime path not found" (gatefold#71). If not, it runs boot-sim.sh once more for a fresh device, on the time left.
-Every boot disables the first-boot jobs in .github/scripts/quiet-sim.labels (gatefold#404), and once a device passes
-its check, `wait` removes any still loaded (gatefold#209) on the step's time left, so XCUITest does not
-launch the app inside the first boot's load. The disable at boot does not keep them off; the removal does. One
+boot-sim.sh turns the first-boot jobs in .github/scripts/quiet-sim.labels off before a device's first boot, so they
+never start (#1782), and once a device passes its check, `wait` removes any that is loaded all the same (gatefold#209)
+on the step's time left, so XCUITest does not launch the app inside the first boot's load. One
 `launchctl bootout` removes every job whose plist is in the runtime, and the rest go one by one, QUIET_PARALLEL at a
 time, to finish on a loaded runner (see `bootout` and `quiet`).
 Offline test: bash scripts/test-ci-simulator.sh (a fake xcrun and boot-sim.sh; no simulator).
@@ -534,8 +534,8 @@ def quiet(udid, labels=QUIET_LABELS):
     20 s. Any job the bootout couldn't remove goes one by one after it. The log times each part, so a run shows where
     the step's seconds went.
 
-    `simctl boot --disabledJob` does not keep these jobs from running: the removal is what stops them. On a loaded
-    runner each removal took 3 to 9 s, so one at a time the old 120 s limit stopped after 13 to 41 of the 42. A job it
+    boot-sim.sh keeps these jobs from starting (#1782), so usually none is loaded and one `launchctl list` says so. The
+    rest is for a device that started them. On a loaded runner each removal took 3 to 9 s, so one at a time the old 120 s limit stopped after 13 to 41 of the 42. A job it
     never reached was then seen running through the tests in 88% of cases (1152 of 1308), against 0.2% when it got
     through them all, and those shards ran at a load over 400 in 45% of cases (iPad) against 10%, and failed 17.9%
     of the time against 6.4% (App runs 2026-11-27 16:00 to 11-28 01:00 UTC, 904 shards). So QUIET_PARALLEL removals
@@ -544,8 +544,7 @@ def quiet(udid, labels=QUIET_LABELS):
     A removal that gets no answer in QUIET_CALL goes to the back of the queue and is tried once more with
     QUIET_RETRY_CALL. Those were the most common failure: in gatefold#685's run 46174953335, 22 removals on 21 of 57
     devices got no answer in 20 s, mostly homed, managedassetsd and cloudphotod, and a job left loaded can run through
-    the tests. Keeping them from starting instead doesn't hold: launchd keeps a `launchctl disable` on the device it
-    was run on, but not on its clones (probe run 46200248156)."""
+    the tests."""
     names = quiet_labels(labels)
     if not names:
         print(f"no {labels}; {udid} not quieted", file=sys.stderr)
