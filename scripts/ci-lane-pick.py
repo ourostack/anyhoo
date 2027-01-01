@@ -18,7 +18,7 @@ has already spent), and gives this run's shards that will run, longest first, ea
 minutes ahead of it.
 
 Anything it can't read (the API, a run without the annotation, which came before this) counts as nothing in the
-lanes, and if it fails outright each shard keeps its `lane` from app.yml's matrix, 1 to 15 (the callers fall back to
+lanes, and if it fails outright each shard keeps its `lane` from app.yml's matrix, 1 to 11 (the callers fall back to
 `matrix.lane`): fewer lanes, never more Macs. Dispatch and merge-queue runs don't use it; their shards wait in groups of
 their own (see "macOS lanes" in app.yml).
 """
@@ -38,8 +38,8 @@ APP = os.path.join(HERE, "..", ".github", "workflows", "app.yml")
 # A pull request's shard retry (app.yml's retry-<group>) waits in the one lane after POOL, of its own: in its first try's
 # lane it queued behind every shard other pull requests had put there since its run began (#632's run 46579994536,
 # duo-place-finetune's retry from 07:27, behind runs from 06:55). The picker never gives it out.
-POOL = 15
-RETRY_LANE = 16
+POOL = 11
+RETRY_LANE = 12
 MAIN_POOL = 26
 TITLE = "Lanes picked"
 CHANGES = "What this change touches"
@@ -389,7 +389,7 @@ def selftest():
     lanes, load = pick(ci, [], now, "true", "", lanes_from=POOL - CI_LANES + 1)
     check(set(lanes.values()) == set(range(POOL - CI_LANES + 1, POOL + 1)),
           f"a CI-only full suite spreads over its {CI_LANES} lanes and no others: {sorted(set(lanes.values()))}")
-    check(CI_LANES == 4 and POOL - CI_LANES >= 8, f"CI-only full suites get {CI_LANES} of {POOL} lanes")
+    check(CI_LANES == 4 and POOL - CI_LANES >= 7, f"CI-only full suites get {CI_LANES} of {POOL} lanes")
     product, _ = pick(ci, [{"shard": "o", "lane": n, "status": "pending", "started_at": None, "timeout": 60}
                            for n in range(1, POOL - CI_LANES + 1)], now, "true", "")
     check(set(product.values()) <= set(range(1, POOL + 1)) and len(set(product.values())) > CI_LANES,
