@@ -565,7 +565,7 @@ def proof_job(text):
 # never after a test failed or crashed. Main's App run 46238422178 (job 141273691229) failed Unit tests on "Mach error
 # -308 - (ipc/mig) server died" as GatefoldTests launched, and 46689373993 (job 142809689532) when they ran out of time
 # with every test passed; nothing ran either again.
-UNIT_RETRY_IF = "${{ !cancelled() && needs.build.result == 'success' && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}"
+UNIT_RETRY_IF = "${{ !cancelled() && needs.build.result == 'success' && needs.unit.outputs.launch == 'true' }}"
 UNIT_GATE = "UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}"
 
 
@@ -1775,6 +1775,8 @@ def selftest():
         "a retry that waits beside the build": text.replace("    needs: [changes, build, unit]\n", "    needs: [changes, unit]\n"),
         "a retry with steps of its own": text.replace("    steps: *unit-steps", "    steps:\n      - run: true"),
         "no retry at all": re.sub(r"^  unit-retry:\n(?:(?:    .*|\s*)\n)+?(?=^  \S)", "", text, flags=re.M),
+        "a retry that a scratch run's continue-on-error skips": text.replace(
+            UNIT_RETRY_IF, UNIT_RETRY_IF.replace("needs.unit.outputs", "needs.unit.result == 'failure' && needs.unit.outputs")),
     }
     for what, broken in breaks.items():
         check(broken != text and unit_retry_problems(broken), f"{what} is caught")
