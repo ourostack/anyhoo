@@ -46,6 +46,7 @@ jobs:
       walk: ${{ steps.ref.outputs.walk }}
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with: { persist-credentials: false }
       - id: ref
         env:
@@ -122,3 +123,8 @@ jobs:
       prepare: |
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
+      # All that the reader of the pages' words is told, a model that has never seen the app (ouro-ui-apple#744).
+      purpose: an app for reading your own books, which keeps your place in each on your iPhone, your iPad and your e-reader
+      reader: somebody who reads books on their iPhone and on a PocketBook e-reader
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}

@@ -34,9 +34,13 @@ permissions:
   actions: read
 
 # Release renders share one group; a dispatch has its own branch's group, so a probe never replaces a pending render.
+# Every TestFlight run starts one of these, and only `plan` finds out whether it has anything to render, so releases
+# queue: with one waiting place, a run about to skip would cancel the render waiting there (#1701). A backlog is cheap:
+# each renders the newest build, or skips once that has pictures. GitHub refuses `max` where a run may be cancelled.
 concurrency:
   group: screenshots-${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
 jobs:
   plan:
@@ -62,6 +66,7 @@ jobs:
           PR_SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "sha=${RUN_SHA:-${PR_SHA:-$GITHUB_SHA}}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ steps.sha.outputs.sha }}
           fetch-depth: 0
@@ -141,6 +146,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
@@ -201,6 +207,7 @@ jobs:
       FP: ${{ needs.plan.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false

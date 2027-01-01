@@ -44,6 +44,7 @@ final class ScriptedPage: ReaderPage {
     var isLoadingChapter: Bool { loadingChapter }
     /// His hand moves the page: a slide's swipe under way.
     var isUnderHisHand = false
+    var isMovingUnderHisHand = false
     /// The page he lifted a leaf from, while the web view shows the page beneath it.
     var leafUp: LeafUp?
     /// Reports a jump's page before the jump returns, as Readium can.
@@ -62,6 +63,8 @@ final class ScriptedPage: ReaderPage {
     var dropsPlaceInFile = 0
     /// The scroll view goes to the file's first page a dropped jump opened, as CI's screen did (Screenshots run 47274657781).
     var screenShowsDrops = false
+    /// Off: a jump comes back with the page left where it is.
+    var jumpsMoveThePage = true
     /// Gos Readium refuses, answering false at once: its navigator takes no jump while its spreads load.
     var refusesJumps = 0
     private(set) var refusedJumps = 0
@@ -76,6 +79,7 @@ final class ScriptedPage: ReaderPage {
         jumps.append(locator)
         onGo?()
         if holdsJumps { await withCheckedContinuation { held.append($0) } }
+        guard jumpsMoveThePage else { return true }
         if dropsPlaceInFile > 0, let inFile = locator.locations.progression, inFile > 0 {
             dropsPlaceInFile -= 1
             currentLocation = locator.copy(
@@ -95,7 +99,7 @@ final class ScriptedPage: ReaderPage {
             // report comes (main run 46790996619, duo-position-rest: a launch jump's page at 4660 of 32154 pt, Readium
             // still on the cover's file). The scroll view shows the jump's page unless it stays put too.
             let before = pageStartsBefore
-            shownLocation = locator.copy(locations: {
+            shownLocation = (locator.text.highlight == nil ? nil : wordsAt) ?? locator.copy(locations: {
                 $0.progression = max(0, ($0.progression ?? 0) - before); $0.position = nil
             }, text: { $0 = Locator.Text() })
             if !screenStaysPut { screen = screenShowing(locator) }
@@ -124,6 +128,8 @@ final class ScriptedPage: ReaderPage {
     var screenFollowsJumps = false
     /// A jump moves the page and its script, but Readium never reports it: its report stays on the page before.
     var readiumStaysPut = false
+    /// With `readiumStaysPut`, where a jump's words are, when its progression is only a guess at them.
+    var wordsAt: Locator?
     /// With `readiumStaysPut`, the scroll view stays put too: only the page's script reads the jump's page.
     var screenStaysPut = false
 
@@ -206,11 +212,13 @@ final class ScriptedPage: ReaderPage {
     /// The page's geometry can't be read (a web view still loading): `pageRange` is nil.
     var pageUnmeasured = false
 
-    /// As the host measures it: the page on screen, from its own geometry.
+    /// As the host measures it: the page on screen, from its own geometry, from 2 pt before its edge.
     func pageRange() async -> VisibleRange? {
         guard !pageUnmeasured, let here = shownLocation ?? currentLocation else { return nil }
+        if let scrolls = scrollsAsRangeIsRead { screen?.down?.top += scrolls }
+        scrollsAsRangeIsRead = nil
         let start = here.locations.progression ?? 0
-        return VisibleRange(href: here.href.string, start: start, end: min(1, start + 0.03), text: wordsOnScreen)
+        return VisibleRange(href: here.href.string, start: max(0, start - ReaderJS.pageRangeLead / Self.chapterWidth), end: min(1, start + 0.03), text: wordsOnScreen)
     }
 
     func visibleRange() async -> VisibleRange? {
@@ -299,11 +307,14 @@ final class ScriptedPage: ReaderPage {
     func screenNow() -> ScreenNow? { screen }
     /// Every place the scroll view was put on again.
     private(set) var screenPlacements: [Locator] = []
-    func bringScreen(to place: Locator) async -> Bool {
+    /// How far down he scrolls as the page's script is next asked for its range, his scroll not told of yet.
+    var scrollsAsRangeIsRead: Double?
+    func bringScreen(to place: Locator, from: Double?) async -> Bool {
         if let screen, Self.shows(place, on: screen) { return true }
+        if let from, let top = screen?.down?.top, abs(from - top) > 1 { return false }
         screenPlacements.append(place)
         guard screenComesWhenPlacedAgain else { return false }
-        screen = screenShowing(place)
+        screen = screenShowing(place, down: screen?.down != nil)
         return true
     }
     /// Times the page was asked, as an open's cover lifted, to check Readium's place against the page shown.
@@ -312,7 +323,12 @@ final class ScriptedPage: ReaderPage {
     static let chapterWidth = 36_000.0
     static let viewport = 900.0
     /// The scroll view on the spread `place` is on.
-    func screenShowing(_ place: Locator) -> ScreenNow {
+    func screenShowing(_ place: Locator, down: Bool = false) -> ScreenNow {
+        if down {
+            let top = (place.locations.progression ?? 0) * Self.chapterWidth
+            return ScreenNow(path: "/" + place.href.string, scrollLeft: 0, scrollWidth: Self.viewport, viewportWidth: Self.viewport,
+                             down: .init(length: Self.chapterWidth, top: top, viewport: Self.viewport))
+        }
         let left = ((place.locations.progression ?? 0) * Self.chapterWidth / Self.viewport).rounded() * Self.viewport
         return ScreenNow(path: "/" + place.href.string, scrollLeft: left, scrollWidth: Self.chapterWidth, viewportWidth: Self.viewport)
     }
@@ -320,6 +336,7 @@ final class ScriptedPage: ReaderPage {
     static func shows(_ place: Locator?, on screen: ScreenNow) -> Bool {
         guard let place, let progression = place.locations.progression,
               ScreenPageGeometry.document(screen.path, isChapter: place.href.string) else { return false }
+        if let down = screen.down { return down.shows(progression) }
         return ScreenPageGeometry.shows(progression: progression, scrollWidth: screen.scrollWidth,
                                         scrollLeft: screen.scrollLeft, viewportWidth: screen.viewportWidth)
     }
@@ -722,6 +739,138 @@ final class ScriptedPage: ReaderPage {
         let screen = try #require(f.page.screen)
         #expect(ScriptedPage.shows(landed, on: screen),
                 "the screen shows \(screen.path) at \(screen.scrollLeft) of \(screen.scrollWidth) pt; the jump landed on \(ReaderModel.placeTag(landed))")
+        f.model.close()
+    }
+
+    enum SecondJump { case screenOnTheFirsts, screenBeforeBoth, scrolling, guessedOnTheFirsts }
+
+    /// Two jumps in one chapter, the second as the first lands (anyhoo#1608). As the second comes back Readium still names
+    /// the first's page, and the scroll view is on that page or on the one before both, while the page's script is on the
+    /// second's. He ends on the second's page, and it is kept: in Scroll too, and when the second is known by its words,
+    /// with a progression that is only a guess and falls on the first's page.
+    @Test(arguments: [SecondJump.screenOnTheFirsts, .screenBeforeBoth, .scrolling, .guessedOnTheFirsts])
+    func aSecondJumpInAChapterNeverEndsAtTheFirstsPlace(_ setup: SecondJump) async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        let before = place(0.5), first = place(0.2), second = place(0.8)
+        let down = setup == .scrolling
+        f.page.pageStartsBefore = 0
+        f.page.currentLocation = before
+        f.page.screen = f.page.screenShowing(before, down: down)
+        await f.model.locationDidChange(before)
+        f.page.holdsJumps = true
+        let overtaken = Task { await f.model.go(to: first, rememberBack: true) }
+        for _ in 0..<400 where f.page.jumps.last?.locations.progression != 0.2 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.page.jumps.last?.locations.progression == 0.2, "setup: the first jump was never sent")
+        f.page.holdsJumps = false
+        f.page.readiumStaysPut = true
+        f.page.screenStaysPut = true
+        f.page.currentLocation = first
+        if setup != .screenBeforeBoth { f.page.screen = f.page.screenShowing(first, down: down) }
+        if setup == .guessedOnTheFirsts {
+            f.page.wordsAt = second
+            await f.model.go(to: place(0.21).copy(text: { $0 = .init(highlight: "stand-in words of the second place") }), rememberBack: true)
+        } else {
+            await f.model.go(to: second, rememberBack: true)
+        }
+        func expectTheSeconds(_ when: String) throws {
+            let screen = try #require(f.page.screen)
+            #expect(ScriptedPage.shows(second, on: screen), "\(when): the scroll view is at \(screen.scrollLeft) pt, put on \(f.page.screenPlacements.map(ReaderModel.placeTag))")
+            #expect(f.page.shownLocation?.locations.progression == 0.8, "\(when): the page is on \(f.page.shownLocation.map(ReaderModel.placeTag) ?? "nothing")")
+        }
+        try expectTheSeconds("as the second jump ends")
+        #expect(f.page.jumps.count == 2, "\(f.page.jumps.count) jumps were sent")
+        // The first jump comes back at last, then Readium names each page, the first's one late.
+        f.page.jumpsMoveThePage = false
+        f.page.releaseJumps()
+        await overtaken.value
+        f.page.anchorReadsAt = second
+        await f.model.locationDidChange(first)
+        f.page.currentLocation = second
+        await f.model.locationDidChange(second)
+        try expectTheSeconds("once the first jump is back")
+        let saved = f.app.library.book(Self.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        #expect(abs((saved?.locations.progression ?? 0) - 0.8) < 0.0001, "saved \(saved.map(ReaderModel.placeTag) ?? "nothing"), not where he went")
+        f.model.close()
+    }
+
+    /// He scrolls on as a second jump comes back, his finger up before the page is put on that jump's place: he stays where
+    /// he scrolled to, and that is kept (anyhoo#1608).
+    @Test func aScrollAsASecondJumpComesBackIsNeverTakenBack() async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        let opened = try #require(f.page.currentLocation)
+        func place(_ progression: Double) -> Locator { opened.copy(locations: { $0.progression = progression }, text: { $0 = .init() }) }
+        let first = place(0.2)
+        f.page.pageStartsBefore = 0
+        f.page.currentLocation = first
+        f.page.screen = f.page.screenShowing(first, down: true)
+        await f.model.locationDidChange(first)
+        f.page.readiumStaysPut = true
+        f.page.screenStaysPut = true
+        f.page.scrollsAsRangeIsRead = 2 * ScriptedPage.viewport
+        await f.model.go(to: place(0.8), rememberBack: true)
+        let stopped = 0.2 * ScriptedPage.chapterWidth + 2 * ScriptedPage.viewport
+        #expect(f.page.screen?.down?.top == stopped, "the page was put at \(f.page.screen?.down?.top ?? -1) pt, not left at \(stopped)")
+        #expect(f.page.screenPlacements.isEmpty)
+        // Readium then names the page he scrolled to.
+        let scrolledTo = place(stopped / ScriptedPage.chapterWidth)
+        f.page.shownLocation = scrolledTo
+        f.page.currentLocation = scrolledTo
+        f.page.anchorReadsAt = scrolledTo
+        await f.model.locationDidChange(scrolledTo)
+        let kept = f.model.keptPlace?.locations.progression ?? -1
+        #expect(abs(kept - stopped / ScriptedPage.chapterWidth) < 0.001, "the place kept is \(kept)")
+        f.model.close()
+    }
+
+    /// He swipes to another page of the chapter just before Back lands, and is put back on that page. Readium and the
+    /// scroll view are both still on Back's page as the put-back ends: he ends on the page he swiped to, and it is kept.
+    @Test(.timeLimit(.minutes(1))) func aPutBackAfterBackEndsOnThePageHeSwipedTo() async throws {
+        let f = try await Self.make(remote: { _, _ in nil })
+        await f.model.load()
+        f.model.setPreferences { $0.pageTurn = .slide }
+        // Back's watch looks once as Back goes out, and not again before the test is over.
+        f.model.backBeat = { try? await Task.sleep(for: .seconds(20)) }
+        f.page.reportsOnGo = false
+        f.page.screenFollowsJumps = true
+        f.page.pageStartsBefore = 0
+        let opened = try #require(f.page.currentLocation)
+        // Each its own place in the book too: a jump that ends where it began takes the way back down.
+        func place(_ progression: Double) -> Locator {
+            opened.copy(locations: { $0.progression = progression; $0.totalProgression = progression / 50 }, text: { $0 = .init() })
+        }
+        let left = place(0.8), swiped = place(0.2)
+        f.page.currentLocation = left
+        f.page.screen = f.page.screenShowing(left)
+        await f.model.locationDidChange(left)
+        await f.model.go(to: place(0.5), rememberBack: true)
+        await f.model.locationDidChange(try #require(f.page.currentLocation))
+        f.page.holdsJumps = true
+        let going = Task { await f.model.goBack() }
+        for _ in 0..<400 where f.page.heldJumps == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.page.heldJumps == 1, "setup: Back was never sent")
+        try #require(f.page.jumps.last?.locations.progression == 0.8, "setup: Back was sent somewhere else")
+        f.model.noteInteraction()
+        f.model.noteDrag()
+        f.page.currentLocation = swiped
+        f.page.screen = f.page.screenShowing(swiped)
+        await f.model.locationDidChange(swiped)
+        try #require(f.model.isGoingBack, "setup: Back's watch saw the swipe first")
+        f.page.holdsJumps = false
+        let page = f.page
+        page.onGo = {
+            page.readiumStaysPut = true
+            page.screenStaysPut = true
+        }
+        page.releaseJumps()
+        await going.value
+        try #require(page.jumps.last?.locations.progression == 0.2, "setup: he was never put back")
+        #expect(page.screen.map { ScriptedPage.shows(swiped, on: $0) } == true, "the screen stayed on Back's page")
+        let saved = f.app.library.book(Self.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+        #expect(abs((saved?.locations.progression ?? 0) - 0.2) < 0.001, "saved \(saved.map(ReaderModel.placeTag) ?? "nothing"), not the page he swiped to")
         f.model.close()
     }
 
@@ -1159,6 +1308,28 @@ final class ScriptedPage: ReaderPage {
         let his = try #require(sent.firstIndex { abs($0 - 0.8) < 0.05 }, "his scrub went: \(sent)")
         #expect(sent[his...].allSatisfy { abs($0 - 0.8) < 0.05 } && f.page.promoted.isEmpty,
                 "catch-up's landing went after his scrub: \(sent), promoted \(f.page.promoted.count)")
+        f.model.close()
+    }
+
+    /// He takes the offer as a turn's leaf falls: the turn is the older move, so its leaf landing before the jump is sent
+    /// doesn't call it off (anyhoo#1546).
+    @Test func catchUpTakenAsATurnsLeafFallsStillLands() async throws {
+        let f = try await Self.make(remote: { pub, mapper in
+            try await Self.inkPadPlace(pub, mapper, index: 12, percent: 40)
+        }, book: { $0.totalProgression = 0.05; $0.lastOpened = Date().addingTimeInterval(-600) }, startAt: 0.05)
+        await f.model.load()
+        try #require(f.model.suggestion != nil, "the Cloud's place is offered")
+        let left = try #require(f.page.currentLocation?.href.string)
+        var landings = 0
+        f.page.onPromote = { [model = f.model, page = f.page] in
+            page.dropStandby()
+            landings += 1
+            if landings == 1 { model.userTurnedPage() }
+        }
+        f.model.turnCommitted()
+        await f.model.acceptSuggestion()
+        try #require(landings > 0, "setup: the leaf landed before the jump was sent")
+        #expect(f.page.currentLocation?.href.string != left, "the turn's landing called off the offer he took after it")
         f.model.close()
     }
 

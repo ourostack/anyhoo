@@ -147,8 +147,20 @@ jobs:
       - name: Note when the job began, so each test step can stop in time to upload its logs (gatefold#126)
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ github.event.inputs.sha }}
+      - id: halt
+        name: Stop here if this main run has already failed (gatefold#1494)
+        # Main's next run waits for this one's last shard, and no build can come of a run whose required check failed.
+        # The checks after the tests skip too: a step that passes with no test run would tell red-main this commit was
+        # free of a failure in it.
+        if: github.event_name == 'push'
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -I scripts/ci-stop-failed-run.py
       - uses: ./.github/actions/select-xcode
       - name: Turn off Spotlight indexing on the runner
         timeout-minutes: 2
@@ -413,7 +425,7 @@ jobs:
           fi
           exit $status
       - name: The app did not crash, and the system did not end it for memory (gatefold#76)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.halt.outcome != 'failure' }}
         timeout-minutes: 2
         run: sh scripts/ci-crashes.sh check
       - name: Why each failed test failed (from the result bundles, text withheld)
@@ -422,7 +434,7 @@ jobs:
         run: python3 -I scripts/ci-failures.py "$RUNNER_TEMP"/ui.xcresult
       - name: The app's place log, closed off (file and progression only, never the book's words)
         # Every run, so a green run can be audited too (gatefold#127).
-        if: always()
+        if: always() && steps.halt.outcome != 'failure'
         # Kept as the job ran (a `log show` over hours of a busy simulator took 23 min and ran the job
         # out of time, losing every log), so here it is only closed off.
         timeout-minutes: 2
