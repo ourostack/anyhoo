@@ -420,7 +420,9 @@ import WebKit
             try await Task.sleep(for: .milliseconds(1300))
             let stays = await Self.screenShows(words, host)
             #expect(stays == true, "his words stay there")
-            #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
+            // The look that put them back judges the page as it ends.
+            let judged = await Self.waitFor(20) { model.anchorCheck.hasPrefix("anchor-visible") }
+            #expect(judged, "his words are on the screen: \(model.anchorCheck)")
             #expect(model.keeper.anchor?.text?.contains(words) == true, "his place is still his words")
         }
     }
@@ -1607,9 +1609,10 @@ import WebKit
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
         try #require(Self.hisWords(model) == words, "setup: the layout's page isn't his place")
-        var scrolledTo: CGFloat?, asTheyCameBack = false
+        var scrolledTo: CGFloat?, asTheyCameBack = false, wereUp = false
         func scrollsOn() async {
             guard scrolledTo == nil, let scroll = try? Self.scrollView(host) else { return }
+            wereUp = await Self.showsDown(words, host) == true
             asTheyCameBack = model.hisWordsAreBeingPlaced
             scrolledTo = scroll.contentOffset.y + 0.4 * scroll.bounds.height
             host.fingerDownForTest(tellsTheModel: true)
@@ -1623,6 +1626,7 @@ import WebKit
         host.fingerLiftsForTest()
         let scrolled = await Self.waitFor(20) { scrolledTo != nil }
         try #require(scrolled && asTheyCameBack, "setup: he scrolls while his words are being put back")
+        #expect(wereUp, "his words are on the screen as he scrolls on from them")
         if scrolls == .touchedAsThePictureFades {
             try await Task.sleep(for: .milliseconds(500))
             host.fingerDragsForTest(down: 0.4 * (try Self.scrollView(host).bounds.height))
@@ -1893,7 +1897,8 @@ import WebKit
         try await Self.reportsOnceMoved(rig, from: named)
         host.fingerDragsForTest(across: inSlide ? 0.1 * bounds.width : 0, down: inSlide ? 0 : 8)
         try await Task.sleep(for: .milliseconds(300))
-        try await Self.reports(rig)
+        // Down the chapter Readium hasn't named where he drifted to, and the page is watched longer once he lifts.
+        if inSlide { try await Self.reports(rig) }
         host.fingerDragsForTest(across: inSlide ? -0.1 * bounds.width : 0)
         host.fingerLiftsForTest()
         let holds = await Self.waitFor(20) { (inSlide ? await Self.screenShows(his, host) : await Self.showsDown(his, host)) == true }

@@ -4057,7 +4057,12 @@ final class ReaderModel {
                 && self.keeper.reflowing == nil && self.keeper.anchor == anchor
         }
         letGoWatch = (Task { [weak self] in
-            let moved = await self?.page?.hisHandMovedThePage(since: mark, stillWanted: wanted) ?? true
+            var moved = await self?.page?.hisHandMovedThePage(since: mark, stillWanted: wanted) ?? true
+            // The watch on the page he held knows of one he had reached before a layout took it: it is heard first.
+            while self?.handWatch != nil, wanted(), !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                if self?.handWatch == nil { moved = await self?.page?.hisHandMovedThePage(since: mark, stillWanted: wanted) ?? true }
+            }
             guard let self, !Task.isCancelled else { return }
             self.letGoWatch = nil
             guard wanted(), !moved else { return }
