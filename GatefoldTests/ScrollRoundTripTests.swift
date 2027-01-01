@@ -61,7 +61,8 @@ import WebKit
         try await until("the reader opened its first page") { model.pageReady }
         let chapter = publication.readingOrder[10]
         let name = (chapter.href as NSString).lastPathComponent
-        let located = await publication.locate(chapter)
+        nonisolated(unsafe) let p = publication
+        let located = await p.locate(chapter)
         let start = try #require(located)
         await model.go(to: start.copy(locations: { $0.progression = 0.574 }), rememberBack: false)
         try await until("the chapter is on screen, halfway down") {
