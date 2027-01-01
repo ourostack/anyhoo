@@ -89,7 +89,7 @@ packages:
   OuroUIApple:
     # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
-    exactVersion: 1.28.0
+    exactVersion: 1.29.0
   # How every app of ours sends to PostHog (`PostHogKit`), and what iOS measured of its opens (`DiagnosticsKit`).
   AppServices:
     url: https://github.com/ourostack/app-services
