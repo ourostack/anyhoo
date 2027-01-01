@@ -99,7 +99,8 @@ import WebKit
         try await Task.sleep(for: .seconds(2))
         let after = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)).scrollView.contentOffset.y
         let words = try #require(model.keeper.anchor)
-        let shown = try #require(await host.visibleRange())
+        let read = await host.visibleRange()
+        let shown = try #require(read)
         print("ROUND TRIP \(trip): \(before) pt, \(wide) wide, \(after) back, unsettled \(stillMoving), jump unsettled \(jumpWasUnsettled)")
         if trip == .withAJumpOut {
             #expect(after < before - 1000, "his jump was undone: \(before) pt before it, \(after) pt after")
