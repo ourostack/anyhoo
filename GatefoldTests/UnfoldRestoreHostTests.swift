@@ -1038,6 +1038,20 @@ import WebKit
         }
     }
 
+    /// How far down the chapter the words are, once its length and their place in it have stood still for a second: while it is
+    /// still being laid out for the new size, it is thousands of points longer.
+    private static func standsStill(_ words: String, _ host: ReaderHostController, _ scroll: UIScrollView) async -> CGFloat? {
+        var last: (at: Double, length: CGFloat)?, still = 0
+        _ = await waitFor(15) {
+            guard let at = await host.progression(of: words) else { return false }
+            let length = scroll.contentSize.height
+            still = last.map { abs($0.at - at) < 0.0001 && abs($0.length - length) < 1 } == true ? still + 1 : 0
+            last = (at, length)
+            return still >= 10
+        }
+        return last.map { CGFloat($0.at) * $0.length }
+    }
+
     enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, scrollsBack, scrollsOn }
 
     /// He drags down the chapter, stops, and unfolds with his finger still on the glass. The page he had reached is his
@@ -1063,10 +1077,10 @@ import WebKit
             guard !left, model.keeper.reflowing != nil, let scroll = try? Self.scrollView(host) else { return }
             left = true
             var top = scroll.contentOffset.y - 2 * scroll.bounds.height
-            // A short scroll past the words he began at.
-            if finger == .scrollsBack, let began = await host.progression(of: words) { top = began * scroll.contentSize.height + 0.3 * scroll.bounds.height }
-            // The layout leaves those words on the screen.
-            if finger == .scrollsOn, let began = await host.progression(of: words) { top = began * scroll.contentSize.height - 0.4 * scroll.bounds.height }
+            if [.scrollsBack, .scrollsOn].contains(finger), let began = await Self.standsStill(words, host, scroll) {
+                // A short scroll past the words he began at, or those words on the screen.
+                top = began + (finger == .scrollsBack ? 0.3 : -0.4) * scroll.bounds.height
+            }
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
         }
         defer { host.lateLookStartsForTest = nil }
