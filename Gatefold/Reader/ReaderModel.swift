@@ -5401,6 +5401,9 @@ final class ReaderModel {
         // progressions are places in two layouts.
         if notHisMove, !placeOnly, let words = anchorLocator, keeper.anchor?.text != nil,
            layoutReport || keeper.reflowing != nil || openSettling || laidOutSinceWordsRead || !Self.lies(words, before: locator) { location = words }
+        // From the screen, never from his words: the test compares this with the place saved from them (#1790).
+        if LaunchOptions.isUITest, notHisMove, !placeOnly, !justReflowed, page?.isUnderHisHand != true,
+           let shown = placeAsShown(naming: locator) { shownPlaceProbe = Self.probeTag(shown) }
         let fromLayout = layoutReport
         layoutReport = false
         // A swipe or a scroll of his that moved the page is reading on, as a turn is (slide and scroll
