@@ -59,6 +59,7 @@ jobs:
       # The gate's own code comes from this workflow's commit (main's tip), never from the commit it
       # judges: a commit from before the gate existed has no scripts/ci-green-gate.py (gatefold#270).
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -203,6 +204,7 @@ jobs:
       KIT_WHY: "Ari asked for every app to ship as soon as it is ready (2026-12-19: \"no tap needed!!! go public when ready! for anything!\"): every green main push publishes an Anyhoo build to TestFlight."
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
@@ -243,6 +245,7 @@ jobs:
       - name: Check out pinned apple-distribution-kit
         if: env.GATEFOLD_FRESH == 'true'
         uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           repository: ourostack/apple-distribution-kit
           # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
@@ -428,6 +431,7 @@ jobs:
       deployments: write
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with: { persist-credentials: false }
       - env:
           GH_TOKEN: ${{ github.token }}

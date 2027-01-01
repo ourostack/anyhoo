@@ -112,6 +112,7 @@ struct GatefoldApp: App {
             case .background:
                 // He left the app: a book still downloading lands Ready, never opened in his absence.
                 app.library.leftShelf()
+                app.activeReader?.hisHandLeavesWithTheApp()
                 // Finish sending the place even if the app is suspended mid-request.
                 // iOS ends the grace period if the network hangs; whichever comes first ends the task once.
                 let finish = BackgroundTaskEnd()
@@ -274,6 +275,7 @@ enum WebWarmup {
             WKWebsiteDataStore.default().fetchDataRecords(ofTypes: [WKWebsiteDataTypeCookies]) { _ in }
         }
         await nextFrame()
+        if run == mine { await beforeTheWindowForTest?() }
         if bookIsOpening || run != mine { return }
         // A web view's first trip into a window loads WebKit's window-side services (Screen Time's page
         // controller among them) on the main thread; pay that here, not on the first open.
@@ -298,6 +300,12 @@ enum WebWarmup {
 
     /// Into the key window, faint and untouchable, until its page is up: out of every window its page process is suspended.
     private static func putInWindow(_ web: UIView, _ mine: Int) {
+        // Only while it is Readium's kept one: a book that took it holds it in its page, and moved into the window and
+        // out again its first chapter may never show (#1733).
+        guard EPUBNavigatorViewController.hasWarmWebView, web === EPUBNavigatorViewController.prewarmWebView() else {
+            readerLog.notice("launch: web warm-up's web view stays out of the window; a book took it or it was let go")
+            return
+        }
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         OwnLaunchWork.measure("web warm-up: window") {
             web.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -423,6 +431,8 @@ enum WebWarmup {
     private static var tripOut: Task<Void, Never>?
     /// How long the web view stays in the window: 500 ms. Tests slow it, to prove they wait on the trip itself.
     static var tripOutAfter: Duration = .milliseconds(500)
+    /// Tests: run just before the launch's warm-up puts its web view in the window, for a book to take it first.
+    static var beforeTheWindowForTest: (@MainActor () async -> Void)?
     /// Tests: the newest warm-up's trip out of the window (`tripOut`).
     static var tripOutForTest: Task<Void, Never>? { tripOut }
 

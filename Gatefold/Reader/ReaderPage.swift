@@ -31,6 +31,8 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
+    /// His finger has left with the app: a scroll still coasting stops where it is, and a slide's page is put where it was going.
+    func comeToRestNow()
     /// As `isUnderHisHand`, but not for a finger that only rests on the page.
     var isMovingUnderHisHand: Bool { get }
     /// A page is about to be named: a slide's drag that has sprung back by now is told to the model first.
@@ -92,6 +94,9 @@ protocol ReaderPage: AnyObject {
     /// file's path and where the screen sits in it. Nil while nothing can be read so (no web view in view, a load or a
     /// reflow under way, a right-to-left book).
     func screenNow() -> ScreenNow?
+    /// Whether the page's own script sees itself where the screen shows it, given half a second to: WebKit can tell it of a
+    /// move late, and the words it reads until then can be the page before's.
+    func seesItselfOnScreen() async -> Bool
     /// `screenNow` once the web view's scroll view has its document's length, waited for within a limit: a handed-on or
     /// reused web view's scroll view can keep the size of the page it held before (gatefold#1097). Nil as `screenNow` is.
     func screenWhenSized(within limit: Duration?) async -> ScreenNow?
@@ -101,8 +106,9 @@ protocol ReaderPage: AnyObject {
     /// Puts the web view's scroll view on the spread `place` is on, and waits on the scroll view's own offset (KVO), not
     /// the page's script or Readium, until it shows it (gatefold#793: after a catch-up landing the script, Readium and the
     /// place all named the settle's spread while the scroll view stayed a spread back). True once it does, at once when it
-    /// already did; false at its deadline.
-    func bringScreen(to place: Locator) async -> Bool
+    /// already did; false at its deadline. Down a chapter with `from`, how far down it was when `place` was read, it is left
+    /// alone, and the answer is false, once it has moved from there: he has scrolled since.
+    func bringScreen(to place: Locator, from: Double?) async -> Bool
     /// An open's cover has lifted with no restore under it, the open having put the page on its place itself: Readium's
     /// place is checked against the page as shown, and the page stands in and is asked to report again when Readium names
     /// another (#860's stand-in, as at a restore's lift).
@@ -204,6 +210,7 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
+    func comeToRestNow() {}
     var isMovingUnderHisHand: Bool { false }
     func judgeADragAtRest() {}
     var hisHandHoldsThePage: Bool { isUnderHisHand }
@@ -236,7 +243,9 @@ extension ReaderPage {
     func screenNow() -> ScreenNow? { nil }
     func screenWhenSized(within limit: Duration?) async -> ScreenNow? { screenNow() }
     func screenAsItIs() -> ScreenNow? { screenNow() }
-    func bringScreen(to place: Locator) async -> Bool { true }
+    func seesItselfOnScreen() async -> Bool { true }
+    func bringScreen(to place: Locator, from: Double?) async -> Bool { true }
+    func bringScreen(to place: Locator) async -> Bool { await bringScreen(to: place, from: nil) }
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }
