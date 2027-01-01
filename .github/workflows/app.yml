@@ -131,9 +131,10 @@ concurrency:
 # job at a time and never cancels one, and the lanes are split into two pools that never share a lane. Before this
 # main's shards waited a median of 32 min for a Mac (11-27 17:30 to 11-28 18:02) behind pull-request shards that had
 # taken the Macs first, while pull requests' 51 lanes alone could fill all 50.
-# Main's pool, 21 lanes (main's App runs share one group, so one runs at a time):
-#   - UI test shards: 16 lanes, `gatefold-macos-main-lane-shard-<n>`. `changes` lays a main push's shards over them,
-#     longest first, reading no other run (scripts/ci-lane-pick.py); ui-tests.yml waits in the lane it picked.
+# Main's pool, 31 lanes (main's App runs share one group, so one runs at a time; only a rerun goes beside it):
+#   - UI test shards: 26 lanes, `gatefold-macos-main-lane-shard-<n>`, one for each shard, so each asks for its Mac when
+#     the run starts (scripts/ci-lane-pick.py). Ten shards behind others in 16 lanes each waited for a Mac twice
+#     (MAIN_SHARD_POOL in scripts/ci-lanes.py has the numbers).
 #   - Release build and Unit tests: `gatefold-macos-main-lane-release` and `-unit`, 1 each (`unit-retry` shares `-unit`).
 #   - Real unfold's five places: `-unfold-<main_lane>`, 3 lanes (`unfold` below; real-unfold-place.yml).
 # Pull requests' pool, 25 lanes, shared by every open pull request:
@@ -159,10 +160,11 @@ concurrency:
 #   - Duo tour, the cloud package, and the screenshots' build and shots: 1 lane they share (`misc`).
 #   - Real unfold's five places: 1 lane, unused while no pull request unfolds (real-unfold-place.yml); it had 2 until
 #     the CI-only unit lane took one.
-# 21 + 25 leaves 4 slots for what isn't laned: one Build for testing per run being pushed (the shards and Unit tests
+# 21 slots are kept for main (its lanes past that wait in GitHub's queue when no Mac is free), and
+# 21 + 25 leaves 4 for what isn't laned: one Build for testing per run being pushed (the shards and Unit tests
 # wait for its artifact inside their own jobs), main's warm-sim and App Intents jobs, the merge queue's and dispatch
 # runs (each job's group there is its own: run id, attempt, shard), and the other ourostack repos. scripts/ci-lanes.py
-# holds main's pool, the pull requests' pool and those 4 to the 50 slots (SLOTS). If spoonjoy rejoins, shrink the pull
+# holds main's 21, the pull requests' pool and those 4 to the 50 slots (SLOTS). If spoonjoy rejoins, shrink the pull
 # requests' pool first (SHARD_POOL there and POOL in scripts/ci-lane-pick.py).
 # A newer push still cancels its pull request's older run, including its jobs waiting in a lane. A lane job's
 # timeout counts from when it starts, so waiting in a lane doesn't spend it; a shard holding a lane while it waits
@@ -585,8 +587,8 @@ jobs:
           gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel"
       # A pull request's shards share 16 lanes ("macOS lanes" above): pick each one that runs the lane with the fewest
       # minutes ahead of it now, from the other pull requests' shards still waiting or running, and record the picks
-      # (annotation "Lanes picked") for the runs after this one. A main push lays its shards over main's own 16 lanes,
-      # longest first, reading no other run. If it can't, the callers fall back to `matrix.lane`. A CI-only pull
+      # (annotation "Lanes picked") for the runs after this one. A main push gives each shard one of main's own lanes,
+      # reading no other run. If it can't, the callers fall back to `matrix.lane`. A CI-only pull
       # request's full suite (`ci-only`) picks from the pool's last 4 lanes only (CI_LANES there), so product pull
       # requests and canaries, which pick from them all, always have 11 lanes no CI-only full suite waits in.
       - id: lanes
@@ -927,8 +929,8 @@ jobs:
   # (scripts/ci-proof.py), and a pull request's shards still wait in their lanes ("macOS lanes" above), which bound
   # pull requests on their own. Measured 2026-11-15 to 11-17: the organization's macOS jobs peaked at 82 at once. On main each shard holds
   # about 25 to 45 min of tests by its median pass there (13 runs, 51583192181 to 51995732265; #1494): getting a Mac
-  # ready takes about 9 min a job, so 56 shards of 4 to 40 min spent about 9 of a run's 23 Mac-hours on that, and main
-  # has 16 shard lanes, so more shards than lanes only wait. On a pull request a shard runs
+  # ready takes about 9 min a job, so 56 shards of 4 to 40 min spent about 9 of a run's 23 Mac-hours on that. Each
+  # shard has a lane of its own on main, so a new one needs a new lane (scripts/ci-lanes.py says where). On a pull request a shard runs
   # its `pr_tests` only when its `pr_when` group is in `changes`' `fired`; every other shard reports from a no-op job.
   # Each shard's limit is 30 min of setup (the simulator wait step's own limit; gatefold#198), plus twice the sum of its
   # tests' slowest passes (the tests' budget), plus 5 for the test run's start and its stop's grace, plus 12 for the
@@ -2498,7 +2500,9 @@ jobs:
   unit-retry:
     name: Unit tests (iPhone Duo), once more
     needs: [changes, build, unit]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.unit.result == 'failure' && needs.unit.outputs.launch == 'true' }}
+    # `launch` is written only when `unit` failed. Its result isn't asked: with the `continue-on-error` of a scratch run
+    # it reads success, and a probe that gave its Mac back to its queued build ended with no test run.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.unit.outputs.launch == 'true' }}
     runs-on: xcode-27
     # Unit tests' lanes, which it shares: it runs only after `unit` ended (see "macOS lanes" at the top of app.yml).
     # Never cancel-in-progress.

@@ -1,5 +1,5 @@
 {
-  "generator": "ouro-actions 1.18.30",
+  "generator": "ouro-actions 1.18.36",
   "set": "gatefold",
   "tool": "gatefold",
   "commands": [

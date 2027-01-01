@@ -22,8 +22,9 @@ that never share one. See "macOS lanes" at the top of app.yml. This fails when
   - a shard has no `lane` between 1 and SHARD_LANES (its fallback, and what balances the lanes when nothing is busy),
   - one shard lane's limits (scripts/ci-shards.py `timeouts`, from the store) add up to more than LANE_SHARE times
     the mean lane's,
-  - main's lanes add up to more than MAIN_POOL, the pull requests' to more than PR_POOL, or the two and HEADROOM to
-    more than SLOTS.
+  - main's lanes add up to more than MAIN_POOL, the pull requests' to more than PR_POOL, or MAIN_RESERVED, PR_POOL and
+    HEADROOM to more than SLOTS,
+  - main has more shards than MAIN_SHARD_POOL lanes, so one would wait for another before it asks for a Mac.
 Reads only; no dependencies beyond python3. It runs in the job `CI scripts, offline`, which `GatefoldCore tests` (a
 required check) stands for.
 """
@@ -53,8 +54,13 @@ RETRY_LANE = PICK_LANES + 1
 # (scripts/ci-lane-pick.py, POOL). Until 2026-11-28 odd and even pull requests each had 18 fixed lanes: on 11-28 about
 # 35 shards waited in lane 2 of each set while the other 34 lanes, and about 40 Macs, sat idle.
 SHARD_POOL = RETRY_LANE  # PICK_LANES and the retries'
-# Main pushes' shards: main's own lanes, `changes` laying them out longest first (scripts/ci-lane-pick.py, MAIN_POOL).
-MAIN_SHARD_POOL = 16
+# Main pushes' shards: main's own lanes, one for each shard (scripts/ci-lane-pick.py, MAIN_POOL). GitHub's queue for Macs
+# sees a job only once its lane is free, so a shard behind another in its lane waits for a Mac a second time, behind every
+# job that asked meanwhile. With 26 shards in 16 lanes, over main's 8 full runs of 2026-12-30 to 2027-01-01, the ten in
+# second place then waited a median of 3 to 201 min for one, and a run's shards took a median of 357 min from the first
+# asked for to the last done (gatefold#1494). A lane each is estimated to take that to 270; the tests and their Mac time
+# are the same. Add a shard, add a lane here and there.
+MAIN_SHARD_POOL = 26
 # What every shard caller passes as `lane`: the lane `changes` picked for it, or its matrix lane (1 to SHARD_LANES)
 # when the picker wrote nothing (a main push, dispatch, the merge queue, or a picker that failed).
 # A shard in a later attempt than `changes` ran in (a pull request's "Re-run failed jobs", which reuses attempt 1's
@@ -89,14 +95,17 @@ MAIN_PLACE_LANES = 3
 # The 50 slots, split so main never waits behind pull requests for a Mac. GitHub's hosted queue has no priority and
 # never takes a Mac back, so from 2026-11-27 17:30 to 11-28 18:02 main's shards waited a median of 32 min for one,
 # behind pull-request shards that held them, while pull requests' 51 lanes alone could fill all 50 and main's (one per
-# job) were uncapped. Main's App run is in flight 95% of the day, so a fixed split costs little: main's pool is
-# MAIN_POOL lanes (16 shards, Release build, Unit tests, Real unfold's 3), the pull requests' PR_POOL (16 shards, 1 of
+# job) were uncapped. Main's App run is in flight 95% of the day, so a fixed split costs little: MAIN_RESERVED slots are
+# main's, the pull requests' PR_POOL (16 shards, 1 of
 # them retries', 6 Unit tests: 5 by number and 1 for CI-only pull requests, Release build, the shared misc lane, Real
 # unfold's 1), and HEADROOM is for what isn't laned: Builds for testing
 # (EXEMPT; one per run being pushed), main's warm-sim and App Intents jobs, merge-queue and dispatch runs, and the
 # other ourostack repos (a median of 5 Macs that day). If spoonjoy rejoins the enterprise, shrink PR_POOL first.
+# Main has more lanes than slots kept for it: MAIN_POOL is its 26 shards, Release build, Unit tests and Real unfold's 3.
+# Past MAIN_RESERVED a job may wait for a Mac, but it waits once, in GitHub's queue, not first behind another shard.
 SLOTS = 50
-MAIN_POOL = 21
+MAIN_RESERVED = 21
+MAIN_POOL = 31
 PR_POOL = 25
 HEADROOM = 4
 # Lanes that several jobs wait in on purpose, counted once: a retry of the unit tests runs only after its first try
@@ -402,9 +411,13 @@ def check(files, limits, totals=None):
     if SHARD_LANES > MAIN_SHARD_POOL:
         errors.append(f"main's {MAIN_SHARD_POOL} shard lanes don't hold the matrix lanes, 1 to {SHARD_LANES}: a main push "
                       "whose layout failed would put a shard in a main lane outside main's pool")
-    if MAIN_POOL + PR_POOL + HEADROOM > SLOTS:
-        errors.append(f"main's {MAIN_POOL} lanes, the pull requests' {PR_POOL} and {HEADROOM} to spare add up to "
-                      f"{MAIN_POOL + PR_POOL + HEADROOM}, over the {SLOTS} slots: main would wait behind pull requests")
+    if len(limits) > MAIN_SHARD_POOL:
+        errors.append(f"main has {len(limits)} shards and {MAIN_SHARD_POOL} shard lanes: a shard without a lane of its own "
+                      "asks for a Mac only when another ends. Raise MAIN_SHARD_POOL and MAIN_POOL in scripts/ci-lanes.py "
+                      "and MAIN_POOL in scripts/ci-lane-pick.py")
+    if MAIN_RESERVED + PR_POOL + HEADROOM > SLOTS:
+        errors.append(f"main's {MAIN_RESERVED} slots, the pull requests' {PR_POOL} and {HEADROOM} to spare add up to "
+                      f"{MAIN_RESERVED + PR_POOL + HEADROOM}, over the {SLOTS} slots: main would wait behind pull requests")
     return errors
 
 
@@ -726,7 +739,7 @@ def selftest():
                                  "changes must pick"),
         "pick never on pull requests": ({**good, "app.yml": app + GOOD_JOB + GOOD_CALLER.replace("if: (github.event_name == 'pull_request' || github.event_name == 'push')", "if: false")},
                                         "must run on pull requests"),
-        # Main's shards fall back to the matrix lanes, 15 of main's 16, when nothing lays them out.
+        # Main's shards fall back to the matrix lanes, 15 of main's 26, when nothing lays them out.
         "pick never on main pushes": ({**good, "app.yml": app + GOOD_JOB + GOOD_CALLER.replace(" || github.event_name == 'push')", ")")},
                                       "and main pushes"),
         "main push picks from the pull requests' pool": ({**good, "app.yml": app + GOOD_JOB + GOOD_CALLER.replace("        env:\n          EVENT: ${{ github.event_name }}\n", "")},
@@ -774,9 +787,8 @@ def selftest():
         "main shard skips the lanes": ({**good, "ui-tests.yml": GOOD_UI.replace("        || github.event_name == 'push' && format('gatefold-macos-main-lane-shard-{0}', inputs.lane)\n", "")}, "must wait in a main lane too"),
         "main in a pull request's lane": ({**good, "app.yml": good["app.yml"].replace("'gatefold-macos-main-lane-unit'\n", "'gatefold-macos-pr-lane-unit-0'\n")}, "own main lane"),
         "main in another job's lane": ({**good, "app.yml": good["app.yml"].replace("'gatefold-macos-main-lane-unit'\n", "'gatefold-macos-main-lane-release'\n")}, "own main lane"),
-        # Until this split a main push's shards each had a lane of their own, 56 of them, uncapped, so main and pull
-        # requests together asked for over 100 of the 50 slots.
-        "a main lane per shard": ({**good, "ui-tests.yml": GOOD_UI.replace("format('gatefold-macos-main-lane-shard-{0}', inputs.lane)", "format('gatefold-macos-main-lane-shard-{0}', inputs.shard)")}, f"main's own {MAIN_SHARD_POOL} shard lanes"),
+        # Main's shard lanes go by the number `changes` picked, so MAIN_SHARD_POOL caps them; by name they'd have no cap.
+        "a main lane by shard name": ({**good, "ui-tests.yml": GOOD_UI.replace("format('gatefold-macos-main-lane-shard-{0}', inputs.lane)", "format('gatefold-macos-main-lane-shard-{0}', inputs.shard)")}, f"main's own {MAIN_SHARD_POOL} shard lanes"),
         "a main lane per place": ({**good, "app.yml": places(GOOD_PLACES), "real-unfold-place.yml": GOOD_PLACE.replace("inputs.main_lane)", "inputs.lane)")}, "main's own 3 unfold lanes"),
         "place drops main_lane": ({**good, "app.yml": places(GOOD_PLACES.replace("      main_lane: ${{ matrix.main_lane }}\n", "")), "real-unfold-place.yml": GOOD_PLACE}, "must pass `main_lane"),
         "places leave a main lane empty": ({**good, "app.yml": places(GOOD_PLACES.replace("main_lane: 3", "main_lane: 2")), "real-unfold-place.yml": GOOD_PLACE}, "every one of them used"),
@@ -835,8 +847,12 @@ def selftest():
     ok = any("don't hold the matrix lanes" in e for e in errs)
     print(("ok   " if ok else "FAIL ") + f"main's shard pool holds every matrix lane: {errs}")
     failed += not ok
+    errs = check(good, {**LIMITS, **{f"extra-{i}": 30 for i in range(MAIN_SHARD_POOL + 1 - len(LIMITS))}})
+    ok = any("a shard without a lane of its own" in e for e in errs)
+    print(("ok   " if ok else "FAIL ") + f"one shard more than main's shard lanes fails: {errs}")
+    failed += not ok
     # The split itself: main, pull requests and the spare must fit the 50 slots, or main waits behind pull requests.
-    saved, PR_POOL = PR_POOL, SLOTS - MAIN_POOL - HEADROOM + 1
+    saved, PR_POOL = PR_POOL, SLOTS - MAIN_RESERVED - HEADROOM + 1
     try:
         errs = check(good, LIMITS)
     finally:
@@ -867,7 +883,8 @@ def main(argv):
         if not errors:
             print(f"Every pull-request macOS job waits in a lane, App's in main's own on main pushes, main's "
                   f"pushes share one group that never cancels its run in progress, and the lanes fit: main {totals['main']} "
-                  f"of {MAIN_POOL}, pull requests {totals['pr']} of {PR_POOL}, {HEADROOM} to spare, {SLOTS} slots")
+                  f"of {MAIN_POOL} ({MAIN_RESERVED} slots kept for it), pull requests {totals['pr']} of {PR_POOL}, "
+                  f"{HEADROOM} to spare, {SLOTS} slots")
         return 1 if errors else 0
     print(__doc__)
     return 2
