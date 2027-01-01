@@ -25,7 +25,7 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 #
 # Build once: `build` makes the app and its tests for the simulator (build-for-testing) and uploads them, named by
 # commit and Xcode version; no simulator job compiles the app again (gatefold#39: each job spent 10 to 16 min building).
-# Every simulator job starts with the run (a pull request's shard, when its lane frees), boots its new simulator
+# Every simulator job starts with the run (a pull request's shard, once the build has its Mac and its lane frees), boots its new simulator
 # (alongside `build`, when it starts with the run), waits for that artifact (.github/actions/await-build) and runs
 # test-without-building.
 #
@@ -885,16 +885,43 @@ jobs:
           python3 -I scripts/ci-quiet-selftests.py --selftest
           python3 -I scripts/ci-quiet-selftests.py check
 
+  # On a pull request the UI shards ask for their Macs once Build for testing has its own. Started with the run, 4 of 16
+  # short lists held a Mac for 9 to 27 min with nothing to test, because the build was still queued (#1782). They still
+  # boot alongside the build. In every other run this skips as `changes` ends, and main's shards ask at once. It never
+  # fails a run: past 30 min, or when it can't tell, the shards start and their own wait for the build decides.
+  build-has-a-mac:
+    name: Build for testing has its Mac
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+    steps:
+      - name: Wait while the build is queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
+          for _ in $(seq 90); do
+            build=$(gh api --paginate "$jobs" --jq '.jobs[] | select(.name == "Build for testing") | .status' 2>/dev/null) || build=unknown
+            case "$build" in
+              in_progress | completed) echo "Build for testing is $build"; exit 0 ;;
+            esac
+            sleep 20
+          done
+          echo "::notice::Build for testing is ${build:-not listed} after 30 min; the shards start and wait for it themselves."
+
   # A CI pull request's full suite, its first stage (`changes`' `staged`): each device's smoke shard with its
   # pull-request list, the same canary a CI pull request that doesn't need the full suite runs. The five groups below
   # need this job and start in a staged run only once it passed, so a head that breaks the shards spends two Macs, not
-  # the full suite. It needs `changes` alone: in every other run it skips as `changes` ends, and their shards start
-  # then. Not retried (the groups don't start without it): its gates turn red naming it, and `gh run rerun --failed`
+  # the full suite. In every other run it skips as `changes` ends, and their shards start
+  # then (on a pull request, once the build has its Mac). Not retried (the groups don't start without it): its gates turn red naming it, and `gh run rerun --failed`
   # runs it again with the groups. Its jobs keep their shards' names under "Canary shard", in their shards' lanes, and
   # its artifacts end "-canary".
   canary:
     name: Canary shard (${{ matrix.shard }})
-    needs: changes
+    needs: [changes, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.staged == 'true' && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     strategy:
       fail-fast: false
@@ -953,7 +980,7 @@ jobs:
   # and when a shard's `timeout:` line differs from its derived limit; each error names the test or the line to write.
   ipad-place:
     name: iPad place shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1108,7 +1135,7 @@ jobs:
 
   ipad-undo:
     name: iPad undo shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1160,7 +1187,7 @@ jobs:
 
   ipad-taps:
     name: iPad taps shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1248,7 +1275,7 @@ jobs:
 
   ipad-reviewer:
     name: iPad reviewer shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1329,7 +1356,7 @@ jobs:
 
   duo:
     name: Duo shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-has-a-mac]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
