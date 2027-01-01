@@ -79,7 +79,7 @@ def decide(failed):
 
 RETRIED = re.compile(r"^Retry (\([^()]+\) / \w+)$")
 UNIT, UNIT_RETRY = "Unit tests (iPhone Duo)", "Unit tests (iPhone Duo), once more"
-WAITER = "Build for testing has its Mac"  # app.yml's build-has-a-mac: it only waits, and the shards start without it (#1782)
+WAITER = "Build for testing is nearly done"  # app.yml's build-nearly-done: it only waits, and the shards start without it (#1782)
 UNIT_PART = re.compile(re.escape(UNIT) + r"(, part \d)?")  # its retry has the same name and ", once more"
 
 

@@ -1916,9 +1916,9 @@ def selftest():
     check(code != 0, f"a failed `changes` on main never passes Real unfold: {out.strip()}")
     # A CI pull request that gets the full suite runs it in two stages in one run (`changes`' `staged`): the canary
     # (each device's smoke shard, its pull-request list) first, then the five groups only once it passed. The canary
-    # needs `changes` and `build-has-a-mac`, and the groups those and the canary, so in a run that isn't staged the canary
+    # needs `changes` and `build-nearly-done`, and the groups those and the canary, so in a run that isn't staged the canary
     # skips at once and the groups' shards start as before: `needs` can't depend on the run, and a group that needed the
-    # unit tests would wait some 25 min on every product pull request. `build-has-a-mac` waits on pull requests alone
+    # unit tests would wait some 25 min on every product pull request. `build-nearly-done` waits on pull requests alone
     # (#1782), and no result of it keeps a shard from starting.
     app_jobs = _shards().jobs(text)
 
@@ -1927,18 +1927,18 @@ def selftest():
         return [n.strip() for n in m.group(1).strip("[]").split(",")] if m else []
 
     groups = ["ipad-place", "ipad-undo", "ipad-taps", "ipad-reviewer", "duo"]
-    check(needs_of("canary") == ["changes", "build-has-a-mac"], f"the canary needs [changes, build-has-a-mac]: {needs_of('canary')}")
+    check(needs_of("canary") == ["changes", "build-nearly-done"], f"the canary needs [changes, build-nearly-done]: {needs_of('canary')}")
     for g in groups:
-        check(needs_of(g) == ["changes", "canary", "build-has-a-mac"], f"{g} needs [changes, canary, build-has-a-mac]: {needs_of(g)}")
+        check(needs_of(g) == ["changes", "canary", "build-nearly-done"], f"{g} needs [changes, canary, build-nearly-done]: {needs_of(g)}")
     staged = {"app": "true", "native": "true", "full": "true", "ci-only": "true", "staged": "true", "proven": ""}
     product = {"app": "true", "native": "true", "full": "false", "staged": "false", "proven": ""}
     check(job_runs(text, "canary", {"changes": "success"}, staged, "pull_request"), "a staged run runs its canary")
-    check(job_runs(text, "build-has-a-mac", {"changes": "success"}, product, "pull_request"), "a pull request's shards wait until the build has its Mac")
-    check(not job_runs(text, "build-has-a-mac", {"changes": "success"}, main, "push"), "main's shards ask for their Macs at once")
+    check(job_runs(text, "build-nearly-done", {"changes": "success"}, product, "pull_request"), "a pull request's shards wait until the build is nearly done")
+    check(not job_runs(text, "build-nearly-done", {"changes": "success"}, main, "push"), "main's shards ask for their Macs at once")
     for result in ("success", "failure", "skipped"):
-        gate = {"changes": "success", "canary": "skipped", "build-has-a-mac": result}
-        check(job_runs(text, "canary", gate, staged, "pull_request"), f"the canary runs with build-has-a-mac {result}")
-        check(all(job_runs(text, g, gate, product, "pull_request") for g in groups), f"the shards run with build-has-a-mac {result}")
+        gate = {"changes": "success", "canary": "skipped", "build-nearly-done": result}
+        check(job_runs(text, "canary", gate, staged, "pull_request"), f"the canary runs with build-nearly-done {result}")
+        check(all(job_runs(text, g, gate, product, "pull_request") for g in groups), f"the shards run with build-nearly-done {result}")
     for changes_, event, what in ((product, "pull_request", "a product pull request"), (main, "push", "a main push"),
                                   ({**staged, "staged": "false"}, "pull_request", "a pull request that isn't staged"),
                                   ({}, "pull_request", "a failed `changes`")):
