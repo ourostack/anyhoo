@@ -12,9 +12,16 @@ import WebKit
 @MainActor @Suite(.serialized, .oneHostAtATime) struct ScrollRoundTripTests {
     private static let reading = CGSize(width: 951, height: 669), wide = CGSize(width: 1221, height: 669)
 
-    /// `settles`: the wide page is placed before the page goes back. Otherwise it goes back once his words have been gone
-    /// to in the wide page, as in the run that failed.
-    @Test(arguments: [false, true]) func aWiderLayoutAndBackKeepsThePageToThePoint(settles: Bool) async throws {
+    enum Trip: CaseIterable {
+        /// The page goes back once his words have been gone to in the wide page, as in the run that failed.
+        case atOnce
+        /// The wide page is placed before the page goes back.
+        case settled
+        /// He asks for a place earlier in the chapter just before the page widens.
+        case withAJumpOut
+    }
+
+    @Test(arguments: Trip.allCases) func aWiderLayoutAndBackKeepsThePageToThePoint(trip: Trip) async throws {
         let publication = try await HighlightTests.publication()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -54,7 +61,8 @@ import WebKit
         try await until("the reader opened its first page") { model.pageReady }
         let chapter = publication.readingOrder[10]
         let name = (chapter.href as NSString).lastPathComponent
-        let start = try #require(await publication.locate(chapter))
+        let located = await publication.locate(chapter)
+        let start = try #require(located)
         await model.go(to: start.copy(locations: { $0.progression = 0.574 }), rememberBack: false)
         try await until("the chapter is on screen, halfway down") {
             host.screenNow().map { $0.path.hasSuffix(name) && ($0.down?.top ?? 0) > 1000 } ?? false && model.keeper.anchor != nil
@@ -66,19 +74,31 @@ import WebKit
         try await Task.sleep(for: .seconds(2))
         let before = web.scrollView.contentOffset.y
 
+        var jump: Task<Void, Never>?
+        if trip == .withAJumpOut {
+            let steps = model.hisSteps
+            jump = Task { await model.go(to: start.copy(locations: { $0.progression = 0.2 }), rememberBack: false) }
+            while model.hisSteps == steps { await Task.yield() }
+        }
+        let jumpWasOut = model.hisJumpMayStillLand
         let placed = host.restoresPlacedForTest
         resize(Self.wide)
-        if settles {
-            try await until("the wide page was placed") { model.keeper.reflowing == nil && host.restoresPlacedForTest > placed }
-        } else {
+        await jump?.value
+        if trip == .atOnce {
             try await until("the wide page moved") { web.scrollView.bounds.width == Self.wide.width && abs(web.scrollView.contentOffset.y - before) > 1 }
+        } else {
+            try await until("the wide page was placed") { model.keeper.reflowing == nil && host.restoresPlacedForTest > placed }
         }
-        let wide = web.scrollView.contentOffset.y
+        let wide = web.scrollView.contentOffset.y, stillMoving = model.keeper.reflowing != nil
         let again = host.restoresPlacedForTest
         resize(Self.reading)
         try await until("the page was placed at its first size") { model.keeper.reflowing == nil && host.restoresPlacedForTest > again }
         let after = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)).scrollView.contentOffset.y
-        print("ROUND TRIP settles \(settles): \(before) pt, \(wide) wide, \(after) back")
-        #expect(abs(after - before) < 1, "the page came back \(after - before) pt from where he was reading")
+        print("ROUND TRIP \(trip): \(before) pt, \(wide) wide, \(after) back, unsettled \(stillMoving), jump out \(jumpWasOut)")
+        if trip == .withAJumpOut {
+            #expect(after < before - 1000, "his jump was undone: \(before) pt before it, \(after) pt after")
+        } else {
+            #expect(abs(after - before) < 1, "the page came back \(after - before) pt from where he was reading")
+        }
     }
 }
