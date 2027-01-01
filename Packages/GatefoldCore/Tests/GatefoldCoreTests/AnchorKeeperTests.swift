@@ -251,6 +251,12 @@ struct AnchorKeeperTests {
         #expect(VisibleRange(href: "c.xhtml", start: around.start, end: around.end, text: "an entirely different page").verdict(for: anchor) == .lost)
         let elsewhere = VisibleRange(href: "c.xhtml", start: 0.9, end: 0.9, text: "the top line. " + anchor.text!)
         #expect(elsewhere.verdict(for: anchor) == .visible)
+        // Read, but not known to be the page on the screen: neither found nor lost (#1690).
+        for text in [elsewhere.text, "an entirely different page"] {
+            var unseen = VisibleRange(href: "c.xhtml", start: 0.9, end: 0.9, text: text)
+            unseen.screenUnknown = true
+            #expect(unseen.verdict(for: anchor) == .unread)
+        }
         #expect(elsewhere.offset(of: anchor) == 14)
         #expect(VisibleRange(href: "other.xhtml", start: 0.4, end: 0.4, text: anchor.text).verdict(for: anchor) == .lost)
         #expect(VisibleRange(href: "c.xhtml", start: 0.4, end: 0.4, text: "x").verdict(for: ReadingAnchor(href: "c.xhtml", progression: 0.4, text: nil)) == .wordless)
