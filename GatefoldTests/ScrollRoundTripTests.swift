@@ -97,14 +97,15 @@ import WebKit
         }
         if trip == .settledLate {
             let length = web.scrollView.contentSize.height
-            _ = try await web.evaluateJavaScript("document.body.style.paddingBottom = '600px'; true")
+            // Readium's stylesheet sets the page's padding as important, so a plain style changes nothing.
+            _ = try await web.evaluateJavaScript("document.body.style.setProperty('padding-bottom', '600px', 'important'); true")
             try await until("the page's new length reached its scroll view") { abs(web.scrollView.contentSize.height - length) > 100 }
             web.scrollView.setContentOffset(CGPoint(x: 0, y: web.scrollView.contentOffset.y + 45), animated: false)
         }
         let wide = web.scrollView.contentOffset.y, stillMoving = model.keeper.reflowing != nil
         let again = host.restoresPlacedForTest
         resize(Self.reading)
-        if trip == .settledLate { _ = try await web.evaluateJavaScript("document.body.style.paddingBottom = ''; true") }
+        if trip == .settledLate { _ = try await web.evaluateJavaScript("document.body.style.removeProperty('padding-bottom'); true") }
         if trip == .withHisScroll {
             try #require(model.keeper.reflowing != nil, "the page was still being laid out as he scrolled")
             model.noteDrag()

@@ -3999,6 +3999,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if placingGeneration == generation { placingGeneration = -1 }
             if let moved { after = moved }
         }
+        // The open's own place, just put back: the page noted before it was never where he was reading.
+        if reapplied != nil { scrollBefore = nil }
         if await putBackScroll(current: current), current(), let now = await visibleRange() { after = now }
         // UI tests: whether the screen (the scroll view, not the page's script) shows his words as the restore calls
         // the page placed, for Real unfold's verdict. Numbers only.
