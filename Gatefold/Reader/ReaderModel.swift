@@ -5857,12 +5857,12 @@ final class ReaderModel {
             return true
         case .hisHand:
             noteThePageHeReached()
+            // No longer a drag from before the reflow (`scrollUnreported`).
+            dragsAtReflow = min(dragsAtReflow, drags - 1)
             guard !unreported, !page.showsLoadingSign, dragOffAFailedPage == nil else { return false }
             readerLog.notice("touch: his hand took the page on since the last was named")
             touchLetGo = false
             if touchesSinceLocation == 0 { touchesSinceLocation = 1 }
-            // The same drag, but no longer one from before the reflow (`scrollUnreported`).
-            dragsAtReflow = min(dragsAtReflow, drags - 1)
             countDrag(underThisReflow: false)
             return false
         case .unknown: return false
@@ -6163,7 +6163,9 @@ final class ReaderModel {
         let named = namedMidDrag, before = wordsBeforeTheTurn, dragged = isHeldPageDragged
         let isBack = screen.map(isWhereTheScrollBegan) == true, namedAtRest = namedUnderAFingerAtRest
         letGoOfThePageNamedMidDrag()
-        if let before, shows == .his, !isTheLayouts {
+        // Shown by the layout, and not by a scroll back of his, they aren't where he let go.
+        let scrolledBack = !isTheLayouts || page?.hisHandTookThePageOn == true
+        if let before, shows == .his, scrolledBack {
             if let words = before.words { keeper.userSettled(on: words) }
             anchorLocator = before.place
             anchorReflow = before.reflow

@@ -1036,7 +1036,7 @@ import WebKit
         }
     }
 
-    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves }
+    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, scrollsBack }
 
     /// He drags down the chapter, stops, and unfolds with his finger still on the glass. The page he had reached is his
     /// place: the unfold leaves the scroll view off it, and it is there once he lifts (#1690).
@@ -1048,7 +1048,7 @@ import WebKit
         let words = try await Self.halfWayDown(rig)
         host.fingerDownForTest(tellsTheModel: true)
         defer { host.fingerLiftsForTest() }
-        host.fingerDragsForTest(down: 2 * (try Self.scrollView(host).bounds.height))
+        host.fingerDragsForTest(down: (finger == .scrollsBack ? 4 : 2) * (try Self.scrollView(host).bounds.height))
         let reported = await Self.waitFor(20) { model.namedMidDrag != nil }
         try #require(reported, "setup: the place he dragged to was reported")
         try await Task.sleep(for: .seconds(1))
@@ -1060,7 +1060,10 @@ import WebKit
         host.lateLookStartsForTest = {
             guard !left, model.keeper.reflowing != nil, let scroll = try? Self.scrollView(host) else { return }
             left = true
-            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y - 2 * scroll.bounds.height), animated: false)
+            var top = scroll.contentOffset.y - 2 * scroll.bounds.height
+            // A short scroll past the words he began at.
+            if finger == .scrollsBack, let began = await host.progression(of: words) { top = began * scroll.contentSize.height + 0.3 * scroll.bounds.height }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
         }
         defer { host.lateLookStartsForTest = nil }
         // UIKit tells of the new size first, and the words he scrolled to are read then.
@@ -1072,14 +1075,22 @@ import WebKit
         func layoutMoves(_ down: CGFloat) {
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + down), animated: false)
         }
+        if finger == .scrollsBack {
+            let past = await Self.showsDown(words, host)
+            try #require(past == false, "setup: the words he began at are off the screen")
+            host.fingerDragsForTest(down: -0.4 * scroll.bounds.height)
+        }
         if finger == .rolls { host.fingerDragsForTest(down: 2) }
         if finger == .asTheLayoutNudges { layoutMoves(8) }
         try await Task.sleep(for: .milliseconds(200))
         host.fingerLiftsForTest()
         if finger == .liftsAsTheLayoutMoves { layoutMoves(-scroll.bounds.height) }
-        let holds = await Self.waitFor(20) { await Self.showsDown(his, host) == true }
-        #expect(holds, "the place he dragged to is on the screen")
-        #expect(model.keeper.anchor?.text?.contains(his) == true, "and is his place")
+        // Back where he began, he has gone nowhere.
+        let kept = finger == .scrollsBack ? words : his
+        let holds = await Self.waitFor(20) { await Self.showsDown(kept, host) == true }
+        #expect(holds, "the place he stopped at is on the screen")
+        try await Task.sleep(for: .seconds(1))
+        #expect(model.keeper.anchor?.text?.contains(kept) == true, "and is his place")
     }
 
     /// He scrolls a little just after an unfold, and the report finds his words still on the screen: that is his place, so

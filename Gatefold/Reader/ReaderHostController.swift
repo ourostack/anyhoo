@@ -4489,6 +4489,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold else { return false }
         return isTheLayouts(page, way: way, went: toldAt.flatMap { page.went(from: $0) } ?? way)
     }
+    var hisHandTookThePageOn: Bool {
+        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold else { return false }
+        return abs(way) >= page.leastMove
+    }
     private func isTheLayouts(_ page: PageAlong, way: Double, went: Double) -> Bool {
         let layouts = abs(went - way)
         guard abs(way) >= page.leastMove else { return layoutBroughtThePage || layouts >= page.leastMove }
