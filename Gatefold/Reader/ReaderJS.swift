@@ -704,6 +704,9 @@ enum ReaderJS {
           const a = left || (two ? first(w / 2, w) : null);
           const b = two ? (last(w / 2, w) || last(0, w / 2)) : last(0, w);
           if (!a || !b) { return null; }
+          // Read from the left page to the right, a right-to-left spread gives one and the same character for both. That is a
+          // page not read: the letters from there back to the start of its word passed for all its text, and his words for gone.
+          if (a.compareBoundaryPoints(Range.START_TO_START, b) >= 0) { return null; }
           const range = document.createRange();
           try {
             // From the start of that word, as his words are taken (`anchor`): scrolled to part of a line, the page's first
