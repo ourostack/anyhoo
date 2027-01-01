@@ -565,6 +565,8 @@ def proof_job(text):
 # never after a test failed or crashed. Main's App run 46238422178 (job 141273691229) failed Unit tests on "Mach error
 # -308 - (ipc/mig) server died" as GatefoldTests launched, and 46689373993 (job 142809689532) when they ran out of time
 # with every test passed; nothing ran either again.
+# The unit tests run in parts (scripts/ci-unit-parts.py), each with a retry of its own.
+UNITS = ("unit", "unit-2", "unit-3")
 UNIT_RETRY_IF = "${{ !cancelled() && needs.build.result == 'success' && needs.unit.outputs.launch == 'true' }}"
 UNIT_GATE = "UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result || needs.unit.result }}"
 
@@ -572,12 +574,8 @@ UNIT_GATE = "UNIT: ${{ needs.unit.result == 'failure' && needs.unit-retry.result
 def unit_retry_problems(text):
     """What is wrong with app.yml's Unit tests retry, as written: [] when it holds."""
     jobs = _shards().jobs(text)
-    unit, retry, gate = ("\n".join(jobs.get(j, [])) for j in ("unit", "unit-retry", "app"))
+    unit, gate = ("\n".join(jobs.get(j, [])) for j in ("unit", "app"))
     problems = []
-    if "      launch: ${{ steps.launch.outputs.launch }}" not in unit:
-        problems.append("unit must output `launch` from its step `launch`")
-    if "    steps: &unit-steps" not in unit or "    steps: *unit-steps" not in retry:
-        problems.append("unit-retry must run unit's own steps (`steps: *unit-steps`)")
     step = re.search(r"^      - name: Did the tests fail, or only never start or run out of time\?.*\n((?:        .*\n)+)", unit + "\n", re.M)
     body = step.group(1) if step else ""
     if not re.search(r"^        id: launch$", body, re.M) or not re.search(
@@ -598,15 +596,24 @@ def unit_retry_problems(text):
         problems.append("unit's step `launch` writes launch=true in those four places only")
     if not re.search(r"uses: \./\.github/actions/await-build\n        with:\n          queued-limit: \"[1-9]\d*\"", unit):
         problems.append("unit must give its Mac back to a build still queued for one (await-build's `queued-limit`)")
-    waits = re.search(r"^    needs: \[(.*)\]$", retry, re.M)
-    if not waits or "build" not in [n.strip() for n in waits.group(1).split(",")]:
-        problems.append("unit-retry must need `build`, so it never holds a Mac while that is queued")
-    cond = re.search(r"^    if: (.*)$", retry, re.M)
-    if not cond or cond.group(1) != UNIT_RETRY_IF:
-        problems.append(f"unit-retry's `if` must be {UNIT_RETRY_IF}: {cond.group(1) if cond else 'none'}")
     needs = re.search(r"^    needs: \[(.*)\]$", gate, re.M)
-    if not needs or "unit-retry" not in [n.strip() for n in needs.group(1).split(",")] or UNIT_GATE not in gate:
-        problems.append(f"the gate `app` must need unit-retry and read {UNIT_GATE}")
+    needs = [n.strip() for n in needs.group(1).split(",")] if needs else []
+    for name in UNITS:
+        part, retry = ("\n".join(jobs.get(j, [])) for j in (name, f"{name}-retry"))
+        want_if, want_gate = (s.replace("needs.unit", f"needs.{name}") for s in (UNIT_RETRY_IF, UNIT_GATE))
+        want_gate = want_gate.replace("UNIT:", name.upper().replace("-", "_") + ":")
+        if "      launch: ${{ steps.launch.outputs.launch }}" not in part:
+            problems.append(f"{name} must output `launch` from its step `launch`")
+        if "    steps: " + ("&" if name == "unit" else "*") + "unit-steps" not in part or "    steps: *unit-steps" not in retry:
+            problems.append(f"{name} and {name}-retry must run unit's own steps (`steps: *unit-steps`)")
+        waits = re.search(r"^    needs: \[(.*)\]$", retry, re.M)
+        if not waits or not {"build", name} <= {n.strip() for n in waits.group(1).split(",")}:
+            problems.append(f"{name}-retry must need {name} and `build`, so it never holds a Mac while that is queued")
+        cond = re.search(r"^    if: (.*)$", retry, re.M)
+        if not cond or cond.group(1) != want_if:
+            problems.append(f"{name}-retry's `if` must be {want_if}: {cond.group(1) if cond else 'none'}")
+        if not {name, f"{name}-retry"} <= set(needs) or want_gate not in gate:
+            problems.append(f"the gate `app` must need {name} and {name}-retry and read {want_gate}")
     return problems
 
 
@@ -664,6 +671,7 @@ def retry_caller_problems(text):
 # and the gate passed on Build for testing alone, so the failing test merged and main went red.
 RUN_733 = {  # run 46262271049's jobs that the gate reads, as GitHub reported them
     "build": "success", "release": "skipped", "unit": "skipped", "unit-retry": "skipped",
+    "unit-2": "skipped", "unit-2-retry": "skipped", "unit-3": "skipped", "unit-3-retry": "skipped",
 }
 RUN_733_CHANGES = {"app": "true", "native": "false", "compile": "true", "proven": "", "proof": ""}
 
@@ -769,7 +777,7 @@ def app_gate(text, results, changes, event, job="app", outputs=None):
     for line in block:
         if re.match(r"^      - env:$", line):
             where = "env"
-        elif where == "env" and re.match(r"^          [A-Z_]+: ", line):
+        elif where == "env" and re.match(r"^          [A-Z0-9_]+: ", line):
             k, v = line.strip().split(": ", 1)
             env[k] = v
         elif re.match(r"^        run: \|$", line):
@@ -1775,6 +1783,9 @@ def selftest():
         "a retry that waits beside the build": text.replace("    needs: [changes, build, unit]\n", "    needs: [changes, unit]\n"),
         "a retry with steps of its own": text.replace("    steps: *unit-steps", "    steps:\n      - run: true"),
         "no retry at all": re.sub(r"^  unit-retry:\n(?:(?:    .*|\s*)\n)+?(?=^  \S)", "", text, flags=re.M),
+        "a part whose retry another part starts": text.replace("needs.unit-2.outputs.launch", "needs.unit.outputs.launch"),
+        "a gate that never reads a part": text.replace("needs: [changes, build, release, unit, unit-retry, unit-2, unit-2-retry, unit-3, unit-3-retry,",
+                                                       "needs: [changes, build, release, unit, unit-retry, unit-2, unit-2-retry,"),
         "a retry that a scratch run's continue-on-error skips": text.replace(
             UNIT_RETRY_IF, UNIT_RETRY_IF.replace("needs.unit.outputs", "needs.unit.result == 'failure' && needs.unit.outputs")),
     }
@@ -1788,15 +1799,21 @@ def selftest():
     check(build_uploads(text, RUN_733_CHANGES, "pull_request"), "#733's run: Build for testing uploads the build its unit tests download")
     check(not build_uploads(text, RUN_733_CHANGES, "merge_group"), "the merge queue's build uploads nothing")
     check(build_uploads(text, {"app": "true", "native": "true"}, "push"), "main's build uploads the build")
-    green = {"build": "success", "release": "skipped", "unit": "success", "unit-retry": "skipped"}
+    no_parts = {k: RUN_733[k] for k in RUN_733 if k.startswith(("unit-2", "unit-3"))}
+    parts = {"unit-2": "success", "unit-2-retry": "skipped", "unit-3": "success", "unit-3-retry": "skipped"}
+    green = {"build": "success", "release": "skipped", "unit": "success", "unit-retry": "skipped", **parts}
     code, out, env = app_gate(text, green, RUN_733_CHANGES, "pull_request")
     check(code == 0, f"a pull request whose app compiled and unit tests passed: the gate is green: {env} {out.strip()}")
-    fails = {"unit": "failure", "unit-retry": "skipped"}, {"unit": "failure", "unit-retry": "failure"}, {"unit": "cancelled"}
+    fails = {"unit": "failure", "unit-retry": "skipped"}, {"unit": "failure", "unit-retry": "failure"}, {"unit": "cancelled"}, \
+        {"unit-2": "failure"}, {"unit-3": "failure", "unit-3-retry": "failure"}, {"unit-3": "cancelled"}, {"unit-2": "skipped"}, \
+        {"unit": "failure", "unit-retry": "success", "unit-3": "failure"}  # one part's passed retry hides no other's failure
     for r in fails:
         code, out, env = app_gate(text, green | r, RUN_733_CHANGES, "pull_request")
         check(code != 0, f"a pull request whose unit tests didn't pass ({r}): the gate is red: {out.strip()}")
     code, out, env = app_gate(text, green | {"unit": "failure", "unit-retry": "success"}, RUN_733_CHANGES, "pull_request")
     check(code == 0, f"a pull request whose unit tests passed on their one retry: the gate is green: {out.strip()}")
+    code, out, env = app_gate(text, green | {"unit-2": "failure", "unit-2-retry": "success"}, RUN_733_CHANGES, "pull_request")
+    check(code == 0, f"a pull request whose part 2 passed on its one retry: the gate is green: {out.strip()}")
     code, out, env = app_gate(text, green | {"build": "failure"}, RUN_733_CHANGES, "pull_request")
     check(code != 0, "a pull request that doesn't compile: the gate is red")
     # A pull request that moves to another Ouro UI for Apple merges only once Ouro Feel passed with it (#1444).
@@ -1809,7 +1826,7 @@ def selftest():
         code, out, env = app_gate(text, green | {"kit-feel": result}, kit, "pull_request")
         check(code != 0 and "Ouro Feel" in out, f"...and doesn't merge when it ended {result}: {out.strip()}")
     docs = {"app": "true", "native": "false", "compile": "false", "proven": ""}
-    skipped = {"build": "skipped", "release": "skipped", "unit": "skipped", "unit-retry": "skipped"}
+    skipped = {"build": "skipped", "release": "skipped", "unit": "skipped", "unit-retry": "skipped", **no_parts}
     code, out, env = app_gate(text, skipped, docs, "pull_request")
     check(code == 0, f"a pull request the build never reads (scripts, docs): the gate is green: {out.strip()}")
     check(not job_runs(text, "unit", {}, docs, "pull_request"), "...and runs no unit tests")
@@ -1822,12 +1839,12 @@ def selftest():
     check(code == 0, f"the merge queue's gate is green when the build compiled: {out.strip()}")
     main = {"app": "true", "native": "true", "compile": "", "proven": ""}
     check(job_runs(text, "unit", {}, main, "push"), "main runs the unit tests")
-    code, out, env = app_gate(text, {"build": "success", "release": "success", "unit": "skipped", "unit-retry": "skipped"}, main, "push")
+    code, out, env = app_gate(text, {"build": "success", "release": "success", "unit": "skipped", "unit-retry": "skipped", **no_parts}, main, "push")
     check(code != 0, f"main with its unit tests skipped: the gate is red: {out.strip()}")
     # A canary pull request (CI only, not how a shard runs) runs the Release build and the unit tests only when the
     # change reaches them: `changes` says `release`/`unit` false, and the gate takes the skip as theirs to judge on main.
     canary = {"app": "true", "native": "true", "compile": "true", "proven": "", "unit": "false", "release": "false"}
-    built = {"build": "success", "release": "skipped", "unit": "skipped", "unit-retry": "skipped"}
+    built = {"build": "success", "release": "skipped", "unit": "skipped", "unit-retry": "skipped", **no_parts}
     code, out, env = app_gate(text, built, canary, "pull_request")
     check(code == 0 and "runs on main" in out, f"a canary that reaches neither: green, saying so: {env} {out.strip()}")
     check(not job_runs(text, "unit", {}, canary, "pull_request") and not job_runs(text, "release", {}, canary, "pull_request"),
@@ -1836,7 +1853,7 @@ def selftest():
     check(job_runs(text, "unit", {}, reached, "pull_request"), "a canary that reaches the unit tests runs them")
     code, out, env = app_gate(text, built, reached, "pull_request")
     check(code != 0, f"...and a skip of them there is red: {out.strip()}")
-    code, out, env = app_gate(text, built | {"unit": "success"}, {**canary, "release": ""}, "pull_request")
+    code, out, env = app_gate(text, built | {"unit": "success", **parts}, {**canary, "release": ""}, "pull_request")
     check(code != 0, f"a canary that reaches the Release build, skipped: red: {out.strip()}")
     code, out, env = app_gate(text, built, canary, "push")
     check(code != 0, f"`unit`/`release` false lets no skip pass on main: {out.strip()}")
