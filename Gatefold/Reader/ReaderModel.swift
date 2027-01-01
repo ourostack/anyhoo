@@ -3863,7 +3863,7 @@ final class ReaderModel {
         return then.path == now.path && abs(then.scrollWidth - now.scrollWidth) < 1 && abs(then.viewportWidth - now.viewportWidth) < 1
     }
 
-    private var hisWordsWaitForHisHand: Bool { waitsForHisHand && handWatch?.placing == true }
+    private var hisWordsWaitForHisHand: Bool { looksOnceHeLetsGo && letGoWatch?.placing == true }
 
     private func isLayoutAfterLostReflow(hisMove: Bool, duringTurn: Bool) -> Bool {
         (reflowLostHisWords == moves || (hisWordsWaitForHisHand && !holdsWordsThatMayNotBeHis)) && !hisMove && !duringTurn && !touchedSinceLocation && keeper.reflowing == nil
@@ -4002,7 +4002,7 @@ final class ReaderModel {
         }
         let mark = page?.dragMarkForALook ?? 0
         let reflow = reflowCount
-        guard !givesWay, page?.hisHandHoldsThePage != true, !waitsForHisHand else {
+        guard !givesWay, page?.hisHandHoldsThePage != true, !looksOnceHeLetsGo else {
             if afterRestore { wordsNotKnownOnScreen(reflow: reflow) }
             if holdsWordsThatMayNotBeHis { return }
             return lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: mark)
@@ -4041,17 +4041,17 @@ final class ReaderModel {
     private func lookAgainOnceHeLetsGo(of anchor: ReadingAnchor, placing: Bool, since mark: Int) {
         let movesNow = moves, reflow = reflowCount, swipes = swipesReported
         // The one already waiting knows of his earlier drags.
-        if waitsForHisHand { return }
-        handWatch?.task.cancel()
+        if looksOnceHeLetsGo { return }
+        letGoWatch?.task.cancel()
         let wanted: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             return !self.isClosed && self.moves == movesNow && self.reflowCount == reflow && self.swipesReported == swipes
                 && self.keeper.reflowing == nil && self.keeper.anchor == anchor
         }
-        handWatch = (Task { [weak self] in
+        letGoWatch = (Task { [weak self] in
             let moved = await self?.page?.hisHandMovedThePage(since: mark, stillWanted: wanted) ?? true
             guard let self, !Task.isCancelled else { return }
-            self.handWatch = nil
+            self.letGoWatch = nil
             guard wanted(), !moved else { return }
             readerLog.notice("late look: he let go of a page he didn't move; his words are looked for again")
             // No report will come of a hand that moved nothing: counted still, the put-back's own would be taken for his move.
@@ -4061,8 +4061,8 @@ final class ReaderModel {
             await self.lookAgainInNewColumns(placing: placing)
         }, movesNow, reflow, swipes, placing)
     }
-    @ObservationIgnored private var handWatch: (task: Task<Void, Never>, move: Int, reflow: Int, swipes: Int, placing: Bool)?
-    private var waitsForHisHand: Bool { handWatch.map { $0.move == moves && $0.reflow == reflowCount && $0.swipes == swipesReported } ?? false }
+    @ObservationIgnored private var letGoWatch: (task: Task<Void, Never>, move: Int, reflow: Int, swipes: Int, placing: Bool)?
+    private var looksOnceHeLetsGo: Bool { letGoWatch.map { $0.move == moves && $0.reflow == reflowCount && $0.swipes == swipesReported } ?? false }
 
     /// The look under way that puts his words back as a restore places them.
     @ObservationIgnored private var placingLook: (number: Int, move: Int, reflow: Int)?
@@ -4084,7 +4084,7 @@ final class ReaderModel {
     /// A report that comes with his finger on the page while his words are being put back: a touch that dragged nothing
     /// brought no page, so it doesn't make this one his. They are looked for once he lets go (#1690).
     private func letGoOfATouchAsHisWordsArePlaced() {
-        guard hisWordsAreBeingPlaced, waitsForHisHand || page?.canReadItsWords != false, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
+        guard hisWordsAreBeingPlaced, looksOnceHeLetsGo || page?.canReadItsWords != false, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
               let anchor = keeper.anchor, anchor.text != nil else { return }
         lookAgainOnceHeLetsGo(of: anchor, placing: true, since: page?.dragMarkForALook ?? 0)
         letGoOfATap("as his words were put back")

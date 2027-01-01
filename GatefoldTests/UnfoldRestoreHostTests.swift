@@ -1370,12 +1370,16 @@ import WebKit
         model.keeper.anchor?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The place saved for him comes to hold `words`.
+    /// The place saved for him comes to hold `words`. Just after a layout change a page is saved by where it is, without its
+    /// words: then it is where his words are, which one saved part way through a pull is not.
     private static func saves(_ words: String?, _ model: ReaderModel) async -> Bool {
         guard let words else { return false }
         return await waitFor(10) {
-            guard let saved = model.keptPlace?.text.highlight.map(ReaderJS.normalize)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !saved.isEmpty else { return false }
+            guard let kept = model.keptPlace else { return false }
+            guard let saved = kept.text.highlight.map(ReaderJS.normalize)?.trimmingCharacters(in: .whitespacesAndNewlines), !saved.isEmpty else {
+                guard hisWords(model) == words, let his = model.keeper.anchor, his.href == kept.href.string, let at = kept.locations.progression else { return false }
+                return abs(at - his.progression) < 0.003
+            }
             return words.contains(saved) || saved.contains(words)
         }
     }
@@ -1405,14 +1409,18 @@ import WebKit
         defer { host.fingerLiftsForTest() }
         let bounds = try Self.scrollView(host).bounds
         func dragsAPage() { host.fingerDragsForTest(across: inSlide ? bounds.width : 0, down: inSlide ? 0 : bounds.height) }
+        func along() throws -> CGFloat { let at = try Self.scrollView(host).contentOffset; return inSlide ? at.x : at.y }
+        let start = try along()
         dragsAPage()
-        let first = await Self.waitFor(20) { model.dragsNotReported == 0 && Self.hisWords(model).map { $0 != words } == true }
-        try #require(first, "setup: the first page he dragged to is his place")
+        // Long enough for Readium to name the page he rests on.
         try await Task.sleep(for: .seconds(1))
-        let his = try #require(Self.hisWords(model))
         dragsAPage()
-        let second = await Self.waitFor(20) { Self.hisWords(model).map { $0 != his } == true }
-        #expect(second, "the second page's words are his place")
+        try await Task.sleep(for: .seconds(1))
+        host.fingerLiftsForTest()
+        let second = await Self.waitFor(20) { model.dragsNotReported == 0 && Self.hisWords(model).map { $0 != words } == true }
+        #expect(second, "the page he stopped at is his place")
+        try await Task.sleep(for: .seconds(2))
+        #expect(abs(try along() - start - 2 * (inSlide ? bounds.width : bounds.height)) < 2, "he is two pages on")
         let now = try #require(Self.hisWords(model))
         let shows = inSlide ? await Self.screenShows(now, host) : await Self.showsDown(now, host)
         #expect(now != words && shows == true, "they are the words on the screen")
