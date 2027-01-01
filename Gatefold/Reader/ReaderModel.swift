@@ -6169,7 +6169,9 @@ final class ReaderModel {
         let isBack = screen.map(isWhereTheScrollBegan) == true, namedAtRest = namedUnderAFingerAtRest
         letGoOfThePageNamedMidDrag()
         // Shown by the layout, and not by a scroll back of his, they aren't where he let go.
-        let scrolledBack = !isTheLayouts || page?.hisHandTookThePageOn == true
+        let way = page?.wayHisHandTookThePage ?? 0
+        let cameDown = before?.place.flatMap { from in anchorLocator.map { isEarlierChapter(from, than: $0) || Self.lies(from, before: $0) } } ?? true
+        let scrolledBack = !isTheLayouts || (cameDown ? way < 0 : way > 0)
         if let before, shows == .his, scrolledBack {
             if let words = before.words { keeper.userSettled(on: words) }
             anchorLocator = before.place

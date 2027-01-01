@@ -1038,7 +1038,7 @@ import WebKit
         }
     }
 
-    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, scrollsBack }
+    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, scrollsBack, scrollsOn }
 
     /// He drags down the chapter, stops, and unfolds with his finger still on the glass. The page he had reached is his
     /// place: the unfold leaves the scroll view off it, and it is there once he lifts (#1690).
@@ -1050,7 +1050,7 @@ import WebKit
         let words = try await Self.halfWayDown(rig)
         host.fingerDownForTest(tellsTheModel: true)
         defer { host.fingerLiftsForTest() }
-        host.fingerDragsForTest(down: (finger == .scrollsBack ? 4 : 2) * (try Self.scrollView(host).bounds.height))
+        host.fingerDragsForTest(down: ([.scrollsBack, .scrollsOn].contains(finger) ? 4 : 2) * (try Self.scrollView(host).bounds.height))
         let reported = await Self.waitFor(20) { model.namedMidDrag != nil }
         try #require(reported, "setup: the place he dragged to was reported")
         try await Task.sleep(for: .seconds(1))
@@ -1065,6 +1065,8 @@ import WebKit
             var top = scroll.contentOffset.y - 2 * scroll.bounds.height
             // A short scroll past the words he began at.
             if finger == .scrollsBack, let began = await host.progression(of: words) { top = began * scroll.contentSize.height + 0.3 * scroll.bounds.height }
+            // The layout leaves those words on the screen.
+            if finger == .scrollsOn, let began = await host.progression(of: words) { top = began * scroll.contentSize.height - 0.4 * scroll.bounds.height }
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
         }
         defer { host.lateLookStartsForTest = nil }
@@ -1081,6 +1083,11 @@ import WebKit
             let past = await Self.showsDown(words, host)
             try #require(past == false, "setup: the words he began at are off the screen")
             host.fingerDragsForTest(down: -0.4 * scroll.bounds.height)
+        }
+        if finger == .scrollsOn {
+            host.fingerDragsForTest(down: 0.2 * scroll.bounds.height)
+            let shown = await Self.showsDown(words, host)
+            try #require(shown == true, "setup: the words he began at are on the screen")
         }
         if finger == .rolls { host.fingerDragsForTest(down: 2) }
         if finger == .asTheLayoutNudges { layoutMoves(8) }
@@ -1523,7 +1530,7 @@ import WebKit
         #expect(saved, "and the place saved")
     }
 
-    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, namedAfterHeLifts }
+    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, namedAfterHeLifts, afterResting, rollingAfterResting }
 
     /// In Scroll his finger moves the page a line or a few, as the phone unfolds or after, and the layout takes it screens
     /// away. The page it brings isn't his (#1727, #1728).
@@ -1533,6 +1540,8 @@ import WebKit
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         model.reflowReportWindow = scrolls == .namedAfterHeLifts ? 60 : 0
+        // His finger has dragged nothing since he opened the book.
+        let rests = [.afterResting, .rollingAfterResting].contains(scrolls)
         let words = try await Self.halfWayDown(rig)
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
@@ -1553,13 +1562,16 @@ import WebKit
         if scrolls != .asItUnfolds {
             try await Task.sleep(for: .milliseconds(1300))
             host.fingerDownForTest(tellsTheModel: true)
-            host.fingerDragsForTest(down: -60)
+            if !rests { host.fingerDragsForTest(down: -60) }
         }
         try await Task.sleep(for: .milliseconds(300))
         try Self.layoutMoves(host, down: -2 * (try Self.scrollView(host).bounds.height))
         try await Task.sleep(for: .milliseconds(500))
         try await Self.reports(rig)
-        if scrolls != .asItUnfolds {
+        if scrolls == .rollingAfterResting {
+            // Far enough to be measured, and no farther than it takes to tell a drag.
+            host.fingerDragsForTest(down: -20)
+        } else if scrolls != .asItUnfolds {
             for step in [-8, -20, -20] {
                 if scrolls == .liftingBetween {
                     host.fingerLiftsForTest()
@@ -1586,11 +1598,11 @@ import WebKit
         #expect(saved, "and the place saved")
     }
 
-    enum ScrollAsTheyComeBack: String, CaseIterable { case asThePictureFades, touchedAsThePictureFades, asTheScreenIsRead }
+    enum ScrollAsTheyComeBack: String, CaseIterable { case asThePictureFades, touchedAsThePictureFades, asTheScreenIsRead, asTheyAreMeasured }
 
     /// In Scroll the layout takes the page away under a short scroll of his, and his words are put back once he lifts. A short
     /// scroll he makes from them at once, before the look that put them back has ended, is his.
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: zip(ScrollAsTheyComeBack.allCases, [true, false, true]))
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: zip(ScrollAsTheyComeBack.allCases, [true, false, true, false]))
     func aShortScrollMadeAsHisWordsComeBackIsHis(_ scrolls: ScrollAsTheyComeBack, twoPages: Bool) async throws {
         let rig = try await LastResortHostTests.rig("unfold-scroll-as-back-\(scrolls)-\(twoPages)", inScroll: true)
         defer { rig.model.close(); rig.window.isHidden = true }
@@ -1601,7 +1613,7 @@ import WebKit
         try #require(host.showsTwoPages == twoPages, "setup: the layout's pages")
         try await Task.sleep(for: .milliseconds(1300))
         host.losesReportsForTest = true
-        defer { host.losesReportsForTest = false; host.pictureFadesForTest = nil; host.beforeLateLookLooksForTest = nil; host.fingerLiftsForTest() }
+        defer { host.losesReportsForTest = false; host.pictureFadesForTest = nil; host.beforeLateLookLooksForTest = nil; host.hisWordsAreMeasuredForTest = nil; host.fingerLiftsForTest() }
         host.fingerDownForTest(tellsTheModel: true)
         host.fingerDragsForTest(down: -60)
         try await Task.sleep(for: .milliseconds(300))
@@ -1612,17 +1624,23 @@ import WebKit
         var scrolledTo: CGFloat?, asTheyCameBack = false, wereUp = false
         func scrollsOn() async {
             guard scrolledTo == nil, let scroll = try? Self.scrollView(host) else { return }
-            wereUp = await Self.showsDown(words, host) == true
+            // Only the scroll he makes meanwhile is in question here, and not how soon the scroll view follows.
+            wereUp = await Self.waitFor(scrolls == .asTheyAreMeasured ? 5 : 0) { await Self.showsDown(words, host) == true }
             asTheyCameBack = model.hisWordsAreBeingPlaced
             scrolledTo = scroll.contentOffset.y + 0.4 * scroll.bounds.height
             host.fingerDownForTest(tellsTheModel: true)
             if scrolls == .touchedAsThePictureFades { return }
             host.fingerDragsForTest(down: 0.4 * scroll.bounds.height)
+            if scrolls == .asTheyAreMeasured { return }
             try? await Task.sleep(for: .milliseconds(300))
             try? await Self.reports(rig)
             host.fingerLiftsForTest()
         }
-        if scrolls == .asTheScreenIsRead { host.beforeLateLookLooksForTest = scrollsOn } else { host.pictureFadesForTest = scrollsOn }
+        switch scrolls {
+        case .asTheScreenIsRead: host.beforeLateLookLooksForTest = scrollsOn
+        case .asTheyAreMeasured: host.hisWordsAreMeasuredForTest = scrollsOn
+        default: host.pictureFadesForTest = scrollsOn
+        }
         host.fingerLiftsForTest()
         let scrolled = await Self.waitFor(20) { scrolledTo != nil }
         try #require(scrolled && asTheyCameBack, "setup: he scrolls while his words are being put back")
@@ -1630,6 +1648,8 @@ import WebKit
         if scrolls == .touchedAsThePictureFades {
             try await Task.sleep(for: .milliseconds(500))
             host.fingerDragsForTest(down: 0.4 * (try Self.scrollView(host).bounds.height))
+        }
+        if [.touchedAsThePictureFades, .asTheyAreMeasured].contains(scrolls) {
             try await Task.sleep(for: .milliseconds(300))
             try await Self.reports(rig)
             host.fingerLiftsForTest()

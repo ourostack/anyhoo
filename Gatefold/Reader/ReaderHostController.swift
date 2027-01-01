@@ -4265,7 +4265,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             beat: beat,
             arrived: { $0.contains(anchor) },
             current: { stillWanted() && !Task.isCancelled })
-        if landing.range?.contains(anchor) == true { await hisWordsAreBack(since: mark) }
+        if landing.range?.contains(anchor) == true { await hisWordsAreBack(anchor, since: mark) }
         if let picture, settlePicture === picture {
             if stillWanted() { await releaseSettlePicture(current: stillWanted) } else { dropSettlePicture() }
         }
@@ -4330,6 +4330,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if runsAcross { page.across -= way } else { page.down -= way }
             return page
         }
+        func at(down: Double) -> PageAlong {
+            var page = self
+            page.down = down
+            return page
+        }
         /// The least his hand moves the page to bring another place: in Scroll, less than a line of text, and more than a
         /// finger rolls as it rests or lifts.
         var leastMove: Double { turnsPages ? screen / 2 : 16 }
@@ -4390,6 +4395,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     /// Where the page would be had his hand alone moved it since the page he had was last named; nil when that isn't known.
     private var toldAt: PageAlong?
+    /// Where the page's script has put his words, until the scroll view has followed it there (`hisWordsAreBack`).
+    private var hisWordsStandAt: PageAlong?
+    private var pagesNamed = 0
     /// A page of his was named while its chapter was still loading: the way there, measured once it is up, is told already.
     private var toldAsItLoads = false
     /// Since a page of his was last named, a layout has brought one under his hand: till he takes that a page or half a
@@ -4462,6 +4470,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func aPageOfHisIsNamed(on page: PageAlong?) {
         for drag in hisDrags { drag.told = drag.way }
         toldAt = page
+        pagesNamed += 1
+        hisWordsStandAt = nil
         toldAsItLoads = page == nil
         layoutBroughtThePage = false
     }
@@ -4469,13 +4479,31 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// In Scroll his words are on the screen again, and no drag has begun since `mark`: a scroll from here is measured from here,
     /// and not added to the one the layout took elsewhere. (A swipe of a whole page is his wherever it began.)
     /// The scroll view hears of the page's own move later: counted from where it still was, a short scroll he makes at once
-    /// would be taken for the rest of the layout's.
-    fileprivate func hisWordsAreBack(since mark: Int) async {
-        func stillCounts() -> Bool { layoutBroughtThePage && !pagesRunAcross && dragMark <= mark }
-        guard stillCounts() else { return }
-        if let web = Self.webViewOnScreen(in: navigator.view) { _ = await scrollsAgree(web, after: .page) }
-        guard stillCounts() else { return }
-        hisPlaceStandsHere()
+    /// would be taken for the rest of the layout's. So the page is asked where it is, and nothing waits for the scroll view.
+    fileprivate func hisWordsAreBack(_ anchor: ReadingAnchor, since mark: Int) async {
+        guard layoutBroughtThePage, !pagesRunAcross, dragMark <= mark else { return }
+        // Vertical text scrolls sideways.
+        guard !navigator.settings.verticalText, let web = Self.webViewOnScreen(in: navigator.view) else { return hisPlaceStandsHere() }
+        let begun = dragMark
+        let down = await ask(web, "window.scrollY", within: .seconds(1)).flatMap { Double($0) }
+        await hisWordsAreMeasuredForTest?()
+        // A late layout can move the page between the two. Off them by a scroll begun meanwhile, they were there as it began.
+        let stands = await liveVisibleRange()?.contains(anchor) == true
+        guard let down, stands || dragMark > begun, layoutBroughtThePage,
+              let page = pageAlong(), page.web == ObjectIdentifier(web) else { return }
+        for drag in hisDrags { measure(drag) }
+        let there = page.at(down: down)
+        aPageOfHisIsNamed(on: there)
+        for drag in hisDrags where drag.number > begun { drag.told = HisDrag.Way() }
+        hisWordsStandAt = there
+        let number = pagesNamed
+        Task { [weak self] in
+            let reached = await self?.scrollViewReaches(web, pageScroll: down) == true
+            guard let self, self.pagesNamed == number else { return }
+            self.hisWordsStandAt = nil
+            // Named from where the scroll view still was meanwhile, his words' page was taken for the layout's.
+            if reached, self.dragMark == begun { self.hisPlaceStandsHere() }
+        }
     }
 
     func hisPlaceStandsHere() {
@@ -4494,9 +4522,9 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold else { return false }
         return isTheLayouts(page, way: way, went: toldAt.flatMap { page.went(from: $0) } ?? way)
     }
-    var hisHandTookThePageOn: Bool {
-        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold else { return false }
-        return abs(way) >= page.leastMove
+    var wayHisHandTookThePage: Double {
+        guard !hisDrags.isEmpty, let page = pageAlong(), let way = wayNotTold, abs(way) >= page.leastMove else { return 0 }
+        return way
     }
     private func isTheLayouts(_ page: PageAlong, way: Double, went: Double) -> Bool {
         let layouts = abs(went - way)
@@ -4510,7 +4538,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !hisDrags.isEmpty, let way = wayNotTold else { return }
         // What the layouts moved meanwhile is still theirs.
         toldAt = toldAt?.before(-way)
-        for drag in hisDrags { drag.told = drag.way }
+        for drag in hisDrags {
+            drag.told = drag.way
+            drag.place = drag.way
+        }
     }
 
     /// How far his hand has taken the page since one of his was last named; nil when it took him to another chapter's.
@@ -4522,7 +4553,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// The way the page went is his hand's and the layouts' together: what his hand doesn't account for is theirs.
     func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer {
-        guard !hisDrags.isEmpty else { return .unknown }
+        guard !hisDrags.isEmpty else {
+            // He has dragged nothing yet: a drag begun on this page goes on from the layout's move.
+            if let page = pageAlong(), let went = toldAt.flatMap({ page.went(from: $0) }), abs(went) >= page.leastMove {
+                toldAt = page
+                layoutBroughtThePage = true
+            }
+            return .unknown
+        }
         guard let page = pageAlong() else {
             if hisDragIsUnreported { aPageOfHisIsNamed(on: nil) }
             return .unknown
@@ -4618,7 +4656,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let goesOn = layoutBroughtThePage && weakModel?.hisWordsAreBeingPlaced == true
         if !movesNothing, !goesOn, (weakModel?.dragsNotReported ?? 0) <= 1 {
             for earlier in hisDrags { measure(earlier) }
-            aPageOfHisIsNamed(on: drag.seen)
+            aPageOfHisIsNamed(on: hisWordsStandAt ?? drag.seen)
         }
         hisDrags = hisDrags.suffix(19) + [drag]
         guard drag.seen != nil else {
@@ -4737,7 +4775,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     hand = hand || self.hisHandCame(since: mark)
                     return stillWanted() && !hand && !Task.isCancelled
                 })
-            if landing.range?.contains(anchor) == true { await hisWordsAreBack(since: mark) }
+            if landing.range?.contains(anchor) == true { await hisWordsAreBack(anchor, since: mark) }
             if let picture, settlePicture === picture {
                 if stillWanted() { await releaseSettlePicture(current: stillWanted) } else { dropSettlePicture() }
             }
@@ -4747,7 +4785,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if hand || hisHandCame(since: mark), visible?.text == nil || visible?.contains(anchor) != true { return (visible ?? shown, true) }
         }
         guard stillWanted(), let shown = visible, shown.contains(anchor) else { return (visible, false) }
-        await hisWordsAreBack(since: mark)
+        await hisWordsAreBack(anchor, since: mark)
         guard stillWanted() else { return (visible, false) }
         // A fixed-layout page is a file of its own, drawn whole: read on the screen, its words are on it.
         guard !isFixedLayout else { return (visible, false) }
@@ -5521,7 +5559,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         func release(landed: Bool, current: () -> Bool) async {
             // Overtaken by his move, a reflow or the close: nothing may stand over his page.
             guard landed else { host.dropSettlePicture(); return }
-            await host.hisWordsAreBack(since: mark)
+            await host.hisWordsAreBack(anchor, since: mark)
             await host.releaseSettlePicture(current: current)
         }
     }
@@ -9201,6 +9239,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     var lateLookStartsForTest: (@MainActor () async -> Void)?
     /// Tests: asked once the late look has read the page, just before it first looks at the screen.
     var beforeLateLookLooksForTest: (@MainActor () async -> Void)?
+    /// Tests: asked once the page has said where his words, put back, are in it.
+    var hisWordsAreMeasuredForTest: (@MainActor () async -> Void)?
     /// Tests: asked as the picture held over the page, while his words were put back, is about to fade.
     var pictureFadesForTest: (@MainActor () async -> Void)?
     /// Tests: the scroll view never has its page's length, so the screen can't be read (`screenNow`).
