@@ -90,6 +90,10 @@ packages:
     # Exact, so TestFlight gets the version Ouro Feel ran with.
     url: https://github.com/ourostack/ouro-ui-apple
     exactVersion: 1.28.0
+  # How every app of ours sends to PostHog (`PostHogKit`), and what iOS measured of its opens (`DiagnosticsKit`).
+  AppServices:
+    url: https://github.com/ourostack/app-services
+    exactVersion: 0.6.0
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:
@@ -119,6 +123,10 @@ targets:
       - package: GatefoldCore
       - package: OuroUIApple
         product: OuroHX
+      - package: AppServices
+        product: PostHogKit
+      - package: AppServices
+        product: DiagnosticsKit
       # Linked at build time, so dyld loads QuickLook during launch, before the first frame, not inside the first
       # chapter's response policy, where loading it held main 1.7 to 4.1 s on CI (gatefold#1070, QuickLookLink).
       - sdk: QuickLook.framework
