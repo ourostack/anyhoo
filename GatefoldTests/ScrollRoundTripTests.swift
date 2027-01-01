@@ -19,6 +19,8 @@ import WebKit
         case settled
         /// He asks for a place earlier in the chapter just before the page widens.
         case withAJumpOut
+        /// He scrolls while the page is laid out at its first size again.
+        case withHisScroll
     }
 
     @Test(arguments: Trip.allCases) func aWiderLayoutAndBackKeepsThePageToThePoint(trip: Trip) async throws {
@@ -89,12 +91,20 @@ import WebKit
         if trip == .atOnce {
             try await until("the page took the wide size") { web.scrollView.bounds.width == Self.wide.width }
         } else {
-            try await until("the wide page was placed") { model.keeper.reflowing == nil && host.restoresPlacedForTest > placed }
+            try await until("the wide page was placed") { model.keeper.reflowing == nil && (host.restoresPlacedForTest > placed || trip == .withAJumpOut) }
         }
         let wide = web.scrollView.contentOffset.y, stillMoving = model.keeper.reflowing != nil
         let again = host.restoresPlacedForTest
         resize(Self.reading)
-        try await until("the page was placed at its first size") { model.keeper.reflowing == nil && host.restoresPlacedForTest > again }
+        if trip == .withHisScroll {
+            try #require(model.keeper.reflowing != nil, "the page was still being laid out as he scrolled")
+            model.noteDrag()
+            web.scrollView.setContentOffset(CGPoint(x: 0, y: before - 60), animated: false)
+        }
+        // A restore that gives way to his jump or his scroll places nothing.
+        try await until("the page was placed at its first size") {
+            model.keeper.reflowing == nil && (host.restoresPlacedForTest > again || trip == .withAJumpOut || trip == .withHisScroll)
+        }
         // A later look at the page must leave it there too.
         try await Task.sleep(for: .seconds(2))
         let after = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view)).scrollView.contentOffset.y
@@ -104,6 +114,8 @@ import WebKit
         print("ROUND TRIP \(trip): \(before) pt, \(wide) wide, \(after) back, unsettled \(stillMoving), jump unsettled \(jumpWasUnsettled)")
         if trip == .withAJumpOut {
             #expect(after < before - 1000, "his jump was undone: \(before) pt before it, \(after) pt after")
+        } else if trip == .withHisScroll {
+            #expect(abs(after - before) >= 1, "his scroll was undone: the page went back to \(before) pt")
         } else {
             #expect(abs(after - before) < 1, "the page came back \(after - before) pt from where he was reading")
             #expect(shown.contains(words), "his words read as off the page they were taken from")

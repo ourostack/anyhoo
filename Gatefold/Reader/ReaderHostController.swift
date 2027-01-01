@@ -2958,6 +2958,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var length: Double
         var top: Double
         var steps: Int
+        /// His scrolls, which count as no step, and Readium reports only 0.3 s after they end.
+        var drags: Int
         /// Where the page stood once the last reflow's restore had placed it.
         var restedAt: Double?
     }
@@ -2969,13 +2971,14 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func noteScrollBeforeReflow() {
         guard let model = weakModel, model.keeper.reflowing == nil else { return }
         // A jump counts as his step when he asks for it, so the page he left, noted after that, would be put back over it.
-        guard !pagesRunAcross, !model.hisJumpIsUnsettled, lastSize != .zero, let now = screenAsItIs(), let down = now.down else {
+        guard !pagesRunAcross, !model.hisJumpIsUnsettled, !isMovingUnderHisHand, lastSize != .zero,
+              let now = screenAsItIs(), let down = now.down else {
             scrollBefore = nil
             return
         }
         if let before = scrollBefore, before.path == now.path, before.size != lastSize, before.steps == model.hisSteps,
-           let rested = before.restedAt, abs(rested - down.top) < 1 { return }
-        scrollBefore = ScrollBefore(path: now.path, size: lastSize, length: down.length, top: down.top, steps: model.hisSteps)
+           before.drags == model.drags, let rested = before.restedAt, abs(rested - down.top) < 1 { return }
+        scrollBefore = ScrollBefore(path: now.path, size: lastSize, length: down.length, top: down.top, steps: model.hisSteps, drags: model.drags)
     }
 
     /// Puts the page back where it stood before the reflows, when it's laid out just as it was then; true if it moved.
@@ -2983,7 +2986,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard !pagesRunAcross, let before = scrollBefore else { return false }
         let now = await screenWhenSized(within: .seconds(1))
         guard current(), !Task.isCancelled, let now, let down = now.down, let model = weakModel,
-              now.path == before.path, model.hisSteps == before.steps else { return false }
+              now.path == before.path, model.hisSteps == before.steps, model.drags == before.drags, !isMovingUnderHisHand else { return false }
         guard before.size == lastSize, abs(down.length - before.length) < 1, abs(down.top - before.top) >= 0.5,
               let web = Self.webViewOnScreen(in: navigator.view) else {
             scrollBefore?.restedAt = down.top
