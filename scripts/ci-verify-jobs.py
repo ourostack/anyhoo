@@ -32,7 +32,8 @@ It writes to $GITHUB_OUTPUT:
 
 A name it reads:
   - `<...> shard (<shard>) / Tests` or `Retry (<shard>) / Tests`: that shard, if it is one of TIMEOUTS' shards.
-  - `Release build for devices`; `Unit tests (iPhone Duo)` or its `, once more`: that job.
+  - `Release build for devices`; `Unit tests (iPhone Duo)`, its `, part 2` or `, part 3`, or any one's `, once more`: that job,
+    and for the unit tests all three parts.
   - The jobs every run runs anyway (What this change touches, Build for testing, CI scripts, offline, GatefoldCore tests)
     and the jobs that only judge others (the gates, the retry plans and verdicts, the proof): nothing more to run.
   - In a person's dispatch, Real unfold's jobs (`Unfold at <place> / Place`, `Retry (<place>) / Place`, the places'
@@ -61,6 +62,8 @@ JOBS = {
     "Release build for devices": "release",
     "Unit tests (iPhone Duo)": "unit",
     "Unit tests (iPhone Duo), once more": "unit",
+    # Its parts run together (scripts/ci-unit-parts.py): naming one starts all three.
+    **{f"Unit tests (iPhone Duo), part {n}{again}": "unit" for n in (2, 3) for again in ("", ", once more")},
 }
 # Real unfold's jobs, which a person's list may name: a place (`Unfold at <place> / Place`, or its retry), the places'
 # retry plan and judge, and the required check. A place's name starts that place; one of the others starts all five; a
@@ -459,6 +462,7 @@ def _selftest():
     check("Duo shard (duo-scroll) / Tests", ["duo-scroll"], None, "one Duo shard")
     check("Release build for devices\nBuild and unit-test the app", ["release"], list(sorted(shards)), "the Release build")
     check("Unit tests (iPhone Duo), once more", ["unit"], None, "the unit tests' retry")
+    check("Unit tests (iPhone Duo), part 3, once more", ["unit"], None, "a part of the unit tests, and its retry")
     check("Build for testing", [], list(sorted(shards)), "a job every run runs: no shard")
     check("", None, [], "no input: the full suite")
     check("iPad (place)\nFull suite passed on tree abc", None, [], "only judges: the full suite")

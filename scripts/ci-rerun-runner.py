@@ -79,6 +79,7 @@ def decide(failed):
 
 RETRIED = re.compile(r"^Retry (\([^()]+\) / \w+)$")
 UNIT, UNIT_RETRY = "Unit tests (iPhone Duo)", "Unit tests (iPhone Duo), once more"
+UNIT_PART = re.compile(re.escape(UNIT) + r"(, part \d)?")  # its retry has the same name and ", once more"
 
 
 def unsettled(jobs):
@@ -91,7 +92,7 @@ def unsettled(jobs):
         return failed
     passed = {j["name"] for j in jobs if j["conclusion"] == "success"}
     shards = tuple(" " + m.group(1) for m in map(RETRIED.match, passed) if m)
-    return [j for j in failed if not (j["name"] == UNIT and UNIT_RETRY in passed or shards and j["name"].endswith(shards))]
+    return [j for j in failed if not (UNIT_PART.fullmatch(j["name"]) and j["name"] + ", once more" in passed or shards and j["name"].endswith(shards))]
 
 
 def superseded(run, newest_id):
@@ -256,6 +257,8 @@ def selftest():
         ("unit tests that passed their retry", unit, []),
         ("a shard whose retry failed", [retried[0], j("Retry (ipad-reviewer-smoke) / Tests", "failure")],
          [smoke, "Retry (ipad-reviewer-smoke) / Tests"]),
+        ("a part of the unit tests that passed its retry", [j(UNIT + ", part 2", "failure"), j(UNIT + ", part 2, once more", "success")], []),
+        ("a part that failed beside another's passed retry", [*unit, j(UNIT + ", part 3", "failure")], [UNIT + ", part 3"]),
         ("unit tests never retried", [unit[0], j(UNIT_RETRY, "skipped")], [UNIT]),
         ("another shard's retry", [j(jumps, "failure"), *retried[1:]], [jumps]),
         ("a check still red", [*unit, j("iPad (reviewer)", "failure")], [UNIT, "iPad (reviewer)"]),
