@@ -2960,40 +2960,60 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         var steps: Int
         /// His scrolls, which count as no step, and Readium reports only 0.3 s after they end.
         var drags: Int
-        /// Where the page stood once the last reflow's restore had placed it.
-        var restedAt: Double?
+        /// Where the page stood once the last reflow's restore had placed it, and how long it was then.
+        var rested: (top: Double, length: Double)?
     }
     private var scrollBefore: ScrollBefore?
 
     /// As the app leaves the screen, iOS can lay the page out at another size and back. His words went to the top of the
     /// other size's page, and back at the first size that offset was a line off, his words still on screen, so the
     /// restore let it stand (App run 53043232212). One noted before is kept while nothing of his moved the page since.
+    /// An app in the background has its page's layout reach the scroll view late, so the wide page was called placed on
+    /// the offset of the page before it: a page whose length changed after that was moved by its layout, not by him
+    /// (App run 53095320730).
     private func noteScrollBeforeReflow() {
         guard let model = weakModel, model.keeper.reflowing == nil else { return }
         // A jump counts as his step when he asks for it, so the page he left, noted after that, would be put back over it.
         guard !pagesRunAcross, !model.hisJumpIsUnsettled, !isMovingUnderHisHand, lastSize != .zero,
               let now = screenAsItIs(), let down = now.down else {
+            if scrollBefore != nil { readerLog.notice("reflow: where the page stood before is let go: a move of his, or no page to read") }
             scrollBefore = nil
             return
         }
         if let before = scrollBefore, before.path == now.path, before.size != lastSize, before.steps == model.hisSteps,
-           before.drags == model.drags, let rested = before.restedAt, abs(rested - down.top) < 1 { return }
+           before.drags == model.drags, let rested = before.rested {
+            if abs(rested.top - down.top) < 1 || abs(rested.length - down.length) >= 1 { return }
+            readerLog.notice("reflow: where the page stood before is let go: it rested at \(rested.top, privacy: .public) of \(rested.length, privacy: .public) pt, and stands at \(down.top, privacy: .public) of \(down.length, privacy: .public) pt")
+        }
         scrollBefore = ScrollBefore(path: now.path, size: lastSize, length: down.length, top: down.top, steps: model.hisSteps, drags: model.drags)
     }
 
     /// Puts the page back where it stood before the reflows, when it's laid out just as it was then; true if it moved.
+    /// Less than a screen only: his words are on screen both there and where the restore put them, so a page further off
+    /// was moved by something else.
     private func putBackScroll(current: () -> Bool) async -> Bool {
         guard !pagesRunAcross, let before = scrollBefore else { return false }
-        let now = await screenWhenSized(within: .seconds(1))
-        guard current(), !Task.isCancelled, let now, let down = now.down, let model = weakModel,
+        // The restore's own moves, and the page's length, reach the scroll view after the page's script has them.
+        if before.size == lastSize, let web = Self.webViewOnScreen(in: navigator.view) {
+            await scrollViewTakesThePagesLength(web, across: false, within: .seconds(1))
+            guard current(), !Task.isCancelled else { return false }
+            _ = await scrollsAgree(web, after: .page)
+        } else {
+            _ = await screenWhenSized(within: .seconds(1))
+        }
+        guard current(), !Task.isCancelled, let now = screenAsItIs(), let down = now.down, let model = weakModel,
               now.path == before.path, model.hisSteps == before.steps, model.drags == before.drags, !isMovingUnderHisHand else { return false }
-        guard before.size == lastSize, abs(down.length - before.length) < 1, abs(down.top - before.top) >= 0.5,
+        let off = abs(down.top - before.top)
+        guard before.size == lastSize, abs(down.length - before.length) < 1, off >= 0.5, off < down.viewport,
               let web = Self.webViewOnScreen(in: navigator.view) else {
-            scrollBefore?.restedAt = down.top
+            scrollBefore?.rested = (down.top, down.length)
+            if before.size == lastSize, off >= 0.5 {
+                readerLog.notice("restore: back at the size it had, the page is left at \(down.top, privacy: .public) of \(down.length, privacy: .public) pt; it stood at \(before.top, privacy: .public) of \(before.length, privacy: .public) pt")
+            }
             return false
         }
         web.scrollView.setContentOffset(CGPoint(x: web.scrollView.contentOffset.x, y: before.top), animated: false)
-        scrollBefore?.restedAt = before.top
+        scrollBefore?.rested = (before.top, down.length)
         readerLog.notice("restore: back at the size it had, the page is put back where it stood, \(down.top, privacy: .public) to \(before.top, privacy: .public) pt")
         _ = await scrollsAgree(web, after: .scrollView)
         return true

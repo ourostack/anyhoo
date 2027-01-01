@@ -17,6 +17,8 @@ import WebKit
         case atOnce
         /// The wide page is placed before the page goes back.
         case settled
+        /// The wide page's layout reaches its scroll view only after the page was placed, as it does in the background.
+        case settledLate
         /// He asks for a place earlier in the chapter just before the page widens.
         case withAJumpOut
         /// He scrolls while the page is laid out at its first size again.
@@ -93,9 +95,16 @@ import WebKit
         } else {
             try await until("the wide page was placed") { model.keeper.reflowing == nil && (host.restoresPlacedForTest > placed || trip == .withAJumpOut) }
         }
+        if trip == .settledLate {
+            let length = web.scrollView.contentSize.height
+            _ = try await web.evaluateJavaScript("document.body.style.paddingBottom = '600px'; true")
+            try await until("the page's new length reached its scroll view") { abs(web.scrollView.contentSize.height - length) > 100 }
+            web.scrollView.setContentOffset(CGPoint(x: 0, y: web.scrollView.contentOffset.y + 45), animated: false)
+        }
         let wide = web.scrollView.contentOffset.y, stillMoving = model.keeper.reflowing != nil
         let again = host.restoresPlacedForTest
         resize(Self.reading)
+        if trip == .settledLate { _ = try await web.evaluateJavaScript("document.body.style.paddingBottom = ''; true") }
         if trip == .withHisScroll {
             try #require(model.keeper.reflowing != nil, "the page was still being laid out as he scrolled")
             model.noteDrag()
