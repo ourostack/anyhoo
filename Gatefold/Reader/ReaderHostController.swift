@@ -2867,6 +2867,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         lookSoon()
         readerLog.notice("host size \(size.width, privacy: .public)x\(size.height, privacy: .public)")
         let first = lastSize == .zero
+        noteScrollBeforeReflow()
         lastSize = size
         if first { pageLaidFor = size }
         if !first { beginReflow(model.consumeReflowReason() ?? .resize) }
@@ -2890,7 +2891,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         // A page laid out in the old type would be the wrong page, and its counts the wrong counts.
         dropStandbyPage()
         stopCounting()
-        if reflow { beginReflow(model.consumeReflowReason() ?? .typography) }
+        if reflow {
+            noteScrollBeforeReflow()
+            beginReflow(model.consumeReflowReason() ?? .typography)
+        }
         if LaunchOptions.lateColumns, reflow, newColumns {
             lateColumns = preferences
         } else {
@@ -2946,6 +2950,47 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// second reflow, named a rotation, before the first had settled, and its restore left his words 23 to 152 words
     /// down the page (FineTunePlaceUITests, App run 45062330388).
     private var newLookUnsettled = false
+
+    /// In Scroll, where the page stood before a reflow, to be put back to the point once it has that size again.
+    private struct ScrollBefore {
+        var path: String
+        var size: CGSize
+        var length: Double
+        var top: Double
+        var steps: Int
+        /// Where the page stood once the last reflow's restore had placed it.
+        var restedAt: Double?
+    }
+    private var scrollBefore: ScrollBefore?
+
+    /// As the app leaves the screen, iOS can lay the page out at another size and back. His words went to the top of the
+    /// other size's page, and back at the first size that offset was a line off, his words still on screen, so the
+    /// restore let it stand (App run 53043232212). One noted before is kept while nothing of his moved the page since.
+    private func noteScrollBeforeReflow() {
+        guard let model = weakModel, model.keeper.reflowing == nil else { return }
+        guard !pagesRunAcross, lastSize != .zero, let now = screenAsItIs(), let down = now.down else { scrollBefore = nil; return }
+        if let before = scrollBefore, before.path == now.path, before.size != lastSize, before.steps == model.hisSteps,
+           let rested = before.restedAt, abs(rested - down.top) < 1 { return }
+        scrollBefore = ScrollBefore(path: now.path, size: lastSize, length: down.length, top: down.top, steps: model.hisSteps)
+    }
+
+    /// Puts the page back where it stood before the reflows, when it's laid out just as it was then; true if it moved.
+    private func putBackScroll(current: () -> Bool) async -> Bool {
+        guard !pagesRunAcross, let before = scrollBefore else { return false }
+        let now = await screenWhenSized(within: .seconds(1))
+        guard current(), !Task.isCancelled, let now, let down = now.down, let model = weakModel,
+              now.path == before.path, model.hisSteps == before.steps else { return false }
+        guard before.size == lastSize, abs(down.length - before.length) < 1, abs(down.top - before.top) >= 0.5,
+              let web = Self.webViewOnScreen(in: navigator.view) else {
+            scrollBefore?.restedAt = down.top
+            return false
+        }
+        web.scrollView.setContentOffset(CGPoint(x: web.scrollView.contentOffset.x, y: before.top), animated: false)
+        scrollBefore?.restedAt = before.top
+        readerLog.notice("restore: back at the size it had, the page is put back where it stood, \(down.top, privacy: .public) to \(before.top, privacy: .public) pt")
+        _ = await scrollsAgree(web, after: .scrollView)
+        return true
+    }
 
     private func beginReflow(_ reason: ReflowReason) {
         readerLog.notice("reflow begins: \(LogText.reason(reason), privacy: .public)")
@@ -3927,6 +3972,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if placingGeneration == generation { placingGeneration = -1 }
             if let moved { after = moved }
         }
+        if await putBackScroll(current: current), current(), let now = await visibleRange() { after = now }
         // UI tests: whether the screen (the scroll view, not the page's script) shows his words as the restore calls
         // the page placed, for Real unfold's verdict. Numbers only.
         if LaunchOptions.isUITest, columns == 2, current(),
