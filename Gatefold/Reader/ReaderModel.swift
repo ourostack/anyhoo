@@ -6007,6 +6007,8 @@ final class ReaderModel {
     /// earlier page clears `dragsSinceLocation` under his finger.
     @ObservationIgnored private var dragsCounted = 0
     @ObservationIgnored private var dragsBeforeTheHold = 0
+    /// Readium named the page under his finger before he dragged it.
+    var restsOnANamedPage: Bool { namedUnderAFingerAtRest && namedMidDrag != nil && handWatchMove == moves }
     private var isHeldPageDragged: Bool { dragsCounted > dragsBeforeTheHold }
     /// His words before those of a scroll still under his finger were taken, as the iPad turned (`takeScrollUnderTurn`).
     @ObservationIgnored private var wordsBeforeTheTurn: (words: ReadingAnchor?, place: Locator?, reflow: Int)?

@@ -1530,7 +1530,7 @@ import WebKit
         #expect(saved, "and the place saved")
     }
 
-    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, namedAfterHeLifts, afterResting, rollingAfterResting }
+    enum ShortScroll: String, CaseIterable { case asItUnfolds, liftingBetween, namedAfterHeLifts, afterResting, beforeItIsNamed, rollingAfterResting }
 
     /// In Scroll his finger moves the page a line or a few, as the phone unfolds or after, and the layout takes it screens
     /// away. The page it brings isn't his (#1727, #1728).
@@ -1541,7 +1541,7 @@ import WebKit
         let model = rig.model, host = rig.host
         model.reflowReportWindow = scrolls == .namedAfterHeLifts ? 60 : 0
         // His finger has dragged nothing since he opened the book.
-        let rests = [.afterResting, .rollingAfterResting].contains(scrolls)
+        let rests = [.afterResting, .beforeItIsNamed, .rollingAfterResting].contains(scrolls)
         let words = try await Self.halfWayDown(rig)
         host.losesReportsForTest = true
         defer { host.losesReportsForTest = false; host.fingerLiftsForTest() }
@@ -1567,8 +1567,11 @@ import WebKit
         try await Task.sleep(for: .milliseconds(300))
         try Self.layoutMoves(host, down: -2 * (try Self.scrollView(host).bounds.height))
         try await Task.sleep(for: .milliseconds(500))
-        try await Self.reports(rig)
+        if scrolls != .beforeItIsNamed { try await Self.reports(rig) }
         if scrolls == .rollingAfterResting {
+            // A look for his words waits for him to let go.
+            await model.lookAgainInNewColumns()
+            try #require(model.hisWordsAreBeingPlaced, "setup: the look waits for his hand")
             // Far enough to be measured, and no farther than it takes to tell a drag.
             host.fingerDragsForTest(down: -20)
         } else if scrolls != .asItUnfolds {

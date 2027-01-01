@@ -4365,6 +4365,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     /// The page as his finger last came down on it at rest.
     private var pageAsHeTouched: PageAlong?
+    /// The same, and nil when it was still moving as his finger last came down.
+    private var pageHeRestsOn: PageAlong?
     /// His last drags in slide and Scroll, numbered, each with the page as it found it. Each look asks for those since it
     /// began, so no look answers for another's.
     private var hisDrags: [HisDrag] = []
@@ -4638,8 +4640,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    /// A layout has taken the page away under his resting finger, and Readium has still to name the one it brought.
+    private var aLayoutMovedThePageHeRestsOn: Bool {
+        guard let page = pageAlong(), let way = wayNotTold,
+              let sinceHeTouched = pageHeRestsOn.flatMap({ page.went(from: $0) }), let went = toldAt.flatMap({ page.went(from: $0) }) else { return false }
+        return abs(sinceHeTouched) >= page.screen / 2 && abs(went - way) >= page.screen / 2
+    }
+
     private func noteThePageHeTouched() {
-        if !isMovingUnderHisHand { pageAsHeTouched = pageAlong() }
+        pageHeRestsOn = isMovingUnderHisHand ? nil : pageAlong()
+        if !isMovingUnderHisHand { pageAsHeTouched = pageHeRestsOn }
     }
 
     /// The finger has travelled 10 pt. The page is where he touched it, unless something else moved it as his finger rested.
@@ -4653,10 +4663,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         let movesNothing = showsLoadingSign
         // Counted already, and the only one Readium has named no page since: the page he found is the one he had.
         // On a page the layout brought, his words not back yet, this drag goes on from the one before it.
-        let goesOn = layoutBroughtThePage && weakModel?.hisWordsAreBeingPlaced == true
+        // So does one begun by a finger already resting there as the layout brought it.
+        let goesOn = layoutBroughtThePage && (weakModel?.hisWordsAreBeingPlaced == true || weakModel?.restsOnANamedPage == true)
         if !movesNothing, !goesOn, (weakModel?.dragsNotReported ?? 0) <= 1 {
+            let isTheLayouts = aLayoutMovedThePageHeRestsOn
             for earlier in hisDrags { measure(earlier) }
             aPageOfHisIsNamed(on: hisWordsStandAt ?? drag.seen)
+            layoutBroughtThePage = isTheLayouts
         }
         hisDrags = hisDrags.suffix(19) + [drag]
         guard drag.seen != nil else {
