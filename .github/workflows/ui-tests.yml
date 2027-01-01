@@ -1,7 +1,7 @@
 name: UI test shard
 
-# One shard of App's UI tests, called by app.yml. The job starts with the run (or, on a pull request, when its lane
-# frees), not after `build`: it boots its new simulator (alongside `Build for testing`, when it starts with the
+# One shard of App's UI tests, called by app.yml. The job starts with the run (or, on a pull request, when the build
+# has its Mac and its lane frees), not after `build`: it boots its new simulator (alongside `Build for testing`, when it starts with the
 # run), waits for that build's artifact (named by commit and Xcode version), and runs this shard's tests with
 # test-without-building (gatefold#39). The shards of one required check report through
 # that check's gate job in app.yml. scripts/ci-shards.py checks the lists in app.yml: every listed test exists, and
@@ -318,10 +318,17 @@ jobs:
         # 47462841499), and a test that starts in that is starved. This waits for two load.log samples in a row with
         # fewer runnable threads than twice the CPUs (scripts/ci-settle.sh; 92 s in that run), at most 10 min and never
         # past setup's 30 min. At the cap it writes a warning annotation and the tests start anyway.
+        # A pull request's short list waits at most 30 s: a full settle (83 to 114 s in 5 of 6 jobs) was the difference
+        # between 10 min and less, and the iPad that settled after 30 s was the fastest of run 53167070219, though
+        # starting xcodebuild took its load back up to 171 runnable threads and it held 42 to 127 through the tests (#1782).
         continue-on-error: true
+        env:
+          FULL: ${{ inputs.full }}
         run: |
           left=$((JOB_START + 30 * 60 - 120 - $(date +%s)))
-          sh scripts/ci-settle.sh "$RUNNER_TEMP/load.log" "$((left < 600 ? (left > 0 ? left : 0) : 600))" | tee "$RUNNER_TEMP/settle.log"
+          most=600
+          if [ "$FULL" = false ]; then most=30; export CI_SETTLE_SHORT=1; fi
+          sh scripts/ci-settle.sh "$RUNNER_TEMP/load.log" "$((left < most ? (left > 0 ? left : 0) : most))" | tee "$RUNNER_TEMP/settle.log"
       - name: Keep the app's place log as it runs (file and progression only, never the book's words)
         run: |
           sh scripts/ci-crashes.sh mark

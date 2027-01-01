@@ -14,6 +14,7 @@
 # CI_SETTLE_ON=simulator counts only the simulator's own runnable threads (the sample's `(simulator M)`): a warm seed
 # (warm-sim.yml) waits for its device to quiet, under a bar of 2 (CI_SETTLE_CPUS=1), and the runner's own agent can hold
 # 3 runnable threads alone (probe run 48001934090). A shard counts every runnable thread, as before.
+# CI_SETTLE_SHORT=1 is for a cap meant to be met (a pull request's short list, #1782): it is logged, with no warning.
 # CI_SETTLE_CPUS and CI_SETTLE_POLL stand in for the CPU count and the 5 s in its test, and CI_SETTLE_SEEN for how many
 # samples were in the log before it began, so its test can write every sample before it starts and sleep for none.
 # Its time is perl's monotonic clock, in ms: counted in whole seconds (`date +%s`), a 1 s cap could end 0.1 s in, and any
@@ -67,7 +68,7 @@ SAMPLES
   fi
   if [ "$elapsed" -ge $((cap * 1000)) ]; then
     echo "not settled by the cap, ${cap} s: last sample ${last} (at, runnable threads, 1-minute load); bar ${bar} runnable"
-    echo "::warning title=Setup load never settled::The first test started at the settle cap (${cap} s) with the runner still past ${bar} runnable threads; last sample ${last} (at, runnable, 1-minute load). Its tests ran on a starved runner."
+    [ -n "${CI_SETTLE_SHORT:-}" ] || echo "::warning title=Setup load never settled::The first test started at the settle cap (${cap} s) with the runner still past ${bar} runnable threads; last sample ${last} (at, runnable, 1-minute load). Its tests ran on a starved runner."
     exit 0
   fi
   sleep "$poll"

@@ -895,6 +895,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    continue-on-error: true # and scripts/ci-rerun-runner.py never reruns a run for it
     permissions:
       actions: read
     steps:
@@ -903,8 +904,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
-          for _ in $(seq 90); do
-            build=$(gh api --paginate "$jobs" --jq '.jobs[] | select(.name == "Build for testing") | .status' 2>/dev/null) || build=unknown
+          while [ "$SECONDS" -lt 1800 ]; do
+            build=$(timeout 30 gh api --paginate "$jobs" --jq '.jobs[] | select(.name == "Build for testing") | .status' 2>/dev/null) || build=unknown
             case "$build" in
               in_progress | completed) echo "Build for testing is $build"; exit 0 ;;
             esac
@@ -951,10 +952,10 @@ jobs:
   # pull requests that each add a test to one shard add two files and don't conflict on its lines (each conflict
   # restarted hours of macOS tests). A pull request made before this that adds a test to a list here still merges and
   # still counts. A later `ci-shards.py write --fold` moves these lists into the store and deletes them.
-  # UI tests run in shards, each on its own runner (.github/workflows/ui-tests.yml). A shard starts with the run, or
-  # when its matrix has a free slot: it boots its new simulator (alongside `build`, when it starts with the run), then
+  # UI tests run in shards, each on its own runner (.github/workflows/ui-tests.yml). A shard starts with the run (on a
+  # pull request, once the build has its Mac), or when its matrix has a free slot: it boots its new simulator (alongside `build`, when it starts with the run), then
   # waits for the build's artifact.
-  # No `max-parallel`: every shard of a full run starts with the run, so a full run takes its build plus its longest
+  # No `max-parallel`: every shard of a full run starts at once, so a full run takes its build plus its longest
   # shard, not three or four waves of them. The caps (12 on main, 8 on a full-list pull request; gatefold#243) held
   # main's full run to a median 87 min and a full-list pull request to about 2 h, and they guarded a pool that main's
   # duplicate full runs kept busy. Main now runs nothing a merge queue or pull request already proved
