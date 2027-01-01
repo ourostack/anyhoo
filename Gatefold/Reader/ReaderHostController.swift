@@ -4557,7 +4557,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer {
         guard !hisDrags.isEmpty else {
             // He has dragged nothing yet: a drag begun on this page goes on from the layout's move.
-            if let page = pageAlong(), let went = toldAt.flatMap({ page.went(from: $0) }), abs(went) >= page.leastMove {
+            if let page = pageAlong(), let went = toldAt.flatMap({ page.went(from: $0) }), abs(went) >= page.screen / 2 {
                 toldAt = page
                 layoutBroughtThePage = true
             }
