@@ -51,6 +51,43 @@ final class PagesUITests: XCTestCase {
         save("Main job 2: Reading", once: "reader.page")
     }
 
+    /// The pages people meet with no books, no signal, an ended sign-in or a wait: an app's stray words often sit there.
+    func testSaveTheInBetweenPages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OURO_FEEL_PAGES"] == "1", "feel-phones.yml runs this once a build is out")
+        continueAfterFailure = true
+        let feel = OuroFeel(app)
+        let shelf = ["-GatefoldUITest", "YES", "-GatefoldFakeCloud", "YES", "-GatefoldReset", "YES", "-GatefoldNoLatency", "YES",
+                     "-GatefoldSkipWelcome", "YES", "-GatefoldSignedIn", "YES",
+                     // The first shelf's hello outlives a reset and leaves after some seconds, so a page's words would differ between runs.
+                     "-arrived-reader@example.com", "YES"]
+        // From Files: a Cloud that can't be reached lists no books, and the shelf's line about it shows only over books.
+        let books = ["-GatefoldArrive", "emma,dracula", "-GatefoldHoldNotes", "YES"]
+        let states: [(page: String, arguments: [String], sign: String, words: String)] = [
+            ("No books yet", ["-GatefoldFakeScenario", "empty"], "library.empty", ""),
+            ("No signal: No books yet", ["-GatefoldFakeScenario", "offline"], "library.unreachable", ""),
+            ("No signal: The shelf", books + ["-GatefoldFakeScenario", "offline"], "library.syncHealth", "offline"),
+            ("Signed out by the Cloud: No books yet", ["-GatefoldFakeScenario", "expired"], "library.unreachable.signIn", ""),
+            ("Signed out by the Cloud: The shelf", books + ["-GatefoldFakeScenario", "expired"], "library.reconnect", ""),
+            ("Still checking: The shelf", ["-GatefoldHoldSyncCheck", "YES"], "library.syncHealth", ""),
+            ("A book that's slow to open", ["-GatefoldDownloadAll", "YES", "-GatefoldPageTurn", "curl", "-GatefoldOpenBook", "gutenberg-pride-and-prejudice",
+                                            "-GatefoldHoldOpeningLoad", "24000"], "reader.loadingHeld", ""),
+        ]
+        for state in states {
+            launch(shelf + state.arguments)
+            let sign = el(state.sign)
+            var up = sign.waitForExistence(timeout: 120)
+            if up, !state.words.isEmpty {
+                let says = expectation(for: NSPredicate(format: "label CONTAINS[c] %@", state.words), evaluatedWith: sign)
+                up = XCTWaiter.wait(for: [says], timeout: 60) == .completed
+            }
+            guard up else {
+                XCTFail("\(state.page) never came up (\(state.sign)), so it was not saved")
+                continue
+            }
+            feel.expect(feel.savePage(state.page))
+        }
+    }
+
     private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     private func bookIsReady() -> Bool {

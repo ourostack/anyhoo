@@ -752,6 +752,8 @@ struct BookTile: View {
                     ProgressView(value: p)
                         .tint(.ribbon)
                         .frame(maxWidth: 60)
+                        // iOS's own name for it, which it sometimes gives late, so a saved page's words would differ between runs.
+                        .accessibilityLabel("Progress")
                 }
                 Text("\(book.displayPercent)%").monospacedDigit()
             }
