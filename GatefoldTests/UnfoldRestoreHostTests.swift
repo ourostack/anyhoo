@@ -371,7 +371,8 @@ import WebKit
         host.holdLoadingSignForTest(false)
         let judged = await Self.waitFor(30) { model.anchorCheck.hasPrefix("anchor-visible") }
         #expect(judged, "once the chapter had loaded, the check still says \(model.anchorCheck)")
-        #expect(try await Self.screenHolds(words, host), "his words are off the screen")
+        let holds = try await Self.screenHolds(words, host)
+        #expect(holds, "his words are off the screen")
     }
 
     /// The chapter grows before his words between the late look's read of the page and its first look at the screen. The
