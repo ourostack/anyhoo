@@ -94,7 +94,8 @@ import Testing
     /// scrolled to, not the words from before it (anyhoo#1794).
     @Test func aScrollWhoseWordsAReflowOvertakesIsThePlacePutBack() async throws {
         let (model, page, publication, _) = try await open()
-        let scrolled = try #require(await ReaderSyncTests.locate(publication, 0.22))
+        let scrolledFound = await ReaderSyncTests.locate(publication, 0.22)
+        let scrolled = try #require(scrolledFound)
         page.asWordsAreRead = { [weak model, weak page] _ in
             guard let model else { return }
             page?.asWordsAreRead = nil

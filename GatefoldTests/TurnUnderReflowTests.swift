@@ -271,29 +271,96 @@ import Testing
         model.close()
     }
 
-    /// A page turned by hand has no words read beneath it as it falls. The iPad turned as that page's words are first
-    /// read: the restore puts back the page he turned to, never the one he turned from (anyhoo#1794).
-    @Test func aTurnWhoseFirstReadAReflowOvertakesIsThePagePutBack() async throws {
-        let (model, page, publication, app) = try await open()
-        let next = try #require(await ReaderSyncTests.locate(publication, 0.205))
+    /// He turns a page by hand in Curl, whose landing brings its touch and its drag with it. The layout changes as
+    /// that page's words are read.
+    private func turnByHand(to next: Locator, _ model: ReaderModel, _ page: TwoStepJumpPage) {
         page.currentLocation = next
-        page.asWordsAreRead = { [weak model, weak page] _ in
-            guard let model else { return }
+        page.asWordsAreRead = { [weak model, weak page] here in
+            guard let model, here.locations.progression == next.locations.progression else { return }
             page?.asWordsAreRead = nil
             beginReflow(model)
         }
+        model.noteInteraction()
+        model.noteDrag()
         model.userTurnedPage()
-        await model.turnLook?.value
+    }
+
+    private func reflowBegins(_ page: TwoStepJumpPage) async throws {
+        for _ in 0..<200 where page.asWordsAreRead != nil { try await Task.sleep(for: .milliseconds(25)) }
         let began = page.asWordsAreRead == nil
         try #require(began, "no reflow began as the turned page's words were read")
+    }
+
+    /// The iPad turned as the words of a page he turned to by hand are first read: the restore puts back that page, never
+    /// the one he turned from (anyhoo#1794). On its side it is the right one of two, and upright again it is still his.
+    @Test func aTurnWhoseFirstReadAReflowOvertakesIsThePagePutBack() async throws {
+        let (model, page, publication, app) = try await open()
+        model.setPreferences { $0.pageTurn = .curl }
+        let nextFound = await ReaderSyncTests.locate(publication, 0.205)
+        let next = try #require(nextFound)
+        let at = try #require(next.locations.progression)
+        turnByHand(to: next, model, page)
+        try await reflowBegins(page)
         model.takeTurnUnderReflow()
         #expect(model.keeper.restoreMayMove(move: model.hisMoves), "the restore gave way to a turn made before the reflow")
+        #expect(model.keeper.anchor?.progression == at, "the restore puts back the page he turned from")
+        page.showsTwoPages = true
+        page.currentLocation = next.copy(locations: { $0.progression = at - 0.01 })
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        for _ in 0..<200 where model.keeper.anchor?.text == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(model.keeper.anchor?.text != nil, "the words of the page put back were never taken")
+        await model.turnLook?.value
+        try await waitForSave(app, at: next)
+        #expect(savedPlace(app)?.locations.progression == at, "the place kept isn't the page he turned to")
+        page.showsTwoPages = false
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.anchor?.progression == at, "upright again, the restore puts back the page before his")
+        model.close()
+    }
+
+    /// The iPad turned twice, and he turned a page by hand between the two: the second change comes as that page's words are read.
+    @Test func aTurnJustAfterAReflowIsThePageTheNextOnePutsBack() async throws {
+        let (model, page, publication, _) = try await open()
+        model.setPreferences { $0.pageTurn = .curl }
+        model.reflowReportWindow = 60
+        beginReflow(model)
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        // The change's own reads of the page end before he turns it.
+        try await Task.sleep(for: .milliseconds(200))
+        let nextFound = await ReaderSyncTests.locate(publication, 0.205)
+        let next = try #require(nextFound)
+        turnByHand(to: next, model, page)
+        try await reflowBegins(page)
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.anchor?.progression == next.locations.progression, "the restore puts back the page he turned from")
+        model.close()
+    }
+
+    /// A page turned by hand under one change, and a second begins before its words are read, as an iPad's turn can.
+    @Test func aTurnOwedByAReflowIsThePageTheNextOnePutsBack() async throws {
+        let (model, page, publication, app) = try await open()
+        model.setPreferences { $0.pageTurn = .curl }
+        let nextFound = await ReaderSyncTests.locate(publication, 0.205)
+        let next = try #require(nextFound)
+        beginReflow(model)
+        page.currentLocation = next
+        model.noteInteraction()
+        model.noteDrag()
+        model.userTurnedPage()
+        await model.turnLook?.value
+        #expect(model.placeOwed, "setup: the reflow owes no place")
+        let shown = await page.visibleRange()
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: shown)
+        beginReflow(model)
+        model.takeTurnUnderReflow()
         #expect(model.keeper.anchor?.progression == next.locations.progression, "the restore puts back the page he turned from")
         model.keeper.restoreDidComplete()
         model.reflowDidFinish(visible: await page.visibleRange())
         try await waitForSave(app, at: next)
-        for _ in 0..<200 where model.keeper.anchor?.text == nil { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(model.keeper.anchor?.text != nil, "the words of the page put back were never taken")
         #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the place kept isn't the page he turned to")
         model.close()
     }

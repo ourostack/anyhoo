@@ -29,6 +29,7 @@ final class TwoStepJumpPage: ReaderPage {
     func spanOnScreenNow(of named: Locator) -> ClosedRange<Double>? { spanNow }
     /// The web view's own scroll, read at once (`screenNow`); nil when it can't be read.
     var screen: ScreenNow?
+    var showsTwoPages = false
     func screenNow() -> ScreenNow? { screen }
     /// The page on screen, when Readium names another.
     private var shown: Locator?
@@ -172,7 +173,8 @@ final class TwoStepJumpPage: ReaderPage {
                                 jumpBeat: { await Task.yield() })
         model.judgeLaunchJumpByReads()
         page.model = model
-        let target = try #require(await ReaderSyncTests.locate(publication, 0.31))
+        let targetFound = await ReaderSyncTests.locate(publication, 0.31)
+        let target = try #require(targetFound)
         page.asWordsAreRead = { [weak model, weak page] here in
             guard let model, here.href == target.href, here.locations.progression == target.locations.progression else { return }
             page?.asWordsAreRead = nil
