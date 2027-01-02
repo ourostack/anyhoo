@@ -219,6 +219,9 @@ enum LaunchOptions {
     /// bar is up, and of nothing covered while it is hidden, in place of the screen's own report: what the open Duo
     /// held upright reports, so the reader's answer to it is tested without a hinge (`DuoLayoutUITests`).
     static var fakeStatusColumn: Bool { isUITest && defaults.bool(forKey: "GatefoldStatusColumn") }
+    /// UI tests only: the shelf is told of a camera at the header's trailing end. It is as deep as the open Duo's, 58 pt,
+    /// so a screen whose own place is 0 has one worth saving (`ReopenFailsUITests`, anyhoo#1732).
+    static var shelfCamera: Bool { isUITest && defaults.bool(forKey: "GatefoldShelfCamera") }
     /// UI tests only: `reader.lineFrames` lists where every line of text on screen stands, in window points.
     static var lineFramesProbe: Bool { isUITest && defaults.bool(forKey: "GatefoldLineFramesProbe") }
     /// UI tests only: the app ends itself this many seconds after it first comes to the front
@@ -494,6 +497,16 @@ enum LaunchOptions {
     static var holdReopenPicture: Double? {
         guard isUITest, defaults.object(forKey: "GatefoldHoldReopenPicture") != nil else { return nil }
         return defaults.double(forKey: "GatefoldHoldReopenPicture")
+    }
+    /// UI tests only: a reopen reads its book this many seconds late, so his page's picture stands alone meanwhile.
+    static var holdReopenOpen: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldHoldReopenOpen") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldHoldReopenOpen")
+    }
+    /// UI tests only: iOS's clock comes back this many seconds after a failed reopen asks for it, as on a loaded iPad.
+    static var clockBackLate: Double? {
+        guard isUITest, defaults.object(forKey: "GatefoldClockBackLate") != nil else { return nil }
+        return defaults.double(forKey: "GatefoldClockBackLate")
     }
     /// UI tests only: main is held this many seconds once a reopen has asked for its reader (`ReopenCover.stall`).
     static var reopenStall: Double? {
