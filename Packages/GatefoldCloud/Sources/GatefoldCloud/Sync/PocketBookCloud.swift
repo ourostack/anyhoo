@@ -227,7 +227,7 @@ public actor PocketBookCloud: SyncService {
     public func download(_ book: CloudBook, progress: DownloadProgress?) async throws -> URL {
         var report = DownloadReport(hadListedLink: book.downloadURL != nil,
                                     check: book.verifiableMD5 != nil ? .md5 : (book.bytes > 0 ? .size : .none),
-                                    format: DownloadReport.format(of: book), isDRM: book.isDRM)
+                                    format: DownloadReport.format(of: book), isDRM: book.isDRM, began: Date())
         do {
             let url = try await download(book, report: &report, progress: progress)
             report.stage = nil

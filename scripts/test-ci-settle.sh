@@ -73,6 +73,11 @@ expect "the cap ends it" "$out" "^not settled by the cap, 1 s: last sample 01:41
 expect "the cap writes a warning annotation" "$out" "^::warning title=Setup load never settled::"
 [ "$code" = 0 ] && echo "ok: the cap never fails the job" || { echo "FAIL: exit $code at the cap"; fails=$((fails + 1)); }
 
+out="$(CI_SETTLE_SHORT=1 CI_SETTLE_SEEN=0 sh "$here/ci-settle.sh" "$log" 1)"; code=$?
+if [ "$code" = 0 ] && grep -q "^not settled by the cap, 1 s" <<< "$out" && ! grep -q "::warning" <<< "$out"; then
+  echo "ok: a short cap is logged without a warning"
+else echo "FAIL: a short cap, exit $code: $out"; fails=$((fails + 1)); fi
+
 # 5. No load.log at all (the sampler never started) ends at the cap too, never an error.
 out="$(sh "$here/ci-settle.sh" "$work/missing.log" 1 2>&1)"; code=$?
 expect "no log ends at the cap" "$out" "^not settled by the cap, 1 s: last sample none"

@@ -37,6 +37,7 @@ jobs:
         working-directory: Packages/GatefoldCloud
     steps:
       - uses: actions/checkout@v5
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
 
       - name: Toolchain
         run: xcodebuild -version && swift --version

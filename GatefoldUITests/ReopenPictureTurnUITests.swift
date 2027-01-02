@@ -78,11 +78,21 @@ final class ReopenPictureTurnUITests: XCTestCase {
         // once the reader is, beside `reader.pageReady` in the reader's probes (ReaderScreen `probes`); `reader.pageReady`
         // is there as soon too, reading 0 until the page is ready, so its existence never meant the page was ready.
         _ = el("reader.number").waitForExistence(timeout: 15)
-        let upright = Self.block(XCUIScreen.main.screenshot().image)
+        let uprightShot = XCUIScreen.main.screenshot().image
+        // Kept, for a turned page that reads as another shape is as likely an upright one misread (anyhoo#1732).
+        if let dir = ProcessInfo.processInfo.environment["GATEFOLD_PROOF_SHOTS"] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? uprightShot.jpegData(compressionQuality: 0.8)?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("reopen-turn-attempt\(attempt)-upright.jpg"))
+        }
+        let upright = Self.block(uprightShot)
         guard picture.exists, let before = upright else {
             print("REOPENTURN attempt \(attempt): the picture went before it was pictured upright")
             return false
         }
+        // The clock and battery are ink too: with them up, the block read 0.876 wide to tall for a page of 0.775, and the
+        // turned page, right, failed (anyhoo#1732, run 52774401842).
+        XCTAssertEqual(Self.statusBarInk(uprightShot), 0, "attempt \(attempt): iOS's clock and battery stood over his page")
         let shelfUpright = value("reader.shelfBeneath")
         let buildsUpright = value("reader.shelfBuilds")
         // Host clock, which the app's log shares, to set each screenshot beside the app's frames of the turn.
@@ -220,6 +230,17 @@ extension ReopenPictureTurnUITests {
         let scale = UIScreen.main.scale
         let points = CGSize(width: image.size.width * image.scale / scale, height: image.size.height * image.scale / scale)
         return InkBlock.solidColumns(points: points) { ctx, rect in
+            UIGraphicsPushContext(ctx)
+            image.draw(in: rect)
+            UIGraphicsPopContext()
+        }
+    }
+
+    /// The ink of iOS's clock and battery in an upright screenshot (`InkBlock.statusBarInk`); 0 while they are hidden.
+    static func statusBarInk(_ image: UIImage) -> Int? {
+        let scale = UIScreen.main.scale
+        let points = CGSize(width: image.size.width * image.scale / scale, height: image.size.height * image.scale / scale)
+        return InkBlock.statusBarInk(points: points) { ctx, rect in
             UIGraphicsPushContext(ctx)
             image.draw(in: rect)
             UIGraphicsPopContext()

@@ -30,7 +30,8 @@ final class TurnHitchReports: @unchecked Sendable {
     private let lock = NSLock()
     private var listening: Task<Void, Never>?
 
-    func start(send: @escaping @Sendable (TurnHitches) -> Void) {
+    /// `send` gets each day's hitches, and when that day began.
+    func start(send: @escaping @Sendable (TurnHitches, Date) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         guard listening == nil else { return }
@@ -39,7 +40,7 @@ final class TurnHitchReports: @unchecked Sendable {
             for await report in manager.metricReports {
                 guard let hitches = Self.turnHitches(in: report) else { continue }
                 readerLog.notice("turn hitches: MetricKit timed \(hitches.turns, privacy: .public) turns, \(hitches.hitchMs, privacy: .public) ms of hitches in \(hitches.animationMs, privacy: .public) ms of turning")
-                send(hitches)
+                send(hitches, report.timeRange.start)
             }
         }
     }

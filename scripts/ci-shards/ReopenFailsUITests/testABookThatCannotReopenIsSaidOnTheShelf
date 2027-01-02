@@ -1,4 +1,4 @@
 main|iPad Pro 13-inch|ipad-place-shelf
 main|iPhone Duo|duo-scroll
-iPad Pro 13-inch	90	# an estimate until CI has run it
-iPhone Duo	90	# an estimate until CI has run it
+iPad Pro 13-inch	206	# the slowest of 5 passes in run 52919668903
+iPhone Duo	240	# an estimate until CI has run it

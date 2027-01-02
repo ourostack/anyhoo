@@ -1,10 +1,14 @@
 # The simulator's own launchd jobs that make a new device's first boot hold the runner's load at 500 to 900 for about
 # 15 min (gatefold#198): lock-screen posters, photo and media analysis, search, Siri, widgets, Home, maps, weather and
-# trial downloads. boot-sim.sh boots every device with them disabled (`simctl boot --disabledJob`,
-# gatefold#404: the load froze the runner for minutes and GitHub cancelled the job from outside), and
-# scripts/ci-simulator.py removes any still loaded once a device passes its check (gatefold#209: XCUITest timed out
+# trial downloads. boot-sim.sh turns them off before a device's first boot, so they never start (#1782; gatefold#404: the
+# load froze the runner for minutes and GitHub cancelled the job from outside), and
+# scripts/ci-simulator.py removes any loaded all the same once a device passes its check (gatefold#209: XCUITest timed out
 # launching the app inside that load). Gatefold uses none of them; never list a job XCUITest needs (accessibility,
-# testmanagerd, runningboardd, SpringBoard).
+# testmanagerd, runningboardd, SpringBoard, and these two):
+#   - gamed, Game Center's. Without it XCTest waits 10 s at every app launch (ouro-ui-apple's run 51868749067). It was
+#     listed here until #1782, and launches took 10.9 to 16.9 s (run 53109794432).
+#   - assistantd, Siri's. The system keyboard asks for it: kept from starting, a page with the keyboard up stops answering
+#     (ouro-ui-apple's run 52203566659).
 # The order is the order they are removed in, as the removal can stop at its time limit. The first four hold nearly all
 # the memory: probe 46210758525 removed each alone on an iPad 90 s after its first boot, and the simulator's footprint
 # fell 723 MB with PosterBoard (13 processes: it and its posters, and the render server's share), 345 MB with chronod
@@ -38,17 +42,16 @@ com.apple.homed
 com.apple.geod
 com.apple.weatherd
 com.apple.triald
-# Next heaviest in #476's run (44227368725) once the posters were gone: mail, Screen Time, Game Center, App Store
+# Next heaviest in #476's run (44227368725) once the posters were gone: mail, Screen Time, App Store
 # engagement, Apple Intelligence's models, News and Family. Gatefold uses none of them.
 com.apple.icloudmailagent
 com.apple.ScreenTimeAgent
-com.apple.gamed
 com.apple.intelligenceplatformd
 com.apple.modelmanagerd
 com.apple.newsd
 com.apple.familycircled
 # Not first-boot jobs: the simulator daemons holding the most runnable threads through the tests in probe
-# 44308174398 (Find My, Reminders, Wallet, Siri, Fitness, ad attribution, Finance, Safari bookmark sync, Family
+# 44308174398 (Find My, Reminders, Wallet, Fitness, ad attribution, Finance, Safari bookmark sync, Family
 # Controls, Calendar access), and apsd, which used about 12% of the runner's 3 CPUs throughout. Each label is the one in
 # the iOS 27.2 runtime's LaunchDaemons plist for that process. Last, as each weighs less than the jobs above. Gatefold
 # sends and receives no push notifications.
@@ -56,7 +59,6 @@ com.apple.apsd
 com.apple.findmy.findmylocated
 com.apple.remindd
 com.apple.passd
-com.apple.assistantd
 com.apple.fitcore
 com.apple.ap.adprivacyd
 com.apple.financed

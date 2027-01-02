@@ -73,7 +73,8 @@ UNMANIFESTED_PACKAGES = {
 }
 
 # Code that sends anything off the device to us rather than to the reader's own PocketBook Cloud.
-TELEMETRY_MARKERS = [r"posthog\.com"]
+# The address is in app-services' PostHogKit, so making its sender is what says this app sends.
+TELEMETRY_MARKERS = [r"posthog\.com", r"\bPostHogSender\("]
 
 # Every event the app sends (`capture("gatefold_…"` in its code, plus the place events GatefoldTelemetry names) and
 # the App Privacy data types it is. Every event also carries the app and iOS versions, phone, pad or foldable
@@ -131,6 +132,9 @@ TELEMETRY_EVENTS = {
     # Page turns' hitches as MetricKit measured them, about once a day: the turns, their hitch and animation time and a
     # bucket of hitch time per second of turning. How the app performs: performance data.
     "gatefold_turn_hitches": {"NSPrivacyCollectedDataTypePerformanceData"},
+    # The day's opens and freezes as MetricKit measured them, about once a day: how many, and the middle and longest in
+    # millisecond steps. How the app performs: performance data.
+    "gatefold_speed": {"NSPrivacyCollectedDataTypePerformanceData"},
     # Long presses on the page, counted: presses on words and how many ended with no selection (the first since launch
     # apart), and presses off the words; sent on closing the book and on leaving the app. How he uses the page and how
     # often it drops a press: product interaction and diagnostic data.
@@ -170,20 +174,21 @@ TELEMETRY_EVENTS = {
 TELEMETRY_DATA = set().union(*TELEMETRY_EVENTS.values())
 DEVICE_ID = "NSPrivacyCollectedDataTypeDeviceID"
 # The telemetry sends no ID of its own only while its file names one fixed client ID, sends nothing else as
-# distinct_id and makes no unique value. Anywhere in the app, a vendor or advertising ID is a Device ID too.
+# `who` and makes no unique value. Anywhere in the app, a vendor or advertising ID is a Device ID too.
 SHARED_CLIENT_ID = r'static let sharedClientID = "[^"\\]+"'
-SENDS_SHARED_ID = r"distinct_id: Self\.sharedClientID"
-SENDS_OTHER_ID = r"distinct_id: (?!Self\.sharedClientID\b|String\b)"  # String: the payload's own field
+SENDS_SHARED_ID = r"\bwho: \{ Self\.sharedClientID \}"
+SENDS_OTHER_ID = r"\bwho: (?!\{ Self\.sharedClientID \})|\bdistinct_id\b(?!`)"
 MAKES_UNIQUE_VALUE = r"UUID\(\)|globallyUniqueString"
 DEVICE_IDENTIFIER = r"identifierForVendor|advertisingIdentifier"
 # Page wording that promises each report an ID of its own.
 PAGE_OWN_ID = (r"(?<!no )(?<!not a )(?<!not an )\b(random|install(ation)?|unique|anonymous|per[- ]install)\s+ID\b"
                r"|\bID (made|created) (at|when you) install")
 EVENT_NAME = r'"(gatefold_[a-z_]+)"'
-# What every report carries besides its own properties (`props["…"] = ` in the telemetry's capture), and the words
+# What every report carries besides its own properties (the dictionary the telemetry's `about` returns), and the words
 # the privacy page must use to tell it. `app` is the fixed name "gatefold", which tells nothing. PostHog's own
 # `$` switches are not data and are left out.
-COMMON_PROPERTY = r'props\["([a-z_]+)"\] ='
+COMMON_BLOCK = r"\bfunc about\(.*?\n    \}"
+COMMON_PROPERTY = r'"([a-z_]+)":'
 COMMON_PROPERTIES = {
     "app": None,
     "app_version": r"\bversion of \w+ and of iOS\b",
@@ -278,7 +283,7 @@ def check(root: Path) -> list[str]:
         str(v) for loc in locs.values() if isinstance(loc, dict) for v in loc.values() if v is not None])
     privacy = [c.get("store", {}).get("privacy", {}) for c in dist.get("channels", [])]
     telemetry_code = "\n".join(p.read_text(errors="replace") for p in sources(root)
-                               if "distinct_id" in p.read_text(errors="replace"))
+                               if re.search(r"\bPostHogSender\(|\bdistinct_id\b", p.read_text(errors="replace")))
     own_id = bool(re.search(DEVICE_IDENTIFIER, code)) or (sends and not (
         re.search(SHARED_CLIENT_ID, telemetry_code) and re.search(SENDS_SHARED_ID, telemetry_code)
         and not re.search(SENDS_OTHER_ID, telemetry_code) and not re.search(MAKES_UNIQUE_VALUE, telemetry_code)))
@@ -286,7 +291,10 @@ def check(root: Path) -> list[str]:
     m = re.search(MODEL_IDENTIFIER, code)
     if m:
         problems.append(f"The app reads a model identifier ({m.group(0)}); reports may say only phone, pad or foldable.")
-    for prop in sorted(set(re.findall(COMMON_PROPERTY, telemetry_code))):
+    common = re.search(COMMON_BLOCK, telemetry_code, re.S)
+    if sends and not common:
+        problems.append("The telemetry has no `func about(`, so this check can't read what every report carries.")
+    for prop in sorted(set(re.findall(COMMON_PROPERTY, common.group(0) if common else ""))):
         if prop not in COMMON_PROPERTIES:
             problems.append(f"The telemetry sends {prop} on every report, which COMMON_PROPERTIES doesn't list: add it "
                             f"there with the words {PRIVACY_PAGE} uses to tell it.")
@@ -369,8 +377,10 @@ def _tree(tmp: Path, *, manifest: bytes | None = None, code: str = "let d = User
 
 
 def selftest() -> int:
-    telemetry = ('let u = URL(string: "https://us.i.posthog.com/i/v0/e/")\nlet d = UserDefaults.standard\n'
-                 'static let sharedClientID = "gatefold-app"\nlet p = Payload(distinct_id: Self.sharedClientID)\n')
+    telemetry = ('let p = PostHogSender(key: key, who: { Self.sharedClientID })\nlet d = UserDefaults.standard\n'
+                 'static let sharedClientID = "gatefold-app"\n'
+                 'static func about() -> [String: Value] {\n        ["app": "gatefold"]\n    }\n')
+    about_class = telemetry.replace('"app": "gatefold"', '"device_class": .string(deviceClass.rawValue)')
     own_id_page = "<p>Diagnostic counts, with a random ID made at install.</p>"
     cases = [
         ("a missing manifest fails", dict(manifest=None), ["is missing"]),
@@ -416,7 +426,7 @@ def selftest() -> int:
          dict(manifest=_manifest(), code=telemetry + "let id = UUID().uuidString\n"),
          [f"must declare {DEVICE_ID}"]),
         ("a distinct_id other than the shared client ID must be declared as a device ID",
-         dict(manifest=_manifest(), code=telemetry.replace("distinct_id: Self.sharedClientID", "distinct_id: installID")),
+         dict(manifest=_manifest(), code=telemetry.replace("{ Self.sharedClientID }", "{ installID }")),
          [f"must declare {DEVICE_ID}"]),
         ("a system-made unique string must be declared as a device ID",
          dict(manifest=_manifest(), code=telemetry + "let s = ProcessInfo.processInfo.globallyUniqueString\n"),
@@ -452,13 +462,15 @@ def selftest() -> int:
         ("another privacy URL fails", dict(manifest=_manifest(), url="https://ouroboros.bot/privacy"),
          ["policyUrl must be"]),
         ("a property every report carries that COMMON_PROPERTIES doesn't list fails",
-         dict(manifest=_manifest(), code=telemetry + 'props["battery_level"] = .int(80)\n'),
+         dict(manifest=_manifest(), code=telemetry.replace('"app": "gatefold"', '"battery_level": .int(80)')),
          ["sends battery_level on every report"]),
         ("a device class the page doesn't tell fails",
-         dict(manifest=_manifest(), code=telemetry + 'props["device_class"] = .string(deviceClass().rawValue)\n'),
+         dict(manifest=_manifest(), code=about_class),
          [f"{PRIVACY_PAGE} must say every report carries device_class"]),
+        ("telemetry whose common properties can't be read fails",
+         dict(manifest=_manifest(), code=telemetry.replace("func about", "func shared")), ["has no `func about(`"]),
         ("a device class told on the page passes",
-         dict(manifest=_manifest(), code=telemetry + 'props["device_class"] = .string(deviceClass().rawValue)\n',
+         dict(manifest=_manifest(), code=about_class,
               page="<p>Diagnostic counts. Each says whether a phone, an iPad or a foldable sent it.</p>"), []),
         ("a model identifier fails",
          dict(manifest=_manifest(), code=telemetry + "var u = utsname(); uname(&u)\n"), ["model identifier"]),

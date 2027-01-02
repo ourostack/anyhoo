@@ -81,6 +81,21 @@ final class FeelEveryScreenUITests: XCTestCase {
         }
     }
 
+    func testSettings() {
+        launch(Self.signedIn)
+        guard shown("library.account", "the shelf's account button") else { return }
+        el("library.account").tap()
+        // By its words: iOS leaves this row's identifier out of the open menu (run 53236176848).
+        let settings = app.buttons["Settings"].firstMatch
+        guard settings.waitForExistence(timeout: 60) else {
+            XCTFail("the account menu's Settings never came up, so it was not checked")
+            return
+        }
+        settings.tap()
+        guard shown("settings.counts", "Settings") else { return }
+        check("Settings")
+    }
+
     func testEmptyShelf() {
         launch(Self.signedIn + ["-GatefoldFakeScenario", "empty"])
         guard shown("library.empty", "the empty shelf") else { return }

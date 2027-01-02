@@ -293,8 +293,11 @@ public struct ScreenPageGeometry: Equatable, Sendable {
         /// last screen can't come up to the top, so the chapter's end shows it.
         public func shows(_ progression: Double) -> Bool {
             guard length > 0, viewport > 0 else { return false }
-            return abs(min(progression * length, furthest) - inside) < viewport / 2
+            return abs(top(for: progression) - inside) < viewport / 2
         }
+
+        /// How far down the screen's top is with `progression` at it, or at the chapter's end when it can't come up to it.
+        public func top(for progression: Double) -> Double { min(max(0, progression * length), furthest) }
 
         /// The place to save or remember for this screen, as `placeAsShown` for pages that run across.
         public func placeAsShown(named progression: Double?, inShownFile: Bool) -> Double? {

@@ -29,6 +29,10 @@ final class TwoStepJumpPage: ReaderPage {
     func spanOnScreenNow(of named: Locator) -> ClosedRange<Double>? { spanNow }
     /// The web view's own scroll, read at once (`screenNow`); nil when it can't be read.
     var screen: ScreenNow?
+    var showsTwoPages = false
+    /// His finger drags the page.
+    var isUnderHisHand = false
+    var isMovingUnderHisHand: Bool { isUnderHisHand }
     func screenNow() -> ScreenNow? { screen }
     /// The page on screen, when Readium names another.
     private var shown: Locator?
@@ -90,8 +94,12 @@ final class TwoStepJumpPage: ReaderPage {
 
     func progression(of quote: String) async -> Double? { currentLocation?.locations.progression }
 
+    /// Called as the words of the page Readium names are read, before they come back.
+    var asWordsAreRead: (@MainActor (Locator) -> Void)?
+
     func currentAnchor() async -> (ReadingAnchor, Locator)? {
         guard let here = currentLocation else { return nil }
+        asWordsAreRead?(here)
         let text = words(here)
         let anchor = ReadingAnchor(href: here.href.string, progression: here.locations.progression ?? 0, text: ReaderJS.normalize(text))
         return (anchor, here.copy(text: { $0 = Locator.Text(highlight: text) }))
@@ -146,6 +154,47 @@ final class TwoStepJumpPage: ReaderPage {
         #expect(saved.href.string == target.href.string)
         #expect(saved.locations.progression == target.locations.progression,
                 "kept at \(saved.locations.progression ?? -1) in its file, not where the jump landed (\(target.locations.progression ?? -1))")
+        model.close()
+    }
+
+    /// The layout changes as the landed jump's words are read: the restore puts back the page it landed on, never the
+    /// book's first page, whose words were the last ones read (anyhoo#1794: an iPad changed posture under the opening
+    /// cover, and the book sent to 31% opened on its cover).
+    @Test func aReflowAsTheLandedJumpsWordsAreReadPutsBackThePlaceItLandedOn() async throws {
+        let sync = StubSync()
+        await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
+        await sync.setRemote(nil)
+        let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "launch-jump-read-\(UUID().uuidString)"))
+        await app.library.refresh()
+        let publication = try await ReaderSyncTests.publication()
+        let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
+        let first = publication.readingOrder[0].url().string
+        let opening = Locator(href: try #require(AnyURL(string: first)), mediaType: .xhtml,
+                              locations: .init(progression: 0, totalProgression: 0))
+        let page = TwoStepJumpPage(at: opening, readsToLand: 2)
+        let model = ReaderModel(book: book, publication: publication, app: app, page: page, goTo: 0.31,
+                                jumpBeat: { await Task.yield() })
+        model.judgeLaunchJumpByReads()
+        page.model = model
+        let targetFound = await ReaderSyncTests.locate(publication, 0.31)
+        let target = try #require(targetFound)
+        page.asWordsAreRead = { [weak model, weak page] here in
+            guard let model, here.href == target.href, here.locations.progression == target.locations.progression else { return }
+            page?.asWordsAreRead = nil
+            model.keeper.reflowWillBegin(.posture, move: model.reflowMove())
+            model.reflowDidBegin()
+        }
+        await model.load()
+        let began = page.asWordsAreRead == nil
+        try #require(began, "no reflow began as the jump's words were read")
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.anchor?.href == target.href.string, "the restore puts back \(model.keeper.anchor?.href ?? "nothing")")
+        #expect(model.keeper.anchor?.progression == target.locations.progression)
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        for _ in 0..<200 where model.keeper.anchor?.text == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(model.keeper.anchor?.text != nil, "the words of the page put back were never taken")
+        #expect(model.keeper.anchor?.progression == target.locations.progression)
         model.close()
     }
 

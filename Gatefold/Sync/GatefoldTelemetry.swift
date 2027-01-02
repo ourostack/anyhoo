@@ -1,7 +1,9 @@
+import DiagnosticsKit
 import Foundation
 import GatefoldCloud
 import GatefoldCore
 import os
+import PostHogKit
 import UIKit
 
 /// Counts-only telemetry for book downloads and reading-place sync, so a download that fails or a place
@@ -12,7 +14,8 @@ import UIKit
 /// foldable sent it. Never a title, author, file name, hash, link, email, error message or device model. Every copy of Gatefold sends the same client ID, so no report can be
 /// told apart by phone (App Privacy then has no Device ID, as for Drift Remote), and PostHog is told not to place the
 /// event by IP or build a profile.
-/// Off in DEBUG builds, UI tests and the fake Cloud; on in TestFlight and release builds.
+/// Off in DEBUG builds, UI tests, the fake Cloud and any build made without the publishing scripts; on in the builds
+/// they send to TestFlight and the App Store, until somebody turns the counts off in Settings (`isOn`).
 final class GatefoldTelemetry: @unchecked Sendable {
     static let shared = GatefoldTelemetry()
     /// The one ID every copy sends as PostHog's `distinct_id`. It names the app, never a phone or a person.
@@ -21,16 +24,21 @@ final class GatefoldTelemetry: @unchecked Sendable {
     static let retiredInstallIDKey = "GatefoldTelemetryInstallID"
     /// Events from a moment the app can't send in (iOS ending its background time), sent at the next launch or return.
     static let deferredKey = "GatefoldTelemetryDeferred"
-    static let deferredLimit = 20
+
+    /// What somebody chose in Settings. No value means on.
+    static let isOnKey = "GatefoldUsageCounts"
+    /// When somebody turned the counts back on (`sendsDailyFigures`).
+    static let backOnKey = "GatefoldUsageCountsBackOn"
 
     struct Configuration: Equatable {
         var apiKey: String
-        var captureURL: URL
+        var host = PostHogSender.defaultHost
     }
 
     let configuration: Configuration?
     private let defaults: UserDefaults
-    private let send: @Sendable (URLRequest) -> Void
+    /// Made last in `init`, because every report says this device's class at the moment it's sent.
+    private var posthog: PostHogSender!
     private let log = Logger(subsystem: "bot.ouro.gatefold", category: "telemetry")
     private let lock = NSLock()
     private var _appPhase = "active"
@@ -63,13 +71,42 @@ final class GatefoldTelemetry: @unchecked Sendable {
         learnDeviceClass()
     }
 
+    /// Whether this person lets the app count how it gets used: on until they turn it off in Settings. Off sends and keeps
+    /// nothing, and forgets what was waiting to go.
+    var isOn: Bool {
+        get { defaults.object(forKey: Self.isOnKey) as? Bool ?? true }
+        set {
+            guard newValue != isOn else { return }
+            defaults.set(newValue, forKey: Self.isOnKey)
+            if newValue { defaults.set(Date(), forKey: Self.backOnKey) } else { sendDeferred() }
+            NotificationCenter.default.post(name: Self.switched, object: self)
+        }
+    }
+
+    /// The counts were turned off or back on. Whoever is still adding some up starts again from nothing, so what happened
+    /// while they were off can't go out once they're back on.
+    static let switched = Notification.Name("GatefoldTelemetrySwitched")
+
+    /// Whether a count of something that began at `began` may go. What began before the counts came back on can hold what
+    /// happened while they were off, however late it ends: a day Apple measured arrives a day late or more, and a place
+    /// can wait in the outbox for as long as the phone is offline.
+    func sends(from began: Date?) -> Bool {
+        guard isOn else { return false }
+        guard let backOn = defaults.object(forKey: Self.backOnKey) as? Date else { return true }
+        guard let began else { return false }
+        return began >= backOn
+    }
+
     init(configuration: Configuration? = GatefoldTelemetry.loadConfiguration(),
          defaults: UserDefaults = .standard,
          send: @escaping @Sendable (URLRequest) -> Void = GatefoldTelemetry.sendWithBackgroundTime) {
         self.configuration = configuration
         self.defaults = defaults
-        self.send = send
         defaults.removeObject(forKey: Self.retiredInstallIDKey)
+        posthog = PostHogSender(
+            key: configuration?.apiKey, host: configuration?.host ?? PostHogSender.defaultHost,
+            who: { Self.sharedClientID }, about: { [weak self] in Self.about(self?.deviceClass ?? .phone) },
+            isOn: { [weak self] in self?.isOn ?? false }, keepsIn: (defaults, Self.deferredKey), transport: send)
     }
 
     static func loadConfiguration(bundle: Bundle = .main) -> Configuration? {
@@ -77,10 +114,17 @@ final class GatefoldTelemetry: @unchecked Sendable {
         return nil
         #else
         if LaunchOptions.isUITest || LaunchOptions.fakeCloud { return nil }
-        guard let key = (bundle.object(forInfoDictionaryKey: "GatefoldPostHogKey") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
-        return Configuration(apiKey: key, captureURL: URL(string: "https://us.i.posthog.com/i/v0/e/")!)
+        return configuration(info: bundle.infoDictionary ?? [:])
         #endif
+    }
+
+    /// Nil unless the publishing scripts marked this build (GATEFOLD_PUBLISHED): a Release build made for a test
+    /// would report its launches as people's (#1703).
+    static func configuration(info: [String: Any]) -> Configuration? {
+        guard info["GatefoldPublished"] as? String == "YES",
+              let key = (info["GatefoldPostHogKey"] as? String)?
+              .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
+        return Configuration(apiKey: key)
     }
 
     /// Sends a request with its own background time: a place sent as the app leaves reports from the
@@ -99,11 +143,29 @@ final class GatefoldTelemetry: @unchecked Sendable {
         guard configuration != nil else { return }
         DownloadReports.shared.sink = { [weak self] report in self?.capture(report) }
         PlaceReports.shared.sink = { [weak self] report in self?.capture(report) }
-        TurnHitchReports.shared.start { [weak self] hitches in self?.capture(hitches) }
+        TurnHitchReports.shared.start { [weak self] hitches, began in
+            guard let self, sends(from: began) else { return }
+            capture(hitches)
+        }
+        speed.start()
         sendDeferred()
     }
 
+    /// The day's opens and freezes as iOS measured them (MetricKit, about once a day), times in `msBucket`'s steps.
+    private lazy var speed = AppSpeedReporter { [weak self] day in
+        guard let self, sends(from: day.began) else { return }
+        capture("gatefold_speed", properties: Self.speedProperties(day))
+    }
+
+    /// The version is the one the day was measured in, not the one that sends it.
+    static func speedProperties(_ day: AppSpeed) -> [String: Value] {
+        var p = Dictionary(uniqueKeysWithValues: day.numbers.map { ($0, Value.int($0.contains("_ms_") ? msBucket($1) : $1)) })
+        p["measured_version"] = .string(day.version)
+        return p
+    }
+
     func capture(_ report: PlaceReport) {
+        guard sends(from: Self.turned(report)) else { return }
         capture(Self.eventName(of: report), properties: Self.properties(of: report, phase: appPhase))
     }
 
@@ -144,35 +206,21 @@ final class GatefoldTelemetry: @unchecked Sendable {
         return p
     }
 
-    private struct Deferred: Codable {
-        let event: String
-        let properties: [String: Value]
-    }
-
     /// Keeps a place report to send at the next launch or return to the app: for a moment when nothing
-    /// can be sent (iOS ending the background time). Keeps the latest `deferredLimit`.
+    /// can be sent (iOS ending the background time). Keeps the latest 20.
     func captureLater(_ report: PlaceReport, phase: String = "background") {
-        keep(Deferred(event: Self.eventName(of: report), properties: Self.properties(of: report, phase: phase)))
+        guard sends(from: Self.turned(report)) else { return }
+        posthog.keep(Self.eventName(of: report), Self.properties(of: report, phase: phase))
     }
 
-    private func keep(_ event: Deferred) {
-        guard configuration != nil else { return }
-        var kept = (defaults.data(forKey: Self.deferredKey)).flatMap { try? JSONDecoder().decode([Deferred].self, from: $0) } ?? []
-        kept.append(event)
-        if kept.count > Self.deferredLimit { kept.removeFirst(kept.count - Self.deferredLimit) }
-        defaults.set(try? JSONEncoder().encode(kept), forKey: Self.deferredKey)
-    }
+    /// When the page a report is about was turned: now, for one with no age.
+    private static func turned(_ report: PlaceReport) -> Date { Date().addingTimeInterval(-(report.ageSeconds ?? 0)) }
 
-    /// Sends what `captureLater` kept, once.
-    func sendDeferred() {
-        guard configuration != nil, let data = defaults.data(forKey: Self.deferredKey) else { return }
-        defaults.removeObject(forKey: Self.deferredKey)
-        for event in (try? JSONDecoder().decode([Deferred].self, from: data)) ?? [] {
-            capture(event.event, properties: event.properties)
-        }
-    }
+    /// Sends what `captureLater` kept, once, each with the time it happened.
+    func sendDeferred() { posthog.sendKept() }
 
     func capture(_ report: DownloadReport) {
+        guard sends(from: report.began ?? Date()) else { return }
         capture("gatefold_download", properties: Self.properties(of: report))
     }
 
@@ -321,7 +369,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// The reopen picture's hold, kept for the next launch or return: it is drawn as he leaves, and iOS may end
     /// Gatefold before anything is sent.
     func captureReopenPictureLater(mainMs: Int, kept: Bool) {
-        keep(Deferred(event: "gatefold_reopen_picture", properties: Self.reopenPictureProperties(mainMs: mainMs, kept: kept)))
+        posthog.keep("gatefold_reopen_picture", Self.reopenPictureProperties(mainMs: mainMs, kept: kept))
     }
 
     /// An open's holds (`OpenHolds`): in the 30 s after he asked for the book, how many gaps between frames fell in each
@@ -401,7 +449,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// The waits before the server, kept for the next launch or return: he left the app, and iOS may end it first.
     func captureLater(_ counts: ServerWaits.Counts, sent: TurnFrames.Sent) {
         guard !counts.isEmpty else { return }
-        keep(Deferred(event: "gatefold_server_waits", properties: Self.serverWaitsProperties(counts, sent: sent)))
+        posthog.keep("gatefold_server_waits", Self.serverWaitsProperties(counts, sent: sent))
     }
 
     /// A chapter page's waits from its load's start until it was shown (`ShownWaits`, gatefold#94): for a web view's
@@ -426,7 +474,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// A chapter page's waits until shown, kept for the next launch or return: he left the app, and iOS may end it first.
     func captureLater(_ counts: ShownWaits.Counts, sent: TurnFrames.Sent) {
         guard !counts.isEmpty else { return }
-        keep(Deferred(event: "gatefold_shown_waits", properties: Self.shownWaitsProperties(counts, sent: sent)))
+        posthog.keep("gatefold_shown_waits", Self.shownWaitsProperties(counts, sent: sent))
     }
 
     /// Turns' longest frames, counted (`TurnFrames`): for each kind (the first after the open, a tap's, a swipe's) and
@@ -458,7 +506,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// Turns' longest frames, kept for the next launch or return: he left the app, and iOS may end it before a send.
     func captureLater(_ counts: TurnFrames.Counts, sent: TurnFrames.Sent, pipeline: CurlPipeline) {
         guard counts.turns > 0 else { return }
-        keep(Deferred(event: "gatefold_turn_frames", properties: Self.turnFramesProperties(counts, sent: sent, pipeline: pipeline)))
+        posthog.keep("gatefold_turn_frames", Self.turnFramesProperties(counts, sent: sent, pipeline: pipeline))
     }
 
     /// A day's turn hitches as MetricKit measured them (`TurnHitches`): the turns, their hitch and animation time in
@@ -497,7 +545,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// Long presses, kept for the next launch or return: he left the app, and iOS may end it before a send.
     func captureLater(_ counts: LongPresses.Counts, sent: TurnFrames.Sent) {
         guard !counts.isEmpty else { return }
-        keep(Deferred(event: "gatefold_long_presses", properties: Self.longPressesProperties(counts, sent: sent)))
+        posthog.keep("gatefold_long_presses", Self.longPressesProperties(counts, sent: sent))
     }
 
     /// His jumps Readium refused, counted (`RefusedJumpCounts`): for each path (the scrubber, Contents, a search hit...)
@@ -522,7 +570,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// His refused jumps, kept for the next launch or return: he left the app, and iOS may end it before a send.
     func captureLater(_ counts: RefusedJumpCounts.Counts, sent: TurnFrames.Sent) {
         guard !counts.isEmpty else { return }
-        keep(Deferred(event: "gatefold_refused_jumps", properties: Self.refusedJumpsProperties(counts, sent: sent)))
+        posthog.keep("gatefold_refused_jumps", Self.refusedJumpsProperties(counts, sent: sent))
     }
 
     /// A book's first page as he saw it: how long from his tap (or, behind the shelf, from the open) until it
@@ -562,55 +610,23 @@ final class GatefoldTelemetry: @unchecked Sendable {
         }
     }
 
-    enum Value: Codable, Equatable {
-        case string(String), int(Int), bool(Bool)
-        init(from decoder: Decoder) throws {
-            let c = try decoder.singleValueContainer()
-            if let v = try? c.decode(Bool.self) { self = .bool(v) }
-            else if let v = try? c.decode(Int.self) { self = .int(v) }
-            else { self = .string(try c.decode(String.self)) }
-        }
-        func encode(to encoder: Encoder) throws {
-            var c = encoder.singleValueContainer()
-            switch self {
-            case let .string(v): try c.encode(v)
-            case let .int(v): try c.encode(v)
-            case let .bool(v): try c.encode(v)
-            }
-        }
-    }
+    typealias Value = EventValue
 
-    private struct Payload: Encodable {
-        let api_key: String
-        let event: String
-        let distinct_id: String
-        let properties: [String: Value]
-        let timestamp: String
+    /// What every report says besides its own properties.
+    private static func about(_ deviceClass: DeviceClass) -> [String: Value] {
+        let info = Bundle.main.infoDictionary
+        return [
+            "app": "gatefold",
+            "app_version": .string(info?["CFBundleShortVersionString"] as? String ?? "?"),
+            "app_build": .string(info?["CFBundleVersion"] as? String ?? "?"),
+            "os_version": .string(ProcessInfo.processInfo.operatingSystemVersionString),
+            "device_class": .string(deviceClass.rawValue),
+        ]
     }
 
     func capture(_ event: String, properties: [String: Value]) {
-        guard let configuration else { return }
-        var props = properties
-        let info = Bundle.main.infoDictionary
-        props["app"] = .string("gatefold")
-        props["app_version"] = .string(info?["CFBundleShortVersionString"] as? String ?? "?")
-        props["app_build"] = .string(info?["CFBundleVersion"] as? String ?? "?")
-        props["os_version"] = .string(ProcessInfo.processInfo.operatingSystemVersionString)
-        props["device_class"] = .string(deviceClass.rawValue)
-        props["$process_person_profile"] = .bool(false)
-        props["$geoip_disable"] = .bool(true)
-        // PostHog stores the sender's address with any report that names none; empty or null counts as none.
-        props["$ip"] = .string("0.0.0.0")
-        let payload = Payload(api_key: configuration.apiKey, event: event, distinct_id: Self.sharedClientID,
-                              properties: props, timestamp: ISO8601DateFormatter().string(from: Date()))
-        guard let body = try? JSONEncoder().encode(payload) else { return }
-        var request = URLRequest(url: configuration.captureURL)
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.timeoutInterval = 10
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard posthog.isSending else { return }
         log.info("telemetry \(event, privacy: .public) stage=\(String(describing: properties["stage"] ?? properties["result"]), privacy: .public)")
-        send(request)
+        posthog.send(event, properties)
     }
-
 }

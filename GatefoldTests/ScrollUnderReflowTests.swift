@@ -90,6 +90,30 @@ import Testing
         model.close()
     }
 
+    /// A scroll Readium has reported, its words still being read as the layout changes: the restore puts back where he
+    /// scrolled to, not the words from before it (anyhoo#1794).
+    @Test func aScrollWhoseWordsAReflowOvertakesIsThePlacePutBack() async throws {
+        let (model, page, publication, _) = try await open()
+        let scrolledFound = await ReaderSyncTests.locate(publication, 0.22)
+        let scrolled = try #require(scrolledFound)
+        page.asWordsAreRead = { [weak model, weak page] _ in
+            guard let model else { return }
+            page?.asWordsAreRead = nil
+            model.keeper.reflowWillBegin(.rotation, move: model.reflowMove())
+            model.reflowDidBegin()
+        }
+        model.noteInteraction()
+        model.noteDrag()
+        page.currentLocation = scrolled
+        await model.locationDidChange(scrolled)
+        let began = page.asWordsAreRead == nil
+        try #require(began, "no reflow began as the scroll's words were read")
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.anchor?.href == scrolled.href.string)
+        #expect(model.keeper.anchor?.progression == scrolled.locations.progression, "the restore puts back the words from before his scroll")
+        model.close()
+    }
+
     /// A touch from before the reflow (holding the iPad as it turns, a tap that went nowhere) is not a
     /// scroll under it: the reflow's own layout report keeps the restore.
     @Test func aTouchFromBeforeTheReflowIsNotAScrollUnderIt() async throws {

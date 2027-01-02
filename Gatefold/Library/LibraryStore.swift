@@ -438,11 +438,12 @@ final class LibraryStore {
         } catch {
             // Stopped: the stop has already put the book back in the Cloud.
             guard isCurrent(id, token) else { return }
+            let began = downloadStarted[id]
             finish(id)
             if fetched {
                 // The Cloud's part worked; putting the book on the shelf did not. The Cloud's own stages
                 // report themselves (DownloadReports); this one is ours.
-                var report = DownloadReport(stage: .shelve, format: "epub", isDRM: cloud.isDRM)
+                var report = DownloadReport(stage: .shelve, format: "epub", isDRM: cloud.isDRM, began: began)
                 report.note(error)
                 DownloadReports.shared.record(report)
             }

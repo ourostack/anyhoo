@@ -24,7 +24,7 @@ the app's build, the test harness: the shard job's keys and its steps through it
 app.yml passes it) answers "shards": the full suite runs on its pull request, since it can break every shard and a red
 main holds back every TestFlight build.
 
-    python3 -I scripts/ci-orchestration.py reaches <file> --base <rev> --head <rev> --jobs unit,unit-retry,build
+    python3 -I scripts/ci-orchestration.py reaches <file> --base <rev> --head <rev> --jobs unit,unit-retry,unit-2,unit-2-retry,unit-3,unit-3-retry,build
 
 "yes" when the change reaches those App jobs (their own steps, the workflow's keys, a file they run or load), so a
 canary runs the unit tests and the Release build only when it reaches them.
@@ -64,7 +64,7 @@ DATA_DIR = "scripts/ci-shards/"
 LISTS = {"tests", "skip", "pr_tests"}
 # The groups the changes job writes to `fired`; a shard's `pr_when` names one. A new group is a step change, so
 # orchestration.
-GROUPS = {"smoke", "place-undo", "place-jumps", "taps"}
+GROUPS = {"smoke", "smoke-tap", "place-undo", "place-jumps", "taps"}
 NAMES = re.compile(r"^[A-Za-z0-9_/ ]*$")  # class or Class/test names, "none", or nothing
 
 

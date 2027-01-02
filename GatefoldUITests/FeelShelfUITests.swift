@@ -3,6 +3,8 @@ import OuroFeelCore
 import OuroHXTesting
 import XCTest
 
+// No feel.picturesMoveOn: a cover arrives over a made-up one or a blank board, and the page's own turns have the place checks.
+
 /// Ouro Feel over the shelf on the iPhone Duo, closed, open upright and open on its side: every control lies inside the
 /// window, and a Reading Now cover past the side of its scrolling row is no fault (ourostack/ouro-ui-apple#67).
 /// The open postures need the hinge, as in ``FeelReaderUITests``, and their shard fails on a skip.
