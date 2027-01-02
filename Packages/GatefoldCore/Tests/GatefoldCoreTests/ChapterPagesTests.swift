@@ -215,18 +215,25 @@ struct ChapterPagesTests {
             == [nil, nil, 9, nil, 9, 9])
     }
 
-    /// Titles that only sound like a part's or a chapter's.
-    @Test(arguments: [("The Storm", ["1", "2", "3"], "The Calm"), ("The Storm", ["I Go Home", "I Stay"], "The Calm"),
-                      ("The Storm", ["Letter from Jane", "Her Answer"], "The Calm"), ("1. The Storm", ["Part 1", "Part 2"], "2. The Calm"),
-                      ("Getting Started", ["Installing", "First Steps"], "Going On"), ("Book of Sand", ["Morning", "Evening"], "Home"),
-                      ("3. Cells", ["Cell Walls", "The Nucleus", "Chapter Summary"], "4. Tissues"),
-                      ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 3 Quiz"], "4. Tissues"),
-                      ("3. Cells", ["Cell Walls", "Chapter 3 Assessment", "Chapter 3: Wrap-Up"], "4. Tissues"),
-                      ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 4 Preview"], "4. Tissues"),
-                      ("3. Cells", ["Cell Walls", "Chapter 3 at a Glance", "Chapter 4 Sneak Peek"], "4. Tissues"),
-                      ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Problems"], "5. Tissues"),
-                      ("20. Cells", ["Cell Walls", "Chapter Twenty Assessment"], "21. Tissues"),
-                      ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Review", "Chapter 3 Review"], "5. Tissues"), ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm")])
+    /// Titles that only sound like a part's or a chapter's. Typed, or a busy machine's compiler gives up on the list.
+    private static let soundAlikes: [(String, [String], String)] = [
+        ("The Storm", ["1", "2", "3"], "The Calm"),
+        ("The Storm", ["I Go Home", "I Stay"], "The Calm"),
+        ("The Storm", ["Letter from Jane", "Her Answer"], "The Calm"),
+        ("1. The Storm", ["Part 1", "Part 2"], "2. The Calm"),
+        ("Getting Started", ["Installing", "First Steps"], "Going On"),
+        ("Book of Sand", ["Morning", "Evening"], "Home"),
+        ("3. Cells", ["Cell Walls", "The Nucleus", "Chapter Summary"], "4. Tissues"),
+        ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 3 Quiz"], "4. Tissues"),
+        ("3. Cells", ["Cell Walls", "Chapter 3 Assessment", "Chapter 3: Wrap-Up"], "4. Tissues"),
+        ("3. Cells", ["Cell Walls", "Chapter 3 Summary", "Chapter 4 Preview"], "4. Tissues"),
+        ("3. Cells", ["Cell Walls", "Chapter 3 at a Glance", "Chapter 4 Sneak Peek"], "4. Tissues"),
+        ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Problems"], "5. Tissues"),
+        ("20. Cells", ["Cell Walls", "Chapter Twenty Assessment"], "21. Tissues"),
+        ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Review", "Chapter 3 Review"], "5. Tissues"),
+        ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm"),
+    ]
+    @Test(arguments: soundAlikes)
     func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
         #expect(leftAtEach([(title, 0)] + under.map { ($0, 1) } + [(next, 0)]) == [Int?](repeating: nil, count: under.count) + [9, 9])
     }

@@ -178,7 +178,7 @@ import WebKit
 
     /// What the Cloud hands back for a place, by who wrote it: PocketBook's own apps write the first form as this app does,
     /// and only an e-reader writes the second.
-    private static let anyones = "pbr:/external##epubcfi(/6/8!/4/2/1:0)", eReaders = "pbr:/webkit?##epubcfi(/6/8!/4/2/1:0)"
+    private nonisolated static let anyones = "pbr:/external##epubcfi(/6/8!/4/2/1:0)", eReaders = "pbr:/webkit?##epubcfi(/6/8!/4/2/1:0)"
 
     private func began(on device: String, _ told: [String?], _ why: Comment? = nil) {
         #expect(told[0] == "Started on \(device)", why)
