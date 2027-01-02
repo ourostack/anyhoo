@@ -15,7 +15,7 @@ import UIKit
 /// told apart by phone (App Privacy then has no Device ID, as for Drift Remote), and PostHog is told not to place the
 /// event by IP or build a profile.
 /// Off in DEBUG builds, UI tests, the fake Cloud and any build made without the publishing scripts; on in the builds
-/// they send to TestFlight and the App Store.
+/// they send to TestFlight and the App Store, until somebody turns the counts off in Settings (`isOn`).
 final class GatefoldTelemetry: @unchecked Sendable {
     static let shared = GatefoldTelemetry()
     /// The one ID every copy sends as PostHog's `distinct_id`. It names the app, never a phone or a person.
@@ -24,6 +24,11 @@ final class GatefoldTelemetry: @unchecked Sendable {
     static let retiredInstallIDKey = "GatefoldTelemetryInstallID"
     /// Events from a moment the app can't send in (iOS ending its background time), sent at the next launch or return.
     static let deferredKey = "GatefoldTelemetryDeferred"
+
+    /// What somebody chose in Settings. No value means on.
+    static let isOnKey = "GatefoldUsageCounts"
+    /// When somebody turned the counts back on (`sendsDailyFigures`).
+    static let backOnKey = "GatefoldUsageCountsBackOn"
 
     struct Configuration: Equatable {
         var apiKey: String
@@ -66,6 +71,25 @@ final class GatefoldTelemetry: @unchecked Sendable {
         learnDeviceClass()
     }
 
+    /// Whether this person lets the app count how it gets used: on until they turn it off in Settings. Off sends and keeps
+    /// nothing, and forgets what was waiting to go.
+    var isOn: Bool {
+        get { defaults.object(forKey: Self.isOnKey) as? Bool ?? true }
+        set {
+            guard newValue != isOn else { return }
+            defaults.set(newValue, forKey: Self.isOnKey)
+            if newValue { defaults.set(Date(), forKey: Self.backOnKey) } else { sendDeferred() }
+        }
+    }
+
+    /// Apple's figures cover the day before they arrive. For two days after the counts come back on, they can still hold
+    /// hours when they were off, so those go nowhere.
+    func sendsDailyFigures(now: Date = Date()) -> Bool {
+        guard isOn else { return false }
+        guard let backOn = defaults.object(forKey: Self.backOnKey) as? Date else { return true }
+        return now.timeIntervalSince(backOn) > 2 * 24 * 3600
+    }
+
     init(configuration: Configuration? = GatefoldTelemetry.loadConfiguration(),
          defaults: UserDefaults = .standard,
          send: @escaping @Sendable (URLRequest) -> Void = GatefoldTelemetry.sendWithBackgroundTime) {
@@ -75,7 +99,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
         posthog = PostHogSender(
             key: configuration?.apiKey, host: configuration?.host ?? PostHogSender.defaultHost,
             who: { Self.sharedClientID }, about: { [weak self] in Self.about(self?.deviceClass ?? .phone) },
-            keepsIn: (defaults, Self.deferredKey), transport: send)
+            isOn: { [weak self] in self?.isOn ?? false }, keepsIn: (defaults, Self.deferredKey), transport: send)
     }
 
     static func loadConfiguration(bundle: Bundle = .main) -> Configuration? {
@@ -112,14 +136,18 @@ final class GatefoldTelemetry: @unchecked Sendable {
         guard configuration != nil else { return }
         DownloadReports.shared.sink = { [weak self] report in self?.capture(report) }
         PlaceReports.shared.sink = { [weak self] report in self?.capture(report) }
-        TurnHitchReports.shared.start { [weak self] hitches in self?.capture(hitches) }
+        TurnHitchReports.shared.start { [weak self] hitches in
+            guard let self, sendsDailyFigures() else { return }
+            capture(hitches)
+        }
         speed.start()
         sendDeferred()
     }
 
     /// The day's opens and freezes as iOS measured them (MetricKit, about once a day), times in `msBucket`'s steps.
     private lazy var speed = AppSpeedReporter { [weak self] day in
-        self?.capture("gatefold_speed", properties: Self.speedProperties(day))
+        guard let self, sendsDailyFigures() else { return }
+        capture("gatefold_speed", properties: Self.speedProperties(day))
     }
 
     /// The version is the one the day was measured in, not the one that sends it.

@@ -927,6 +927,49 @@ struct GatefoldPlaceTelemetryTests {
         telemetry.captureLater(PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired))
         #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
     }
+
+    @Test func turnedOffInSettingsNothingIsSentOrKeptEvenAfterARelaunch() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-switch-\(UUID().uuidString)"))
+        func launch() -> GatefoldTelemetry {
+            GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        }
+        let late = PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired)
+        let first = launch()
+        #expect(first.isOn, "on until somebody turns it off")
+        first.captureLater(late)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) != nil)
+
+        first.isOn = false
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil, "what was waiting is forgotten at once")
+        for telemetry in [first, launch()] {
+            #expect(!telemetry.isOn)
+            telemetry.capture(late)
+            telemetry.capture("gatefold_open", properties: [:])
+            telemetry.captureLater(late)
+            telemetry.sendDeferred()
+            #expect(!telemetry.sendsDailyFigures())
+            #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+        }
+
+        let back = launch()
+        back.isOn = true
+        back.sendDeferred()
+        #expect(sent.requests.isEmpty, "nothing from while it was off goes out once it's back on")
+        back.capture(late)
+        #expect(sent.requests.count == 1)
+    }
+
+    /// Apple's figures arrive a day late, so the first ones after the counts come back on are about hours when they were off.
+    @Test func applesDailyFiguresWaitTwoDaysAfterTheCountsComeBackOn() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-daily-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        #expect(telemetry.sendsDailyFigures(), "somebody who never touched the switch sends them from the first day")
+        telemetry.isOn = false
+        telemetry.isOn = true
+        #expect(!telemetry.sendsDailyFigures(now: Date().addingTimeInterval(47 * 3600)))
+        #expect(telemetry.sendsDailyFigures(now: Date().addingTimeInterval(49 * 3600)))
+    }
 }
 
 private final class Box: @unchecked Sendable {

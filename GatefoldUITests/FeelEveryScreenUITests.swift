@@ -81,6 +81,16 @@ final class FeelEveryScreenUITests: XCTestCase {
         }
     }
 
+    func testSettings() {
+        launch(Self.signedIn)
+        guard shown("library.account", "the shelf's account button") else { return }
+        el("library.account").tap()
+        guard shown("library.settings", "the account menu's Settings") else { return }
+        el("library.settings").tap()
+        guard shown("settings.counts", "Settings") else { return }
+        check("Settings")
+    }
+
     func testEmptyShelf() {
         launch(Self.signedIn + ["-GatefoldFakeScenario", "empty"])
         guard shown("library.empty", "the empty shelf") else { return }

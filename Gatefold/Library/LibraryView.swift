@@ -39,6 +39,7 @@ struct LibraryView: View, Equatable {
     /// The classics are being copied onto the shelf (a second or so for seven books).
     @State private var addingSamples = false
     @State private var confirmSignOut = false
+    @State private var showingSettings = false
     @State private var reconnecting = false
     /// How far the header moves down so the cover screen's camera and status column never sit on it.
     @State private var headerDrop: CGFloat = 0
@@ -535,6 +536,10 @@ struct LibraryView: View, Equatable {
                     app.hasOnboarded = false
                 }
             }
+            Section {
+                Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                    .accessibilityIdentifier("library.settings")
+            }
         } label: {
             // Until the saved sign-in is read, last launch's initial: the avatar never flips.
             AccountBadge(initial: app.hasStarted ? app.account?.email.first.map { String($0).uppercased() } : app.accountInitial,
@@ -542,6 +547,8 @@ struct LibraryView: View, Equatable {
         }
         .accessibilityLabel(app.account.map { "Account, \($0.email)" } ?? "Account")
         .accessibilityIdentifier("library.account")
+        .ouroSheet(isPresented: $showingSettings, title: "Settings") { AppSettings() }
+        .onChange(of: showingSettings) { _, away in if away { app.library.leftShelf() } }
     }
 
     @ViewBuilder
