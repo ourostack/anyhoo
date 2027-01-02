@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# CI half of the TestFlight release (.github/workflows/testflight.yml): picks the next build number,
-# archives and exports with the long-lived signing identity the workflow installed, uploads, waits
-# for App Store Connect to process the build, then hands it to Gatefold Internal with What's New
-# through apple-distribution-kit and checks the tester can see it.
+# CI half of the TestFlight release (.github/workflows/testflight.yml), in two halves, so that Ouro Feel and the build wait
+# for a Mac at the same time:
+#   build    on a Mac, beside Ouro Feel: picks the next build number, archives and exports with the long-lived signing
+#            identity the workflow installed, and uploads. The build is then with Apple and with nobody else.
+#   testers  on Linux, once Ouro Feel has passed on the same commit: waits for App Store Connect to process the build, then
+#            hands it to Gatefold Internal with What's New through apple-distribution-kit and checks the tester can see it.
 #
 # Inputs (environment):
 #   APPLE_DISTRIBUTION_KIT_BIN     the pinned kit's dist/cli.js
 #   APPLE_DISTRIBUTION_KIT_CONFIG  the App Store Connect key config the workflow wrote
-#   GATEFOLD_SIGNING_XCCONFIG, GATEFOLD_EXPORT_OPTIONS_PLIST  written by `signing profiles`
-#   GATEFOLD_WHATS_NEW_FILE        the tester notes (at most 4000 characters)
-#   GATEFOLD_BUILD_NUMBER          optional override; otherwise App Store Connect's highest + 1
-#   GATEFOLD_TESTFLIGHT_TESTER     optional; the tester whose access is checked (else any tester)
+#   GATEFOLD_SIGNING_XCCONFIG, GATEFOLD_EXPORT_OPTIONS_PLIST  build: written by `signing profiles`
+#   GATEFOLD_BUILD_NUMBER          build: optional override, otherwise the number after Apple's highest; testers: the build
+#   GATEFOLD_VERSION               testers: that build's version
+#   GATEFOLD_WHATS_NEW_FILE        testers: their notes (at most 4000 characters)
+#   GATEFOLD_TESTFLIGHT_TESTER     testers: optional; the tester whose access is checked (else any tester)
 #   GATEFOLD_ARTIFACT_DIR          where every App Store Connect answer and log is kept
 #
 # No key, token, issuer ID or certificate is printed: the kit redacts its own output, altool gets
@@ -22,8 +25,6 @@ cd "$(dirname "$0")/.."
 MANIFEST="distribution/apple-distribution.json"
 BUNDLE_ID="bot.ouro.gatefold"
 GROUP_NAME="Gatefold Internal"
-# Builds 1-20 were released by hand from a Mac; CD never reuses or goes below them.
-BUILD_FLOOR=20
 out="${GATEFOLD_ARTIFACT_DIR:-$PWD/build/ci-testflight}"
 mkdir -p "$out"
 
@@ -37,34 +38,14 @@ asc_get() {
   printf '%s\n' "$body"
 }
 
-# Seconds since 1970 for an ISO 8601 time, with Z or an offset (App Store Connect writes -08:00; GitHub writes Z).
-iso_epoch='def epoch: capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$")
-  | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else (if .z[0:1] == "-" then -1 else 1 end) * ((.z[1:3] | tonumber) * 3600 + (.z[-2:] | tonumber) * 60) end);'
-# True when the time ($1, App Store Connect's uploadedDate) falls inside this step ("Archive, upload and publish to
-# Gatefold Internal") in an earlier attempt of this workflow run. The step's own times, not the run's: the publish
-# job can queue behind another run's publish, and only while the step runs does it hold the publish group.
-uploaded_in_earlier_attempt() {
-  local at="$1" attempts="${GITHUB_RUN_ATTEMPT:-1}" n
-  [[ -n "$at" && "$attempts" =~ ^[0-9]+$ && -n "${GATEFOLD_GITHUB_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" \
-    && -n "${GITHUB_RUN_ID:-}" ]] || return 1
-  for (( n = 1; n < attempts; n++ )); do
-    curl -fsS -H "Authorization: Bearer $GATEFOLD_GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
-      "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$n/jobs?per_page=100" \
-      | jq -e --arg at "$at" "$iso_epoch"' ($at | epoch) as $t
-          | any(.jobs[]? | select(.name == "Publish to Gatefold Internal") | .steps[]?
-                | select(.name == "Archive, upload and publish to Gatefold Internal" and .started_at != null and .completed_at != null);
-              $t >= (.started_at | epoch) and $t <= (.completed_at | epoch))' \
-      > /dev/null 2>&1 && return 0
-  done
-  return 1
-}
+needs() { local v; for v in "$@"; do [[ -n "${!v:-}" ]] || fail "$v is not set"; done; }
+needs APPLE_DISTRIBUTION_KIT_BIN APPLE_DISTRIBUTION_KIT_CONFIG KIT_WHY
 
-for v in APPLE_DISTRIBUTION_KIT_BIN APPLE_DISTRIBUTION_KIT_CONFIG GATEFOLD_SIGNING_XCCONFIG GATEFOLD_EXPORT_OPTIONS_PLIST GATEFOLD_WHATS_NEW_FILE KIT_WHY; do
-  [[ -n "${!v:-}" ]] || fail "$v is not set"
-done
-[[ -s "$GATEFOLD_WHATS_NEW_FILE" ]] || fail "the What's New file is empty"
-(( $(wc -m < "$GATEFOLD_WHATS_NEW_FILE") <= 4000 )) || fail "What's New is over App Store Connect's 4000 characters"
-
+send_build() {
+needs GATEFOLD_SIGNING_XCCONFIG GATEFOLD_EXPORT_OPTIONS_PLIST
+lane() { BUNDLE_ID="$BUNDLE_ID" node "$(dirname "$APPLE_DISTRIBUTION_KIT_BIN")/../testflight/lane.mjs" "$@"; }
+# A group set to get every build would get this one before Ouro Feel has passed it.
+lane held-back
 key_id="$(jq -er .keyId "$APPLE_DISTRIBUTION_KIT_CONFIG")"
 issuer_id="$(jq -er .issuerId "$APPLE_DISTRIBUTION_KIT_CONFIG")"
 key_path="$(jq -er .privateKeyPath "$APPLE_DISTRIBUTION_KIT_CONFIG")"
@@ -75,20 +56,16 @@ version="$(sed -nE 's/^ *MARKETING_VERSION: *"?([0-9.]+)"?.*/\1/p' project.yml |
 version="$(kit store next-version --bundle-id "$BUNDLE_ID" --project "$version" --config "$APPLE_DISTRIBUTION_KIT_CONFIG")" \
   || fail "could not work out the next version number: $version"
 
-# 1. The app, and the next build number.
-asc_get --path /v1/apps --query "filter[bundleId]=$BUNDLE_ID" --query limit=1 > "$out/asc-app.json"
-app_id="$(jq -r '.result.data[0].id // empty' "$out/asc-app.json")"
-[[ -n "$app_id" ]] || fail "no App Store Connect app for $BUNDLE_ID"
-asc_get --path /v1/builds --query "filter[app]=$app_id" --query 'sort=-uploadedDate' --query limit=200 > "$out/asc-builds-before.json"
+# 1. The next build number.
 if [[ -n "${GATEFOLD_BUILD_NUMBER:-}" ]]; then
   [[ "$GATEFOLD_BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "GATEFOLD_BUILD_NUMBER must be a number"
   build="$GATEFOLD_BUILD_NUMBER"
 else
-  build="$(jq -r --argjson floor "$BUILD_FLOOR" '[.result.data[]?.attributes.version | select(test("^[0-9]+$")) | tonumber] + [$floor] | max + 1' "$out/asc-builds-before.json")"
+  # Counts what Apple is still taking in too: another run, or this run's earlier attempt, can have sent it minutes ago.
+  build="$(lane number)"
 fi
 [[ "$build" =~ ^[0-9]+$ ]] || fail "resolved build number is not a number"
-echo "build=$build" >> "${GITHUB_OUTPUT:-/dev/null}"
-echo "Publishing Gatefold $version ($build) from $(git rev-parse --short HEAD)"
+echo "Building Gatefold $version ($build) from $(git rev-parse --short HEAD)"
 
 # 2. Archive and export, signed manually with the imported identity.
 xcodegen generate
@@ -107,18 +84,11 @@ ipa_published="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract Ga
 [[ "$ipa_published" == YES ]] || fail "the IPA isn't marked as published (GATEFOLD_PUBLISHED), so its copies would report nothing"
 shasum -a 256 "$ipa" | tee "$out/Gatefold.ipa.sha256"
 
-# 3. Upload. A non-zero exit from altool is a failed upload, except in two cases where the build did reach App
-# Store Connect; both go on to step 4, which judges the build by its processing state (gatefold#337).
-#  - Delivered, then non-zero: in run 43318514534 App Store Connect answered three 500s, altool still logged
-#    "UPLOAD SUCCEEDED" with a delivery UUID, waited an hour on processing (the kit passes --wait) and exited 1.
-#  - A rerun of that run: App Store Connect refuses the same build number as a duplicate
-#    (ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE, previousBundleVersion = this build). That counts only when App Store
-#    Connect lists a build with this number and version, uploaded while this step ran in an earlier attempt of this
-#    run (GitHub's jobs API, with GATEFOLD_GITHUB_TOKEN). Publishing is serialized, so no other run uploads then, and
-#    a rerun publishes the same commit. A build uploaded at any other time is another run's, and the upload fails.
+# 3. Upload, without altool's own hour-long wait: step 4 judges the build by its processing state. A non-zero exit from
+# altool is a failed upload, except when the build did reach App Store Connect: in run 43318514534 it answered three 500s,
+# and altool logged "UPLOAD SUCCEEDED" with a delivery UUID and exited 1 (gatefold#337).
 upload_ok=true
-poll_checks=120
-kit xcode run --kind altool-upload --mode apply --why "$KIT_WHY" --package-path "$ipa" --platform ios \
+kit xcode run --kind altool-upload --mode apply --feel-later --no-wait --why "$KIT_WHY" --package-path "$ipa" --platform ios \
   --api-key "$key_id" --api-issuer "$issuer_id" --p8-file-path "$key_path" \
   --provider-public-id "$provider_id" --json > "$out/altool-upload.raw" || upload_ok=false
 # Keep the key and issuer IDs, in the argv or in altool's own output, out of the log and the published artifact.
@@ -135,41 +105,48 @@ if [[ "$upload_ok" == false ]]; then
   if grep -q '^UPLOAD SUCCEEDED' <<< "$upload_log" && ! grep -q 'UPLOAD FAILED' <<< "$upload_log" && [[ -n "$delivery" ]]; then
     printf '%s\n' "$delivery" > "$out/delivery-uuid.txt"
     echo "::warning title=altool exited non-zero after delivering::altool logged UPLOAD SUCCEEDED (delivery $delivery) but exited non-zero; App Store Connect's processing state decides (gatefold#337)."
-    # altool has already waited on processing (up to an hour), so the poll gets 15 minutes, which keeps its own
-    # verdict inside the job's 90-minute limit.
-    poll_checks=30
-  elif grep -q 'ENTITY_ERROR\.ATTRIBUTE\.INVALID\.DUPLICATE' <<< "$upload_log" \
-    && grep -qE "previousBundleVersion\"?[[:space:]]*[:=][[:space:]]*\"?$build\"?([^0-9]|\$)" <<< "$upload_log"; then
-    asc_get --path /v1/builds --query "filter[app]=$app_id" --query "filter[version]=$build" \
-      --query "filter[preReleaseVersion.version]=$version" --query limit=5 > "$out/asc-build-existing.json" \
-      || fail "upload failed: build $build is a duplicate, and App Store Connect could not be asked for it"
-    listed="$(jq -r '.result.data | length' "$out/asc-build-existing.json")"
-    if [[ "$listed" == 0 ]]; then
-      fail "upload failed: App Store Connect already has an upload of build $build but lists no $version ($build); publish with a higher build_number"
-    fi
-    if ! uploaded_in_earlier_attempt "$(jq -r '.result.data[0].attributes.uploadedDate // empty' "$out/asc-build-existing.json")"; then
-      fail "upload failed: App Store Connect already lists $version ($build), uploaded by another run; publish with a higher build_number"
-    fi
-    echo "::warning title=build $build was already uploaded::A previous attempt of this run uploaded $version ($build); App Store Connect's processing state decides (gatefold#337)."
   else
     fail "upload failed"
   fi
 fi
-date -u +%FT%TZ > "$out/uploaded-at.txt"
+# Last, so only a build that is with Apple goes on to testers.
+{ echo "build=$build"; echo "version=$version"; } >> "${GITHUB_OUTPUT:-/dev/null}"
+echo "Build $build is with Apple. It goes to testers once Ouro Feel has passed on this commit."
+}
 
-# 4. Wait for processing (up to an hour, or 15 minutes after altool's own wait).
+give_to_testers() {
+needs GATEFOLD_BUILD_NUMBER GATEFOLD_VERSION GATEFOLD_WHATS_NEW_FILE
+[[ -s "$GATEFOLD_WHATS_NEW_FILE" ]] || fail "the What's New file is empty"
+(( $(wc -m < "$GATEFOLD_WHATS_NEW_FILE") <= 4000 )) || fail "What's New is over App Store Connect's 4000 characters"
+build="$GATEFOLD_BUILD_NUMBER" version="$GATEFOLD_VERSION"
+# The upload didn't ask, because Ouro Feel was still running. This reads every phone's newest result on this commit, from any run.
+not_felt="$(node --input-type=module -e '
+  import { spawnSync } from "node:child_process";
+  const { missingFeelRun } = await import(process.argv[1]);
+  const run = async ([command, ...args]) => {
+    const { status, stdout, stderr } = spawnSync(command, args, { encoding: "utf8", maxBuffer: 1e8 });
+    return { exitCode: status ?? 1, stdout: stdout ?? "", stderr: stderr ?? "" };
+  };
+  console.log(await missingFeelRun(run, undefined, (text) => console.error(`::warning::${text}`)) ?? "");
+' "$(dirname "$APPLE_DISTRIBUTION_KIT_BIN")/feel-run.js")"
+[[ -z "$not_felt" ]] || fail "$not_felt Nobody was given build $build."
+asc_get --path /v1/apps --query "filter[bundleId]=$BUNDLE_ID" --query limit=1 > "$out/asc-app.json"
+app_id="$(jq -r '.result.data[0].id // empty' "$out/asc-app.json")"
+[[ -n "$app_id" ]] || fail "no App Store Connect app for $BUNDLE_ID"
+
+# 4. Wait for processing (up to an hour).
 build_id=""
-for attempt in $(seq 1 "$poll_checks"); do
+for attempt in $(seq 1 120); do
   asc_get --path /v1/builds --query "filter[app]=$app_id" --query "filter[version]=$build" \
     --query "filter[preReleaseVersion.version]=$version" --query limit=5 > "$out/asc-build-poll.json" || true
   state="$(jq -r '[.result.data[]?.attributes.processingState] | unique | join(",")' "$out/asc-build-poll.json" 2>/dev/null || true)"
   build_id="$(jq -r '.result.data[]? | select(.attributes.processingState == "VALID") | .id' "$out/asc-build-poll.json" 2>/dev/null | head -1)"
   [[ -n "$build_id" ]] && break
   [[ "$state" == *FAILED* || "$state" == *INVALID* ]] && fail "App Store Connect processing ended $state"
-  echo "build $build not processed yet (state=${state:-not listed}, check $attempt/$poll_checks)"
+  echo "build $build not processed yet (state=${state:-not listed}, check $attempt/120)"
   sleep 30
 done
-[[ -n "$build_id" ]] || fail "build $build was not processed within $((poll_checks / 2)) minutes of polling"
+[[ -n "$build_id" ]] || fail "build $build was not processed within an hour"
 date -u +%FT%TZ > "$out/processed-at.txt"
 echo "Build $build is processed ($build_id)"
 
@@ -258,10 +235,18 @@ fi
 
 jq -n --arg sourceSha "$(git rev-parse HEAD)" --arg version "$version" --arg buildNumber "$build" \
   --arg buildId "$build_id" --arg groupName "$GROUP_NAME" --arg groupId "$group_id" \
-  --arg internalBuildState "$internal_state" --arg uploadedAt "$(cat "$out/uploaded-at.txt")" \
+  --arg internalBuildState "$internal_state" --arg uploadedAt "$(jq -r '[.result.data[]? | select(.attributes.processingState == "VALID") | .attributes.uploadedDate][0] // empty' "$out/asc-build-poll.json")" \
   --arg processedAt "$(cat "$out/processed-at.txt")" --arg availableAt "$(date -u +%FT%TZ)" \
   --argjson testerCheck "$testers" --argjson autoNotifyEnabled "$auto_notify" \
   '{sourceSha:$sourceSha, version:$version, buildNumber:$buildNumber, buildId:$buildId, groupName:$groupName,
     groupId:$groupId, internalBuildState:$internalBuildState, uploadedAt:$uploadedAt, processedAt:$processedAt,
     availableAt:$availableAt, testersChecked:$testerCheck, autoNotifyEnabled:$autoNotifyEnabled}' | tee "$out/testflight-publish-summary.json"
+echo "build=$build" >> "${GITHUB_OUTPUT:-/dev/null}"
 echo "Gatefold $version ($build) is in $GROUP_NAME with its notes, in beta testing."
+}
+
+case "${1:-}" in
+  build) send_build ;;
+  testers) give_to_testers ;;
+  *) fail "say which half: build or testers" ;;
+esac

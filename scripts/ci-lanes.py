@@ -137,8 +137,8 @@ EXEMPT = {
     ("panel.yml", "capture"): "github.event_name != 'pull_request'",
     # The App Intents X-ray for the adoption ledger: pushes to main and dispatch only (its `if`); never a pull request.
     ("actions.yml", "app-intents-xray"): "github.event_name != 'pull_request'",
-    # Publishing has its own group and runs from main; the check holds testflight.yml to having no pull_request trigger.
-    ("testflight.yml", "publish"): None,
+    # The TestFlight build has its own group and runs from main; the check holds testflight.yml to having no pull_request trigger.
+    ("testflight.yml", "build"): None,
 }
 MACOS = re.compile(r"^\s{4}runs-on:.*\b(macos|xcode-)", re.I | re.M)
 MATRIX_RUNS_ON = re.compile(r"^\s{4}runs-on:.*\bmatrix\.", re.M)
@@ -291,7 +291,7 @@ def check(files, limits, totals=None):
         text = files[fname]
         on = re.search(r"^on:(.*?)(?=^\S)", text + "\nend:", re.M | re.S)
         if fname == "testflight.yml" and on and re.search(r"\bpull_request(_target)?\b", on.group(1)):
-            errors.append("testflight.yml runs on pull requests, so its exempt publish job needs a lane")
+            errors.append("testflight.yml runs on pull requests, so its exempt build job needs a lane")
         for job, block in jobs(text):
             if not (MACOS.search(block) or (MATRIX_RUNS_ON.search(block) and re.search(r"\b(macos|xcode)-", block))):
                 continue
@@ -795,14 +795,14 @@ def selftest():
         "matrix lanes": ({**good, "other.yml": GOOD_LEGS}, None),
         "matrix lanes without a lane": ({**good, "other.yml": GOOD_LEGS.replace("            lane: 2\n", "")}, "literal `lane:`"),
         "unfold limit drifts": ({**good, "app.yml": good["app.yml"] + "  unfold:\n    timeout-minutes: 70\n    env:\n      LIMIT: \"60\"\n"}, "must equal"),
-        "testflight on PRs": ({**good, "testflight.yml": "on:\n  pull_request:\njobs:\n  publish:\n    runs-on: xcode-27\n"}, "testflight.yml runs on pull requests"),
+        "testflight on PRs": ({**good, "testflight.yml": "on:\n  pull_request:\njobs:\n  build:\n    runs-on: xcode-27\n"}, "testflight.yml runs on pull requests"),
         "matrix os": ({**good, "app.yml": app + GOOD_JOB + "  m:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-26]\n" + GOOD_CALLER}, "no lane"),
         "leg group": ({**good, "app.yml": app + GOOD_JOB.replace("    runs-on: xcode-27\n", "    runs-on: xcode-27\n    strategy:\n      matrix: {}\n") + GOOD_CALLER}, "group of their own"),
         "hash in group": ({**good, "app.yml": app + GOOD_JOB.replace("        || format('app-unit", "        #${{ github.event.pull_request.number }}\n        || format('app-unit") + GOOD_CALLER}, "the group must read"),
         "blank in group": ({**good, "app.yml": app + GOOD_JOB.replace("        || format('app-unit", "\n        || format('app-unit") + GOOD_CALLER}, "the group must read"),
         "off-PR joins a lane": ({**good, "app.yml": app + GOOD_JOB.replace("format('app-unit-{0}-{1}'", "format('gatefold-macos-pr-lane-unit-0'") + GOOD_CALLER}, "group of their own"),
         "condition in a step": ({**good, "cloud-canary.yml": "jobs:\n  canary:\n    if: always()\n    runs-on: xcode-27\n    steps:\n      - if: github.event_name != 'pull_request'\n"}, "exempt only while"),
-        "testflight inline on": ({**good, "testflight.yml": "on: [workflow_run, pull_request]\njobs:\n  publish:\n    runs-on: xcode-27\n"}, "testflight.yml runs on pull requests"),
+        "testflight inline on": ({**good, "testflight.yml": "on: [workflow_run, pull_request]\njobs:\n  build:\n    runs-on: xcode-27\n"}, "testflight.yml runs on pull requests"),
         "exempt build": ({**good, "app.yml": app + GOOD_JOB + "  build:\n    runs-on: xcode-27\n" + GOOD_CALLER}, None),
         "fixed sets by parity": ({**good, "ui-tests.yml": GOOD_UI.replace("format('gatefold-macos-pr-lane-shard-{0}', inputs.lane)", "format('gatefold-macos-pr-lane-shard-{0}-{1}', inputs.lane, (endsWith(format('{0}', github.event.pull_request.number), '1')) && '1' || '0')")}, "one pool"),
         "place workflow": ({**good, "app.yml": places(GOOD_PLACES), "real-unfold-place.yml": GOOD_PLACE}, None),
