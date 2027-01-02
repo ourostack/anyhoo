@@ -15,7 +15,7 @@ import UIKit
 /// told apart by phone (App Privacy then has no Device ID, as for Drift Remote), and PostHog is told not to place the
 /// event by IP or build a profile.
 /// Off in DEBUG builds, UI tests, the fake Cloud and any build made without the publishing scripts; on in the builds
-/// they send to TestFlight and the App Store.
+/// they send to TestFlight and the App Store, until somebody turns the counts off in Settings (`isOn`).
 final class GatefoldTelemetry: @unchecked Sendable {
     static let shared = GatefoldTelemetry()
     /// The one ID every copy sends as PostHog's `distinct_id`. It names the app, never a phone or a person.
@@ -24,6 +24,11 @@ final class GatefoldTelemetry: @unchecked Sendable {
     static let retiredInstallIDKey = "GatefoldTelemetryInstallID"
     /// Events from a moment the app can't send in (iOS ending its background time), sent at the next launch or return.
     static let deferredKey = "GatefoldTelemetryDeferred"
+
+    /// What somebody chose in Settings. No value means on.
+    static let isOnKey = "GatefoldUsageCounts"
+    /// When somebody turned the counts back on (`sendsDailyFigures`).
+    static let backOnKey = "GatefoldUsageCountsBackOn"
 
     struct Configuration: Equatable {
         var apiKey: String
@@ -66,6 +71,32 @@ final class GatefoldTelemetry: @unchecked Sendable {
         learnDeviceClass()
     }
 
+    /// Whether this person lets the app count how it gets used: on until they turn it off in Settings. Off sends and keeps
+    /// nothing, and forgets what was waiting to go.
+    var isOn: Bool {
+        get { defaults.object(forKey: Self.isOnKey) as? Bool ?? true }
+        set {
+            guard newValue != isOn else { return }
+            defaults.set(newValue, forKey: Self.isOnKey)
+            if newValue { defaults.set(Date(), forKey: Self.backOnKey) } else { sendDeferred() }
+            NotificationCenter.default.post(name: Self.switched, object: self)
+        }
+    }
+
+    /// The counts were turned off or back on. Whoever is still adding some up starts again from nothing, so what happened
+    /// while they were off can't go out once they're back on.
+    static let switched = Notification.Name("GatefoldTelemetrySwitched")
+
+    /// Whether a count of something that began at `began` may go. What began before the counts came back on can hold what
+    /// happened while they were off, however late it ends: a day Apple measured arrives a day late or more, and a place
+    /// can wait in the outbox for as long as the phone is offline.
+    func sends(from began: Date?) -> Bool {
+        guard isOn else { return false }
+        guard let backOn = defaults.object(forKey: Self.backOnKey) as? Date else { return true }
+        guard let began else { return false }
+        return began >= backOn
+    }
+
     init(configuration: Configuration? = GatefoldTelemetry.loadConfiguration(),
          defaults: UserDefaults = .standard,
          send: @escaping @Sendable (URLRequest) -> Void = GatefoldTelemetry.sendWithBackgroundTime) {
@@ -75,7 +106,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
         posthog = PostHogSender(
             key: configuration?.apiKey, host: configuration?.host ?? PostHogSender.defaultHost,
             who: { Self.sharedClientID }, about: { [weak self] in Self.about(self?.deviceClass ?? .phone) },
-            keepsIn: (defaults, Self.deferredKey), transport: send)
+            isOn: { [weak self] in self?.isOn ?? false }, keepsIn: (defaults, Self.deferredKey), transport: send)
     }
 
     static func loadConfiguration(bundle: Bundle = .main) -> Configuration? {
@@ -112,14 +143,18 @@ final class GatefoldTelemetry: @unchecked Sendable {
         guard configuration != nil else { return }
         DownloadReports.shared.sink = { [weak self] report in self?.capture(report) }
         PlaceReports.shared.sink = { [weak self] report in self?.capture(report) }
-        TurnHitchReports.shared.start { [weak self] hitches in self?.capture(hitches) }
+        TurnHitchReports.shared.start { [weak self] hitches, began in
+            guard let self, sends(from: began) else { return }
+            capture(hitches)
+        }
         speed.start()
         sendDeferred()
     }
 
     /// The day's opens and freezes as iOS measured them (MetricKit, about once a day), times in `msBucket`'s steps.
     private lazy var speed = AppSpeedReporter { [weak self] day in
-        self?.capture("gatefold_speed", properties: Self.speedProperties(day))
+        guard let self, sends(from: day.began) else { return }
+        capture("gatefold_speed", properties: Self.speedProperties(day))
     }
 
     /// The version is the one the day was measured in, not the one that sends it.
@@ -130,6 +165,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     }
 
     func capture(_ report: PlaceReport) {
+        guard sends(from: Self.turned(report)) else { return }
         capture(Self.eventName(of: report), properties: Self.properties(of: report, phase: appPhase))
     }
 
@@ -173,13 +209,18 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// Keeps a place report to send at the next launch or return to the app: for a moment when nothing
     /// can be sent (iOS ending the background time). Keeps the latest 20.
     func captureLater(_ report: PlaceReport, phase: String = "background") {
+        guard sends(from: Self.turned(report)) else { return }
         posthog.keep(Self.eventName(of: report), Self.properties(of: report, phase: phase))
     }
+
+    /// When the page a report is about was turned: now, for one with no age.
+    private static func turned(_ report: PlaceReport) -> Date { Date().addingTimeInterval(-(report.ageSeconds ?? 0)) }
 
     /// Sends what `captureLater` kept, once, each with the time it happened.
     func sendDeferred() { posthog.sendKept() }
 
     func capture(_ report: DownloadReport) {
+        guard sends(from: report.began ?? Date()) else { return }
         capture("gatefold_download", properties: Self.properties(of: report))
     }
 

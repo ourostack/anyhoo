@@ -927,6 +927,85 @@ struct GatefoldPlaceTelemetryTests {
         telemetry.captureLater(PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired))
         #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
     }
+
+    @Test func turnedOffInSettingsNothingIsSentOrKeptEvenAfterARelaunch() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-switch-\(UUID().uuidString)"))
+        func launch() -> GatefoldTelemetry {
+            GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        }
+        let late = PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired)
+        let first = launch()
+        #expect(first.isOn, "on until somebody turns it off")
+        first.captureLater(late)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) != nil)
+
+        first.isOn = false
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil, "what was waiting is forgotten at once")
+        for telemetry in [first, launch()] {
+            #expect(!telemetry.isOn)
+            telemetry.capture(late)
+            telemetry.capture("gatefold_open", properties: [:])
+            telemetry.captureLater(late)
+            telemetry.sendDeferred()
+            #expect(!telemetry.sends(from: Date()))
+            #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+        }
+
+        let back = launch()
+        back.isOn = true
+        back.sendDeferred()
+        #expect(sent.requests.isEmpty, "nothing from while it was off goes out once it's back on")
+        back.capture(late)
+        #expect(sent.requests.count == 1)
+    }
+
+    /// Apple can hand a day over long after it was measured, so the day's own start decides, not when it arrives.
+    @Test func applesFiguresFromBeforeTheCountsCameBackOnNeverGo() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-daily-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        let before = Date().addingTimeInterval(-3600)
+        #expect(telemetry.sends(from: before), "somebody who never touched the switch sends them from the first day")
+        telemetry.isOn = false
+        telemetry.isOn = true
+        #expect(!telemetry.sends(from: before))
+        #expect(!telemetry.sends(from: nil), "a day of unknown age may be one of those")
+        #expect(telemetry.sends(from: Date().addingTimeInterval(1)))
+    }
+
+    /// A place can wait in the outbox until the phone is online again, and a download can run for minutes. Their reports say
+    /// how many tries they took.
+    @Test func whatBeganWhileTheCountsWereOffIsNeverReported() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-outbox-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        let waited = PlaceReport(direction: .push, result: .failed, attempts: 4, ageSeconds: 3600)
+        telemetry.capture(waited)
+        #expect(sent.requests.count == 1, "somebody who never touched the switch reports it")
+        telemetry.isOn = false
+        let download = DownloadReport(stage: .transfer, began: Date())
+        telemetry.isOn = true
+        telemetry.capture(download)
+        telemetry.capture(waited)
+        telemetry.captureLater(waited)
+        #expect(sent.requests.count == 1)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+    }
+
+    /// An open book adds its counts up in memory and sends them as it closes, so it has to hear of both turns.
+    @Test func openBooksHearTheCountsGoOffAndComeBackOn() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-heard-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        let heard = Box()
+        let observer = NotificationCenter.default.addObserver(forName: GatefoldTelemetry.switched, object: telemetry, queue: nil) { _ in heard.count += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        telemetry.isOn = false
+        #expect(heard.count == 1)
+        telemetry.isOn = false
+        #expect(heard.count == 1, "nothing changed")
+        telemetry.isOn = true
+        #expect(heard.count == 2)
+    }
 }
 
 private final class Box: @unchecked Sendable {

@@ -93,7 +93,7 @@ packages:
   # How every app of ours sends to PostHog (`PostHogKit`), and what iOS measured of its opens (`DiagnosticsKit`).
   AppServices:
     url: https://github.com/ourostack/app-services
-    exactVersion: 0.6.0
+    exactVersion: 0.7.1
   GatefoldCore:
     path: Packages/GatefoldCore
   GatefoldCloud:

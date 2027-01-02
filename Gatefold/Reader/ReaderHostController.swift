@@ -9918,6 +9918,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         }
     }
 
+    /// Drops what this reader has counted so far: the usage counts were turned off or back on (`GatefoldTelemetry.switched`).
+    private func forgetCounts() {
+        _ = turnFrames.take()
+        _ = longPresses.take()
+        _ = serverWaits.take()
+        // With the waits under way, which would go out timed from before.
+        shownWaits = ShownWaits()
+        _ = refusedJumpCounts.take()
+    }
+
     /// Off the foreground, loads are throttled: their still time starts again on the way out and on the way back.
     private func watchForeground() {
         // As it is now: a host made off the foreground may have missed the way back.
@@ -9949,6 +9959,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     GatefoldTelemetry.shared.captureLater(self.shownWaits.take(), sent: .left)
                     GatefoldTelemetry.shared.captureLater(self.refusedJumpCounts.take(), sent: .left)
                 }
+            },
+            // No queue, so they are gone before the switch is done. Only Settings moves it, on main.
+            center.addObserver(forName: GatefoldTelemetry.switched, object: GatefoldTelemetry.shared, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.forgetCounts() }
             },
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
