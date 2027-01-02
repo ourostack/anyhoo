@@ -5610,6 +5610,9 @@ final class ReaderModel {
         // progressions are places in two layouts.
         if notHisMove, !placeOnly, let words = anchorLocator, keeper.anchor?.text != nil,
            layoutReport || keeper.reflowing != nil || openSettling || laidOutSinceWordsRead || !Self.lies(words, before: locator) { location = words }
+        // From the screen, never from his words: the test compares this with the place saved from them (#1790).
+        if LaunchOptions.isUITest, notHisMove, !placeOnly, !justReflowed, page?.isUnderHisHand != true,
+           let shown = placeAsShown(naming: locator) { shownPlaceProbe = Self.probeTag(shown) }
         let fromLayout = layoutReport
         layoutReport = false
         // A swipe or a scroll of his that moved the page is reading on, as a turn is (slide and scroll
@@ -5705,6 +5708,7 @@ final class ReaderModel {
             here = anchorLocator.flatMap { !handled && $0.text.highlight != nil && screenShows($0) ? $0 : nil } ?? shown
             // The running head, the scrubber and the Cloud's "here" read it too.
             location = here
+            if LaunchOptions.isUITest { shownPlaceProbe = Self.probeTag(shown) }
             readerLog.notice("place: Readium names a page that isn't on the screen (\(Self.placeTag(locator), privacy: .public)); the page shown is kept (\(Self.placeTag(here), privacy: .public))")
         }
         keptPage = reported
@@ -9095,7 +9099,7 @@ final class ReaderModel {
     /// UI tests: the file and the progression in it of the place last written by a move of his (no words), or
     /// the place the reader opened on until one is.
     private(set) var savedPlaceProbe = ""
-    /// UI tests: the same for the page Readium last reported, written or not.
+    /// UI tests: the same for the page Readium last reported, written or not, or the page shown when it named another.
     private(set) var shownPlaceProbe = ""
     /// UI tests: "counted" once an ahead slip is up showing counted screen pages (gatefold#314).
     var aheadCountProbe: String { slipKind == .ahead && slip != nil && aheadSlipParts != nil ? (aheadPagesCounted ? "counted" : "estimated") : "" }
