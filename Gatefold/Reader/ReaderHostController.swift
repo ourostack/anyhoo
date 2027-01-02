@@ -4465,7 +4465,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// The reflows that began during it.
         var reflows = 0
         var measured = false, followed = false, wasMoving = true
-        /// Made on the loading sign, with no page under it to move.
+        /// Made on the loading sign, with no page under it to move. It can still swipe to the next chapter.
         var onTheSign = false
         /// His finger has just gone up, and whether the page rests or glides on from there is still to be seen.
         var lifts = false
@@ -4818,7 +4818,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     // The turn a tap asks for starts a moment after the finger is up, and only once the page has told of
                     // the tap: a page that answers this has told of it.
                     if ContinuousClock.now - since >= .milliseconds(600) {
-                        if heard || ContinuousClock.now - since >= .seconds(5) { return false }
+                        if heard || ContinuousClock.now - since >= .seconds(5) { return dragMark > mark && !showsHisChapter }
                         heard = await liveVisibleRange() != nil
                     }
                     try? await Task.sleep(for: .milliseconds(50))
@@ -4835,6 +4835,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private var showsHisChapter: Bool {
+        guard let anchor = weakModel?.keeper.anchor, let file = Self.webViewOnScreen(in: navigator.view)?.url?.lastPathComponent else { return false }
+        return Self.isOneFile(file, anchor.href)
     }
 
     /// One look of `wordsOnScreen`'s. `leftToHim`: his hand has the page, and his words weren't known to be on the screen
@@ -9189,6 +9194,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     static func fileName(_ href: String) -> String {
         let path = href.split(separator: "#").first.map(String.init) ?? href
         return path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    static func isOneFile(_ one: String, _ other: String) -> Bool {
+        let one = fileName(one), other = fileName(other)
+        return one.removingPercentEncoding ?? one == other.removingPercentEncoding ?? other
     }
 
     /// UI tests: the page's spread for `file` loses its script's load messages, once

@@ -341,12 +341,14 @@ import WebKit
         #expect(verdict.hasPrefix("anchor-unread"), "the check says \(verdict) of a screen nobody could read")
     }
 
+    enum OnTheSign: CaseIterable { case noHand, aDrag, aSwipeToTheNextChapter }
+
     /// The unfold ends while the chapter still loads, when the screen can't be read, with the scroll view a spread before
     /// his. Once it has loaded, his words are brought back to the screen and the check says so, after a drag on the loading
-    /// sign too (#1806).
-    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
-    func anUnfoldThatEndsUnderALoadBringsHisWordsBackOnceLoaded(draggingOnTheSign: Bool) async throws {
-        let rig = try await LastResortHostTests.rig("unfold-loading-\(draggingOnTheSign)", inSlide: true)
+    /// sign too. A swipe from the sign to the next chapter is left there, before any report of it (#1806).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: OnTheSign.allCases)
+    func anUnfoldThatEndsUnderALoadBringsHisWordsBackOnceLoaded(_ onTheSign: OnTheSign) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-loading-\(onTheSign)", inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         let words = try await Self.halfWayIn(rig)
@@ -362,11 +364,29 @@ import WebKit
 
         host.beforeLateLookLooksForTest = nil
         host.screenLagsPlaceForTest = false
-        if draggingOnTheSign {
+        if onTheSign != .noHand {
+            // A report would end the wait for the load another way.
+            host.losesReportsForTest = true
             host.fingerDownForTest(tellsTheModel: true)
             host.fingerDragsForTest()
             try await Task.sleep(for: .milliseconds(200))
             host.fingerLiftsForTest()
+        }
+        defer { host.losesReportsForTest = false }
+        if onTheSign == .aSwipeToTheNextChapter {
+            let order = rig.publication.readingOrder
+            let here = try #require(order.firstIndex { ReaderHostController.isOneFile($0.href, model.keeper.anchor?.href ?? "") })
+            let next = order[here + 1].url()
+            _ = await host.navigator.go(to: Locator(href: next, mediaType: .xhtml, locations: .init(progression: 0)), options: .init(animated: false))
+            func showsNext() -> Bool {
+                ReaderHostController.webViewOnScreen(in: host.navigator.view)?.url.map { ReaderHostController.isOneFile($0.lastPathComponent, next.string) } == true
+            }
+            let swiped = await Self.waitFor(20) { showsNext() }
+            try #require(swiped, "setup: the next chapter is on the screen")
+            host.holdLoadingSignForTest(false)
+            try await Task.sleep(for: .seconds(4))
+            #expect(showsNext(), "the chapter he swiped to was left")
+            return
         }
         host.holdLoadingSignForTest(false)
         let judged = await Self.waitFor(30) { model.anchorCheck.hasPrefix("anchor-visible") }

@@ -30,6 +30,7 @@ final class RelaidPage: ReaderPage {
     }
     var lookEnd = LateLookEnd.judged
     var isLoadingChapter = false
+    var showsLoadingSign = false
     var canReadItsWords = true
     var isBetweenPages = false
     /// Runs as the page is asked for its first words.
@@ -289,7 +290,7 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed }
+    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed, aSwipeFromTheSignToTheNextChapter }
 
     /// A restore can end while the chapter is still loading, when no screen can be read. Once it has loaded his words are
     /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone, also
@@ -320,10 +321,25 @@ final class RelaidPage: ReaderPage {
             page.dragMarkForALook = 1
             page.hisDragMovedIt = true
         }
+        if meanwhile == .aSwipeFromTheSignToTheNextChapter {
+            model.setPreferences { $0.pageTurn = .slide }
+            page.showsLoadingSign = true
+            model.noteInteraction()
+            model.noteDrag()
+            page.showsLoadingSign = false
+            let next = Locator(href: try #require(AnyURL(string: model.publication.readingOrder[11].url().string)), mediaType: .xhtml, locations: .init(progression: 0))
+            page.words = Self.nextWords
+            page.currentLocation = next
+            await model.locationDidChange(next)
+        }
         page.isLoadingChapter = false
         page.lookEnd = .judged
         page.lookReads = shown
-        if meanwhile == .aPageOfHis || meanwhile == .aSwipeNotYetNamed {
+        if meanwhile == .aSwipeFromTheSignToTheNextChapter {
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(page.putBacks.count == before, "the chapter he swiped to was left")
+            #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "his place is \(model.keeper.anchor?.text ?? "none")")
+        } else if meanwhile == .aPageOfHis || meanwhile == .aSwipeNotYetNamed {
             try await Task.sleep(for: .milliseconds(500))
             #expect(page.putBacks.count == before, "the page he went to was moved")
             if meanwhile == .aPageOfHis { #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his place is \(model.keeper.anchor?.text ?? "none")") }
