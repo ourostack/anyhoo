@@ -4355,10 +4355,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Words gone are put back in the page as it is laid out now (the restore's own jump to them); then the scroll view
     /// is brought to their spread and waited for (`bringScreen`).
     /// His hand on the page before his words are known to be on the screen ends the look (`lookEnd`), for the page is his to
-    /// move; nothing waits for him to let go here, under the cover. The model looks again once he has (#1690).
+    /// move; nothing waits for him to let go here, under the cover. The model looks again once he has (#1690). So it does
+    /// once a load that kept the screen from being read has ended (#1806).
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         await lateLookStartsForTest?()
-        let mark = dragMarkForALook
+        let mark = dragMarkForALook, beganUnderALoad = isLoadingChapter
         let look = await lookForWords(anchor, since: mark, stillWanted: stillWanted)
         lookEnd = .judged
         guard stillWanted() else { return look.visible }
@@ -4368,6 +4369,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return look.visible.map(Self.screenNotKnown)
         }
         if look.visible == nil, !isFixedLayout, anchor.text?.isEmpty == false { lookEnd = .unanswered }
+        if look.visible?.screenUnknown == true, beganUnderALoad || isLoadingChapter { lookEnd = .chapterLoading }
         return look.visible
     }
 
@@ -4463,6 +4465,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// The reflows that began during it.
         var reflows = 0
         var measured = false, followed = false, wasMoving = true
+        /// Made on the loading sign, with no page under it to move. It can still swipe to the next chapter.
+        var onTheSign = false
         /// His finger has just gone up, and whether the page rests or glides on from there is still to be seen.
         var lifts = false
         var seen: PageAlong?
@@ -4757,6 +4761,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard drag.seen != nil else {
             drag.way.leaps += 1
             if movesNothing { drag.told = drag.way }
+            drag.onTheSign = movesNothing
             drag.measured = true
             return
         }
@@ -4808,17 +4813,17 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             } else {
                 let since = off ?? .now
                 off = since
-                guard dragMark > mark else {
+                let drags = hisDrags.filter { $0.number > mark && !$0.onTheSign }
+                guard dragMark > mark, !drags.isEmpty || !hisDrags.contains(where: { $0.number > mark }) else {
                     // The turn a tap asks for starts a moment after the finger is up, and only once the page has told of
                     // the tap: a page that answers this has told of it.
                     if ContinuousClock.now - since >= .milliseconds(600) {
-                        if heard || ContinuousClock.now - since >= .seconds(5) { return false }
+                        if heard || ContinuousClock.now - since >= .seconds(5) { return dragMark > mark && !showsHisChapter }
                         heard = await liveVisibleRange() != nil
                     }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                let drags = hisDrags.filter { $0.number > mark }
                 guard !drags.isEmpty, !drags.contains(where: \.elsewhere) else { return true }
                 let now = pageAlong()
                 if let now, let last, now.isStill(since: last), drags.allSatisfy(\.measured) {
@@ -4830,6 +4835,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private var showsHisChapter: Bool {
+        guard let anchor = weakModel?.keeper.anchor, let page = Self.webViewOnScreen(in: navigator.view)?.url?.path else { return false }
+        return ScreenPageGeometry.document(page, isChapter: anchor.href)
     }
 
     /// One look of `wordsOnScreen`'s. `leftToHim`: his hand has the page, and his words weren't known to be on the screen

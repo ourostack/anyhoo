@@ -21,11 +21,16 @@ final class RelaidPage: ReaderPage {
     var onPutBack: (() -> Void)?
     /// His finger rests on the page, and moves nothing.
     var hisHandHoldsThePage = false
+    var dragMark = 0
+    /// A drag of his since a look's mark left the page elsewhere.
+    var hisDragMovedIt = false
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         while hisHandHoldsThePage, stillWanted() { try? await Task.sleep(for: .milliseconds(20)) }
-        return false
+        return hisDragMovedIt
     }
     var lookEnd = LateLookEnd.judged
+    var isLoadingChapter = false
+    var showsLoadingSign = false
     var canReadItsWords = true
     var isBetweenPages = false
     /// Runs as the page is asked for its first words.
@@ -285,6 +290,71 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
+    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed, aSwipeFromTheSignToTheNextChapter, aSwipeFromTheSignAtOnce }
+
+    /// A restore can end while the chapter is still loading, when no screen can be read. Once it has loaded his words are
+    /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone, also
+    /// one he swiped to that no report has named yet, its touch spent by a report of the layout's (#1806).
+    @Test(arguments: UnderTheLoad.allCases, [false, true])
+    func aRestoreThatEndsUnderALoadLooksForHisWordsOnceLoaded(_ meanwhile: UnderTheLoad, lateColumns: Bool) async throws {
+        let app = await Self.library("under-a-load")
+        let (model, page, his) = try await Self.openAtTheStart("under-a-load", in: app)
+        let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
+        var unknown = shown
+        unknown.screenUnknown = true
+        page.isLoadingChapter = true
+        page.lookEnd = .chapterLoading
+        page.lookReads = unknown
+        _ = await model.finishRestore(visible: unknown) { lateColumns }
+        try #require(model.anchorCheck.hasPrefix("anchor-unread"), "setup: the check says \(model.anchorCheck)")
+        let before = page.putBacks.count
+        let swipesFromTheSign = meanwhile == .aSwipeFromTheSignToTheNextChapter || meanwhile == .aSwipeFromTheSignAtOnce
+        // Past the time in which a report is the reflow's own.
+        if meanwhile != .aSwipeFromTheSignAtOnce { try await Task.sleep(for: .milliseconds(1300)) }
+        #expect(page.putBacks.count == before, "his words were looked for while the chapter loaded")
+        if meanwhile == .aTap { model.noteInteraction() }
+        if meanwhile == .aPageOfHis {
+            model.userTurnedPage()
+            page.words = Self.hisWords
+            page.currentLocation = his
+            await model.locationDidChange(his)
+        }
+        if meanwhile == .aSwipeNotYetNamed {
+            page.dragMark = 1
+            page.hisDragMovedIt = true
+        }
+        if swipesFromTheSign {
+            model.setPreferences { $0.pageTurn = .slide }
+            page.showsLoadingSign = true
+            model.noteInteraction()
+            model.noteDrag()
+            page.showsLoadingSign = false
+            let next = Locator(href: try #require(AnyURL(string: model.publication.readingOrder[11].url().string)), mediaType: .xhtml, locations: .init(progression: 0))
+            page.words = Self.nextWords
+            page.currentLocation = next
+            await model.locationDidChange(next)
+        }
+        page.isLoadingChapter = false
+        page.lookEnd = .judged
+        page.lookReads = shown
+        if swipesFromTheSign {
+            try await Task.sleep(for: .milliseconds(500))
+            let saved = app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+            #expect(saved?.href == page.currentLocation?.href, "the place saved is in \(saved?.href.string ?? "no chapter")")
+            #expect(page.putBacks.count == before, "the chapter he swiped to was left")
+            #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "his place is \(model.keeper.anchor?.text ?? "none")")
+        } else if meanwhile == .aPageOfHis || meanwhile == .aSwipeNotYetNamed {
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(page.putBacks.count == before, "the page he went to was moved")
+            if meanwhile == .aPageOfHis { #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his place is \(model.keeper.anchor?.text ?? "none")") }
+        } else {
+            for _ in 0..<500 where !model.anchorCheck.hasPrefix("anchor-visible") { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check still says \(model.anchorCheck)")
+            #expect(page.putBacks.dropFirst(before).first == true, "his words were not placed as a restore places them")
+        }
+        model.close()
+    }
+
     static let startWords = "the words at the start of the chapter"
 
     /// The restore's read of a page that never answered.
@@ -294,13 +364,18 @@ final class RelaidPage: ReaderPage {
         return unread
     }
 
-    /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
-    private static func openAtTheStart(_ name: String, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
+    private static func library(_ name: String) async -> AppModel {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
         let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
         await app.library.refresh()
+        return app
+    }
+
+    /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
+    private static func openAtTheStart(_ name: String, in given: AppModel? = nil, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
+        let app = if let given { given } else { await library(name) }
         let publication = try await ReaderSyncTests.publication()
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
         let href = try #require(AnyURL(string: publication.readingOrder[10].url().string))

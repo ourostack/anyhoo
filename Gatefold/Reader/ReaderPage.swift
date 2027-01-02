@@ -10,6 +10,8 @@ enum LateLookEnd: Equatable {
     case judged
     /// His hand had the page before his words were known to be on the screen; his drags after `since` say whose page it is.
     case leftToHisHand(since: Int)
+    /// The chapter was still loading, and a page under a load shows nothing of its screen.
+    case chapterLoading
     /// The page never answered.
     case unanswered
 }

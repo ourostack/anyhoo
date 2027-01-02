@@ -341,6 +341,60 @@ import WebKit
         #expect(verdict.hasPrefix("anchor-unread"), "the check says \(verdict) of a screen nobody could read")
     }
 
+    enum OnTheSign: CaseIterable { case noHand, aDrag, aSwipeToTheNextChapter }
+
+    /// The unfold ends while the chapter still loads, when the screen can't be read, with the scroll view a spread before
+    /// his. Once it has loaded, his words are brought back to the screen and the check says so, after a drag on the loading
+    /// sign too. A swipe from the sign to the next chapter is left there, before any report of it (#1806).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: OnTheSign.allCases)
+    func anUnfoldThatEndsUnderALoadBringsHisWordsBackOnceLoaded(_ onTheSign: OnTheSign) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-loading-\(onTheSign)", inSlide: true)
+        defer { rig.model.close(); rig.window.isHidden = true }
+        let model = rig.model, host = rig.host
+        let words = try await Self.halfWayIn(rig)
+
+        host.beforeLateLookLooksForTest = { host.holdLoadingSignForTest(true) }
+        defer { host.beforeLateLookLooksForTest = nil }
+        let placed = host.restoresPlacedForTest
+        Self.unfold(rig, to: CGSize(width: 951, height: 607), pageTakesBack: false)
+
+        let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
+        try #require(done, "the unfold's restore placed the page within 90 s")
+        try #require(model.anchorCheck.hasPrefix("anchor-unread"), "setup: the check says \(model.anchorCheck) under the load")
+
+        host.beforeLateLookLooksForTest = nil
+        host.screenLagsPlaceForTest = false
+        if onTheSign != .noHand {
+            // A report would end the wait for the load another way.
+            host.losesReportsForTest = true
+            host.fingerDownForTest(tellsTheModel: true)
+            host.fingerDragsForTest()
+            try await Task.sleep(for: .milliseconds(200))
+            host.fingerLiftsForTest()
+        }
+        defer { host.losesReportsForTest = false }
+        if onTheSign == .aSwipeToTheNextChapter {
+            let order = rig.publication.readingOrder
+            let here = try #require(order.firstIndex { ScreenPageGeometry.document($0.href, isChapter: model.keeper.anchor?.href ?? "") })
+            let next = order[here + 1].url()
+            _ = await host.navigator.go(to: Locator(href: next, mediaType: .xhtml, locations: .init(progression: 0)), options: .init(animated: false))
+            func showsNext() -> Bool {
+                ReaderHostController.webViewOnScreen(in: host.navigator.view)?.url.map { ScreenPageGeometry.document($0.path, isChapter: next.string) } == true
+            }
+            let swiped = await Self.waitFor(20) { showsNext() }
+            try #require(swiped, "setup: the next chapter is on the screen")
+            host.holdLoadingSignForTest(false)
+            try await Task.sleep(for: .seconds(4))
+            #expect(showsNext(), "the chapter he swiped to was left")
+            return
+        }
+        host.holdLoadingSignForTest(false)
+        let judged = await Self.waitFor(30) { model.anchorCheck.hasPrefix("anchor-visible") }
+        #expect(judged, "once the chapter had loaded, the check still says \(model.anchorCheck)")
+        let holds = try await Self.screenHolds(words, host)
+        #expect(holds, "his words are off the screen")
+    }
+
     /// The chapter grows before his words between the late look's read of the page and its first look at the screen. The
     /// screen is on the spread where they were by the old measure (#1690).
     @Test(.timeLimit(.minutes(4)), .noPageCount) func aChapterLaidOutAgainBeforeTheFirstLookKeepsHisWords() async throws {

@@ -4028,6 +4028,7 @@ final class ReaderModel {
         let shown = await wordsOnScreen(anchor, after: moved, stillWanted: stillWanted)
         guard !ended() else { return }
         if case let .leftToHisHand(since) = page?.lookEnd { lookAgainOnceHeLetsGo(of: anchor, placing: placing, since: since) }
+        if page?.lookEnd == .chapterLoading { lookAgainOnceLoaded(of: anchor, placing: placing, since: mark) }
         // A page read without words (a picture fills it) doesn't show his, whatever the columns before these did.
         let wordless = shown != nil && shown?.text == nil && isReflowable && page?.canReadItsWords != false
         if wordless || page.map({ $0.lookEnd != .judged }) == true { wordsNotKnownOnScreen(reflow: reflow) } else { rejudgeReflow(shown, reflow: reflow) }
@@ -4083,6 +4084,10 @@ final class ReaderModel {
             if case let .leftToHisHand(since) = self.page?.lookEnd {
                 return self.lookAgainOnceHeLetsGo(of: anchor, placing: afterRestore, since: since)
             }
+            if self.page?.lookEnd == .chapterLoading {
+                if afterRestore { self.wordsNotKnownOnScreen(reflow: reflow) }
+                return self.lookAgainOnceLoaded(of: anchor, placing: afterRestore, since: mark)
+            }
             if afterRestore, self.page?.lookEnd == .judged, after?.contains(anchor) == true {
                 self.rejudgeReflow(after, reflow: reflow)
             } else {
@@ -4127,6 +4132,38 @@ final class ReaderModel {
     @ObservationIgnored private var letGoWatch: (task: Task<Void, Never>, move: Int, reflow: Int, swipes: Int, placing: Bool)?
     private var looksOnceHeLetsGo: Bool { letGoWatch.map { $0.move == moves && $0.reflow == reflowCount && $0.swipes == swipesReported } ?? false }
 
+    /// A late look met a chapter still loading, whose screen can't be read: once it has loaded, his words are looked for
+    /// again, unless he has moved on. Asked only under the load, whether they are on the screen was never known (#1806).
+    /// Outside the reflow, so no cover waits for the load.
+    private func lookAgainOnceLoaded(of anchor: ReadingAnchor, placing: Bool, since mark: Int) {
+        let movesNow = moves, reflow = reflowCount, swipes = swipesReported
+        // The one already waiting knows of his earlier drags.
+        let waiting = looksOnceLoaded ? loadWatch : nil
+        let since = waiting?.mark ?? mark, places = placing || waiting?.placing == true
+        loadWatch?.task.cancel()
+        let wanted: @MainActor () -> Bool = { [weak self] in
+            guard let self, !Task.isCancelled else { return false }
+            return !self.isClosed && self.moves == movesNow && self.reflowCount == reflow && self.swipesReported == swipes
+                && self.keeper.reflowing == nil && self.keeper.anchor == anchor
+        }
+        loadWatch = (Task { [weak self] in
+            repeat { try? await Task.sleep(for: .milliseconds(100)) }
+            while wanted() && (self?.page?.isLoadingChapter == true || self?.isPlacingHisWordsNow == true)
+            guard let self, !Task.isCancelled else { return }
+            self.loadWatch = nil
+            guard wanted() else { return }
+            readerLog.notice("late look: the chapter has loaded; his words are looked for again")
+            // A touch or drag as it loaded, even one a report has since let go of: whether it moved the page is judged first.
+            if self.touchedSinceLocation || self.page?.hisHandHoldsThePage == true || (self.page?.dragMark ?? 0) > since {
+                if self.holdsWordsThatMayNotBeHis { return }
+                return self.lookAgainOnceHeLetsGo(of: anchor, placing: places, since: since)
+            }
+            await self.lookAgainInNewColumns(placing: places)
+        }, movesNow, reflow, swipes, places, since)
+    }
+    @ObservationIgnored private var loadWatch: (task: Task<Void, Never>, move: Int, reflow: Int, swipes: Int, placing: Bool, mark: Int)?
+    private var looksOnceLoaded: Bool { loadWatch.map { $0.move == moves && $0.reflow == reflowCount && $0.swipes == swipesReported } ?? false }
+
     /// The look under way that puts his words back as a restore places them.
     @ObservationIgnored private var placingLook: (number: Int, move: Int, reflow: Int)?
     @ObservationIgnored private var placingLooks = 0
@@ -4139,9 +4176,12 @@ final class ReaderModel {
         if placingLook?.number == number { placingLook = nil }
     }
 
-    /// His words are being put back, or will be once he lets go: a page the layout reports meanwhile isn't his place.
+    private var isPlacingHisWordsNow: Bool { placingLook.map { $0.move == moves && $0.reflow == reflowCount } == true }
+
+    /// His words are being put back, or will be once he lets go or the chapter has loaded: a page the layout reports
+    /// meanwhile isn't his place.
     var hisWordsAreBeingPlaced: Bool {
-        hisWordsWaitForHisHand || placingLook.map { $0.move == moves && $0.reflow == reflowCount } == true
+        hisWordsWaitForHisHand || isPlacingHisWordsNow || (looksOnceLoaded && loadWatch?.placing == true)
     }
 
     /// A report that comes with his finger on the page while his words are being put back: a touch that dragged nothing
@@ -4284,6 +4324,9 @@ final class ReaderModel {
             if visible.contains(anchor), !placeOwed { restoredMove = moves }
             if case let .leftToHisHand(since) = page?.lookEnd, visible.screenUnknown, !holdsWordsThatMayNotBeHis {
                 lookAgainOnceHeLetsGo(of: anchor, placing: true, since: since)
+            }
+            if page?.lookEnd == .chapterLoading, visible.screenUnknown, !holdsWordsThatMayNotBeHis {
+                lookAgainOnceLoaded(of: anchor, placing: true, since: page?.dragMarkForALook ?? 0)
             }
         } else {
             anchorCheck = "no-anchor \(reflowCount)"
@@ -5341,8 +5384,11 @@ final class ReaderModel {
         if keptAnotherWay, !leaving, keeper.reflowing == nil { page?.hisPlaceStandsHere() }
         let isLayoutsUnderHisHand = !keptAnotherWay && !leaving && isLayoutsPageUnderHisHand(locator)
         if isLayoutsUnderHisHand, namedMidDrag != nil, page?.isUnderHisHand != true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
-        if !hisMove, !duringTurn, !leaving, keeper.reflowing == nil { letGoOfATouchAsHisWordsArePlaced() }
-        if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
+        let swipedOnFromTheSign = !hisMove && !duringTurn && keeper.reflowing == nil && swipedFromTheSign(to: locator)
+        if !hisMove, !duringTurn, keeper.reflowing == nil, !swipedOnFromTheSign {
+            if !leaving { letGoOfATouchAsHisWordsArePlaced() }
+            if touchedAsItSettled { letGoOfATap("just after it") }
+        }
         if !hisMove, !duringTurn, leafLaidBack?.move == moves { letGoOfATap("since a leaf laid back") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
@@ -5591,7 +5637,8 @@ final class ReaderModel {
                 recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn), counts: landingCheckCounts)
             } else if !hisMove, !touchedAtReport, swipeBeingSaved != nil {
                 readerLog.notice("location after reflow, as his swipe's page is saved; its words stand (reported \(Self.placeTag(locator), privacy: .public))")
-            } else if !placeOnly, turnedOrJumped || (draggedSinceReflow && !isLayoutsUnderHisHand && Self.pageMoved(reportedBefore, locator)) {
+            } else if !placeOnly, turnedOrJumped || swipedOnFromTheSign || (draggedSinceReflow && !isLayoutsUnderHisHand && Self.pageMoved(reportedBefore, locator)) {
+                if swipedOnFromTheSign { hasMoved = true }
                 takeWordsOfThePageHeMovedTo(turnedOrJumped: turnedOrJumped, given: asGiven ?? hisMove ? locator : nil,
                                             reached: turnedOrJumped && !hisMove && !swipeReported ? pageOfHisMove : nil,
                                             recheck: !touchedAtReport)
@@ -5910,7 +5957,8 @@ final class ReaderModel {
         drags += 1
         // Nor under Readium's loading sign, where the page has nothing to scroll: the load's first report, the chapter's start, was
         // taken for where his swipe went (gatefold#345).
-        guard dragMovesThePage, page?.showsLoadingSign != true else { return }
+        guard dragMovesThePage else { return }
+        guard page?.showsLoadingSign != true else { return draggedOnTheSign = (moves, reflowCount) }
         dragOffAFailedPage = page?.fileThatDidntLoad.map { ($0, moves, reflowCount) }
         guard dragOffAFailedPage == nil else { return }
         // The layout changed under his resting finger: he scrolls from where it left him, give or take what it took to tell a drag.
@@ -5925,6 +5973,13 @@ final class ReaderModel {
         }
         countDrag(underThisReflow: true)
         if pageTurn == .scroll, page?.isUnderHisHand == true { watchHisHand() }
+    }
+    /// His moves and the reflow as he last dragged on the loading sign: it scrolls no chapter, but can swipe to the next one.
+    @ObservationIgnored private var draggedOnTheSign: (move: Int, reflow: Int)?
+    /// Dragged on the loading sign as his words wait for the load, with another chapter named since.
+    private func swipedFromTheSign(to named: Locator) -> Bool {
+        guard let drag = draggedOnTheSign, drag.move == moves, drag.reflow == reflowCount, hisWordsAreBeingPlaced, touchedSinceLocation, let anchor = keeper.anchor else { return false }
+        return !ScreenPageGeometry.document(named.href.removingFragment().string, isChapter: anchor.href)
     }
     /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
     /// it counts only if the next report names another file (under a reflow, the next of another place); the same file's is the chapter loading at last (anyhoo#345).
