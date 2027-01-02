@@ -290,7 +290,7 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed, aSwipeFromTheSignToTheNextChapter }
+    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed, aSwipeFromTheSignToTheNextChapter, aSwipeFromTheSignAtOnce }
 
     /// A restore can end while the chapter is still loading, when no screen can be read. Once it has loaded his words are
     /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone, also
@@ -307,8 +307,9 @@ final class RelaidPage: ReaderPage {
         _ = await model.finishRestore(visible: unknown) { lateColumns }
         try #require(model.anchorCheck.hasPrefix("anchor-unread"), "setup: the check says \(model.anchorCheck)")
         let before = page.putBacks.count
+        let swipesFromTheSign = meanwhile == .aSwipeFromTheSignToTheNextChapter || meanwhile == .aSwipeFromTheSignAtOnce
         // Past the time in which a report is the reflow's own.
-        try await Task.sleep(for: .milliseconds(1300))
+        if meanwhile != .aSwipeFromTheSignAtOnce { try await Task.sleep(for: .milliseconds(1300)) }
         #expect(page.putBacks.count == before, "his words were looked for while the chapter loaded")
         if meanwhile == .aTap { model.noteInteraction() }
         if meanwhile == .aPageOfHis {
@@ -321,7 +322,7 @@ final class RelaidPage: ReaderPage {
             page.dragMarkForALook = 1
             page.hisDragMovedIt = true
         }
-        if meanwhile == .aSwipeFromTheSignToTheNextChapter {
+        if swipesFromTheSign {
             model.setPreferences { $0.pageTurn = .slide }
             page.showsLoadingSign = true
             model.noteInteraction()
@@ -335,7 +336,7 @@ final class RelaidPage: ReaderPage {
         page.isLoadingChapter = false
         page.lookEnd = .judged
         page.lookReads = shown
-        if meanwhile == .aSwipeFromTheSignToTheNextChapter {
+        if swipesFromTheSign {
             try await Task.sleep(for: .milliseconds(500))
             #expect(page.putBacks.count == before, "the chapter he swiped to was left")
             #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "his place is \(model.keeper.anchor?.text ?? "none")")

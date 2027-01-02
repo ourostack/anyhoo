@@ -375,11 +375,11 @@ import WebKit
         defer { host.losesReportsForTest = false }
         if onTheSign == .aSwipeToTheNextChapter {
             let order = rig.publication.readingOrder
-            let here = try #require(order.firstIndex { ReaderHostController.isOneFile($0.href, model.keeper.anchor?.href ?? "") })
+            let here = try #require(order.firstIndex { ScreenPageGeometry.document($0.href, isChapter: model.keeper.anchor?.href ?? "") })
             let next = order[here + 1].url()
             _ = await host.navigator.go(to: Locator(href: next, mediaType: .xhtml, locations: .init(progression: 0)), options: .init(animated: false))
             func showsNext() -> Bool {
-                ReaderHostController.webViewOnScreen(in: host.navigator.view)?.url.map { ReaderHostController.isOneFile($0.lastPathComponent, next.string) } == true
+                ReaderHostController.webViewOnScreen(in: host.navigator.view)?.url.map { ScreenPageGeometry.document($0.path, isChapter: next.string) } == true
             }
             let swiped = await Self.waitFor(20) { showsNext() }
             try #require(swiped, "setup: the next chapter is on the screen")

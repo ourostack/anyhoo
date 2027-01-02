@@ -4186,12 +4186,9 @@ final class ReaderModel {
 
     /// A report that comes with his finger on the page while his words are being put back: a touch that dragged nothing
     /// brought no page, so it doesn't make this one his. They are looked for once he lets go (#1690).
-    /// Dragged on the loading sign, with another chapter named since: he swiped there.
-    private func letGoOfATouchAsHisWordsArePlaced(named: Locator) {
+    private func letGoOfATouchAsHisWordsArePlaced() {
         guard hisWordsAreBeingPlaced, looksOnceHeLetsGo || page?.canReadItsWords != false, !holdsWordsThatMayNotBeHis, touchedSinceLocation, dragsSinceLocation == 0 || !dragMovesThePage,
               let anchor = keeper.anchor, anchor.text != nil else { return }
-        if let drag = draggedOnTheSign, drag.move == moves, drag.reflow == reflowCount,
-           !ReaderHostController.isOneFile(named.href.string, anchor.href) { return }
         lookAgainOnceHeLetsGo(of: anchor, placing: true, since: page?.dragMarkForALook ?? 0)
         letGoOfATap("as his words were put back")
     }
@@ -5387,8 +5384,10 @@ final class ReaderModel {
         if keptAnotherWay, !leaving, keeper.reflowing == nil { page?.hisPlaceStandsHere() }
         let isLayoutsUnderHisHand = !keptAnotherWay && !leaving && isLayoutsPageUnderHisHand(locator)
         if isLayoutsUnderHisHand, namedMidDrag != nil, page?.isUnderHisHand != true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
-        if !hisMove, !duringTurn, !leaving, keeper.reflowing == nil { letGoOfATouchAsHisWordsArePlaced(named: locator) }
-        if !hisMove, !duringTurn, keeper.reflowing == nil, touchedAsItSettled { letGoOfATap("just after it") }
+        if !hisMove, !duringTurn, keeper.reflowing == nil, !swipedFromTheSign(to: locator) {
+            if !leaving { letGoOfATouchAsHisWordsArePlaced() }
+            if touchedAsItSettled { letGoOfATap("just after it") }
+        }
         if !hisMove, !duringTurn, leafLaidBack?.move == moves { letGoOfATap("since a leaf laid back") }
         // Down a chapter, a place on the screen as it is reported stays his, however far he scrolls while its words are read.
         let shownDownAsReported = page?.screenNow()?.down != nil && screenShows(locator)
@@ -5975,6 +5974,11 @@ final class ReaderModel {
     }
     /// His moves and the reflow as he last dragged on the loading sign: it scrolls no chapter, but can swipe to the next one.
     @ObservationIgnored private var draggedOnTheSign: (move: Int, reflow: Int)?
+    /// Dragged on the loading sign as his words wait for the load, with another chapter named since.
+    private func swipedFromTheSign(to named: Locator) -> Bool {
+        guard let drag = draggedOnTheSign, drag.move == moves, drag.reflow == reflowCount, hisWordsAreBeingPlaced, touchedSinceLocation, let anchor = keeper.anchor else { return false }
+        return !ScreenPageGeometry.document(named.href.removingFragment().string, isChapter: anchor.href)
+    }
     /// His last drag was on a page that said it didn't load: its file, his moves and the reflow then. Nothing there scrolls, so
     /// it counts only if the next report names another file (under a reflow, the next of another place); the same file's is the chapter loading at last (anyhoo#345).
     @ObservationIgnored private var dragOffAFailedPage: (file: String, move: Int, reflow: Int)?

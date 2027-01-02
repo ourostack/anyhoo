@@ -4838,8 +4838,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private var showsHisChapter: Bool {
-        guard let anchor = weakModel?.keeper.anchor, let file = Self.webViewOnScreen(in: navigator.view)?.url?.lastPathComponent else { return false }
-        return Self.isOneFile(file, anchor.href)
+        guard let anchor = weakModel?.keeper.anchor, let page = Self.webViewOnScreen(in: navigator.view)?.url?.path else { return false }
+        return ScreenPageGeometry.document(page, isChapter: anchor.href)
     }
 
     /// One look of `wordsOnScreen`'s. `leftToHim`: his hand has the page, and his words weren't known to be on the screen
@@ -9194,11 +9194,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     static func fileName(_ href: String) -> String {
         let path = href.split(separator: "#").first.map(String.init) ?? href
         return path.split(separator: "/").last.map(String.init) ?? path
-    }
-
-    static func isOneFile(_ one: String, _ other: String) -> Bool {
-        let one = fileName(one), other = fileName(other)
-        return one.removingPercentEncoding ?? one == other.removingPercentEncoding ?? other
     }
 
     /// UI tests: the page's spread for `file` loses its script's load messages, once
