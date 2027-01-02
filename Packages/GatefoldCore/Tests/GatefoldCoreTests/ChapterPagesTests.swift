@@ -232,10 +232,39 @@ struct ChapterPagesTests {
         ("20. Cells", ["Cell Walls", "Chapter Twenty Assessment"], "21. Tissues"),
         ("4. Midterm Review", ["Chapter 1 Review", "Chapter 2 Review", "Chapter 3 Review"], "5. Tissues"),
         ("The Storm", ["Letter I Never Sent", "Her Answer"], "The Calm"),
+        ("3. Cells", ["Chapter 3 Key Takeaways", "Chapter 4 Sneak Peek"], "4. Tissues"),
+        ("3. The Affair", ["Morning", "Letter 1", "Evening"], "4. Home"),
+        ("3. The Odyssey", ["Book 1", "Book 2"], "4. The Aeneid"),
+        ("Introduction to Biology", ["Chapter 1: Cells", "Chapter 2: Genes"], "Ecology"),
+        ("CHAPTER I", ["CHAPTER II", "CHAPTER III"], "Notes"),
     ]
     @Test(arguments: soundAlikes)
     func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
         #expect(leftAtEach([(title, 0)] + under.map { ($0, 1) } + [(next, 0)]) == [Int?](repeating: nil, count: under.count) + [9, 9])
+    }
+
+    @Test func aChapterKeepsPiecesWithItsOwnNumber() {
+        #expect(leftAtEach([("Chapter 3", 0), ("Cell Walls", 1), ("Chapter 3 Summary", 1), ("Chapter 4", 0)]) == [29, 19, 9, 9])
+    }
+
+    @Test func numberedSectionsBesideTheirChapterDontEndIt() {
+        #expect(leftAtEach([("Chapter 1", 0), ("1.1 Walls", 0), ("1.2 Nucleus", 0), ("Chapter 2", 0)]) == [nil, nil, 9, 9])
+    }
+
+    @Test func aListOfIllustrationsDoesntEndAChapter() {
+        let book = map([("all.xhtml", 60)])
+        let titles = [("Part One", 0, 0), ("Chapter 1", 1, 10), ("Chapter 2", 1, 30), ("Illustrations", 0, 50), ("Plate 1", 1, 20), ("Plate 2", 1, 40)]
+        let entries = titles.map { Entry(title: $0.0, href: "all.xhtml", fragment: $0.0, level: $0.1) }
+        let starts = Dictionary(uniqueKeysWithValues: titles.map { ($0.0, ($0.2, false)) })
+        #expect(left(book, "all.xhtml", page(10, of: 60, starts), entries) == nil)
+    }
+
+    @Test func aTitleAboveAChapterOnItsPageCanBeAPartInAnyLanguage() {
+        let book = map([("1.xhtml", 9)])
+        let entries = [("Erster Teil", "t"), ("Kapitel 1", "k1"), ("Kapitel 2", "k2")].map { Entry(title: $0.0, href: "1.xhtml", fragment: $0.1, level: 0) }
+        let starts = ["t": (0, false), "k1": (0, true), "k2": (5, false)]
+        #expect(left(book, "1.xhtml", page(0, of: 9, starts), entries) == nil)
+        #expect(left(book, "1.xhtml", page(1, of: 9, starts), entries) == 3)
     }
 
     @Test func theBooksTitleAfterItsCoverIsNoChapterForSure() {
