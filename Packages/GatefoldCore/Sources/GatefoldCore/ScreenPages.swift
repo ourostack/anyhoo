@@ -91,13 +91,6 @@ public struct ScreenPageMap: Codable, Equatable, Sendable {
         return before + column + 1
     }
 
-    /// The chapter's pages after the screen whose first column is `column` (a blank page not counted).
-    public func pagesLeft(href: String, column: Int) -> Int? {
-        guard let n = columns[href] else { return nil }
-        let first = max(0, column) / layout.columnsPerScreen * layout.columnsPerScreen
-        return max(0, n - first - layout.columnsPerScreen)
-    }
-
     /// The column is the blank right page after a chapter that ends on a left one.
     public func isBlank(href: String, column: Int) -> Bool {
         guard let n = columns[href], let pages = pages(of: href) else { return false }
@@ -127,15 +120,75 @@ public struct ScreenPageGeometry: Equatable, Sendable {
     public let verso: Bool
     /// The unfold started a column at his sentence, so the chapter lays out a little differently.
     public let pinned: Bool
+    /// Where each contents anchor in the file starts, by its fragment; one the page doesn't have is missing.
+    public let starts: [String: ChapterStart]
+
+    /// The page a contents entry starts on.
+    public struct ChapterStart: Equatable, Sendable {
+        /// Its column, counted as `column` is.
+        public var column: Int
+        /// Words of what comes before it stand on the same page.
+        public var isPartway: Bool
+        /// Where it starts if the words right above it are its own opening, when the book doesn't show whose they are.
+        public var earliest: Earliest?
+
+        public struct Earliest: Equatable, Sendable {
+            public var column: Int
+            public var isPartway: Bool
+
+            public init(column: Int, isPartway: Bool) {
+                self.column = column
+                self.isPartway = isPartway
+            }
+        }
+
+        public init(column: Int, isPartway: Bool, earliest: Earliest? = nil) {
+            self.column = column
+            self.isPartway = isPartway
+            self.earliest = earliest
+        }
+
+        var atItsEarliest: ChapterStart { earliest.map { .init(column: $0.column, isPartway: $0.isPartway) } ?? self }
+    }
+
+    /// An anchor as the page's script measures it: how far along the columns its first words are, and how far the last
+    /// words before them are (nil when nothing comes before).
+    public struct MeasuredStart: Equatable, Sendable {
+        public var at: Double
+        public var after: Double?
+        /// The same two for `ChapterStart.earliest`.
+        public var earliest: Double?
+        public var afterEarliest: Double?
+
+        public init(at: Double, after: Double?, earliest: Double? = nil, afterEarliest: Double? = nil) {
+            self.at = at
+            self.after = after
+            self.earliest = earliest
+            self.afterEarliest = afterEarliest
+        }
+
+        /// The script's answer for one anchor: `[at, after, earliest, afterEarliest]`.
+        public init?(_ found: [Double?]) {
+            guard found.count == 4, let at = found[0] else { return nil }
+            self.init(at: at, after: found[1], earliest: found[2], afterEarliest: found[3])
+        }
+    }
 
     public init(scrollWidth: Double, scrollLeft: Double, viewportWidth: Double, columnsPerScreen: Int,
-                verso: Bool = false, pinned: Bool = false) {
+                verso: Bool = false, pinned: Bool = false, starts: [String: MeasuredStart] = [:]) {
         let width = viewportWidth / Double(max(1, columnsPerScreen))
         self.verso = verso
         self.pinned = pinned
-        guard width > 0 else { columns = 0; column = 0; return }
+        guard width > 0 else { columns = 0; column = 0; self.starts = [:]; return }
+        // A point short of a column's edge by rounding is on the column that starts there.
+        let columnAt = { (x: Double) in max(0, Int(((x + 1) / width).rounded(.down))) }
+        let isPartway = { (at: Double, after: Double?) in after.map { columnAt($0) == columnAt(at) } ?? false }
+        self.starts = starts.mapValues { start in
+            ChapterStart(column: columnAt(start.at), isPartway: isPartway(start.at, start.after),
+                         earliest: start.earliest.map { .init(column: columnAt($0), isPartway: isPartway($0, start.afterEarliest)) })
+        }
         columns = max(0, Int((scrollWidth / width).rounded()))
-        column = max(0, Int((scrollLeft / width).rounded()))
+        self.column = max(0, Int((scrollLeft / width).rounded()))
     }
 
     /// Whether a web view's document (`location.pathname`, under the publication's root) is the chapter

@@ -212,9 +212,9 @@ public actor PocketBookCloud: SyncService {
 
     private func markOwn(_ position: ReadingPosition, fastHash: String, account: String?) -> ReadingPosition {
         var p = position
-        guard let pointer = p.pointer else { return p }
+        let mark = p.pointer ?? Self.percentMark(p)
         let remembered = pushedPlaces.load()[Self.placeKey(account: account, fastHash: fastHash)]
-        if state.pushedPointers[fastHash] == pointer || remembered == pointer { p.source = .gatefold }
+        if Self.pushed(state.pushedPointers[fastHash]).contains(mark) || Self.pushed(remembered).contains(mark) { p.source = .gatefold }
         return p
     }
 
@@ -788,13 +788,12 @@ public actor PocketBookCloud: SyncService {
         }
         let body = try WireEncoder.positionBody(position, pointerStyle: configuration.pointerStyle)
         try await session.send(Endpoint(method: "POST", path: "/books/read-position", query: ["fast_hash": fastHash], body: .json(body)))
-        if let cfi = position.parsedCFI {
-            let pointer = PocketBookAnchor.string(for: cfi, style: configuration.pointerStyle)
-            state.pushedPointers[fastHash] = pointer
-            var remembered = pushedPlaces.load()
-            remembered[Self.placeKey(account: email, fastHash: fastHash)] = pointer
-            pushedPlaces.save(remembered)
-        }
+        let mark = position.parsedCFI.map { PocketBookAnchor.string(for: $0, style: configuration.pointerStyle) } ?? Self.percentMark(position)
+        state.pushedPointers[fastHash] = Self.adding(mark, to: state.pushedPointers[fastHash])
+        var remembered = pushedPlaces.load()
+        let key = Self.placeKey(account: email, fastHash: fastHash)
+        remembered[key] = Self.adding(mark, to: remembered[key])
+        pushedPlaces.save(remembered)
         updateCachedPosition(position, fastHash: fastHash)
         return .done
     }

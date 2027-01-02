@@ -638,6 +638,51 @@ struct PositionSyncTests {
         #expect(back.source == .gatefold)
     }
 
+    private func place(_ pointer: String?, percent: Int) -> ScriptedTransport.Response {
+        let cfi = pointer.map { "\"#\($0)\"" } ?? "null", native = pointer.map { "\"pbr:/external##\($0)\"" } ?? "null"
+        return .json(###"{"fast_hash":"\###(frankenstein)","name":"x","position":{"pointer":\###(cfi),"pointer_pb":\###(native),"percent":\###(percent),"updated":"2026-10-31T22:30:00Z"}}"###)
+    }
+
+    /// An answer asked for before the newest place was sent names the one before it (anyhoo#1712).
+    @Test func recognisesAnOlderPlaceOfItsOwnAndOneSentAsAPercent() async throws {
+        let h = Harness()
+        let older = "epubcfi(/6/16[item9]!/4/2[pgepubid00007]/2/1:0)"
+        await h.transport.on("POST", "/books/read-position", .ok)
+        await h.transport.on("GET", "/fileops/info", remote("2026-10-31T21:00:00Z"), remote("2026-10-31T21:00:00Z"), remote("2026-10-31T21:00:00Z"),
+                             place(older, percent: 9), place(nil, percent: 43), place(nil, percent: 71))
+        let cloud = h.cloud(), book = CloudBook(fastHash: frankenstein)
+        for (cfi, progression, time) in [(older, 0.086, "2026-10-31T21:59:30Z"), (nil, 0.43, "2026-10-31T22:01:00Z"),
+                                         ("epubcfi(/6/20[item11]!/4/2/2/1:0)", 0.5, "2026-10-31T22:02:00Z")] as [(String?, Double, String)] {
+            await cloud.push(ReadingPosition(cfi: cfi, totalProgression: progression, updated: utc(time)), for: book)
+            await cloud.flushOutbox()
+        }
+        let beforeNewest = try await cloud.remotePosition(for: book)?.source
+        #expect(beforeNewest == .gatefold, "the place before the newest")
+        let asPercent = try await cloud.remotePosition(for: book)?.source
+        #expect(asPercent == .gatefold, "a place sent as a percent alone")
+        let neverSent = try await cloud.remotePosition(for: book)?.source
+        #expect(neverSent != nil && neverSent != .gatefold, "a percent this device never sent")
+    }
+
+    /// A place Anyhoo sent from another device comes back as PocketBook's own apps' do, and is no place of this one's.
+    @Test func aSecondDevicesPlaceIsNotThisOnes() async throws {
+        let second = Harness(places: InMemoryPushedPlaces())
+        await second.transport.on("POST", "/books/read-position", .ok)
+        await second.transport.on("GET", "/fileops/info", remote("2026-10-31T21:00:00Z"))
+        let cloud = second.cloud()
+        await cloud.push(position, for: CloudBook(fastHash: frankenstein))
+        await cloud.flushOutbox()
+        let pointer = await second.transport.requests("POST", "/books/read-position").first?.json["pointer_pb"] as? String
+        let sent = try #require(pointer)
+
+        let first = Harness(places: InMemoryPushedPlaces())
+        await first.transport.on("GET", "/fileops/info", place("epubcfi(/6/16[item9]!/4/2[pgepubid00007]/2/1:0)", percent: 9))
+        let answer = try await first.cloud().remotePosition(for: CloudBook(fastHash: frankenstein))
+        let back = try #require(answer)
+        #expect(back.source == .pocketBookNative)
+        #expect(back.pointer == sent)
+    }
+
     @Test func anotherAccountsPlaceIsNotOurs() async throws {
         let places = InMemoryPushedPlaces()
         let first = Harness(places: places)

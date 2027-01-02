@@ -20,7 +20,7 @@ public struct ContentsIndex: Equatable, Sendable {
     }
 
     public let entries: [Entry]
-    private let order: [String: Int]
+    let order: [String: Int]
 
     public init(entries: [Entry], readingOrder: [String]) {
         self.entries = entries
@@ -33,6 +33,12 @@ public struct ContentsIndex: Equatable, Sendable {
     public func fragments(in href: String) -> [String] {
         let key = Self.normalize(href)
         return entries.filter { $0.href == key }.compactMap(\.fragment)
+    }
+
+    /// Whether an entry is `href` itself, not a spot in it.
+    public func lists(_ href: String) -> Bool {
+        let key = Self.normalize(href)
+        return entries.contains { $0.href == key && $0.fragment == nil }
     }
 
     /// The chapter the page is in. `precedingFragment` is the last contents anchor at or above the
@@ -106,6 +112,67 @@ public enum FragmentPlace {
         }
         return nil
     }
+
+    /// The one of a file's anchors that starts on the file's first page: the earliest, with nothing before it but what the
+    /// book shows to be a chapter's opening (a label, a picture, a marked epigraph, a printed page's number). Nil when other
+    /// words come first: they can be the end of the chapter before, and nothing says how many pages of it they are.
+    public static func opener(of fragments: [String], in data: Data) -> String? {
+        guard let first = fragments.compactMap({ id in fraction(of: id, in: data).map { (id, $0) } }).min(by: { $0.1 < $1.1 }) else { return nil }
+        let end = data.startIndex + Int((first.1 * Double(data.count)).rounded())
+        var before = data[data.startIndex..<end]
+        if let body = before.range(of: Data("<body".utf8)) { before = before[body.lowerBound...] }
+        // Past this there are more words than an opening has, whatever the markup.
+        guard before.count < 200_000 else { return nil }
+        return isOpening(String(decoding: before, as: UTF8.self)) ? first.0 : nil
+    }
+
+    /// Whether markup from a file's start up to an anchor is all a chapter's opening.
+    static func isOpening(_ markup: String) -> Bool {
+        var rest = markup.replacingOccurrences(of: #"(?s)<!--.*?-->"#, with: "", options: .regularExpression)
+        // The anchor's own tag, cut short.
+        if let cut = rest.range(of: #"<[^>]*$"#, options: .regularExpression) { rest.removeSubrange(cut) }
+        if let box = rest.range(of: #"(?i)<(section|div|article)\b[^>]*(class="([^"]*\s)?chapter[\s"]|epub:type="([^"]*\s)?chapter[\s"]|role="doc-chapter")[^>]*>"#,
+                                options: .regularExpression),
+           words(String(rest[..<box.lowerBound])).isEmpty, isInside(String(rest[box])) { return true }
+        func isInside(_ tag: String) -> Bool {
+            guard let name = tag.dropFirst().split(whereSeparator: { !$0.isLetter }).first,
+                  let box = rest.range(of: tag) else { return false }
+            let after = String(rest[box.upperBound...])
+            func count(_ pattern: String) -> Int {
+                (try? NSRegularExpression(pattern: pattern))?.numberOfMatches(in: after, range: NSRange(after.startIndex..., in: after)) ?? 0
+            }
+            return count("(?i)</\(name)\\s*>") <= count("(?i)<\(name)\\b(?:[^>]*[^/>])?>")
+        }
+        for apart in [#"(?is)<(header|hgroup|figure|figcaption|svg)\b.*?</\1\s*>"#,
+                      #"(?is)<(\w+)\b[^>]*(class|epub:type)="[^"]*(epigraph|caption|pagenum|pageno|figcenter)[^"]*"[^>]*>.*?</\1\s*>"#] {
+            rest = rest.replacingOccurrences(of: apart, with: "", options: .regularExpression)
+        }
+        // A heading is a label, whatever it says.
+        rest = rest.replacingOccurrences(of: #"(?is)<h([1-6])\b.*?</h\1\s*>"#, with: "", options: .regularExpression)
+        if words(rest).range(of: #"(?i)^\W*(this is the )?(end of|start: full license).{0,40}gutenberg"#, options: .regularExpression) != nil { return true }
+        let blocks = rest.replacingOccurrences(of: #"(?i)</?(p|div|section|article|h[1-6]|li|ul|ol|table|tr|td|center|body)\b[^>]*>"#, with: "\u{1}", options: .regularExpression)
+            .split(separator: "\u{1}").map { words(String($0)) }.filter { !$0.isEmpty }
+        return blocks.count <= 3 && blocks.allSatisfy(isLabel)
+    }
+
+    private static func words(_ markup: String) -> String {
+        markup.replacingOccurrences(of: #"<[^>]*>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"&#?\w+;"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)[\[({]\s*(pg|page|p)?\.?\s*\d+\s*[\])}]|\b(pg|page|p)\.?\s*\d+\b"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// "Chapter 4", "IV", "PART ONE": the same as `ReaderJS.chapterStarts`' labels, without those only the layout shows.
+    private static func isLabel(_ words: String) -> Bool {
+        func matches(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
+        guard words.count <= 80 else { return false }
+        if matches(#"(?i)^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$"#) || matches(#"(?i)^chapter\b.{0,30}$"#) { return true }
+        if matches(#"[.!?…,;:"”'’]$"#), matches(#"\p{Ll}"#) { return false }
+        return matches(#"(?i)^(letter|book|part|volume|stave|canto)\b"#)
+    }
+
+    /// Where a Project Gutenberg licence starts, above the heading the contents point to.
+    public static let licence = "pg-footer"
 
     /// Whether an element's `id` is `fragment`: Readium goes to a spot by its `id` alone, never by an old-style `name`.
     public static func isID(_ fragment: String, in data: Data) -> Bool {

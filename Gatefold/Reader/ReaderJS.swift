@@ -388,12 +388,202 @@ enum ReaderJS {
           return 1;
         },
         // The chapter's columns and the screen's place in them, for page numbers (`ScreenPageGeometry`).
-        geometry: function () {
+        // `ids`: the contents' anchors in this chapter, to say where each starts (`chapterStarts`). `owned`: the contents
+        // also list the file itself, so its first words are that entry's.
+        geometry: function (ids, owned) {
           const se = document.scrollingElement;
-          return JSON.stringify({ w: se.scrollWidth, l: se.scrollLeft, v: window.innerWidth,
+          return JSON.stringify({ w: se.scrollWidth, l: Math.abs(se.scrollLeft), v: window.innerWidth,
             verso: !!document.getElementById("gatefold-verso"), pinned: !!document.getElementById("gatefold-pin"),
             // Which chapter these columns are: the navigator's location can move on before its web view does.
-            doc: location.pathname });
+            doc: location.pathname, starts: ids ? this.chapterStarts(ids, owned) : undefined });
+        },
+        // How far along the columns each of `ids` starts, and how far the last words before it are (null when none are):
+        // `{id: [at, after, earliest, afterEarliest]}`. A chapter starts at the first of its opening (a label, a number, a
+        // marked epigraph, a picture), wherever its own anchor is: that can be an empty one at the foot of the page before,
+        // or stand on the title under the label. The last two are the same for the earliest it can start, and null when the
+        // book shows where it does: a quotation, or a few words since the file or a page the book itself starts, can end
+        // the chapter before or open this one. An id that isn't here is left out.
+        chapterStarts: function (ids, owned) {
+          const apart = "figure, figcaption, .caption, .figcenter, .figleft, .figright, .pagenum";
+          const pictures = "img, svg, video, canvas, object, math";
+          const openings = "header, hgroup, [class*=epigraph i], [*|type~=epigraph]";
+          const chapterBox = "[class~=chapter i], [*|type~=chapter], [role=doc-chapter]";
+          const labelLength = 80, labels = 3, leadLength = 2000;
+          const startsPage = /^(page|column|always|left|right|recto|verso)$/;
+          const range = document.createRange(), found = {};
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+          const drawn = function (what) {
+            return Array.from(what.getClientRects()).find(function (r) { return r.width || r.height; }) || null;
+          };
+          const letter = function (node, last) {
+            const at = node.data.search(last ? /\S\s*$/ : /\S/);
+            if (at < 0) { return null; }
+            range.setStart(node, at);
+            range.setEnd(node, at + 1);
+            return drawn(range);
+          };
+          const isText = function (node) { return node.nodeType === Node.TEXT_NODE; };
+          // Where a node's words or picture are drawn; null for a printed page's number and anything else.
+          const place = function (node, last) {
+            if (isText(node)) { return node.parentElement.closest(".pagenum") ? null : letter(node, last); }
+            return node.matches(pictures) && !(node.parentElement && node.parentElement.closest("svg")) ? drawn(node) : null;
+          };
+          const follows = function (node, other) { return !!(other.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING); };
+          const blockOf = function (node) {
+            let block = node.parentElement;
+            while (block.parentElement && block !== document.body && /^(inline|contents|ruby)/.test(getComputedStyle(block).display)) { block = block.parentElement; }
+            return block;
+          };
+          // Why a block is a label: its words say so (2), or only that it is centred (1), as a closing line can be. 0: it isn't.
+          const isLabel = function (block) {
+            const words = norm(block.textContent);
+            if (block === document.body) { return 0; }
+            if (/^\W*(this is the )?(end of|start: full license).{0,40}gutenberg/i.test(words)) { return 2; }
+            if (words.length > labelLength) { return 0; }
+            if (block.closest("h1, h2, h3, h4, h5, h6")) { return 2; }
+            if (/^((chapter|letter|book|part|volume|stave|canto)\s+(the\s+)?)?([ivxlcdm]+|\d+)\.?$/i.test(words) || /^chapter\b.{0,30}$/i.test(words)) { return 2; }
+            // "Part of him knew it." is a sentence: prose ends its sentences, and a label in small letters doesn't.
+            if (/[.!?…,;:"”'’]$/.test(words) && /\p{Ll}/u.test(words)) { return 0; }
+            return /^(letter|book|part|volume|stave|canto)\b/i.test(words) ? 2 : /center/.test(getComputedStyle(block).textAlign) ? 1 : 0;
+          };
+          const startsOwnPage = function (node) { return !isText(node) && startsPage.test(getComputedStyle(node).breakBefore); };
+          // Whether a page starts between `opens` and what is before it, on meeting `node` on the way back.
+          const breaksAt = function (node, opens) {
+            if (!place(node, false)) {
+              if (startsOwnPage(node)) { return true; }
+              if (isText(node) || norm(node.textContent)) { return false; }
+            }
+            for (let up = isText(node) ? node.parentElement : node; up && !up.contains(opens); up = up.parentElement) {
+              if (startsPage.test(getComputedStyle(up).breakAfter)) { return true; }
+            }
+            return false;
+          };
+          const breaksBetween = function (opens, before) {
+            if (startsOwnPage(opens)) { return true; }
+            walker.currentNode = opens;
+            for (let n = walker.previousNode(); n; n = walker.previousNode()) {
+              if (breaksAt(n, opens)) { return true; }
+              if (n === before) { return false; }
+              if (place(n, false)) {
+                opens = n;
+                if (startsOwnPage(n)) { return true; }
+              }
+            }
+            return false;
+          };
+
+          // Whether all from `opens` to `node` is on one page, each under the last: what didn't fit starts a page higher up.
+          const sharesPage = function (opens, node) {
+            if (breaksBetween(node, opens)) { return false; }
+            const screen = function (rect) { return Math.floor(alongColumns(rect) / window.innerWidth); };
+            let above = place(opens, false), block = blockOf(opens);
+            walker.currentNode = opens;
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              const rect = place(n, false);
+              if (rect) {
+                if (screen(rect) !== screen(above) || (blockOf(n) !== block && rect.top < above.bottom - 1)) { return false; }
+                above = rect;
+                block = blockOf(n);
+              }
+              if (n === node) { break; }
+            }
+            return true;
+          };
+
+          const places = ids.map(function (id) { return { id: id, el: document.getElementById(id) || document.getElementsByName(id)[0] }; })
+            .filter(function (p) { return p.el && document.body.contains(p.el); })
+            .sort(function (a, b) { return a.el === b.el ? 0 : follows(b.el, a.el) ? -1 : 1; });
+          let last = null;
+          places.forEach(function (p) {
+            const el = p.el;
+            walker.currentNode = el;
+            let node = el, at = null;
+            do { at = place(node, false); } while (!at && (node = walker.nextNode()));
+            if (!at) {
+              if (drawn(el)) { found[p.id] = [alongColumns(drawn(el)), null, null, null]; }
+              return;
+            }
+            // Two anchors with nothing between them start together.
+            if (last && last.node === node) { found[p.id] = found[last.id]; return; }
+            const own = node;
+            let first = node;
+
+            // All of the box the book marks as this chapter, when no other chapter is in it.
+            const box = el.closest(chapterBox) || (own.nodeType === Node.TEXT_NODE ? own.parentElement : own).closest(chapterBox);
+            if (box && box !== document.body && !(last && (box.contains(last.el) || box.contains(last.node)))) {
+              walker.currentNode = own;
+              for (let n = walker.previousNode(); n && box.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
+            }
+
+            // Then the labels and pictures right above that, up to the running text before.
+            // `sure`: the first of what is surely its own, once a picture or a centred line above it is taken too.
+            let before = null, above = null, taken = 0, sure = null;
+            walker.currentNode = first;
+            while (!before && (node = walker.previousNode())) {
+              if (!place(node, true)) { continue; }
+              const passed = last && !follows(node, last.node);
+              if (!isText(node) || node.parentElement.closest(apart) || node.parentElement.closest(openings)) {
+                if (passed) { continue; }
+                const inOpening = node.parentElement.closest(openings + ", h1, h2, h3, h4, h5, h6");
+                sure = inOpening ? null : sure || first;
+                first = node;
+                continue;
+              }
+              const block = blockOf(node);
+              if (passed || taken === labels || block.contains(own) || (last && block.contains(last.node)) || !isLabel(block)) {
+                before = place(node, true);
+                above = node;
+                continue;
+              }
+              taken += 1;
+              if (isLabel(block) === 2) { sure = null; } else { sure = sure || first; }
+              first = node;
+              for (let n = walker.previousNode(); n && block.contains(n); n = walker.previousNode()) { if (place(n, false)) { first = n; } }
+              walker.currentNode = first;
+            }
+            // The words at the top of a file the contents list by itself are that entry's, label or not.
+            if (owned && !last && !before && first !== own) {
+              walker.currentNode = own;
+              while (!before && (node = walker.previousNode())) { before = place(node, true); }
+              first = own;
+              sure = null;
+            }
+            // The earliest it can start, up to the last chapter's own first words.
+            let early = null, afterEarly = null, quoted = false;
+            const top = first;
+            // A picture or a centred line can end the last chapter, unless the file starts with it on the title's own page.
+            if (sure && (above || last || !sharesPage(first, sure))) {
+              early = first;
+              first = sure;
+              before = null;
+              walker.currentNode = first;
+              while (!before && (node = walker.previousNode())) { before = place(node, true); }
+            }
+            if (above && !(owned && !last)) {
+              const quote = above.parentElement.closest("blockquote");
+              let length = 0, opens = null;
+              walker.currentNode = top;
+              while (length <= leadLength && (node = walker.previousNode())) {
+                const passed = last && (node === last.node || !follows(node, last.node));
+                if (opens && quote && !quoted && (passed || !quote.contains(node))) { early = opens; quoted = true; }
+                if (passed) { break; }
+                if (opens && breaksAt(node, opens)) { early = opens; break; }
+                if (!place(node, false)) { continue; }
+                opens = node;
+                if (startsOwnPage(node)) { early = node; break; }
+                if (isText(node)) { length += norm(node.data).length; }
+              }
+              if (!node && !last) { early = opens; }
+            }
+            if (early) {
+              walker.currentNode = early;
+              while (!afterEarly && (node = walker.previousNode())) { afterEarly = place(node, true); }
+            }
+            found[p.id] = [alongColumns(place(first, false)), before ? alongColumns(before) : null,
+              early ? alongColumns(place(early, false)) : null, afterEarly ? alongColumns(afterEarly) : null];
+            last = { id: p.id, el: el, node: own };
+          });
+          return found;
         },
         // Where words are in this resource, as the progression that puts their page on screen
         // (paginated). Whitespace may differ from the book file's, so words match across any run of it.
@@ -1080,6 +1270,12 @@ enum ReaderJS {
     static let pageRangeLead = 2.0
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     static let geometry = "window.gatefold ? window.gatefold.geometry() : null"
+    /// `geometry`, with where each of the chapter's contents anchors starts.
+    static func geometry(startsOf anchors: [String], fileIsListed: Bool) -> String {
+        guard !anchors.isEmpty else { return geometry }
+        let ids = (try? JSONEncoder().encode(anchors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return "window.gatefold ? window.gatefold.geometry(\(ids), \(fileIsListed)) : null"
+    }
     /// The page a page between two is partly on, `{s, e, doc}`; null when it stands on one.
     static let pageItBeganIn = "window.gatefold ? window.gatefold.pageItBeganIn() : null"
     /// 1 when the page was between two pages and is now on the one it began in.

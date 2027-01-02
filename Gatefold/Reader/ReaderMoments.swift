@@ -239,17 +239,10 @@ struct EndLeafView: View {
     /// A regular-by-regular page: the iPad, or an unfolded spread.
     private var tall: Bool { widthClass == .regular && heightClass == .regular }
 
-    /// "Started on your e-reader, finished here on your phone" over "Read over 12 days", from what the shelf knows.
+    /// "Started on your e-reader, finished here on your phone", or how long it took, from what the shelf knows.
     private var story: String {
         guard let book = app.library.book(model.bookID) else { return leaf.line }
-        return ReadStory.text(
-            otherDevice: book.otherDevice,
-            otherSince: book.otherSince,
-            started: book.started,
-            finished: book.finished ?? Date(),
-            sessions: book.sessions ?? 1,
-            here: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone"
-        )
+        return book.endLeafStory(at: Date())
     }
 
     var body: some View {
@@ -274,7 +267,6 @@ struct EndLeafView: View {
             Text("The End")
                 .font(.system(size: 40, weight: .regular, design: .serif).italic())
                 .accessibilityAddTraits(.isHeader)
-            // The story and its span, a line each (`ReadStory.text`), rather than wherever the width breaks.
             Text(story)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)

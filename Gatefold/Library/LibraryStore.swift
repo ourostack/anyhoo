@@ -816,6 +816,18 @@ final class LibraryStore {
         }
     }
 
+    /// Another device has a place for a book from the watched folder, newer than this one's or not.
+    func noteReadElsewhere(_ id: String) {
+        guard book(id)?.countsReading != false else { return }
+        update(id, beneath: true) { $0.noteReadElsewhere() }
+    }
+
+    /// The book is opening: whether its reading is counted from its start is known only before a place is kept.
+    func decideCountsReading(_ id: String) {
+        guard book(id)?.countsReading == nil else { return }
+        update(id, beneath: true) { $0.decideCountsReading() }
+    }
+
     /// The reader landed on another device's Cloud place: `cloud` is the Cloud's progress there and
     /// `landed` Readium's for the same words. Replaces any earlier scale; none is kept when ours is
     /// already at or above the Cloud's.
@@ -826,8 +838,21 @@ final class LibraryStore {
     /// A reading session began: remembers when the book was first opened and counts the sessions.
     func noteSession(_ id: String, at now: Date = Date()) {
         update(id, beneath: true) {
+            $0.decideCountsReading()
             if $0.started == nil { $0.started = now }
             $0.sessions = ($0.sessions ?? 0) + 1
+        }
+    }
+
+    /// The first page he turned since the book opened: that open is a sitting, and the first of them is the day he began
+    /// reading. Opening a book is not reading it (anyhoo#1712). A book already finished is being read again, which its
+    /// line doesn't count.
+    func noteReading(_ id: String, at now: Date = Date()) {
+        update(id, beneath: true) {
+            $0.decideCountsReading()
+            guard $0.countsReading == true, $0.finished == nil else { return }
+            if $0.readingBegan == nil { $0.readingBegan = now }
+            $0.sittings = ($0.sittings ?? 0) + 1
         }
     }
 

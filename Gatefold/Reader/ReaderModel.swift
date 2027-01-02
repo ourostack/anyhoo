@@ -46,9 +46,16 @@ final class ReaderModel {
     var suggestion: JumpSuggestion?
     /// Exactly where the suggestion goes (the other device's CFI, found in this book), when known.
     private var suggestionLocator: Locator?
+    /// `suggestionLocator` is only the sentence nearest a whole percent: a page to land on, never shown as his words.
+    @ObservationIgnored private(set) var suggestionIsNearest = false
     /// Turns places into PocketBook CFIs and back, from this book's own spine and XHTML.
     private var mapper: PositionMapper?
     private(set) var contents = ContentsIndex(entries: [], readingOrder: [])
+    /// Where each chapter starts: the contents, and the back matter they leave out, where the last chapter ends.
+    private(set) var chapterMarks = ContentsIndex(entries: [], readingOrder: [])
+    /// The `chapterMarks` entries inside a file that start on its first page (`FragmentPlace.opener`); nil until the files
+    /// are read.
+    private var fileOpeners: Set<Int>?
     /// Where back matter (a Project Gutenberg licence) begins; turning past it closes the book.
     private(set) var storyEnd: ContentsIndex.Entry?
     private(set) var readingOrderHrefs: [String] = []
@@ -556,9 +563,12 @@ final class ReaderModel {
     }
     var pagesLeftLabel: String? {
         // A fixed-layout book's file is one page, always the last in its file.
-        guard isReflowable, let (href, geometry) = lastGeometry, let left = screenPages?.pagesLeft(href: href, column: geometry.column - (geometry.verso ? 1 : 0)) else { return nil }
+        guard isReflowable, let (href, geometry) = lastGeometry,
+              let left = screenPages?.pagesLeftInChapter(href: href, geometry: geometry, contents: chapterMarks,
+                                                           opensFile: { fileOpeners?.contains($0) }) else { return nil }
         switch left {
-        case 0, 1: return "Last page in chapter"
+        case 0: return "Last page in chapter"
+        case 1: return "1 page left in chapter"
         default: return "\(left) pages left in chapter"
         }
     }
@@ -823,6 +833,8 @@ final class ReaderModel {
     func load() async {
         guard !loadStarted else { activate(); return }
         loadStarted = true
+        // Before a first open can keep a place: a book with one was being read before its reading was counted.
+        app.library.decideCountsReading(bookID)
         if !isWarming { OpenHoldWatch.asked() }
         // Everything below reads the page: it starts with the host, as when the host came with the reader.
         if makeHost != nil {
@@ -879,6 +891,9 @@ final class ReaderModel {
             entries: toc.map { .init(title: $0.title, href: $0.link.url().removingFragment().string, fragment: $0.link.url().fragment, level: $0.level) },
             readingOrder: readingOrderHrefs
         )
+        var marks = contents.entries
+        if let storyEnd { marks.append(.init(title: storyEnd.title, href: storyEnd.href, fragment: storyEnd.fragment, level: 0)) }
+        chapterMarks = ContentsIndex(entries: marks, readingOrder: readingOrderHrefs)
         mapper = await BookPositions.mapper(for: publication)
         if let mapper { Task { await highlights.start(model: self, mapper: mapper) } }
         readerLog.notice("open: mapper after \(Date().timeIntervalSince(self.openedAt), privacy: .public) s; location \(self.page?.currentLocation != nil, privacy: .public)")
@@ -1502,7 +1517,39 @@ final class ReaderModel {
             let progression = FragmentPlace.progression(fileStart: start, fileEnd: end, fraction: fraction)
             placed[i] = TOCEntry(id: entry.id, title: entry.title, level: entry.level, link: entry.link, progression: progression, placedInFile: true)
         }
-        guard !isClosed, placed != toc else { return }
+        // The licence starts at its own first words, a paragraph above the heading the contents point to.
+        let measured = chapterMarks.entries
+        var marks = measured
+        if storyEnd != nil, let end = marks.indices.last, let heading = marks[end].fragment,
+           let file = publication.readingOrder.first(where: { ContentsIndex.sameResource($0.url().string, marks[end].href) })?.url().removingFragment() {
+            if files[file.string] == nil {
+                files[file.string] = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() })
+            }
+            guard !isClosed else { return }
+            if heading != FragmentPlace.licence, let data = files[file.string],
+               await Task.detached(operation: { FragmentPlace.isID(FragmentPlace.licence, in: data) }).value {
+                marks[end].fragment = FragmentPlace.licence
+                chapterMarks = ContentsIndex(entries: marks, readingOrder: readingOrderHrefs)
+            }
+        }
+        var openers: Set<Int> = []
+        let byFile = Dictionary(grouping: chapterMarks.entries.indices.filter { chapterMarks.entries[$0].fragment != nil }) { chapterMarks.entries[$0].href }
+        for (href, marks) in byFile {
+            guard !isClosed else { return }
+            guard let file = publication.readingOrder.first(where: { ContentsIndex.sameResource($0.url().string, href) })?.url().removingFragment() else { continue }
+            var data = files[file.string]
+            if data == nil { data = try? await BookOpener.appReading.withValue(true, operation: { try await publication.get(file)?.read().get() }) }
+            guard let data else { continue }
+            let fragments = marks.compactMap { chapterMarks.entries[$0].fragment }
+            // A book's one file can be megabytes: read off the main thread, where his page turns.
+            guard let opener = await Task.detached(operation: { FragmentPlace.opener(of: fragments, in: data) }).value else { continue }
+            openers.formUnion(marks.filter { chapterMarks.entries[$0].fragment == opener })
+        }
+        guard !isClosed else { return }
+        fileOpeners = openers
+        if marks != measured { await refreshScreenNumbers() }
+        guard !isClosed else { return }
+        guard placed != toc else { return }
         toc = placed
         chapterMap = ChapterMap(chapters: toc.filter { $0.level == 0 }.map { .init(title: $0.title, start: $0.progression) }, positionCount: positionCount)
         readerLog.notice("contents: placed \(placed.filter { $0.link.url().fragment != nil }.count, privacy: .public) chapters inside their files")
@@ -1600,6 +1647,7 @@ final class ReaderModel {
         readerLog.notice("remote ahead: \(remote.pointer ?? "no pointer", privacy: .public) → \(target.locator?.text.highlight ?? "no text", privacy: .private)")
         offersHisPlace = false
         suggestionLocator = target.locator
+        suggestionIsNearest = false
         suggestionRemote = aim
         suggestionCloud = remote.totalProgression
         withAnimation(Motion.banner) { suggestion = made }
@@ -1616,12 +1664,12 @@ final class ReaderModel {
             }
         }
         let percent = ReadingPercent.whole(target.totalProgression) - ReadingPercent.whole(totalProgression)
-        // A place the Cloud only has as a percent still gets its words: the sentence starting there.
-        var passage = target.locator?.text.highlight
-        if passage == nil, let found = await sentence(atTotalProgression: target.totalProgression) {
-            passage = found.text
-            // The words give the jump an exact place to land and a line to underline.
-            if suggestionLocator == nil { suggestionLocator = found.locator }
+        // Quoted only from an exact place. A whole percent can be pages from where he stopped (anyhoo#1712): the sentence
+        // nearest it gives the jump a page to land on, and is neither quoted nor underlined as his.
+        let passage = target.locator?.text.highlight
+        if passage == nil, let found = await sentence(atTotalProgression: target.totalProgression), suggestionLocator == nil {
+            suggestionLocator = found.locator
+            suggestionIsNearest = true
         }
         // Taken, or landed on over the book's cover, while the words were read: no slip for it now.
         guard !isClosed, suggestion == made else { return }
@@ -1632,7 +1680,7 @@ final class ReaderModel {
         let pages = counted ?? pagesBetween(totalProgression, target.totalProgression)
         aheadPagesCounted = counted != nil
         aheadSlipParts = (remote.deviceName, percentOnly, percent, remote.updated, passage, pages)
-        aheadTab = SyncSlip.tab(device: remote.deviceName, pagesAhead: pages)
+        aheadTab = SyncSlip.tab(device: remote.deviceName, pagesAhead: pages, approximate: percentOnly)
         aheadTarget = (target.totalProgression, remote.deviceName)
         slipFolded = false
         showSlip(.ahead(
@@ -1792,7 +1840,7 @@ final class ReaderModel {
             dismissSuggestion()
             return
         }
-        let label = SyncSlip.tab(device: aim.device, pagesAhead: pages)
+        let label = SyncSlip.tab(device: aim.device, pagesAhead: pages, approximate: aheadSlipParts?.approximate ?? false)
         if label != aheadTab { aheadTab = label }
     }
 
@@ -1935,6 +1983,7 @@ final class ReaderModel {
         let shown = page?.currentLocation?.locations.totalProgression
         let pages = shown.flatMap { from in locator.locations.totalProgression.flatMap { pagesBetween(from, $0) } }
         suggestionLocator = locator.copy(locations: { $0.progression = exact })
+        suggestionIsNearest = false
         suggestionRemote = nil
         suggestionCloud = nil
         offersHisPlace = true
@@ -1974,7 +2023,7 @@ final class ReaderModel {
         let hisAtTap = hisSteps
         withAnimation(Motion.banner) { suggestion = nil }
         hideSlip()
-        let locator = suggestionLocator, aim = suggestionRemote, cloud = suggestionCloud
+        let locator = suggestionLocator, aim = suggestionRemote, cloud = suggestionCloud, isNearest = suggestionIsNearest
         // His own place: the guessed page he was shown is not a place to come back to.
         let own = offersHisPlace
         offersHisPlace = false
@@ -2006,11 +2055,11 @@ final class ReaderModel {
         if endedQuietly(jump, back: back) { return }
         publishBack(back)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        if let locator {
+        if let locator, !isNearest {
             host?.underline(locator, color: theme.palette.accent)
             watchUnderline()
         }
-        readerLog.notice("catch-up: underlined \(Self.ms(since: tapped), privacy: .public) ms after the tap")
+        readerLog.notice("catch-up: \(locator == nil || isNearest ? "landed" : "underlined", privacy: .public) \(Self.ms(since: tapped), privacy: .public) ms after the tap")
     }
 
     /// For UI tests: the underline boxes drawn on screen, read every quarter second while it lasts.
@@ -2053,8 +2102,15 @@ final class ReaderModel {
         withAnimation(Motion.chrome) { showJumpBack = backLocator != nil }
     }
 
+    /// This open's reading is noted (`LibraryStore.noteReading`).
+    @ObservationIgnored private var readingNoted = false
+
     /// A turn or a scroll of his: after a few the jump is where he reads, and the pill goes.
     private func readOnAfterJump() {
+        if !readingNoted {
+            readingNoted = true
+            app.library.noteReading(bookID)
+        }
         guard showJumpBack else { return }
         turnsSinceJump += 1
         readerLog.notice("back: read on \(self.turnsSinceJump, privacy: .public)")
@@ -7569,7 +7625,7 @@ final class ReaderModel {
         let now = Date()
         app.library.markFinished(bookID, at: now)
         let book = app.library.book(bookID)
-        let line = FinishLine.text(started: book?.started, finished: book?.finished ?? now, sessions: book?.sessions ?? 1)
+        let line = book?.finishLine(at: now) ?? FinishLine.fallback
         setChrome(false)
         withAnimation(reduceMotion ? .easeOut(duration: 0.25) : .spring(duration: 0.6, bounce: 0.15)) {
             endLeaf = EndLeaf(line: line, cloud: book?.cloud != nil)

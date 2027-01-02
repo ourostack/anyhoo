@@ -12,6 +12,9 @@ final class LateLayoutPage: ReaderPage {
     static let shortColumns = 10
     static let laidOutColumns = 14
     private(set) var settled = false
+    /// The column on screen, and where the chapter's contents anchors start.
+    var column = 0
+    var starts: [String: ScreenPageGeometry.MeasuredStart] = [:]
     private(set) var settleAsks = 0
 
     init(at location: Locator) { currentLocation = location }
@@ -33,8 +36,8 @@ final class LateLayoutPage: ReaderPage {
     func screenGeometry() async -> (href: String, geometry: ScreenPageGeometry)? {
         guard let here = currentLocation else { return nil }
         let columns = settled ? Self.laidOutColumns : Self.shortColumns
-        return (here.href.string, ScreenPageGeometry(scrollWidth: Double(columns) * 400, scrollLeft: 0, viewportWidth: 400,
-                                                     columnsPerScreen: 1))
+        return (here.href.string, ScreenPageGeometry(scrollWidth: Double(columns) * 400, scrollLeft: Double(column) * 400, viewportWidth: 400,
+                                                     columnsPerScreen: 1, starts: starts))
     }
     func layoutSettled(within limit: Duration) async -> Bool {
         settleAsks += 1
