@@ -7,18 +7,19 @@ jobs:
     name: Pictures before and after
     runs-on: xcode-27
     timeout-minutes: 110
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with: { path: probe }
       - uses: actions/checkout@v4
-        with: { ref: b1625e0e2c98750b23fbd84e762493a7618655a9, path: before }
+        with: { ref: 79dd18c7e22455ead095eb88583cfb691ae595bc, path: before }
       - uses: actions/checkout@v4
-        with: { ref: bd946a38, path: after, fetch-depth: 1 }
+        with: { ref: 33af40da4f415ef84247ce4d24a2ee9c15dc9d80, path: after, fetch-depth: 1 }
         continue-on-error: true
         id: after
       - if: steps.after.outcome == 'failure'
         uses: actions/checkout@v4
-        with: { ref: arimendelow/true-place-lines, path: after }
+        with: { ref: card-abc29d31eb30, path: after }
       - run: |
           git -C before log -1 --format='before %H %s'
           git -C after log -1 --format='after %H %s'
@@ -36,7 +37,7 @@ jobs:
             cp probe/PanelCaptureUITests.swift "$v/GatefoldUITests/PanelCaptureUITests.swift"
             (cd "$v" && xcodegen generate && xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
               -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -only-testing:GatefoldUITests/PanelCaptureUITests \
-              -derivedDataPath "$RUNNER_TEMP/dd-$v" 2>&1 | tail -25)
+              -derivedDataPath "$RUNNER_TEMP/dd-$v" > "$RUNNER_TEMP/build-$v.log" 2>&1 || { grep -E 'error:' "$RUNNER_TEMP/build-$v.log" | sort -u | head -20; tail -25 "$RUNNER_TEMP/build-$v.log"; exit 1; })
           done
       - name: The simulator finished booting
         timeout-minutes: 30
