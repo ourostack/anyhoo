@@ -4463,6 +4463,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// The reflows that began during it.
         var reflows = 0
         var measured = false, followed = false, wasMoving = true
+        /// His finger has just gone up, and whether the page rests or glides on from there is still to be seen.
+        var lifts = false
         var seen: PageAlong?
         /// Where his finger was as `went` was last nothing, and how much of its way since the page has gone.
         var finger: CGPoint?, spent = 0.0
@@ -4674,7 +4676,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// goes no farther than the finger did: what is left is a layout's move. False with no page there to look at.
     @discardableResult private func measure(_ drag: HisDrag) -> Bool {
         if drag.measured { return true }
-        let moving = isMovingUnderHisHand && dragMark == drag.number, wasMoving = drag.wasMoving
+        let moving = isMovingUnderHisHand && dragMark == drag.number
+        // Let go of at rest: whoever measures first, what moved the page since is a layout (#1796).
+        if drag.lifts, !moving, !fingerWatch.isDown { drag.wasMoving = false }
+        let wasMoving = drag.wasMoving
         drag.wasMoving = moving
         if moving { drag.followed = true }
         guard let now = pageAlong(), let seen = drag.seen else { return false }
@@ -4710,10 +4715,10 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     private func hisFingerLifts() {
         guard let drag = hisDrags.last, !drag.measured else { return }
         measure(drag)
+        drag.lifts = true
         Task { [weak self] in
-            guard let self, !drag.measured, !self.fingerWatch.isDown, !self.isMovingUnderHisHand else { return }
-            drag.wasMoving = false
-            self.measure(drag)
+            self?.measure(drag)
+            drag.lifts = false
         }
     }
 
