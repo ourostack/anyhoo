@@ -30,6 +30,9 @@ final class TwoStepJumpPage: ReaderPage {
     /// The web view's own scroll, read at once (`screenNow`); nil when it can't be read.
     var screen: ScreenNow?
     var showsTwoPages = false
+    /// His finger drags the page.
+    var isUnderHisHand = false
+    var isMovingUnderHisHand: Bool { isUnderHisHand }
     func screenNow() -> ScreenNow? { screen }
     /// The page on screen, when Readium names another.
     private var shown: Locator?

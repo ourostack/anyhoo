@@ -271,9 +271,9 @@ import Testing
         model.close()
     }
 
-    /// He turns a page by hand in Curl, whose landing brings its touch and its drag with it. The layout changes as
+    /// He turns a page by hand, whose landing brings its touch with it, and its drag when `dragged`. The layout changes as
     /// that page's words are read.
-    private func turnByHand(to next: Locator, _ model: ReaderModel, _ page: TwoStepJumpPage) {
+    private func turnByHand(to next: Locator, _ model: ReaderModel, _ page: TwoStepJumpPage, dragged: Bool = true) {
         page.currentLocation = next
         page.asWordsAreRead = { [weak model, weak page] here in
             guard let model, here.locations.progression == next.locations.progression else { return }
@@ -281,7 +281,7 @@ import Testing
             beginReflow(model)
         }
         model.noteInteraction()
-        model.noteDrag()
+        if dragged { model.noteDrag() }
         model.userTurnedPage()
     }
 
@@ -317,6 +317,42 @@ import Testing
         beginReflow(model)
         model.takeTurnUnderReflow()
         #expect(model.keeper.anchor?.progression == at, "upright again, the restore puts back the page before his")
+        model.close()
+    }
+
+    /// That page is on the right of two, and he swipes on. Upright again before the swipe is saved, its page is his.
+    @Test func aSwipeOnFromAPagePutBackOnASpreadIsHisPlace() async throws {
+        let (model, page, publication, app) = try await open()
+        model.setPreferences { $0.pageTurn = .slide }
+        model.reflowReportWindow = 0
+        if !model.pageReady { model.forceReady() }
+        let nextFound = await ReaderSyncTests.locate(publication, 0.205)
+        let next = try #require(nextFound)
+        let at = try #require(next.locations.progression)
+        let swipedFound = await ReaderSyncTests.locate(publication, 0.23)
+        let swiped = try #require(swipedFound)
+        turnByHand(to: next, model, page, dragged: false)
+        try await reflowBegins(page)
+        model.takeTurnUnderReflow()
+        page.showsTwoPages = true
+        page.currentLocation = next.copy(locations: { $0.progression = at - 0.01 })
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        for _ in 0..<200 where model.keeper.anchor?.text == nil { try await Task.sleep(for: .milliseconds(25)) }
+        await model.turnLook?.value
+        try await waitForSave(app, at: next)
+        page.isUnderHisHand = true
+        model.noteInteraction()
+        model.noteDrag()
+        page.currentLocation = swiped
+        await model.locationDidChange(swiped)
+        try #require(model.namedMidDrag != nil, "setup: his swipe's page was not held until he let go")
+        page.isUnderHisHand = false
+        page.showsTwoPages = false
+        beginReflow(model)
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.anchor?.href == swiped.href.string)
+        #expect(model.keeper.anchor?.progression == swiped.locations.progression, "the restore puts back the page he swiped on from")
         model.close()
     }
 

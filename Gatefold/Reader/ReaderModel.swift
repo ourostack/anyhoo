@@ -3754,6 +3754,12 @@ final class ReaderModel {
     /// Such a page shown on the right of two, the words taken being the left one's.
     @ObservationIgnored private var placeOnSpread: (place: Locator, move: Int, swipes: Int)?
 
+    /// He has swiped on from it, in a way that no count of his moves or swipes tells.
+    private func letGoOfThePagePutBack() {
+        pagePutBackUnread = nil
+        placeOnSpread = nil
+    }
+
     /// Two pages become one: the left page's words would bring back the page before his, as they did for a place he
     /// picked (`takeJumpOnSpread`). Until he moves on, his own is what one page shows.
     private func takePlaceOnSpread() {
@@ -3801,6 +3807,7 @@ final class ReaderModel {
 
     /// The reader is on `place`, a page of his that no report has brought it: it is the one a layout change puts back.
     private func takeAsHisPlace(_ place: Locator) {
+        letGoOfThePagePutBack()
         let anchor = ReadingAnchor(href: place.href.string, progression: place.locations.progression ?? 0,
                                    text: place.text.highlight.map(ReaderJS.normalize))
         if keeper.reflowing != nil { keeper.turnUnderReflow(anchor) } else { keeper.userSettled(on: anchor) }
@@ -5034,6 +5041,7 @@ final class ReaderModel {
             self.dragOwesItsPage = false
             // The words of this page are his, whichever were taken on the way to it, and the next report is the layout's.
             self.swipesSeen += 1
+            self.letGoOfThePagePutBack()
             self.page?.hisSwipeIsSaved()
             let swipe = self.swipesSeen
             self.swipeBeingSaved = (swipe, movesNow, dragsNow, savedByItsReport ? nil : locator, false)
