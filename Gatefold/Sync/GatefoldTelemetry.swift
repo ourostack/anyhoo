@@ -87,9 +87,10 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// while they were off can't go out once they're back on.
     static let switched = Notification.Name("GatefoldTelemetrySwitched")
 
-    /// Whether figures Apple measured over a day that began at `began` may go. They arrive a day late, or much later when
-    /// Apple couldn't deliver them, so a day that began before the counts came back on can hold hours when they were off.
-    func sendsDailyFigures(from began: Date?) -> Bool {
+    /// Whether a count of something that began at `began` may go. What began before the counts came back on can hold what
+    /// happened while they were off, however late it ends: a day Apple measured arrives a day late or more, and a place
+    /// can wait in the outbox for as long as the phone is offline.
+    func sends(from began: Date?) -> Bool {
         guard isOn else { return false }
         guard let backOn = defaults.object(forKey: Self.backOnKey) as? Date else { return true }
         guard let began else { return false }
@@ -143,7 +144,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
         DownloadReports.shared.sink = { [weak self] report in self?.capture(report) }
         PlaceReports.shared.sink = { [weak self] report in self?.capture(report) }
         TurnHitchReports.shared.start { [weak self] hitches, began in
-            guard let self, sendsDailyFigures(from: began) else { return }
+            guard let self, sends(from: began) else { return }
             capture(hitches)
         }
         speed.start()
@@ -152,7 +153,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
 
     /// The day's opens and freezes as iOS measured them (MetricKit, about once a day), times in `msBucket`'s steps.
     private lazy var speed = AppSpeedReporter { [weak self] day in
-        guard let self, sendsDailyFigures(from: day.began) else { return }
+        guard let self, sends(from: day.began) else { return }
         capture("gatefold_speed", properties: Self.speedProperties(day))
     }
 
@@ -164,6 +165,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     }
 
     func capture(_ report: PlaceReport) {
+        guard sends(from: Self.turned(report)) else { return }
         capture(Self.eventName(of: report), properties: Self.properties(of: report, phase: appPhase))
     }
 
@@ -207,8 +209,12 @@ final class GatefoldTelemetry: @unchecked Sendable {
     /// Keeps a place report to send at the next launch or return to the app: for a moment when nothing
     /// can be sent (iOS ending the background time). Keeps the latest 20.
     func captureLater(_ report: PlaceReport, phase: String = "background") {
+        guard sends(from: Self.turned(report)) else { return }
         posthog.keep(Self.eventName(of: report), Self.properties(of: report, phase: phase))
     }
+
+    /// When the page a report is about was turned: now, for one with no age.
+    private static func turned(_ report: PlaceReport) -> Date { Date().addingTimeInterval(-(report.ageSeconds ?? 0)) }
 
     /// Sends what `captureLater` kept, once, each with the time it happened.
     func sendDeferred() { posthog.sendKept() }

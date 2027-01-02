@@ -59,6 +59,9 @@ final class OpenHoldWatch: NSObject {
         observers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: leave),
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: leave),
+            center.addObserver(forName: GatefoldTelemetry.switched, object: GatefoldTelemetry.shared, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stop(send: false) }
+            },
         ]
     }
 
@@ -75,7 +78,7 @@ final class OpenHoldWatch: NSObject {
         observers = []
         if Self.current === self { Self.current = nil }
         guard send, let report = holds.report else {
-            readerLog.notice("open: its holds aren't sent; it left the screen or another open began inside the 30 s")
+            readerLog.notice("open: its holds aren't sent; it left the screen, another open began or the counts were switched inside the 30 s")
             return
         }
         let counts = OpenHolds.Bucket.allCases.map { "\($0.rawValue) \(report.count($0))" }.joined(separator: ", ")

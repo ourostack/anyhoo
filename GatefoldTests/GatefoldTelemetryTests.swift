@@ -948,7 +948,7 @@ struct GatefoldPlaceTelemetryTests {
             telemetry.capture("gatefold_open", properties: [:])
             telemetry.captureLater(late)
             telemetry.sendDeferred()
-            #expect(!telemetry.sendsDailyFigures(from: Date()))
+            #expect(!telemetry.sends(from: Date()))
             #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
         }
 
@@ -965,12 +965,28 @@ struct GatefoldPlaceTelemetryTests {
         let defaults = try #require(UserDefaults(suiteName: "telemetry-daily-\(UUID().uuidString)"))
         let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
         let before = Date().addingTimeInterval(-3600)
-        #expect(telemetry.sendsDailyFigures(from: before), "somebody who never touched the switch sends them from the first day")
+        #expect(telemetry.sends(from: before), "somebody who never touched the switch sends them from the first day")
         telemetry.isOn = false
         telemetry.isOn = true
-        #expect(!telemetry.sendsDailyFigures(from: before))
-        #expect(!telemetry.sendsDailyFigures(from: nil), "a day of unknown age may be one of those")
-        #expect(telemetry.sendsDailyFigures(from: Date().addingTimeInterval(1)))
+        #expect(!telemetry.sends(from: before))
+        #expect(!telemetry.sends(from: nil), "a day of unknown age may be one of those")
+        #expect(telemetry.sends(from: Date().addingTimeInterval(1)))
+    }
+
+    /// A place can wait in the outbox until the phone is online again, and its report says how long and how many tries.
+    @Test func aPlaceTurnedWhileTheCountsWereOffIsNeverReported() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-outbox-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        let waited = PlaceReport(direction: .push, result: .failed, attempts: 4, ageSeconds: 3600)
+        telemetry.capture(waited)
+        #expect(sent.requests.count == 1, "somebody who never touched the switch reports it")
+        telemetry.isOn = false
+        telemetry.isOn = true
+        telemetry.capture(waited)
+        telemetry.captureLater(waited)
+        #expect(sent.requests.count == 1)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
     }
 
     /// An open book adds its counts up in memory and sends them as it closes, so it has to hear of both turns.
