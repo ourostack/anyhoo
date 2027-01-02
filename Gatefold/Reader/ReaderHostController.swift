@@ -4465,6 +4465,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         /// The reflows that began during it.
         var reflows = 0
         var measured = false, followed = false, wasMoving = true
+        /// Made on the loading sign, with no page under it to move.
+        var onTheSign = false
         /// His finger has just gone up, and whether the page rests or glides on from there is still to be seen.
         var lifts = false
         var seen: PageAlong?
@@ -4759,6 +4761,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         guard drag.seen != nil else {
             drag.way.leaps += 1
             if movesNothing { drag.told = drag.way }
+            drag.onTheSign = movesNothing
             drag.measured = true
             return
         }
@@ -4810,7 +4813,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             } else {
                 let since = off ?? .now
                 off = since
-                guard dragMark > mark else {
+                let drags = hisDrags.filter { $0.number > mark && !$0.onTheSign }
+                guard dragMark > mark, !drags.isEmpty || !hisDrags.contains(where: { $0.number > mark }) else {
                     // The turn a tap asks for starts a moment after the finger is up, and only once the page has told of
                     // the tap: a page that answers this has told of it.
                     if ContinuousClock.now - since >= .milliseconds(600) {
@@ -4820,7 +4824,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
-                let drags = hisDrags.filter { $0.number > mark }
                 guard !drags.isEmpty, !drags.contains(where: \.elsewhere) else { return true }
                 let now = pageAlong()
                 if let now, let last, now.isStill(since: last), drags.allSatisfy(\.measured) {

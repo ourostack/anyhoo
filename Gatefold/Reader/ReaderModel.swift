@@ -4153,8 +4153,8 @@ final class ReaderModel {
             self.loadWatch = nil
             guard wanted() else { return }
             readerLog.notice("late look: the chapter has loaded; his words are looked for again")
-            // A touch as it loaded ends any look: whether it moved the page is judged first.
-            if self.touchedSinceLocation || self.page?.hisHandHoldsThePage == true {
+            // A touch or drag as it loaded, even one a report has since let go of: whether it moved the page is judged first.
+            if self.touchedSinceLocation || self.page?.hisHandHoldsThePage == true || self.page.map({ $0.dragMarkForALook != since }) == true {
                 if self.holdsWordsThatMayNotBeHis { return }
                 return self.lookAgainOnceHeLetsGo(of: anchor, placing: places, since: since)
             }
