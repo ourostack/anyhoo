@@ -31,7 +31,7 @@ import WebKit
             web.loadHTMLString("""
             <!doctype html><html style="--USER__view: readium-\(scrolls ? "scroll" : "paged")-on"><head>
             <meta name="viewport" content="width=300, height=200, initial-scale=1, maximum-scale=1, user-scalable=no">
-            <style>:root { writing-mode: \(mode); } body { margin: 0; font: 20px/30px sans-serif; } p { margin: 0; } \(css)</style>
+            <style>:root { writing-mode: \(mode); -webkit-text-size-adjust: 100%; } body { margin: 0; font: 20px/30px sans-serif; } p { margin: 0; } \(css)</style>
             </head><body>\(body)</body></html>
             """, baseURL: nil)
         }
