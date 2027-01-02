@@ -237,6 +237,9 @@ struct ChapterPagesTests {
         ("3. The Odyssey", ["Book 1", "Book 2"], "4. The Aeneid"),
         ("Introduction to Biology", ["Chapter 1: Cells", "Chapter 2: Genes"], "Ecology"),
         ("CHAPTER I", ["CHAPTER II", "CHAPTER III"], "Notes"),
+        ("Introduction to Biology", ["1. Cells", "2. Genes"], "Ecology"),
+        ("Introduction à la biologie", ["Chapitre 1", "Chapitre 2"], "Écologie"),
+        ("Letter 1", ["Letter 2", "Letter 3"], "Chapter 1"),
     ]
     @Test(arguments: soundAlikes)
     func aTitleThatOnlySoundsLikeOneSaysNothing(title: String, under: [String], next: String) {
@@ -245,9 +248,11 @@ struct ChapterPagesTests {
 
     @Test func aChapterKeepsPiecesWithItsOwnNumber() {
         #expect(leftAtEach([("Chapter 3", 0), ("Cell Walls", 1), ("Chapter 3 Summary", 1), ("Chapter 4", 0)]) == [29, 19, 9, 9])
+        #expect(leftAtEach([("Introduction", 0), ("Aims", 1), ("Scope", 1), ("Chapter 1", 0)]) == [29, 19, 9, 9])
     }
 
     @Test func numberedSectionsBesideTheirChapterDontEndIt() {
+        #expect(leftAtEach([("Chapter 1", 0), ("Section 1.1", 0), ("Section 1.2", 0), ("Chapter 2", 0)]) == [nil, nil, 9, 9])
         #expect(leftAtEach([("Chapter 1", 0), ("1.1 Walls", 0), ("1.2 Nucleus", 0), ("Chapter 2", 0)]) == [nil, nil, 9, 9])
     }
 
@@ -265,6 +270,8 @@ struct ChapterPagesTests {
         let starts = ["t": (0, false), "k1": (0, true), "k2": (5, false)]
         #expect(left(book, "1.xhtml", page(0, of: 9, starts), entries) == nil)
         #expect(left(book, "1.xhtml", page(1, of: 9, starts), entries) == 3)
+        let underTheBooksTitle = ["t": (0, true), "k1": (0, true), "k2": (5, false)]
+        #expect(left(book, "1.xhtml", page(0, of: 9, underTheBooksTitle), entries) == nil)
     }
 
     @Test func theBooksTitleAfterItsCoverIsNoChapterForSure() {

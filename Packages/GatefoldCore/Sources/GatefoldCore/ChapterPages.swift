@@ -70,7 +70,12 @@ extension ScreenPageMap {
         let earlier = entries.indices.filter { contents.order[entries[$0].href].map { $0 < file } ?? false }
             .max { (contents.order[entries[$0].href]!, $0) < (contents.order[entries[$1].href]!, $1) }
         // Front matter with no entry, and a first chapter on the same page: that chapter is the one he is starting.
-        if current == nil, earlier == nil, let opening = starts.first, opening.start.column <= lastShown { current = 0 }
+        if current == nil, earlier == nil, let opening = starts.first, opening.start.column <= lastShown {
+            // The same title and chapter, with words above them.
+            if let second = starts.dropFirst().first, second.start.column == opening.start.column,
+               entries[second.entry].level == entries[opening.entry].level, !contents.saysChapter(opening.entry) { return nil }
+            current = 0
+        }
         guard let reading = current.map({ starts[$0].entry }) ?? earlier else { return nil }
 
         // Each level the chapter can be at. Where the contents leave more than one, only an answer they share is known.
@@ -89,7 +94,7 @@ extension ScreenPageMap {
         // illustrations, and "1.1" is a section of the chapter above it.
         func isNextChapter(_ next: Int) -> Bool {
             next == entries.indices.first { $0 > reading && ends($0) }
-                && entries[next].title.range(of: #"^\s*\d+\.\d"#, options: .regularExpression) == nil
+                && entries[next].title.range(of: #"(?i)^\s*((section|§)\s*)?\d+\.\d"#, options: .regularExpression) == nil
         }
         if let next = starts.first(where: { ends($0.entry) }) {
             guard isNextChapter(next.entry) else { return nil }
@@ -159,6 +164,10 @@ extension ContentsIndex {
         if says(entry.title, chapter + #"|(prologue|epilogue|preface|foreword|introduction)\b"#) {
             // "Introduction to Biology" over "Chapter 1: Cells", or "CHAPTER I" over "CHAPTER II", can be a part or a slip in
             // the levels. "Chapter 3" over "Chapter 3 Summary" is a chapter.
+            // "1. Cells" and "Chapitre 1" can be chapters as well, under anything but a title that says "Chapter".
+            if !says(entry.title, #"chapter\b"#), within.contains(where: {
+                says($0.title, #"([^\W\d]+\s+)?"# + count) && !says($0.title, #"\d+\.\d"#)
+            }) { return .unsure }
             let own = number(entry.title).map { entry.title[$0].lowercased() }
             return within.contains { inner in number(inner.title).map { inner.title[$0].lowercased() != own } == true } ? .unsure : .chapter
         }
