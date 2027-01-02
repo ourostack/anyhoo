@@ -25,12 +25,14 @@
 #     Each .ips crash report's exception and termination, one line each (`why_ips`). Never fails.
 #   scripts/unfold-verdicts.sh press STATUS CONTROL OUT
 #     Classifies a DeviceHub press's answer (.github/scripts/duo/devicehub.swift's exit status). One DeviceHub can't make
-#     (1 no DeviceHub process, 2 no such control, 3 not trusted for accessibility) is a broken DeviceHub: it prints the
+#     (1 no DeviceHub process, 2 no such control, 3 not trusted for accessibility, 5 no such control while it was still
+#     connecting the simulator's display) is a broken DeviceHub: it prints the
 #     cause as an error, writes it to OUT/press.fault for the verdicts and exits 1. A press DeviceHub refused (4) or any
 #     other answer is a warning, as before; 0 is silent, and adds the control to OUT/pressed.controls. A control missing
 #     (2) that this place pressed before is "lost", the runner's fault, which scripts/ci-retry.py retries once (main's
 #     run 47040260751, 0.31, job 144040931322: Open pressed four times, then gone at the early unfold); one never
-#     pressed keeps "has no", which may be our own tooling, and stays red.
+#     pressed keeps "has no", which may be our own tooling, and stays red. One missing while the display was connecting
+#     (5) is the runner's fault too, retried once (main's run 53275981578, 0.66, job 164989042981).
 #
 # Places 0.66 at d56af9f7 and 0.12 at a06546c7 ended "exit code 1" with no cause: under the step's bash -e and
 # pipefail, the verdict count with no "reflow check" line (a grep that finds nothing) ended the step before the lines
@@ -196,6 +198,7 @@ press() {
          cause="DeviceHub has no \"$control\" control"
        fi ;;
     3) cause="this runner can't drive DeviceHub (not trusted for accessibility)" ;;
+    5) cause="DeviceHub was still connecting the simulator's display, so it had no \"$control\" control" ;;
     *) echo "::warning::press $control answered status $status"; return 0 ;;
   esac
   echo "press $control: $cause" > "$out/press.fault"

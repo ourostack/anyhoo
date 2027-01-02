@@ -1,7 +1,8 @@
 // Drives Xcode's DeviceHub app through accessibility, for the Duo tour workflow.
 //   devicehub dump               print the window's buttons (description and frame)
 //   devicehub press <desc>       press the first element whose description or help matches, e.g. "Partially Open";
-//                                when none does, print DeviceHub's whole tree (printTree) and exit 2
+//                                when none does, print DeviceHub's whole tree (printTree) and exit 2, or 5 while
+//                                DeviceHub is still connecting the simulator's display (stillConnecting)
 //   devicehub has <desc> [secs]  exit 0 as soon as press's own lookup finds that element, asking again in this one
 //                                process until secs (default 0: once) have passed; 2 when it never did, 1 when DeviceHub
 //                                never ran. What real-unfold-place.yml waits on after opening DeviceHub.
@@ -87,6 +88,16 @@ func printTree(_ root: AXUIElement, limit: Int = 400) {
     print(count > limit ? "... \(count - limit) more (\(count) elements)" : "(\(count) elements)")
 }
 
+// Until DeviceHub has the simulator's display, its window says "Connecting display…" where the posture controls go. Main's
+// run 53275981578, 0.66 (job 164989042981), still said so over a minute after it opened, and no control was there to press.
+func stillConnecting(_ root: AXUIElement) -> Bool {
+    var found = false
+    _ = find(root, nil) { e, _ in
+        if let value = attr(e, kAXValueAttribute) as? String, value.hasPrefix("Connecting display") { found = true }
+    }
+    return found
+}
+
 func now() -> Double { Date().timeIntervalSince1970 }
 
 guard AXIsProcessTrusted() else { print("not trusted for accessibility"); exit(3) }
@@ -122,6 +133,7 @@ case "press":
     guard let e = find(root, query) else {
         print("not found: \(query)")
         printTree(root)
+        if stillConnecting(root) { exit(5) }
         exit(2)
     }
     let result = AXUIElementPerformAction(e, kAXPressAction as CFString)
