@@ -4154,7 +4154,7 @@ final class ReaderModel {
             guard wanted() else { return }
             readerLog.notice("late look: the chapter has loaded; his words are looked for again")
             // A touch or drag as it loaded, even one a report has since let go of: whether it moved the page is judged first.
-            if self.touchedSinceLocation || self.page?.hisHandHoldsThePage == true || self.page.map({ $0.dragMarkForALook != since }) == true {
+            if self.touchedSinceLocation || self.page?.hisHandHoldsThePage == true || (self.page?.dragMark ?? 0) > since {
                 if self.holdsWordsThatMayNotBeHis { return }
                 return self.lookAgainOnceHeLetsGo(of: anchor, placing: places, since: since)
             }
@@ -5384,7 +5384,8 @@ final class ReaderModel {
         if keptAnotherWay, !leaving, keeper.reflowing == nil { page?.hisPlaceStandsHere() }
         let isLayoutsUnderHisHand = !keptAnotherWay && !leaving && isLayoutsPageUnderHisHand(locator)
         if isLayoutsUnderHisHand, namedMidDrag != nil, page?.isUnderHisHand != true, let reached = takeThePageHeReached() { return putBackThePageHeReached(reached) }
-        if !hisMove, !duringTurn, keeper.reflowing == nil, !swipedFromTheSign(to: locator) {
+        let swipedOnFromTheSign = !hisMove && !duringTurn && keeper.reflowing == nil && swipedFromTheSign(to: locator)
+        if !hisMove, !duringTurn, keeper.reflowing == nil, !swipedOnFromTheSign {
             if !leaving { letGoOfATouchAsHisWordsArePlaced() }
             if touchedAsItSettled { letGoOfATap("just after it") }
         }
@@ -5636,7 +5637,7 @@ final class ReaderModel {
                 recheckLanding(afterRestore: isLayoutAfterRestore(hisMove: hisMove, duringTurn: duringTurn), counts: landingCheckCounts)
             } else if !hisMove, !touchedAtReport, swipeBeingSaved != nil {
                 readerLog.notice("location after reflow, as his swipe's page is saved; its words stand (reported \(Self.placeTag(locator), privacy: .public))")
-            } else if !placeOnly, turnedOrJumped || (draggedSinceReflow && !isLayoutsUnderHisHand && Self.pageMoved(reportedBefore, locator)) {
+            } else if !placeOnly, turnedOrJumped || swipedOnFromTheSign || (draggedSinceReflow && !isLayoutsUnderHisHand && Self.pageMoved(reportedBefore, locator)) {
                 takeWordsOfThePageHeMovedTo(turnedOrJumped: turnedOrJumped, given: asGiven ?? hisMove ? locator : nil,
                                             reached: turnedOrJumped && !hisMove && !swipeReported ? pageOfHisMove : nil,
                                             recheck: !touchedAtReport)

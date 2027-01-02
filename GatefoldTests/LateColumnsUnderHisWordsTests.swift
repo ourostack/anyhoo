@@ -21,7 +21,7 @@ final class RelaidPage: ReaderPage {
     var onPutBack: (() -> Void)?
     /// His finger rests on the page, and moves nothing.
     var hisHandHoldsThePage = false
-    var dragMarkForALook = 0
+    var dragMark = 0
     /// A drag of his since a look's mark left the page elsewhere.
     var hisDragMovedIt = false
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
@@ -319,7 +319,7 @@ final class RelaidPage: ReaderPage {
             await model.locationDidChange(his)
         }
         if meanwhile == .aSwipeNotYetNamed {
-            page.dragMarkForALook = 1
+            page.dragMark = 1
             page.hisDragMovedIt = true
         }
         if swipesFromTheSign {
