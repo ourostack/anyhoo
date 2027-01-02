@@ -24,6 +24,10 @@ final class SettingsUITests: XCTestCase {
         expect(counts, on: false)
         // Leaving first lets iOS save the choice before the app ends.
         XCUIDevice.shared.press(.home)
+        // A Duo simulator can miss the Home press (ReopenLandingUITests).
+        if !app.wait(for: .runningBackground, timeout: 3) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+        }
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 30), "the app left the screen")
         app.terminate()
 

@@ -8,7 +8,7 @@ struct AppSettings: View {
 
     var body: some View {
         OuroSwitch("Count how \(appName) gets used", isOn: $counts,
-                   description: "It helps us fix things. Never what you read or who you are.")
+                   description: "It never includes what you read or who you are.")
             .accessibilityIdentifier("settings.counts")
             .onChange(of: counts) { _, on in GatefoldTelemetry.shared.isOn = on }
     }
