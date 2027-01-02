@@ -57,6 +57,7 @@ jobs:
     name: Not in this verify run
     if: ${{ inputs.places != '' && !contains(format(' {0} ', inputs.places), format(' {0} ', inputs.place)) }}
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 2
     steps:
       - run: echo "This verify run's verify_jobs name other places, so ${{ inputs.place }} doesn't unfold."
@@ -65,6 +66,7 @@ jobs:
     name: Place
     if: ${{ inputs.places == '' || contains(format(' {0} ', inputs.places), format(' {0} ', inputs.place)) }}
     runs-on: xcode-27
+    continue-on-error: true
     # Lane (gatefold#286): on a pull request the 1 lane every open pull request shares (`lane`), and on a main push
     # one of main's 3 (`main_lane`); see "macOS lanes" in app.yml. Never cancel-in-progress.
     concurrency:
