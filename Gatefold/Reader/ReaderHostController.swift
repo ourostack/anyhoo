@@ -1463,6 +1463,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
 
     /// `unless`: asked just before the move; nil, with nothing moved, when it says so.
     private func bringScreen(to place: Locator, from: Double?, unless hisHandCame: @MainActor () -> Bool) async -> Bool? {
+        // Vertical text has no spreads: `scrollsAgree` says whether the screen is where the page's script reads it.
+        if navigator.settings.verticalText, !pagesRunAcross { return true }
         let steps = weakModel?.hisSteps
         // Put on a spread by the page's own width only (gatefold#1079).
         await screenTakesThePagesWidth()
@@ -4379,7 +4381,6 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
 
     private(set) var lookEnd = LateLookEnd.judged
-    var canReadItsWords: Bool { isFixedLayout || !navigator.settings.verticalText }
     var isBetweenPages: Bool {
         guard let page = pageAlong(), page.turnsPages, page.screen > 0 else { return false }
         let part = page.across.truncatingRemainder(dividingBy: page.screen) / page.screen
@@ -4431,8 +4432,12 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     }
     private func pageAlong() -> PageAlong? {
         guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page) else { return nil }
-        // Vertical text scrolls freely, as Scroll does, but sideways.
-        let scroll = web.scrollView, across = pagesRunAcross || navigator.settings.verticalText
+        // Vertical text scrolls freely, as Scroll does, but sideways; a chapter of such a book can still run
+        // down: he reads the way it has more screens.
+        let scroll = web.scrollView
+        let screen = scroll.bounds.size, content = scroll.contentSize
+        let across = pagesRunAcross
+            || navigator.settings.verticalText && content.width * screen.height >= content.height * screen.width
         return PageAlong(web: ObjectIdentifier(web), across: fromChapterStart(Double(scroll.contentOffset.x), in: scroll),
                          down: Double(scroll.contentOffset.y),
                          length: Double(across ? scroll.contentSize.width : scroll.contentSize.height),
@@ -4843,14 +4848,13 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         if !pagesRunAcross, let web = Self.webViewOnScreen(in: navigator.view) { _ = await scrollsAgree(web, after: .scrollView) }
         var visible = await liveVisibleRange()
         let asked = ContinuousClock.now
-        while visible == nil || (visible?.text == nil && !pagesRunAcross && canReadItsWords), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
+        while visible == nil || (visible?.text == nil && !pagesRunAcross), !isFixedLayout, stillWanted(), !Task.isCancelled, ContinuousClock.now - asked < .seconds(1) {
             try? await Task.sleep(for: .milliseconds(50))
             visible = await liveVisibleRange()
         }
         guard stillWanted() else { return (visible, false) }
-        // Down the chapter, a page still read without words shows none of his: a picture fills it. Vertical text can be read
-        // without words with his on the screen (#1709), and is left where it is.
-        let wordless = !pagesRunAcross && canReadItsWords && !isFixedLayout && visible?.text == nil
+        // Down the chapter, a page still read without words shows none of his: a picture fills it.
+        let wordless = !pagesRunAcross && !isFixedLayout && visible?.text == nil
         if let shown = visible, wordless || (shown.text != nil && !shown.contains(anchor)) {
             if hisHandCame(since: mark) { return (visible, true) }
             let words = await progression(of: text) ?? saved.locations.progression
@@ -4973,9 +4977,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             if last.leftToHim { return (read ?? visible, true) }
         }
         guard let last = read ?? visible else { return (nil, false) }
-        // Nothing says which spread is on the screen, so the read alone neither finds his words there nor misses them. Vertical
-        // text's screen is never read this way, and its page's own read is all there is to judge by.
-        if holds == nil, canReadItsWords {
+        // Nothing says which spread is on the screen, so the read alone neither finds his words there nor misses them.
+        if holds == nil {
             readerLog.notice("late look: the screen can't be read, so his words aren't known to be on it")
             return (Self.screenNotKnown(last), false)
         }
@@ -5001,8 +5004,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Whether the scroll view shows the spread his words are on, both in one layout: laid out again since they were last
     /// found, the chapter can hold them at another progression, so a measure counts only when the page is as wide after it
     /// as the scroll view was before it, and is taken again otherwise, for 1 s. nil when the screen can't be read.
-    /// Down the chapter (Scroll) nothing moves sideways: once the page has heard where its scroll view is, the script's own
-    /// read is the screen's, and true says only that.
+    /// In Scroll, and in vertical text, the page stands anywhere along its chapter: once the page has heard where its
+    /// scroll view is, the script's own read is the screen's, and true says only that.
     private func screenHolds(_ text: String, at last: Double, href: String) async -> (at: Double, holds: Bool?) {
         let started = ContinuousClock.now
         var at = last
@@ -5011,8 +5014,8 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             at = await progression(of: text) ?? at
             guard pagesRunAcross else {
                 guard let web = Self.webViewOnScreen(in: navigator.view), await scrollsAgree(web, after: .scrollView) == true,
-                      let now = screenAsItIs() else { return (at, nil) }
-                return (at, ScreenPageGeometry.document(now.path, isChapter: href))
+                      let path = documentOnScreen else { return (at, nil) }
+                return (at, ScreenPageGeometry.document(path, isChapter: href))
             }
             await screenTakesThePagesWidth()
             // Laid out again at the same length, the chapter can still hold his words elsewhere: found twice in one place.
@@ -5022,7 +5025,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                     && ScreenPageGeometry.holds(progression: at, scrollWidth: now.scrollWidth, scrollLeft: now.scrollLeft,
                                                 viewportWidth: now.viewportWidth))
             }
-            guard !navigator.settings.verticalText, !Task.isCancelled, ContinuousClock.now - started < .seconds(1) else { return (at, nil) }
+            guard !Task.isCancelled, ContinuousClock.now - started < .seconds(1) else { return (at, nil) }
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -5058,7 +5061,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
                 readerLog.notice("late look: the scroll view left his words' spread as the page was read, \(self.screenForLog, privacy: .public)")
                 return (read, false, at, false)
             }
-            // A screen that can't be read (vertical text's never can) has nothing for the page to be waited on.
+            // A screen that can't be read has nothing for the page to be waited on.
             if found || !everRead || Task.isCancelled || ContinuousClock.now - started >= .seconds(1) {
                 if reads > 1 {
                     readerLog.notice("late look: the page read \(reads, privacy: .public) times in \(ReaderModel.ms(since: started), privacy: .public) ms until it heard the scroll view, his words \(found, privacy: .public)")
@@ -8941,10 +8944,25 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// second, nil if the script doesn't answer at all. Each waits on its own event, as a laid-back page does (`remeasureLaidBack`), with nothing polled: after
     /// a native scroll, the script on its scroll events (`ReaderJS.scrollReaches`), since WebKit tells the page later;
     /// after the script's, the scroll view on its `contentOffset` (KVO), since the scroll view hears of it later.
+    ///
+    /// A book of vertical text scrolls sideways, but a chapter in it can be set to run down, or from its left: the page
+    /// says which side it starts from, and each way it can scroll is asked.
     private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover) async -> Bool? {
+        let rtl = navigator.settings.readingProgression == .rtl
+        guard scrollsAcross, !pagesRunAcross else { return await scrollsAgree(web, after: moved, across: scrollsAcross, rtl: rtl) }
+        guard let side = await ask(web, ReaderJS.startsAtTheRight, within: .seconds(1)) else { return nil }
+        let scroll = web.scrollView
+        let down = scroll.contentSize.height > scroll.bounds.height + 1
+        if !down || scroll.contentSize.width > scroll.bounds.width + 1 {
+            let sideways = await scrollsAgree(web, after: moved, across: true, rtl: side == "null" ? rtl : side == "true")
+            guard sideways == true else { return sideways }
+        }
+        return down ? await scrollsAgree(web, after: moved, across: false, rtl: rtl) : true
+    }
+
+    private func scrollsAgree(_ web: WKWebView, after moved: ScrollMover, across: Bool, rtl: Bool) async -> Bool? {
         if scriptsDeadForTest { return nil }
         let scroll = web.scrollView
-        let across = pagesRunAcross, rtl = navigator.settings.readingProgression == .rtl
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
@@ -8967,15 +8985,15 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
         case .page:
             guard let json = await ask(web, across ? "window.scrollX" : "window.scrollY", within: .seconds(1)),
                   let to = Double(json) else { return nil }
-            return await scrollViewReaches(web, pageScroll: to)
+            return await scrollViewReaches(web, pageScroll: to, across: across, rtl: rtl)
         }
     }
 
     /// True once the scroll view shows the page at `to`, the page's own scroll (`window.scrollX` or `scrollY`, as its
     /// pages run), heard on its `contentOffset` (KVO); false if it doesn't within a second.
-    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double) async -> Bool {
+    private func scrollViewReaches(_ web: WKWebView, pageScroll to: Double, across: Bool? = nil, rtl: Bool? = nil) async -> Bool {
         let scroll = web.scrollView
-        let across = pagesRunAcross, rtl = navigator.settings.readingProgression == .rtl
+        let across = across ?? scrollsAcross, rtl = rtl ?? (navigator.settings.readingProgression == .rtl)
         // The scroll view's offset in the page's own terms: right to left, WebKit's scrollX runs from 0 at the right.
         let inPageTerms: @MainActor () -> Double = {
             across
@@ -9003,6 +9021,16 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// found him on screen with his anchor 9 pages across (run 47718999012: "box at 279", its top, while its left was
     /// 4218).
     private var pagesRunAcross: Bool { !navigator.settings.scroll }
+
+    /// Whether a chapter's length is its width: in pages, and in a book of vertical text, which scrolls freely sideways.
+    private var scrollsAcross: Bool { pagesRunAcross || navigator.settings.verticalText }
+
+    /// The path of the document on the screen, once it has loaded.
+    private var documentOnScreen: String? {
+        guard !isLoadingChapter, let page = navigator.viewIfLoaded, let web = Self.webViewOnScreen(in: page),
+              web.scrollView.contentSize.width > 0, web.scrollView.bounds.width > 0 else { return nil }
+        return web.url?.path
+    }
 
     /// The columns the page is laid out in: the reader's, in pages; one, in Scroll, whose page runs down in a single
     /// column however many the reader's pages have. Waiting on two in Scroll held the switch's cover 8 s for columns
