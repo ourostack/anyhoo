@@ -1,7 +1,7 @@
 name: UI test shard
 
-# One shard of App's UI tests, called by app.yml. The job starts with the run (or, on a pull request, when its lane
-# frees), not after `build`: it boots its new simulator (alongside `Build for testing`, when it starts with the
+# One shard of App's UI tests, called by app.yml. The job starts with the run (or, on a pull request, when the build
+# is nearly done and its lane frees), not after `build`: it boots its new simulator (alongside `Build for testing`, when it starts with the
 # run), waits for that build's artifact (named by commit and Xcode version), and runs this shard's tests with
 # test-without-building (gatefold#39). The shards of one required check report through
 # that check's gate job in app.yml. scripts/ci-shards.py checks the lists in app.yml: every listed test exists, and
@@ -39,7 +39,7 @@ on:
         type: string
         default: "true"
       pr_when:
-        description: The group of paths whose change runs this shard's PR list (smoke, place-undo, place-jumps, taps)
+        description: The group of paths whose change runs this shard's PR list (smoke, smoke-tap, place-undo, place-jumps, taps)
         type: string
         default: ""
       fired:
@@ -166,7 +166,8 @@ jobs:
         timeout-minutes: 2
         # Nothing in a shard searches the Mac, and its indexer (mds, mds_stores) held runnable threads and CPU on this
         # 3-CPU runner through the tests. Only the runner's own indexing; the simulator's is in quiet-sim.labels.
-        run: sudo -n mdutil -a -i off > /dev/null || echo "::warning::Spotlight indexing stays on (mdutil failed)"
+        # In the background: it took 4 to 60 s, and nothing waits for it (#1782).
+        run: nohup sudo -n mdutil -a -i off > /dev/null 2>&1 &
       # A warm device (gatefold#533): one that booted once on this runner image, saved by warm-sim.yml on main. Its clone boots in about half a first boot's time (boot-sim.sh has the numbers). Not for the rotation
       # shards, which need a device at least as cold as an erased one. A miss, or any trouble here, boots a new device
       # as before (boot-sim.sh).
@@ -257,7 +258,8 @@ jobs:
         run: python3 -I scripts/ci-simulator.py wait "${{ inputs.sim }}" "${{ inputs.device }}" 1200
       - name: Free the warm device's copy (its clone, if any, is booted)
         if: ${{ !cancelled() && steps.warm.outputs.cache-matched-key != '' }}
-        run: rm -rf ~/warm-sim
+        # In the background: it took 5 to 59 s, and nothing waits for it (#1782).
+        run: nohup rm -rf ~/warm-sim > /dev/null 2>&1 &
       - name: Open Device Hub and serve the tests' hinge requests (hinge shards)
         if: inputs.hinge
         run: |
@@ -316,10 +318,17 @@ jobs:
         # 47462841499), and a test that starts in that is starved. This waits for two load.log samples in a row with
         # fewer runnable threads than twice the CPUs (scripts/ci-settle.sh; 92 s in that run), at most 10 min and never
         # past setup's 30 min. At the cap it writes a warning annotation and the tests start anyway.
+        # A pull request's short list waits at most 30 s: a full settle (83 to 114 s in 5 of 6 jobs) was the difference
+        # between 10 min and less, and the iPad that settled after 30 s was the fastest of run 53167070219, though
+        # starting xcodebuild took its load back up to 171 runnable threads and it held 42 to 127 through the tests (#1782).
         continue-on-error: true
+        env:
+          FULL: ${{ inputs.full }}
         run: |
           left=$((JOB_START + 30 * 60 - 120 - $(date +%s)))
-          sh scripts/ci-settle.sh "$RUNNER_TEMP/load.log" "$((left < 600 ? (left > 0 ? left : 0) : 600))" | tee "$RUNNER_TEMP/settle.log"
+          most=600
+          if [ "$FULL" = false ]; then most=30; export CI_SETTLE_SHORT=1; fi
+          sh scripts/ci-settle.sh "$RUNNER_TEMP/load.log" "$((left < most ? (left > 0 ? left : 0) : most))" | tee "$RUNNER_TEMP/settle.log"
       - name: Keep the app's place log as it runs (file and progression only, never the book's words)
         run: |
           sh scripts/ci-crashes.sh mark

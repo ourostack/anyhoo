@@ -64,7 +64,7 @@ DATA_DIR = "scripts/ci-shards/"
 LISTS = {"tests", "skip", "pr_tests"}
 # The groups the changes job writes to `fired`; a shard's `pr_when` names one. A new group is a step change, so
 # orchestration.
-GROUPS = {"smoke", "place-undo", "place-jumps", "taps"}
+GROUPS = {"smoke", "smoke-tap", "place-undo", "place-jumps", "taps"}
 NAMES = re.compile(r"^[A-Za-z0-9_/ ]*$")  # class or Class/test names, "none", or nothing
 
 

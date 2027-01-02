@@ -25,7 +25,7 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 #
 # Build once: `build` makes the app and its tests for the simulator (build-for-testing) and uploads them, named by
 # commit and Xcode version; no simulator job compiles the app again (gatefold#39: each job spent 10 to 16 min building).
-# Every simulator job starts with the run (a pull request's shard, when its lane frees), boots its new simulator
+# Every simulator job starts with the run (a pull request's shard, once the build is nearly done and its lane frees), boots its new simulator
 # (alongside `build`, when it starts with the run), waits for that artifact (.github/actions/await-build) and runs
 # test-without-building.
 #
@@ -45,7 +45,7 @@ run-name: ${{ github.event.inputs.sha && format('Verify {0}', github.event.input
 # (gatefold#42). The jobs run unless `changes` said "only Markdown", and a failed `build` turns them red at the wait
 # instead of letting them skip, which would count as a pass. A failed `changes` leaves `full` empty, which runs the full
 # lists. A pull request that changes how a shard runs (ui-tests.yml's shard job or its inputs, or what this workflow
-# passes it) runs the full lists; any other CI change App's macOS jobs run takes the canary, one smoke shard per device
+# passes it) runs the full lists; any other CI change App's macOS jobs run takes the canary, one smoke shard per device and the iPad's tap
 # (`changes`, "canary"). One that edits a UI test class runs it in the smoke shard of each device main runs it on
 # (`edited-ipad`, `edited-duo`).
 
@@ -330,8 +330,8 @@ jobs:
             # crash prints nothing) counts as a change: it fails closed.
             # "canary": the change reaches App's macOS jobs, but not how a shard runs (a helper they run or load, a step
             # of one of their jobs that isn't a shard, a workflow they call other than ui-tests.yml), and nothing else
-            # it touches reaches the app's build. Then one canary shard per device runs, each device's smoke shard with
-            # its pull-request list (`fired` smoke, `full` false, below), with Build for testing, and the unit tests and
+            # it touches reaches the app's build. Then each device's smoke shard and the iPad's tap (`smoke-tap`) run with
+            # their pull-request lists (`fired` smoke and smoke-tap, `full` false, below), with Build for testing, and the unit tests and
             # the Release build only when the change reaches them (`ci-orchestration.py reaches`; `unit`, `release`):
             # the change runs on Macs before main, without every shard, and main's full run is its full test. On
             # 2026-12-01 16 CI pull-request runs ran every shard, 1,072 Mac min each against a canary's 58, and #792
@@ -351,7 +351,7 @@ jobs:
               if [ "$orchestration" = canary ] && [ -s compile.txt ] && ! grep -qvE "$nobuild" compile.txt; then
                 moved="$(python3 -I scripts/ci-orchestration.py lists compile.txt --base "$BASE" || true)"
                 if [ "$moved" = same ]; then
-                  echo "::notice::Only helpers of App's macOS jobs changed, and every shard's list is as it was: one canary shard per device runs on this pull request, not every shard."
+                  echo "::notice::Only helpers of App's macOS jobs changed, and every shard's list is as it was: each device's smoke shard and the iPad's tap run on this pull request, not every shard."
                   canary=true
                   # The unit tests and the Release build: only when the change reaches them. Fail closed: they run.
                   for part in "unit unit,unit-retry,unit-2,unit-2-retry,unit-3,unit-3-retry,build" "release release"; do
@@ -404,12 +404,13 @@ jobs:
           taps='^(Gatefold/Reader/(ReaderChrome|CurlOverlay|ReaderMoments|ReaderSheets|SettingsPanel|ReaderScreen)\.swift|Gatefold/Reader/PageCurl\.metal|Gatefold/Design/)'
           everything='^(project\.yml|Gatefold\.xcodeproj/|Package\.(swift|resolved)|Gatefold/Resources/|Gatefold/Support/)'
           fired=""
-          if grep -qvE '(\.md$|^GatefoldTests/)' changed.txt; then fired="smoke"; fi
+          if grep -qvE '(\.md$|^GatefoldTests/)' changed.txt; then fired="smoke smoke-tap"; fi
           if grep -qE "$place|$everything|^Gatefold/App/" changed.txt; then fired="$fired place-undo"; fi
           if grep -qE "$place|$everything" changed.txt; then fired="$fired place-jumps"; fi
           if grep -qE "$taps|$everything" changed.txt; then fired="$fired taps"; fi
-          # The canary (above): each device's smoke shard, with its pull-request list.
-          if [ "$canary" = true ]; then full=false; fired="smoke"; fi
+          # The canary (above): each device's smoke shard, with its pull-request list, and the iPad's tap (`smoke-tap`:
+          # a shard of its own, as both tests in one took the iPad past ten minutes; #1782).
+          if [ "$canary" = true ]; then full=false; fired="smoke smoke-tap"; fi
           if [ "$lists_moved" = true ]; then full=true; fi
           # A CI pull request that gets the full suite runs it in two stages, both in this run: first the canary (each
           # device's smoke shard with its pull-request list; job `canary`), then the full suite, only once the canary
@@ -885,16 +886,46 @@ jobs:
           python3 -I scripts/ci-quiet-selftests.py --selftest
           python3 -I scripts/ci-quiet-selftests.py check
 
+  # On a pull request the UI shards ask for their Macs once Build for testing has run for 5 min, or ended. Started with
+  # the run, 4 of 16 short lists held a Mac for 9 to 27 min with nothing to test, because the build was still queued
+  # (#1782). A build took 4 to 9 min (19 pull-request runs to 2027-01-01) and a shard needs it some 3 min in, once its
+  # simulator has booted: started with the build it would hold its Mac idle for about 4 min. In every other run this
+  # skips as `changes` ends, and main's shards ask at once. It never fails a run: past 30 min, or when it can't tell,
+  # the shards start and their own wait for the build decides.
+  build-nearly-done:
+    name: Build for testing is nearly done
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    continue-on-error: true # and scripts/ci-rerun-runner.py never reruns a run for it
+    permissions:
+      actions: read
+    steps:
+      - name: Wait until the build has run for 5 min
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
+          while [ "$SECONDS" -lt 1800 ]; do
+            build=$(timeout 30 gh api --paginate "$jobs" --jq '.jobs[] | select(.name == "Build for testing") | if .status == "in_progress" and now - (.started_at | fromdate) < 300 then "under 5 min in" else .status end' 2>/dev/null) || build=unknown
+            case "$build" in
+              in_progress | completed) echo "Build for testing is $build"; exit 0 ;;
+            esac
+            sleep 20
+          done
+          echo "::notice::Build for testing is ${build:-not listed} after 30 min; the shards start and wait for it themselves."
+
   # A CI pull request's full suite, its first stage (`changes`' `staged`): each device's smoke shard with its
   # pull-request list, the same canary a CI pull request that doesn't need the full suite runs. The five groups below
   # need this job and start in a staged run only once it passed, so a head that breaks the shards spends two Macs, not
-  # the full suite. It needs `changes` alone: in every other run it skips as `changes` ends, and their shards start
-  # then. Not retried (the groups don't start without it): its gates turn red naming it, and `gh run rerun --failed`
+  # the full suite. In every other run it skips as `changes` ends, and their shards start
+  # then (on a pull request, once the build is nearly done). Not retried (the groups don't start without it): its gates turn red naming it, and `gh run rerun --failed`
   # runs it again with the groups. Its jobs keep their shards' names under "Canary shard", in their shards' lanes, and
   # its artifacts end "-canary".
   canary:
     name: Canary shard (${{ matrix.shard }})
-    needs: changes
+    needs: [changes, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.staged == 'true' && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' }}
     strategy:
       fail-fast: false
@@ -924,10 +955,10 @@ jobs:
   # pull requests that each add a test to one shard add two files and don't conflict on its lines (each conflict
   # restarted hours of macOS tests). A pull request made before this that adds a test to a list here still merges and
   # still counts. A later `ci-shards.py write --fold` moves these lists into the store and deletes them.
-  # UI tests run in shards, each on its own runner (.github/workflows/ui-tests.yml). A shard starts with the run, or
-  # when its matrix has a free slot: it boots its new simulator (alongside `build`, when it starts with the run), then
+  # UI tests run in shards, each on its own runner (.github/workflows/ui-tests.yml). A shard starts with the run (on a
+  # pull request, once the build is nearly done), or when its matrix has a free slot: it boots its new simulator (alongside `build`, when it starts with the run), then
   # waits for the build's artifact.
-  # No `max-parallel`: every shard of a full run starts with the run, so a full run takes its build plus its longest
+  # No `max-parallel`: every shard of a full run starts at once, so a full run takes its build plus its longest
   # shard, not three or four waves of them. The caps (12 on main, 8 on a full-list pull request; gatefold#243) held
   # main's full run to a median 87 min and a full-list pull request to about 2 h, and they guarded a pool that main's
   # duplicate full runs kept busy. Main now runs nothing a merge queue or pull request already proved
@@ -953,7 +984,7 @@ jobs:
   # and when a shard's `timeout:` line differs from its derived limit; each error names the test or the line to write.
   ipad-place:
     name: iPad place shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1108,7 +1139,7 @@ jobs:
 
   ipad-undo:
     name: iPad undo shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1135,7 +1166,10 @@ jobs:
               PlaceUndoUITests
             skip: >-
               PlaceUndoUITests/testATapWhileAJumpIsUnderWayLandsWhereHeChose PlaceUndoUITests/testATapAboveYourPageClosesItAndKeepsThePage PlaceUndoUITests/testAChaptersFirstPageTurnsBackByTapAndBySwipe PlaceUndoUITests/testAJumpIsOneTapToUndoWithTheControlsHidden PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptlyWithinAChapter
-            pr_tests: none
+            # On a pull request that runs the short lists: the iPad smoke's other test, a tap turns back (66 to 78 s).
+            pr_tests: >-
+              PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly
+            pr_when: smoke-tap
             cold: false
             lane: 1
     permissions:
@@ -1160,7 +1194,7 @@ jobs:
 
   ipad-taps:
     name: iPad taps shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1248,7 +1282,7 @@ jobs:
 
   ipad-reviewer:
     name: iPad reviewer shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
@@ -1263,8 +1297,8 @@ jobs:
             skip: ""
             pr_tests: >-
               NavigationPlaceUITests/testOpenedFromTheShelfThenLeftTwiceWithoutATurnKeepsThePlace
-              PlaceUndoUITests/testATapAtTheLeftEdgeTurnsBackPromptly
-            # On a pull request: iPad smoke, on every app change: open, leave and reopen on his page; a tap turns back (285 s).
+            # On a pull request that runs the short lists: iPad smoke: open, leave and reopen on his page (183 to 216 s). One
+            # test, to stay under ten minutes; ipad-undo-rest has the other (#1782).
             pr_when: smoke
             cold: false
             lane: 5
@@ -1329,7 +1363,7 @@ jobs:
 
   duo:
     name: Duo shard (${{ matrix.shard }})
-    needs: [changes, canary]
+    needs: [changes, canary, build-nearly-done]
     if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.changes.outputs.app != 'false' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.staged != 'true' || needs.canary.result == 'success') }}
     strategy:
       fail-fast: false
