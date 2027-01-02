@@ -342,9 +342,11 @@ import WebKit
     }
 
     /// The unfold ends while the chapter still loads, when the screen can't be read, with the scroll view a spread before
-    /// his. Once it has loaded, his words are brought back to the screen and the check says so (#1806).
-    @Test(.timeLimit(.minutes(4)), .noPageCount) func anUnfoldThatEndsUnderALoadBringsHisWordsBackOnceLoaded() async throws {
-        let rig = try await LastResortHostTests.rig("unfold-loading")
+    /// his. Once it has loaded, his words are brought back to the screen and the check says so, after a drag on the loading
+    /// sign too (#1806).
+    @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: [false, true])
+    func anUnfoldThatEndsUnderALoadBringsHisWordsBackOnceLoaded(draggingOnTheSign: Bool) async throws {
+        let rig = try await LastResortHostTests.rig("unfold-loading-\(draggingOnTheSign)", inSlide: true)
         defer { rig.model.close(); rig.window.isHidden = true }
         let model = rig.model, host = rig.host
         let words = try await Self.halfWayIn(rig)
@@ -360,6 +362,12 @@ import WebKit
 
         host.beforeLateLookLooksForTest = nil
         host.screenLagsPlaceForTest = false
+        if draggingOnTheSign {
+            host.fingerDownForTest(tellsTheModel: true)
+            host.fingerDragsForTest()
+            try await Task.sleep(for: .milliseconds(200))
+            host.fingerLiftsForTest()
+        }
         host.holdLoadingSignForTest(false)
         let judged = await Self.waitFor(30) { model.anchorCheck.hasPrefix("anchor-visible") }
         #expect(judged, "once the chapter had loaded, the check still says \(model.anchorCheck)")

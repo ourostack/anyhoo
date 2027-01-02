@@ -21,9 +21,12 @@ final class RelaidPage: ReaderPage {
     var onPutBack: (() -> Void)?
     /// His finger rests on the page, and moves nothing.
     var hisHandHoldsThePage = false
+    var dragMarkForALook = 0
+    /// A drag of his since a look's mark left the page elsewhere.
+    var hisDragMovedIt = false
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         while hisHandHoldsThePage, stillWanted() { try? await Task.sleep(for: .milliseconds(20)) }
-        return false
+        return hisDragMovedIt
     }
     var lookEnd = LateLookEnd.judged
     var isLoadingChapter = false
@@ -286,10 +289,11 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis }
+    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis, aSwipeNotYetNamed }
 
     /// A restore can end while the chapter is still loading, when no screen can be read. Once it has loaded his words are
-    /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone (#1806).
+    /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone, also
+    /// one he swiped to that no report has named yet, its touch spent by a report of the layout's (#1806).
     @Test(arguments: UnderTheLoad.allCases, [false, true])
     func aRestoreThatEndsUnderALoadLooksForHisWordsOnceLoaded(_ meanwhile: UnderTheLoad, lateColumns: Bool) async throws {
         let (model, page, his) = try await Self.openAtTheStart("under-a-load")
@@ -312,13 +316,17 @@ final class RelaidPage: ReaderPage {
             page.currentLocation = his
             await model.locationDidChange(his)
         }
+        if meanwhile == .aSwipeNotYetNamed {
+            page.dragMarkForALook = 1
+            page.hisDragMovedIt = true
+        }
         page.isLoadingChapter = false
         page.lookEnd = .judged
         page.lookReads = shown
-        if meanwhile == .aPageOfHis {
+        if meanwhile == .aPageOfHis || meanwhile == .aSwipeNotYetNamed {
             try await Task.sleep(for: .milliseconds(500))
             #expect(page.putBacks.count == before, "the page he went to was moved")
-            #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his place is \(model.keeper.anchor?.text ?? "none")")
+            if meanwhile == .aPageOfHis { #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his place is \(model.keeper.anchor?.text ?? "none")") }
         } else {
             for _ in 0..<500 where !model.anchorCheck.hasPrefix("anchor-visible") { try await Task.sleep(for: .milliseconds(10)) }
             #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check still says \(model.anchorCheck)")
