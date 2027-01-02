@@ -458,6 +458,8 @@ struct RootView: View {
     /// The reopen picture as found at launch, set into the window again each time the window changes size under it.
     @State private var reopenFound: ReopenSnapshot.Picture?
     @State private var reopenLooked = false
+    /// UI tests only: whether that look found a picture; nil with no book to reopen.
+    @State private var reopenPictureFound: Bool?
     /// Reopening, the first frame is his page's picture, not the shelf beneath it: the shelf is built
     /// just after, so the app's own first frame (in the book's paper) replaces iOS's launch screen sooner.
     @State private var shelfShown = false
@@ -525,11 +527,30 @@ struct RootView: View {
             ReaderChrome.StatusRoom.note(EdgeInsets(top: v[0], leading: 0, bottom: 0, trailing: 0), size: CGSize(width: v[1], height: v[2]))
         }
         .animation(Motion.open, value: app.hasOnboarded)
+        // His book has gone, or isn't here and isn't on its way: no reader is coming to lift its picture (anyhoo#1741).
+        .onChange(of: app.reopenHasNoBook, initial: true) { _, none in
+            guard none else { return }
+            readerLog.notice("reopen: \(app.reopenBookID ?? "the book", privacy: .public) isn't here to open; the shelf shows")
+            reopenPicture = nil
+            reopenFound = nil
+            app.giveUpReopening()
+        }
         // Under the shelf's own paper: never seen, but laid out and painted like the real page. A
         // background, so its arrival can't resize the shelf's stack (it ignores the safe area).
         .background {
             if reader == nil {
                 ZStack { ForEach(warm, id: \.bookID) { WarmPage(model: $0) } }
+            }
+        }
+        // UI tests only: whether this launch found a picture of the page he left (ReopenUITests).
+        .overlay(alignment: .topLeading) {
+            if LaunchOptions.isUITest, let found = reopenPictureFound {
+                Text("reopen picture found")
+                    .font(.system(size: 1))
+                    .opacity(0.01)
+                    .accessibilityIdentifier("launch.reopenPictureFound")
+                    .accessibilityValue(found ? "yes" : "no")
+                    .allowsHitTesting(false)
             }
         }
         // UI tests only: how many books behind the shelf have their page up, of how many (ShelfAccessibilityUITests).
@@ -680,6 +701,7 @@ struct RootView: View {
         let theme = app.preferences.effective(for: id).resolvedTheme(systemIsDark: colorScheme == .dark)
         reopenPicture = ReopenSnapshot.load(book: id, size: full, theme: theme, place: app.library.record(id)?.place)
         reopenFound = reopenPicture
+        if LaunchOptions.isUITest { reopenPictureFound = reopenPicture != nil }
         readerLog.notice("reopen: \(id, privacy: .public) at \(Int(full.width), privacy: .public)x\(Int(full.height), privacy: .public), picture \(reopenPicture != nil, privacy: .public), at \(LaunchClock.sinceLaunch, privacy: .public) s after launch")
     }
 
@@ -839,6 +861,7 @@ struct RootView: View {
             ready.activate()
             return true
         }
+        if book.id == app.reopenBookID { app.reopenIsOpening = true }
         WebWarmup.bookIsOpening = true
         // The books waiting open behind the shelf close now (`warmKeys` has none while a book opens), before the open's
         // warm-up: the first of them hands its web view on, its page process through its start-up and QuickLook, and the
