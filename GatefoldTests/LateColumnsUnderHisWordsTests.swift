@@ -297,7 +297,8 @@ final class RelaidPage: ReaderPage {
     /// one he swiped to that no report has named yet, its touch spent by a report of the layout's (#1806).
     @Test(arguments: UnderTheLoad.allCases, [false, true])
     func aRestoreThatEndsUnderALoadLooksForHisWordsOnceLoaded(_ meanwhile: UnderTheLoad, lateColumns: Bool) async throws {
-        let (model, page, his) = try await Self.openAtTheStart("under-a-load")
+        let app = await Self.library("under-a-load")
+        let (model, page, his) = try await Self.openAtTheStart("under-a-load", in: app)
         let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
         var unknown = shown
         unknown.screenUnknown = true
@@ -338,6 +339,8 @@ final class RelaidPage: ReaderPage {
         page.lookReads = shown
         if swipesFromTheSign {
             try await Task.sleep(for: .milliseconds(500))
+            let saved = app.library.book(ReaderSyncTests.frankenstein.fastHash)?.locatorJSON.flatMap { try? Locator(jsonString: $0) }
+            #expect(saved?.href == page.currentLocation?.href, "the place saved is in \(saved?.href.string ?? "no chapter")")
             #expect(page.putBacks.count == before, "the chapter he swiped to was left")
             #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.nextWords), "his place is \(model.keeper.anchor?.text ?? "none")")
         } else if meanwhile == .aPageOfHis || meanwhile == .aSwipeNotYetNamed {
@@ -361,13 +364,18 @@ final class RelaidPage: ReaderPage {
         return unread
     }
 
-    /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
-    private static func openAtTheStart(_ name: String, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
+    private static func library(_ name: String) async -> AppModel {
         let sync = StubSync()
         await sync.setLibrary(.success([ReaderSyncTests.frankenstein]))
         await sync.setRemote(nil)
         let app = AppModel(sync: sync, libraryRoot: URL.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString)"))
         await app.library.refresh()
+        return app
+    }
+
+    /// A reader with the chapter's first words held as a reflow begins, its page, and a page further on.
+    private static func openAtTheStart(_ name: String, in given: AppModel? = nil, betweenPages: Bool = false) async throws -> (ReaderModel, RelaidPage, Locator) {
+        let app = if let given { given } else { await library(name) }
         let publication = try await ReaderSyncTests.publication()
         let book = try #require(app.library.book(ReaderSyncTests.frankenstein.fastHash))
         let href = try #require(AnyURL(string: publication.readingOrder[10].url().string))

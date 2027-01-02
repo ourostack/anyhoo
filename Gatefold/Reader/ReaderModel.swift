@@ -5638,6 +5638,7 @@ final class ReaderModel {
             } else if !hisMove, !touchedAtReport, swipeBeingSaved != nil {
                 readerLog.notice("location after reflow, as his swipe's page is saved; its words stand (reported \(Self.placeTag(locator), privacy: .public))")
             } else if !placeOnly, turnedOrJumped || swipedOnFromTheSign || (draggedSinceReflow && !isLayoutsUnderHisHand && Self.pageMoved(reportedBefore, locator)) {
+                if swipedOnFromTheSign { hasMoved = true }
                 takeWordsOfThePageHeMovedTo(turnedOrJumped: turnedOrJumped, given: asGiven ?? hisMove ? locator : nil,
                                             reached: turnedOrJumped && !hisMove && !swipeReported ? pageOfHisMove : nil,
                                             recheck: !touchedAtReport)
