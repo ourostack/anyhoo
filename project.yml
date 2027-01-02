@@ -78,11 +78,12 @@ packages:
     # more pages (ourostack/swift-toolkit#59, #116), and an animated turn ending only once its page is there
     # (ourostack/swift-toolkit#61, #1551), and a turn leaving a chapter that failed to load
     # (ourostack/swift-toolkit#62, #1663), and the last place asked for being where a chapter still loading ends
-    # (ourostack/swift-toolkit#65, #1608).
+    # (ourostack/swift-toolkit#65, #1608), and a jump in vertical text landing on the words asked for
+    # (ourostack/swift-toolkit#64, #1709).
     # Keep Packages/GatefoldCloud/Package.swift on the same revision: both are the package
     # `swift-toolkit`.
     url: https://github.com/ourostack/swift-toolkit
-    revision: 944386b9bcff069a00936e6f0e025a6edead0b01
+    revision: 37ecdd78d297093f1eece555c374628f2a51aad5
   # Ouro UI for Apple: the shelf's empty states, the sync banner, Fine-Tune's rows and their buttons are its OuroHX;
   # the UI tests' Ouro Feel checks are its OuroFeel (Feel's reader checks shipped in 0.11.0,
   # ourostack/ouro-ui-apple#200).

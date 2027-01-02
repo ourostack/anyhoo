@@ -1319,7 +1319,7 @@ import WebKit
     enum InVerticalText: String, CaseIterable { case slides, stays, folds, slidesUnspaced }
 
     /// Vertical text scrolls sideways, and its words are read there as anywhere: a page that slides two screens on before
-    /// the late look looks at it gets his words back, and one that stays is left where it is (#1709).
+    /// the late look looks at it gets his words back, and one that stays is left where it is. A fold, to one page, has no late look (#1709).
     @Test(.timeLimit(.minutes(4)), .noPageCount, arguments: InVerticalText.allCases)
     func anUnfoldKeepsHisWordsOnScreenInVerticalText(_ page: InVerticalText) async throws {
         let small = CGSize(width: 466, height: 678), large = CGSize(width: 951, height: 607)
@@ -1355,17 +1355,17 @@ import WebKit
 
         let done = await Self.waitFor(90) { host.restoresPlacedForTest > placed && model.keeper.reflowing == nil }
         try #require(done, "the restore placed the page within 90 s")
-        let off = try #require(lookedAt, "setup: the late look looked at the screen")
         let scroll = try Self.scrollView(host)
-        if slides {
+        if page != .folds { try #require(lookedAt != nil, "setup: the late look looked at the screen") }
+        if slides, let off = lookedAt {
             try #require(off < -scroll.bounds.width, "setup: the page slid until his words were \(off) pt across the screen")
-        } else {
-            let stood = try #require(left)
+        } else if let stood = left {
             #expect(strayed < 2, "a page already on his words, \(stood) pt in, moved by \(strayed) pt")
         }
         let measured = await Self.across(words, host)
         let start = try #require(measured)
-        #expect(start > -20 && start < scroll.bounds.width, "his words start \(start) pt across the screen, of \(scroll.bounds.width)")
+        let letter = try await Self.letterWidth(host)
+        #expect(start > -letter && start < scroll.bounds.width, "his words start \(start) pt across the screen, of \(scroll.bounds.width)")
         #expect(model.anchorCheck.hasPrefix("anchor-visible"), "his words are on the screen: \(model.anchorCheck)")
     }
 
@@ -1393,10 +1393,11 @@ import WebKit
         #expect(abs(Self.into(scroll) - stood) < 2, "the page moved under his thumb, from \(stood) to \(Self.into(scroll)) pt in")
         #expect(!model.anchorCheck.hasPrefix("anchor-visible"), "the check says \(model.anchorCheck) with his words off the screen")
 
+        let letter = try await Self.letterWidth(host)
         host.fingerLiftsForTest()
         let back = await Self.waitFor(20) {
             guard let start = await Self.across(words, host) else { return false }
-            return start > -20 && start < scroll.bounds.width
+            return start > -letter && start < scroll.bounds.width
         }
         let start = await Self.across(words, host)
         #expect(back, "his words start \(String(describing: start)) pt across the screen, of \(scroll.bounds.width)")
@@ -1423,7 +1424,8 @@ import WebKit
         try #require(done, "the unfold's restore placed the page within 90 s")
         try #require(slid, "setup: the late look looked at the screen")
         let measured = await Self.across(words, host)
-        let start = try #require(measured), width = try Self.scrollView(host).bounds.width, shows = start > -20 && start < width
+        let letter = try await Self.letterWidth(host)
+        let start = try #require(measured), width = try Self.scrollView(host).bounds.width, shows = start > -letter && start < width
         #expect(shows || !model.anchorCheck.hasPrefix("anchor-visible"), "his words are \(start) pt across the screen: \(model.anchorCheck)")
     }
 
@@ -1488,7 +1490,8 @@ import WebKit
         let words = try #require(captured?.text?.trimmingCharacters(in: .whitespacesAndNewlines), "his anchor has words")
         let measured = await across(words, host)
         let start = try #require(measured)
-        try #require(start > -20 && start < 60, "his place is on the first line he sees, not \(start) pt across the screen")
+        let letter = try await letterWidth(host)
+        try #require(start > -letter && start < 60, "his place is on the first line he sees, not \(start) pt across the screen, a letter being \(letter) pt wide")
         return (rig, words)
     }
 
@@ -1499,6 +1502,17 @@ import WebKit
     private static func across(_ words: String, _ host: ReaderHostController) async -> CGFloat? {
         guard let at = await host.progression(of: words), let scroll = try? scrollView(host) else { return nil }
         return at * scroll.contentSize.width - into(scroll)
+    }
+
+    /// How wide a letter of the page's vertical text is. The screen's edge can cut a line: a word is on the screen while any
+    /// of its first letter is.
+    private static func letterWidth(_ host: ReaderHostController) async throws -> CGFloat {
+        let web = try #require(ReaderHostController.webViewOnScreen(in: host.navigator.view))
+        let width = try await web.evaluateJavaScript("""
+        (() => { const r = document.createRange(), n = document.querySelector('p').firstChild;
+        r.setStart(n, 0); r.setEnd(n, 1); return r.getBoundingClientRect().width; })()
+        """) as? Double
+        return CGFloat(try #require(width, "the page has a letter to measure"))
     }
 
     /// The reader names each book's language to Readium, which then sets a Japanese one across and left to right.
