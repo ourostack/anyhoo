@@ -228,7 +228,8 @@ enum ReaderJS {
         for (let i = 4; i < w - 4; i += 10) {
           for (let j = 6; j < h - 6; j += 14) {
             const r = caret(fromRight ? w - i : i, fromEnd ? h - j : j);
-            if (r && isOnScreen(r)) { return r; }
+            // A point past a paragraph's last line names the paragraph's end, where no word starts.
+            if (r && (fromEnd || r.startOffset < r.startContainer.data.length) && isOnScreen(r)) { return r; }
           }
         }
         return null;

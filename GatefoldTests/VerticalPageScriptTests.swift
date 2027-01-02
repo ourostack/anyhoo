@@ -94,6 +94,17 @@ import WebKit
         }
     }
 
+    /// A paragraph's last line leaves the screen: the sliver still showing of it names the paragraph's end, where no word starts.
+    @Test(arguments: ["vertical-rl", "vertical-lr"])
+    func hisPlaceIsReadAsAParagraphsLastLineLeaves(mode: String) async throws {
+        let shown = try await show("<p>\(Self.unspaced(45))</p><p>\(Self.unspaced(400, from: 2000))</p>", mode: mode)
+        defer { shown.window.isHidden = true }
+        for into in 120...150 {
+            let (words, across) = try await place(shown, into: into, goesLeft: mode == "vertical-rl")
+            #expect(Self.firstLines.contains(across), "\(into) pt on, his place starts \(across) pt across the screen: \(words.prefix(12))")
+        }
+    }
+
     /// Lines that run across, on a page set to scroll sideways, are read from their left.
     @Test func linesThatRunAcrossAreReadFromTheirStart() async throws {
         let shown = try await show("<p>first words of the line and then its end</p>", css: "body { writing-mode: horizontal-tb; width: 280px; }")
