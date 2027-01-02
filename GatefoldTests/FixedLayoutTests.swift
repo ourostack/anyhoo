@@ -34,7 +34,7 @@ import WebKit
     }
 
     /// A rotation as UIKit tells a view controller of it, already over.
-    @MainActor private final class Turned: NSObject, UIViewControllerTransitionCoordinator {
+    @MainActor final class Turned: NSObject, UIViewControllerTransitionCoordinator {
         let isAnimated = false, isInterruptible = false, isInteractive = false, initiallyInteractive = false, isCancelled = false
         let presentationStyle = UIModalPresentationStyle.none, completionCurve = UIView.AnimationCurve.linear
         let transitionDuration: TimeInterval = 0, percentComplete: CGFloat = 1, completionVelocity: CGFloat = 1

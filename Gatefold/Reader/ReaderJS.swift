@@ -283,8 +283,8 @@ enum ReaderJS {
         }
         return found ? found.id : null;
       }
-      // The words from `offset` in text node `node` on, for a page whose left edge is at `x0` (`anchor`, `screenWords`).
-      function wordsAt(node, offset, x0, ids) {
+      // Where the first word of a page that starts at `offset` in text node `node` begins, its left edge at `x0`.
+      function firstWordAt(node, offset, x0) {
         const text = node.textContent;
         let start = offset;
         while (start > 0 && !/\s/.test(text[start - 1])) { start--; }
@@ -308,6 +308,11 @@ enum ReaderJS {
             if (down && Math.abs(box(start).right - box(offset).right) > 2) { start = offset; }
           }
         }
+        return start;
+      }
+      // The words from `offset` in text node `node` on, for a page whose left edge is at `x0` (`anchor`, `screenWords`).
+      function wordsAt(node, offset, x0, ids) {
+        const text = node.textContent, start = firstWordAt(node, offset, x0);
         let highlight = text.substr(start, 64);
         // The page's words run on past this text node (a quotation mark before "<i>Plover</i>"): a
         // mark alone matches the chapter's first quotation, pages back. Take the words that follow,
@@ -742,12 +747,18 @@ enum ReaderJS {
         visibleText: function () {
           const w = window.innerWidth;
           const two = twoPages();
-          const a = two ? (first(0, w / 2) || first(w / 2, w)) : first(0, w);
+          const left = first(0, two ? w / 2 : w);
+          const a = left || (two ? first(w / 2, w) : null);
           const b = two ? (last(w / 2, w) || last(0, w / 2)) : last(0, w);
           if (!a || !b) { return null; }
+          // Read from the left page to the right, a right-to-left spread gives one and the same character for both. That is a
+          // page not read: the letters from there back to the start of its word passed for all its text, and his words for gone.
+          if (a.compareBoundaryPoints(Range.START_TO_START, b) >= 0) { return null; }
           const range = document.createRange();
           try {
-            range.setStart(a.startContainer, a.startOffset);
+            // From the start of that word, as his words are taken (`anchor`): scrolled to part of a line, the page's first
+            // character can be inside a word, and his own first words read as off the page they were taken from.
+            range.setStart(a.startContainer, Math.min(a.startOffset, firstWordAt(a.startContainer, a.startOffset, left ? 0 : w / 2)));
             range.setEnd(b.startContainer, b.startOffset);
           } catch (e) { return null; }
           const text = norm(range.toString());
@@ -1112,6 +1123,8 @@ enum ReaderJS {
     }
 
     static let pageEnd = "window.gatefold ? window.gatefold.pageEnd() : null"
+    /// How far before the page's edge `pageRange` starts, in points.
+    static let pageRangeLead = 2.0
     static let pageRange = "window.gatefold ? window.gatefold.pageRange() : null"
     /// Whether the page scrolls sideways from its right side, where `scrollX` is 0 and runs below it.
     static let startsAtTheRight = "window.gatefold ? window.gatefold.startsAtTheRight() : null"

@@ -86,6 +86,7 @@ jobs:
       # The unfolds stop in time for their verdicts and the upload, counted from here (gatefold#391).
       - run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ github.event.inputs.sha }}
       # The runner's load and whose threads make it, every 20 s for the whole job, as App's shards sample theirs
@@ -115,7 +116,7 @@ jobs:
             exit 1
           }
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
-          # The boot only disables the first-boot jobs, which doesn't keep them off; removing them does (gatefold#209).
+          # boot-sim.sh keeps the first-boot jobs from starting; this removes any that did (gatefold#209).
           # Bounded, and never fails the job: a device it couldn't quiet is tested as before.
           python3 -I scripts/ci-simulator.py quiet "$udid" || true
       # The DeviceHub helper, from the Actions cache: App's Build for testing compiles it on a miss, on a Mac with

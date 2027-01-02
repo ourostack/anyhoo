@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
       # The Ouro Current app (contents and pull requests write, nothing more) enqueues: a token GitHub Actions minted
       # for itself starts no merge_group run. Its token is scoped to this repository.
       - name: Sign in as the Ouro Current app

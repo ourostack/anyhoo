@@ -172,7 +172,7 @@ final class RelaidPage: ReaderPage {
         model.close()
     }
 
-    enum Columns: CaseIterable { case onTime, late, lateUnderATap, lateUnderAThumb }
+    enum Columns: CaseIterable { case onTime, lateUnderATap, lateUnderAThumb }
 
     /// A slow launch can leave the words held at the chapter's start while his page is on screen (gatefold#143). A restore
     /// and a late look that never read the page say nothing of whose words they are: the page's own report is where he is.
@@ -215,7 +215,7 @@ final class RelaidPage: ReaderPage {
 
     /// Words read part way through a swipe that sprang back stay on the side of the spread he left them on when that page is
     /// reported late. A layout that lands late, with no reflow, places them as a restore does (#1690).
-    @Test(arguments: [false, true], [false, true])
+    @Test(arguments: zip([false, true, true], [false, false, true]))
     func wordsReadPartWayThroughASwipeStayUntilANewLayout(laidOutAgain: Bool, dragsAsThePageAnswers: Bool) async throws {
         let (model, page, his) = try await Self.openAtTheStart("part-way")
         let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)

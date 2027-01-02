@@ -1,3 +1,4 @@
+import DiagnosticsKit
 import Foundation
 import GatefoldCloud
 import GatefoldCore
@@ -45,6 +46,16 @@ struct GatefoldTelemetryTests {
         #expect(sent.count == 0)
     }
 
+    /// A Release build made for a test counted as people's launches (#1703).
+    @Test func onlyABuildMarkedAsPublishedReports() throws {
+        // This test's own app is built as any test's is, from project.yml with nothing added.
+        var info = try #require(Bundle.main.infoDictionary)
+        #expect(info["GatefoldPublished"] as? String == "NO")
+        #expect(GatefoldTelemetry.configuration(info: info) == nil)
+        info["GatefoldPublished"] = "YES"
+        #expect(GatefoldTelemetry.configuration(info: info) != nil)
+    }
+
     /// Every copy sends the same client ID, so no report can be told apart by phone, and App Privacy has no Device ID.
     @Test func everyCopySendsTheSameClientIDAndKeepsNoneOfItsOwn() throws {
         var ids: [String] = []
@@ -52,7 +63,7 @@ struct GatefoldTelemetryTests {
             let sent = Box()
             let suite = "telemetry-test-\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: suite))
-            let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+            let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                               defaults: defaults, send: { sent.requests.append($0) })
             telemetry.capture(DownloadReport(stage: .transfer))
             let body = try #require(sent.requests.first?.httpBody)
@@ -69,7 +80,7 @@ struct GatefoldTelemetryTests {
     @Test func everyReportSaysWhatKindOfDeviceSentIt() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-class-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.deviceClass = .foldable
         telemetry.capture(DownloadReport(stage: .transfer))
@@ -132,7 +143,7 @@ struct GatefoldDownloadTapTelemetryTests {
     @Test func theTapIsSentAsItsOwnEvent() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-tap-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.capture("gatefold_download_tap",
                           properties: GatefoldTelemetry.tapProperties(state: .cloudOnly, hasCloudCopy: true, secondsDownloading: nil))
@@ -151,7 +162,7 @@ struct GatefoldPlaceTelemetryTests {
         "remote_ahead", "remote_source", "trigger", "sign_in_renewed", "signed_in_again", "sign_in_expired", "background_expired",
         "attempts", "seconds_since_turn", "queued", "had_kept_password", "resign_in_error_kind",
     ]
-    static let config = GatefoldTelemetry.Configuration(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!)
+    static let config = GatefoldTelemetry.Configuration(apiKey: "phc_test", host: URL(string: "https://example.invalid")!)
 
     static func event(_ request: URLRequest?) throws -> (name: String?, properties: [String: Any]) {
         let body = try #require(request?.httpBody)
@@ -277,6 +288,16 @@ struct GatefoldPlaceTelemetryTests {
         #expect(event.properties["reason"] as? String == "background_expired")
         #expect(event.properties["background_expired"] as? Bool == true)
         #expect(event.properties["app_phase"] as? String == "background")
+    }
+
+    /// A day's opens and freezes, as iOS measured them: times in wide steps, and the version they came from.
+    @Test func aDaysOpensAndFreezesAreSentInSteps() throws {
+        let day = try #require(AppSpeed(version: "1.1.0", opens: [.init(from: 600, to: 700, count: 3)],
+                                        freezes: [.init(from: 1900, to: 2000, count: 1)]))
+        #expect(GatefoldTelemetry.speedProperties(day) == [
+            "opens": .int(3), "open_ms_median": .int(1000), "open_ms_slowest": .int(1000),
+            "freezes": .int(1), "freeze_ms_longest": .int(4000), "measured_version": .string("1.1.0"),
+        ])
     }
 
     /// Turns counted when he leaves the app are kept and sent at the next launch or return, once; none counted, none kept.
@@ -613,7 +634,7 @@ struct GatefoldPlaceTelemetryTests {
     @Test func aSheetsOpenIsSentWithNothingElse() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-test-\(UUID().uuidString)"))
-        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", captureURL: URL(string: "https://example.invalid/e/")!),
+        let telemetry = GatefoldTelemetry(configuration: .init(apiKey: "phc_test", host: URL(string: "https://example.invalid")!),
                                           defaults: defaults, send: { sent.requests.append($0) })
         telemetry.captureSheetOpen(.contents, longestMs: 41, firstOfSheet: false, firstSheet: false)
         #expect(sent.requests.count == 1)
@@ -905,6 +926,85 @@ struct GatefoldPlaceTelemetryTests {
         let telemetry = GatefoldTelemetry(configuration: nil, defaults: defaults, send: { sent.requests.append($0) })
         telemetry.captureLater(PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired))
         #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+    }
+
+    @Test func turnedOffInSettingsNothingIsSentOrKeptEvenAfterARelaunch() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-switch-\(UUID().uuidString)"))
+        func launch() -> GatefoldTelemetry {
+            GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        }
+        let late = PlaceReport(direction: .push, result: .failed, reason: .backgroundExpired)
+        let first = launch()
+        #expect(first.isOn, "on until somebody turns it off")
+        first.captureLater(late)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) != nil)
+
+        first.isOn = false
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil, "what was waiting is forgotten at once")
+        for telemetry in [first, launch()] {
+            #expect(!telemetry.isOn)
+            telemetry.capture(late)
+            telemetry.capture("gatefold_open", properties: [:])
+            telemetry.captureLater(late)
+            telemetry.sendDeferred()
+            #expect(!telemetry.sends(from: Date()))
+            #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+        }
+
+        let back = launch()
+        back.isOn = true
+        back.sendDeferred()
+        #expect(sent.requests.isEmpty, "nothing from while it was off goes out once it's back on")
+        back.capture(late)
+        #expect(sent.requests.count == 1)
+    }
+
+    /// Apple can hand a day over long after it was measured, so the day's own start decides, not when it arrives.
+    @Test func applesFiguresFromBeforeTheCountsCameBackOnNeverGo() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-daily-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        let before = Date().addingTimeInterval(-3600)
+        #expect(telemetry.sends(from: before), "somebody who never touched the switch sends them from the first day")
+        telemetry.isOn = false
+        telemetry.isOn = true
+        #expect(!telemetry.sends(from: before))
+        #expect(!telemetry.sends(from: nil), "a day of unknown age may be one of those")
+        #expect(telemetry.sends(from: Date().addingTimeInterval(1)))
+    }
+
+    /// A place can wait in the outbox until the phone is online again, and a download can run for minutes. Their reports say
+    /// how many tries they took.
+    @Test func whatBeganWhileTheCountsWereOffIsNeverReported() throws {
+        let sent = Box()
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-outbox-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
+        let waited = PlaceReport(direction: .push, result: .failed, attempts: 4, ageSeconds: 3600)
+        telemetry.capture(waited)
+        #expect(sent.requests.count == 1, "somebody who never touched the switch reports it")
+        telemetry.isOn = false
+        let download = DownloadReport(stage: .transfer, began: Date())
+        telemetry.isOn = true
+        telemetry.capture(download)
+        telemetry.capture(waited)
+        telemetry.captureLater(waited)
+        #expect(sent.requests.count == 1)
+        #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
+    }
+
+    /// An open book adds its counts up in memory and sends them as it closes, so it has to hear of both turns.
+    @Test func openBooksHearTheCountsGoOffAndComeBackOn() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-heard-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        let heard = Box()
+        let observer = NotificationCenter.default.addObserver(forName: GatefoldTelemetry.switched, object: telemetry, queue: nil) { _ in heard.count += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        telemetry.isOn = false
+        #expect(heard.count == 1)
+        telemetry.isOn = false
+        #expect(heard.count == 1, "nothing changed")
+        telemetry.isOn = true
+        #expect(heard.count == 2)
     }
 }
 

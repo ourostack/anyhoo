@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// The shelf: Reading Now across the top, then everything.
 struct LibraryView: View, Equatable {
     @Environment(AppModel.self) private var app
+    @Environment(\.shelfTitle) private var shelfTitle
     let namespace: Namespace.ID
     var onOpen: (LibraryBook) -> Void
 
@@ -39,6 +40,7 @@ struct LibraryView: View, Equatable {
     /// The classics are being copied onto the shelf (a second or so for seven books).
     @State private var addingSamples = false
     @State private var confirmSignOut = false
+    @State private var showingSettings = false
     @State private var reconnecting = false
     /// How far the header moves down so the cover screen's camera and status column never sit on it.
     @State private var headerDrop: CGFloat = 0
@@ -63,22 +65,38 @@ struct LibraryView: View, Equatable {
     /// The header's measurements, `[drop, width, trailing inset, occlusions]` (`HeldUnderCover`).
     private func headerValues(_ outer: GeometryProxy) -> [CGFloat]? {
         guard outer.size.width > 0 else { return nil }
-        let occlusions = FoldReader.occlusions(in: outer)
+        var occlusions = FoldReader.occlusions(in: outer)
+        if LaunchOptions.shelfCamera { occlusions.append(CGRect(x: outer.size.width - 84, y: 0, width: 84, height: 58)) }
         return [ChromeClearance.headerDrop(occlusions: occlusions, band: 60, width: outer.size.width),
                 outer.size.width, outer.safeAreaInsets.trailing, CGFloat(occlusions.count)]
+    }
+
+    /// Numbered, so places saved wrong are dropped: under 1, build 13 measured some bands too low; under 2, an iPad's
+    /// strip was saved with no clock in it (anyhoo#1732), which nothing measured later would correct.
+    private static let dropPrefix = "GatefoldHeaderDrop3-"
+    private static func dropKey(_ width: CGFloat) -> String { "\(dropPrefix)\(Int(width))" }
+
+    /// UI tests: no place is saved for the header at any width.
+    static func forgetHeaderDrops() {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(dropPrefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// This drop is what its width has with iOS's clock as it stays, so the next launch starts from it.
+    private func keepHeader(_ values: [CGFloat]) {
+        UserDefaults.standard.set(Double(values[0]), forKey: Self.dropKey(values[1]))
     }
 
     private func applyHeader(_ values: [CGFloat]) {
         // Measurements arrive after the first layout (the camera band later still): apply them
         // without animation, and until the system has reported its regions, start from the band
-        // this screen width had last time. (Versioned: build 13 measured some bands too low.)
-        let key = "GatefoldHeaderDrop2-\(Int(values[1]))"
-        var drop = values[0]
-        if values[3] > 0 { UserDefaults.standard.set(Double(drop), forKey: key) }
-        else { drop = CGFloat(UserDefaults.standard.double(forKey: key)) }
+        // this screen width had last time.
+        let drop = values[3] > 0 ? values[0] : CGFloat(UserDefaults.standard.double(forKey: Self.dropKey(values[1])))
         #if DEBUG
         readerLog.notice("shelf header: drop \(drop, privacy: .public) from \(Int(values[3]), privacy: .public) occlusions")
         #endif
+        if LaunchOptions.isUITest { app.shelfDropProbe.append(Int(drop)) }
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
@@ -119,9 +137,7 @@ struct LibraryView: View, Equatable {
                 // the header row runs from 0 to the safe width. A status column beside the safe area isn't in the row
                 // and doesn't move it. Here, not on the shelf, so a region that moves as the iPad turns (its camera's,
                 // run 47613310878) changes nothing but this while a book covers the shelf.
-                .modifier(HeldUnderCover(width: width, values: headerValues(outer)) { values in
-                    applyHeader(values)
-                })
+                .modifier(HeldUnderCover(width: width, values: headerValues(outer), apply: applyHeader, keep: keepHeader))
         }
         .overlay(alignment: .topLeading) {
         // Scrolls the shelf back to its top when a note comes, so it's seen.
@@ -331,6 +347,10 @@ struct LibraryView: View, Equatable {
                 .font(.display(.largeTitle, weight: .bold))
                 .foregroundStyle(Color.ink)
                 .accessibilityAddTraits(.isHeader)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
+                    shelfTitle?.top = top
+                    app.noteShelfTop(top)
+                }
             Spacer(minLength: 8)
             Menu {
                 Button("Choose from Files", systemImage: "folder") { pickingFolder = false; importing = true }
@@ -535,6 +555,10 @@ struct LibraryView: View, Equatable {
                     app.hasOnboarded = false
                 }
             }
+            Section {
+                Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                    .accessibilityIdentifier("library.settings")
+            }
         } label: {
             // Until the saved sign-in is read, last launch's initial: the avatar never flips.
             AccountBadge(initial: app.hasStarted ? app.account?.email.first.map { String($0).uppercased() } : app.accountInitial,
@@ -542,6 +566,8 @@ struct LibraryView: View, Equatable {
         }
         .accessibilityLabel(app.account.map { "Account, \($0.email)" } ?? "Account")
         .accessibilityIdentifier("library.account")
+        .ouroSheet(isPresented: $showingSettings, title: "Settings") { AppSettings() }
+        .onChange(of: showingSettings) { _, away in if away { app.library.leftShelf() } }
     }
 
     @ViewBuilder
@@ -1340,11 +1366,21 @@ final class ShelfBuilds {
 }
 #endif
 
+/// Where the shelf's title stands in its window. Not observed: only a failed reopen reads it (`RootView.bringClockBack`).
+@MainActor final class ShelfTitle { var top: CGFloat = 0 }
+
 extension EnvironmentValues {
     /// The shelf is what he sees: no reader over it, and the app in the foreground. Its repeating animations (a
     /// cover's light, the dusting shelf's breath, the sync line's arrows) run only then: under the reader's
     /// full-screen cover the sync line's arrows went on turning for good (`NothingAnimatesUnseenUITests`).
     @Entry var shelfInView = true
+    /// iOS's clock is hidden over a reopening page's picture, so what the shelf beneath measures at its top isn't what it
+    /// will have in view (`HeldUnderCover`).
+    @Entry var clockHiddenOverShelf = false
+    /// The window the shelf is in, which says whether iOS shows its clock there.
+    @Entry var ownWindow: OwnWindow? = nil
+    /// Told where the shelf's title stands in its window.
+    @Entry var shelfTitle: ShelfTitle? = nil
     #if DEBUG
     /// Tests only: told where each cover on the shelf is laid out, in the window, as it moves (`CoverZoomTests`). Nil in
     /// the app, where no cover reads its frame.
@@ -1409,33 +1445,64 @@ private struct ShelfRoom: Equatable {
 /// The shelf header's measurements (`[drop, width, trailing inset, occlusions]`), held while a book covers the shelf
 /// (`shelfInView` false) and applied once it shows again: each time the reader's controls brought the status bar in
 /// or out, the new drop re-laid out the whole shelf under the book. A new width applies at once, so the close's zoom
-/// lands on a shelf laid out at the screen's size. A modifier, so only it (not the shelf) is re-evaluated when the
-/// shelf goes in and out of view.
+/// lands on a shelf laid out at the screen's size. Under a reopening page's picture, with iOS's clock hidden, the header
+/// takes the drop this width had last, and what is measured there waits: an iPad's strip for the clock, with no clock
+/// in it, counts as something to drop below (anyhoo#1732). It is used once the clock is back, for a camera's strip measures
+/// the same with and without one. A measurement is saved for the next launch once it has stood in view for half a second
+/// with iOS's clock shown: iOS brings its clock back in its own time, and with nothing measured at the top the shelf starts
+/// from what was saved, so a strip saved before the clock was in it would leave the shelf too low from then on. With no
+/// clock in ten seconds, nothing is saved. A modifier, so only it (not the shelf) is re-evaluated when the shelf goes in and out of view.
 private struct HeldUnderCover: ViewModifier {
     let width: CGFloat
     /// The measurements, or nil until the shelf has been measured.
     let values: [CGFloat]?
     let apply: ([CGFloat]) -> Void
-    @Environment(\.shelfInView) private var inView
+    let keep: ([CGFloat]) -> Void
+    @Environment(\.shelfInView) private var shelfInView
+    @Environment(\.clockHiddenOverShelf) private var clockHidden
+    @Environment(\.ownWindow) private var ownWindow
+    private var inView: Bool { shelfInView && !clockHidden }
     /// A reference, so holding a value doesn't invalidate anything.
     @State private var hold = Hold()
 
-    init(width: CGFloat, values: [CGFloat]?, apply: @escaping ([CGFloat]) -> Void) {
+    init(width: CGFloat, values: [CGFloat]?, apply: @escaping ([CGFloat]) -> Void,
+         keep: @escaping ([CGFloat]) -> Void) {
         self.width = width
         self.values = values
         self.apply = apply
+        self.keep = keep
     }
 
-    private final class Hold { var held = HeldWhileCovered<[CGFloat]>() }
+    private final class Hold {
+        var held = HeldWhileCovered<[CGFloat]>()
+    }
+
+    private struct Standing: Equatable {
+        let values: [CGFloat]?
+        let inView: Bool
+    }
 
     func body(content: Content) -> some View {
         content
             .onChange(of: values, initial: true) { _, values in
                 guard let values else { return }
-                if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now) }
+                if clockHidden {
+                    _ = hold.held.offer(values, shown: false, resized: false)
+                    if values[1] != width { apply([0, values[1], values[2], 0]) }
+                } else if let now = hold.held.offer(values, shown: inView, resized: values[1] != width) { apply(now) }
             }
             .onChange(of: inView) { _, shown in
                 if shown, let waited = hold.held.revealed() { apply(waited) }
+            }
+            .task(id: Standing(values: values, inView: inView)) {
+                guard inView, let values, values[3] > 0 else { return }
+                var withClock = 0
+                for _ in 0..<200 where withClock < 10 {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    let settled = ownWindow.map { $0.clockShown || $0.noClockHere } ?? true
+                    withClock = settled ? withClock + 1 : 0
+                }
+                if withClock == 10 { keep(values) }
             }
     }
 }

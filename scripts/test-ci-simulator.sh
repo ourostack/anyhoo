@@ -5,6 +5,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 mkdir -p "$work/bin"
+# launchd lists every first-boot job unless a case says otherwise.
+export FAKE_LABELS="$here/../.github/scripts/quiet-sim.labels"
 
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
@@ -464,14 +466,25 @@ else echo "FAIL boot-sim.sh: a non-number limit override: exit $code (want 2)"; 
 # The watchdog of a bootstatus that finished must not wake: the old one logged a false hang on most boots.
 for n in 1 2 3 4 5; do CASE_LIMIT=30 real_case "a clean boot logs no hang (run $n of 5)" "" "" dev1 "Device already booted" "hung"; done
 
-# Every boot keeps quiet-sim.labels' first-boot jobs from starting (gatefold#404): one --disabledJob per label.
+# On a hosted runner every device boot-sim.sh makes, a clone of the warm one too, has quiet-sim.labels' jobs turned off
+# in its launchd's own file before its first boot (#1782). On a Mac of ours nothing is written.
 labels="$here/../.github/scripts/quiet-sim.labels"
-want_jobs=$(grep -cvE '^[[:space:]]*(#|$)' "$labels")
-boots="$real/a-clean-boot-logs-no-hang--run-1-of-5-/fake/boots"
-if [ "$want_jobs" -gt 0 ] && [ "$(head -1 "$boots" 2>/dev/null | grep -o -- '--disabledJob=[^ ]*' | wc -l | tr -d ' ')" = "$want_jobs" ] \
-   && grep -qF -- "--disabledJob=com.apple.PosterBoard" "$boots"; then
-  echo "ok   boot-sim.sh: the boot disables all $want_jobs first-boot jobs (gatefold#404)"
-else echo "FAIL boot-sim.sh: the boot did not disable the $want_jobs first-boot jobs: $(head -1 "$boots" 2>/dev/null | cut -c1-200)"; fails=$((fails + 1)); fi
+off="$work/off"
+for dev in dev1 warm1; do
+  set=""; [ "$dev" = dev1 ] || set="$(warm_set turned-off "iPad-Pro-13 iOS-27-1")"
+  CASE_LIMIT=30 CASE_WARM="$set" RUNNER_ENVIRONMENT=github-hosted BOOT_SIM_OFF_DIR="$off" \
+    real_case "on a hosted runner $dev boots with its first-boot jobs turned off" "" "" "$dev" "first-boot jobs turned off before the boot" "could not be turned off"
+  if python3 -I -c 'import plistlib, sys
+off = plistlib.load(open(sys.argv[1], "rb"))
+want = {l.split("#")[0].strip() for l in open(sys.argv[2])} - {""}
+assert want and off == {n: True for n in want}' "$off/com.apple.CoreSimulator.SimDevice.$dev/disabled.plist" "$labels"; then
+    echo "ok   boot-sim.sh: $dev's launchd file turns off exactly the listed jobs"
+  else echo "FAIL boot-sim.sh: $dev's launchd file"; fails=$((fails + 1)); fi
+done
+CASE_LIMIT=30 RUNNER_ENVIRONMENT=self-hosted BOOT_SIM_OFF_DIR="$work/off-ours" \
+  real_case "on a Mac of ours no job is turned off" "" "" dev1 "Device already booted" "turned off"
+if [ ! -e "$work/off-ours" ]; then echo "ok   boot-sim.sh: nothing written on a Mac of ours"
+else echo "FAIL boot-sim.sh: wrote on a Mac of ours"; fails=$((fails + 1)); fi
 nl="$real/no-labels"; mkdir -p "$nl/fake"
 if got="$(PATH="$real/bin:$PATH" FAKE="$nl/fake" BOOT_SIM_QUIET_LABELS="$nl/none" BOOT_SIM_BOOTSTATUS_LIMIT=30 BOOT_SIM_LIST_LIMIT=30 \
    "${BOOT_SIM_BASH:-/bin/bash}" "${BOOT_SIM_UNDER_TEST:-$here/../.github/scripts/boot-sim.sh}" gatefold-ipad iPad-Pro-13 iOS-27-1 2>"$nl/err")" \
@@ -490,8 +503,7 @@ if CI_SIMULATOR_BUDGET= CI_SIMULATOR_LIST_TIMEOUT= CI_SIMULATOR_BOOT_ATTEMPT= CI
 else echo "FAIL empty overrides: $(tail -1 "$work/empty-err")"; fails=$((fails + 1)); fi
 
 # `quiet <udid>`: a device booted elsewhere (Real unfold boots its own with boot-sim.sh) has the same first-boot jobs
-# removed; `--disabledJob` at boot doesn't keep them off (run 46371783539: suggestd, homed, passd and 40 more ran at
-# every place).
+# removed, if any runs.
 qd="$work/quiet-alone"; mkdir -p "$qd/fake"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" CI_SIMULATOR_QUIET_LIMIT=$roomy python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
@@ -540,8 +552,8 @@ qd="$work/quiet-batch-trusted"; mkdir -p "$qd/fake"
 out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS="$labels" CI_SIMULATOR_QUIET_LIMIT=$roomy \
   python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
 if [ "$code" = 0 ] && grep -qF "removed $want of $want first-boot jobs" <<<"$out" \
-   && ! grep -q "launchctl list" "$qd/fake/simctl"; then
-  echo "ok   quiet: a bootout that answered is trusted, with no launchctl list after it"
+   && [ "$(grep -c "launchctl list" "$qd/fake/simctl")" = 1 ]; then
+  echo "ok   quiet: a bootout that answered is trusted, with no second launchctl list"
 else echo "FAIL quiet: trusted bootout: exit $code, list calls $(grep -c 'launchctl list' "$qd/fake/simctl")"; fails=$((fails + 1)); fi
 # A bootout that failed is not trusted: launchd's list says which jobs are left, and those go one by one.
 qd="$work/quiet-batch-failed"; mkdir -p "$qd/fake"
@@ -575,6 +587,14 @@ out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$empty" FAKE_LABELS="$l
 if [ "$code" = 0 ] && ! grep -q "launchctl bootout" "$qd/fake/simctl" && grep -qF "removed $want of $want first-boot jobs" <<<"$out"; then
   echo "ok   quiet: no plist found, no bootout: each job is removed on its own"
 else echo "FAIL quiet: no plists: exit $code"; echo "$out" | tail -4; fails=$((fails + 1)); fi
+
+# None of them loaded, as after a boot that kept them from starting: one list, and nothing is removed.
+qd="$work/quiet-none-loaded"; mkdir -p "$qd/fake"
+out="$(PATH="$work/bin:$PATH" FAKE="$qd/fake" FAKE_ROOT="$root" FAKE_LABELS=/dev/null CI_SIMULATOR_QUIET_LIMIT=$roomy \
+  python3 -I "$here/ci-simulator.py" quiet devQ 2>&1)"; code=$?
+if [ "$code" = 0 ] && [ "$(cat "$qd/fake/simctl")" = "simctl spawn devQ launchctl list" ] && grep -qF "none of the first-boot jobs is loaded" <<<"$out"; then
+  echo "ok   quiet: with none of the jobs loaded it asks once and removes nothing"
+else echo "FAIL quiet: none loaded: exit $code"; cat "$qd/fake/simctl"; fails=$((fails + 1)); fi
 
 echo "$fails failed"
 [ "$fails" = 0 ]

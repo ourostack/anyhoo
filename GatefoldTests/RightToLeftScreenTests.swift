@@ -109,19 +109,19 @@ enum RightToLeftBook {
 
     enum Page: String, CaseIterable { case fromItsRight, fromItsLeft, down, downWithAWideTable }
 
-    /// The same in Japanese, which Readium sets in vertical text: columns from the right, scrolled sideways. Every word is
-    /// numbered and spaced, so each is found in one place. Not `spaced`: no space, as Japanese is printed, but one wide one
+    /// The same in Traditional Chinese, which the reader sets in vertical text: columns from the right, scrolled sideways. Every word is
+    /// numbered and spaced, so each is found in one place. Not `spaced`: no space, as Chinese is printed, but one wide one
     /// late in each paragraph. `page`: the way the chapter's own style sets it, over Readium's.
     static func writeVertical(spaced: Bool = true, page: Page = .fromItsRight) throws -> URL {
         var count = 1000
         guard spaced else {
             let chapter = (0..<20).map { _ in
-                "<p>" + (0..<200).map { word in count += 1; return "窓辺の本\(count)" + (word == 190 ? "\u{3000}" : "") }.joined() + "</p>"
+                "<p>" + (0..<200).map { word in count += 1; return "窗邊之書\(count)" + (word == 190 ? "\u{3000}" : "") }.joined() + "</p>"
             }.joined()
-            return try write(chapter, language: "ja", title: "Vertical")
+            return try write(chapter, language: "zh-TW", title: "Vertical")
         }
         let chapter = (1...120).map { paragraph in
-            "<p>\(paragraph). " + (1...40).map { _ in count += 1; return "窓辺の本\(count) " }.joined() + "</p>"
+            "<p>\(paragraph). " + (1...40).map { _ in count += 1; return "窗邊之書\(count) " }.joined() + "</p>"
         }.joined()
         let mode = switch page {
         case .fromItsRight: ""
@@ -130,7 +130,7 @@ enum RightToLeftBook {
         }
         let style = mode.isEmpty ? "" : "<style>html:root, html:root body { writing-mode: \(mode) !important; -webkit-writing-mode: \(mode) !important; }</style>"
         let table = page == .downWithAWideTable ? "<div style=\"width: 900px\">1</div>" : ""
-        return try write(style + table + chapter, language: "ja", title: "Vertical")
+        return try write(style + table + chapter, language: "zh-TW", title: "Vertical")
     }
 
     private static func write(_ chapter: String, language: String, title: String) throws -> URL {

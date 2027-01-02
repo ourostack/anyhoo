@@ -2,6 +2,9 @@ import CoreGraphics
 import GatefoldCore
 import ReadiumShared
 
+/// Who took the page to the one Readium now names (`whoBroughtThePage`).
+enum PageBringer { case hisHand, layout, unknown }
+
 /// How a late look for his words ended.
 enum LateLookEnd: Equatable {
     case judged
@@ -28,6 +31,12 @@ protocol ReaderPage: AnyObject {
     /// His hand moves the page now: a drag, a turn, or a slide's swipe and its coasting. The screen is then a page on its
     /// way, never his place.
     var isUnderHisHand: Bool { get }
+    /// His finger has left with the app: a scroll still coasting stops where it is, and a slide's page is put where it was going.
+    func comeToRestNow()
+    /// As `isUnderHisHand`, but not for a finger that only rests on the page.
+    var isMovingUnderHisHand: Bool { get }
+    /// A page is about to be named: a slide's drag that has sprung back by now is told to the model first.
+    func judgeADragAtRest()
     /// As `isUnderHisHand`, and for a finger resting on a page he can see, in every page style.
     var hisHandHoldsThePage: Bool { get }
     /// How the last `wordsOnScreen` ended.
@@ -44,6 +53,23 @@ protocol ReaderPage: AnyObject {
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)?
     /// His drags left the page where his hand found it: a page elsewhere on the screen is a layout's.
     var hisDragsSprangBack: Bool { get }
+    /// The page he swiped to is his place from here: `hisDragsSprangBack` asks of his drags since.
+    func hisSwipeIsSaved()
+    /// Readium names another page than the last: whether his hand took the page there since one of his was last named, or a
+    /// layout did. `hisDragIsUnreported`: a drag of his has had no page named since.
+    func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer
+    /// His place is the page on the screen, however it came to be: `whoBroughtThePage` asks of his hand from here on.
+    func hisPlaceStandsHere()
+    /// A reflow has ended: what moved the page while it ran was the layout, but for a drag of his begun meanwhile
+    /// (`hisDragIsUnreported`), whose page is still to be named. `hisWordsAreOnIt`: false when his hand had the page before
+    /// his words were known to be on it: where it stands, but for his own way, is then the layout's.
+    func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool)
+    /// The page on the screen is one a layout brought since a page of his was last named, and his hand has gone nowhere since.
+    var aLayoutBroughtThePage: Bool { get }
+    /// How far his hand has moved the page since then, back being less than nothing; 0 when too little to bring another place.
+    var wayHisHandTookThePage: Double { get }
+    /// His drag left him where it began, though a page can have been named on its way: what moves the page next isn't its rest.
+    func hisDragCameToNothing()
     /// Waits until his hand is off the page and it rests: whether a drag of his since `mark` left it elsewhere.
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// A leaf of his is up, or laid back with the page beneath it still in the web view: the page he lifted it from. The
@@ -72,6 +98,9 @@ protocol ReaderPage: AnyObject {
     /// file's path and where the screen sits in it. Nil while nothing can be read so (no web view in view, a load or a
     /// reflow under way, a right-to-left book).
     func screenNow() -> ScreenNow?
+    /// Whether the page's own script sees itself where the screen shows it, given half a second to: WebKit can tell it of a
+    /// move late, and the words it reads until then can be the page before's.
+    func seesItselfOnScreen() async -> Bool
     /// `screenNow` once the web view's scroll view has its document's length, waited for within a limit: a handed-on or
     /// reused web view's scroll view can keep the size of the page it held before (gatefold#1097). Nil as `screenNow` is.
     func screenWhenSized(within limit: Duration?) async -> ScreenNow?
@@ -81,8 +110,9 @@ protocol ReaderPage: AnyObject {
     /// Puts the web view's scroll view on the spread `place` is on, and waits on the scroll view's own offset (KVO), not
     /// the page's script or Readium, until it shows it (gatefold#793: after a catch-up landing the script, Readium and the
     /// place all named the settle's spread while the scroll view stayed a spread back). True once it does, at once when it
-    /// already did; false at its deadline.
-    func bringScreen(to place: Locator) async -> Bool
+    /// already did; false at its deadline. Down a chapter with `from`, how far down it was when `place` was read, it is left
+    /// alone, and the answer is false, once it has moved from there: he has scrolled since.
+    func bringScreen(to place: Locator, from: Double?) async -> Bool
     /// An open's cover has lifted with no restore under it, the open having put the page on its place itself: Readium's
     /// place is checked against the page as shown, and the page stands in and is asked to report again when Readium names
     /// another (#860's stand-in, as at a restore's lift).
@@ -183,12 +213,22 @@ extension ReaderPage {
     func settleLanding(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { false }
     var isLoadingChapter: Bool { false }
     var isUnderHisHand: Bool { false }
+    func comeToRestNow() {}
+    var isMovingUnderHisHand: Bool { false }
+    func judgeADragAtRest() {}
     var hisHandHoldsThePage: Bool { isUnderHisHand }
     var lookEnd: LateLookEnd { .judged }
     var dragMark: Int { 0 }
     var dragMarkForALook: Int { dragMark }
     func hisPlaceIsBeingRead() -> (@MainActor (_ newWords: Bool) -> Void)? { nil }
     var hisDragsSprangBack: Bool { false }
+    func hisSwipeIsSaved() {}
+    func whoBroughtThePage(hisDragIsUnreported: Bool) -> PageBringer { .unknown }
+    func hisPlaceStandsHere() {}
+    func reflowPlacedThePage(hisDragIsUnreported: Bool, hisWordsAreOnIt: Bool) {}
+    var aLayoutBroughtThePage: Bool { false }
+    var wayHisHandTookThePage: Double { 0 }
+    func hisDragCameToNothing() {}
     func hisHandMovedThePage(since mark: Int, stillWanted: @escaping @MainActor () -> Bool) async -> Bool { true }
     var leafUp: LeafUp? { nil }
     var showsLoadingSign: Bool { false }
@@ -209,7 +249,9 @@ extension ReaderPage {
     func screenNow() -> ScreenNow? { nil }
     func screenWhenSized(within limit: Duration?) async -> ScreenNow? { screenNow() }
     func screenAsItIs() -> ScreenNow? { screenNow() }
-    func bringScreen(to place: Locator) async -> Bool { true }
+    func seesItselfOnScreen() async -> Bool { true }
+    func bringScreen(to place: Locator, from: Double?) async -> Bool { true }
+    func bringScreen(to place: Locator) async -> Bool { await bringScreen(to: place, from: nil) }
     func checkReadiumAtOpenLift() async {}
     func pageRange() async -> VisibleRange? { await visibleRange() }
     func progression(ofFragment id: String) async -> Double? { nil }

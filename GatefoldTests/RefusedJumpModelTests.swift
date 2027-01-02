@@ -29,6 +29,8 @@ final class RefusingPage: ReaderPage {
     private(set) var holdsHisJump = false
     /// Holds Back: its chapter is slow to load.
     var backWait: (@MainActor () async -> Void)?
+    /// The page Readium names for a place it is sent to: the start of the page that holds it.
+    var names: (Locator) -> Locator = { $0 }
     /// Whether Readium takes Back.
     var takesBack = true
 
@@ -37,7 +39,7 @@ final class RefusingPage: ReaderPage {
     @discardableResult func go(to locator: Locator) async -> Bool {
         await backWait?()
         guard takesBack else { return false }
-        currentLocation = locator
+        currentLocation = names(locator)
         return true
     }
     func go(to link: ReadiumShared.Link) async {}
@@ -980,6 +982,132 @@ private func heldPublication(_ book: Publication, findingPlacesAfter gate: Leave
         for _ in 0..<50 { await Task.yield() }
         #expect(o.saved?.href.string == o.start.href.string)
         #expect(o.saved?.locations.progression == 0.4, "something from before the close took Back's place")
+    }
+
+    /// Back's page is saved as his with the book still open: closing it would save where Back was going anyway.
+    private func expectBacksPageKept(_ o: Open) async throws {
+        for _ in 0..<400 where o.saved?.href.string != o.start.href.string || o.saved?.locations.progression != 0.4 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.4, "Back's page wasn't kept as his place")
+    }
+
+    /// When the layout changes on a slow Back (anyhoo#1503).
+    enum Turned: String, CaseIterable, Sendable { case never, onTheWay, asItLands }
+
+    /// Readium names the first page of Back's chapter while that loads, then Back's page: he is on Back's page, and the book
+    /// reopens there, also when the iPad is turned on the way or as Back lands (anyhoo#1503).
+    @Test(.timeLimit(.minutes(1)), arguments: [PageTurnStyle.curl, .slide], Turned.allCases)
+    func aSlowBacksPageIsHisPlaceOnceItsChaptersStartWasNamed(_ pageTurn: PageTurnStyle, _ turned: Turned) async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = pageTurn }
+        func turn() { o.model.keeper.reflowWillBegin(.rotation); o.model.reflowDidBegin() }
+        func turnEnds() async {
+            o.model.keeper.restoreDidComplete()
+            o.model.reflowDidFinish(visible: await o.page.visibleRange())
+        }
+        let (going, held) = try await goBackSlowly(o)
+        if turned == .onTheWay {
+            turn()
+            await turnEnds()
+        }
+        let first = place(o, 0, total: 0.27)
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
+        if turned == .asItLands { turn() }
+        await held.open()
+        await going.value
+        await o.model.locationDidChange(o.start)
+        if turned == .asItLands { await turnEnds() }
+        try await expectBacksPageKept(o)
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.4, "the book reopens at the start of Back's chapter")
+    }
+
+    /// Back's page is on the screen, and Readium names only its chapter's first page, before Back is done or just after.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aBackWhosePageIsNeverNamedIsHisPlace(_ namedAfter: Bool) async throws {
+        let o = try await open()
+        let (going, held) = try await goBackSlowly(o)
+        let first = place(o, 0, total: 0.27)
+        if !namedAfter { await o.model.locationDidChange(first) }
+        await held.open()
+        await going.value
+        if namedAfter { await o.model.locationDidChange(first) }
+        try await expectBacksPageKept(o)
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.href.string == o.start.href.string)
+        #expect(o.saved?.locations.progression == 0.4, "the start of Back's chapter was kept as his place")
+    }
+
+    /// A tap, or a finger resting on the page, while a jump's chapter loads took him nowhere: the chapter's start, named
+    /// next, is still a step on the way.
+    @Test(.timeLimit(.minutes(1)), arguments: [PageTurnStyle.curl, .slide], [true, false])
+    func aTapDuringASlowJumpIsNoSwipeToItsChaptersStart(_ pageTurn: PageTurnStyle, _ isBack: Bool) async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = pageTurn }
+        let going: Task<Void, Never>, held: LeaveGate, first: Locator
+        if isBack {
+            (going, held) = try await goBackSlowly(o)
+            first = place(o, 0, total: 0.27)
+        } else {
+            let gate = LeaveGate()
+            o.page.jumpWait = { await gate.wait() }
+            going = Task { try? await make(.highlight, o) }
+            await gate.arrival()
+            held = gate
+            first = try #require(o.page.sent.last).copy(locations: { $0.progression = 0 }, text: { $0 = Locator.Text() })
+        }
+        o.model.noteInteraction()
+        o.page.currentLocation = first
+        await o.model.locationDidChange(first)
+        await held.open()
+        await going.value
+        await o.model.locationDidChange(try #require(o.page.currentLocation))
+        for _ in 0..<50 { await Task.yield() }
+        o.model.close()
+        #expect(o.saved?.href.string == first.href.string)
+        #expect(o.saved?.locations.progression == (isBack ? 0.4 : 0.5), "a tap made the chapter's start his place")
+    }
+
+    /// In Slide he swipes on while Back is still out, before or after its chapter's start is named: Back is over, and his
+    /// page is on the screen and kept once Back's own jump comes in, also when that is before Back's watch has seen the
+    /// swipe (anyhoo#1699).
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [false, true])
+    func aSwipeDuringASlowBackEndsIt(_ startNamed: Bool, _ backIsInAtOnce: Bool) async throws {
+        let o = try await open()
+        o.model.setPreferences { $0.pageTurn = .slide }
+        // Turned since he left it, Back's page starts a little before his place.
+        if backIsInAtOnce { o.page.names = { $0.locations.progression == 0.4 ? $0.copy(locations: { $0.progression = 0.385 }) : $0 } }
+        // The watch looks once as Back goes out, and not again before the test is over.
+        if backIsInAtOnce { o.model.backBeat = { try? await Task.sleep(for: .seconds(20)) } }
+        let (going, held) = try await goBackSlowly(o)
+        if startNamed {
+            let first = place(o, 0, total: 0.27)
+            o.page.currentLocation = first
+            await o.model.locationDidChange(first)
+        }
+        let swiped = place(o, 0.1, total: 0.28)
+        o.model.noteInteraction()
+        o.model.noteDrag()
+        o.page.currentLocation = swiped
+        await o.model.locationDidChange(swiped)
+        if backIsInAtOnce {
+            try #require(o.model.isGoingBack, "setup: Back's watch saw the swipe first")
+        } else {
+            for _ in 0..<400 where o.model.isGoingBack { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(!o.model.isGoingBack, "Back went on after his swipe")
+        }
+        await held.open()
+        await going.value
+        #expect(o.page.currentLocation?.locations.progression == 0.1, "Back took him off the page he swiped to")
+        o.model.close()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(o.saved?.locations.progression == 0.1, "Back's page was kept over his swipe")
     }
 
     /// Back gives up, and he is still on the page he asked from: that is his place, also when the app went inactive

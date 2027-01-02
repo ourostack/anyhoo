@@ -25,6 +25,7 @@ jobs:
     environment: { name: internal-testflight, deployment: false }
     steps:
       - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
       - name: Each published build is tagged testflight/build-N in this clone
         env: { GH_TOKEN: "${{ github.token }}" }

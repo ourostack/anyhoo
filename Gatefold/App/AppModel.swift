@@ -35,6 +35,17 @@ final class AppModel {
     var readerShowing = false
     /// UI tests: the size the shelf is laid out at, "WxH" in points, so a test with a book over it can read it.
     var shelfSizeProbe = ""
+    /// UI tests only: where the shelf's title stood as a failed reopen's picture went, then each place after (`library.tops`).
+    var shelfTopProbe: [Int] = []
+    func noteShelfTop(_ top: CGFloat) {
+        if !shelfTopProbe.isEmpty, shelfTopProbe.last != Int(top) { shelfTopProbe.append(Int(top)) }
+    }
+    /// UI tests only: whether iOS had its clock on the screen as that picture went.
+    var clockShownProbe = false
+    /// UI tests only: how many whole seconds that picture waited for him to come back, and whether iOS showed its clock then.
+    var reopenAwayProbe = ""
+    /// UI tests only: each drop the shelf's header was given.
+    var shelfDropProbe: [Int] = []
     /// The covers the shelf shows now, most of each in view, by book: a book can show twice (Reading Now and All
     /// Books). A reader opened for one of them zooms from it; any other comes up without the zoom, which with no
     /// cover in view grew out of the middle of the shelf. Not observed: only an open reads it.
@@ -250,6 +261,7 @@ final class AppModel {
             settings.removeObject(forKey: Keys.reopenBook)
             PageTop.forgetEverything()
             StatusColumn.forgetEverything()
+            LibraryView.forgetHeaderDrops()
         }
         self.accountInitial = settings.string(forKey: Keys.accountInitial)
         // Made on its first use, off the main thread (`DeferredSyncService`): nothing before the first frame needs it.
