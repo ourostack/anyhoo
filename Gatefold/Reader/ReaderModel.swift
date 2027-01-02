@@ -3690,6 +3690,7 @@ final class ReaderModel {
         letGoOfATap("before a reflow")
         shownUnsettled = nil
         shownNotes += 1
+        takePageBeingRead()
         reflowCount += 1
         reflowTouches = 0
         landingChecks = 0
@@ -3723,6 +3724,25 @@ final class ReaderModel {
             if self.moves == move, !self.touchedSinceLocation { self.layoutOnly = true }
         }
     }
+
+    /// The page a move of his reached, while its first report reads the words there.
+    @ObservationIgnored private var pageBeingRead: (place: Locator, move: Int, swipes: Int, report: Int)?
+
+    /// The layout changes while those words are read. The read counts as none (it may mix two layouts), so the words held
+    /// are still an earlier page's, and the restore went back to it: a launch jump to 31% ended on the book's cover
+    /// (anyhoo#1794). The page he reached is put back instead, by its place, and its words are taken once it is laid
+    /// out (`reflowDidFinish`). A jump of his has its own (`takeJumpUnderReflow`).
+    private func takePageBeingRead() {
+        guard let read = pageBeingRead, read.move == moves, read.swipes == swipesReported, hisNewestJump == nil,
+              anchorMove < moves || anchorSwipes < swipesReported, keeper.reflowing != nil, !isClosed else { return }
+        pageBeingRead = nil
+        keeper.turnUnderReflow(ReadingAnchor(href: read.place.href.string, progression: read.place.locations.progression ?? 0, text: nil))
+        anchorLocator = read.place
+        pagePutBackUnread = (moves, swipesReported)
+        readerLog.notice("reflow: the page he reached was still being read; the restore puts back its place at \(Self.placeTag(read.place), privacy: .public)")
+    }
+    /// His moves and swipes as a reflow took such a page (`takePageBeingRead`).
+    @ObservationIgnored private var pagePutBackUnread: (move: Int, swipes: Int)?
 
     /// The move on whose page a swipe was kept as this reflow began (`keepSwipeUnderReflow`).
     @ObservationIgnored private var swipeKeptUnderReflow: Int?
@@ -4256,6 +4276,14 @@ final class ReaderModel {
             if hisNewestJump == nil || hisNewestJump?.hangs == true || recordedMoves == moves { layoutOnly = true } else { hisJump?.reflowEnded = true }
         }
         if !placeOwed, hisNewestJump?.hangs == true { Task { [weak self] in await self?.keepTheWordsAHungJumpLeft() } }
+        // The page he had reached is back by its place alone (`takePageBeingRead`): its words are taken now.
+        if !placeOwed, let unread = pagePutBackUnread, let anchor = keeper.anchor, anchor.text == nil, visible?.contains(anchor) == true {
+            Task { [weak self] in
+                guard let self, self.moves == unread.move, self.swipesReported == unread.swipes, self.keeper.anchor == anchor,
+                      !self.isClosed, !self.isWarming, !self.touchedSinceLocation else { return }
+                await self.captureAnchor(ifStill: { self.moves == unread.move && !self.touchedSinceLocation })
+            }
+        }
         // His jump came back under this reflow with its place kept already: its words couldn't be taken while the page
         // was laid out, so they are taken from it now.
         if !placeOwed, let jump = hisNewestJump, jump.isBack {
@@ -5556,6 +5584,12 @@ final class ReaderModel {
         } else {
             let held = keeper.anchor, heldLocator = anchorLocator
             let dragsBefore = drags
+            if !leaving, claim != nil || (swipeReported && page?.isUnderHisHand != true) {
+                let shown = claim != nil ? turnUnkept.flatMap { $0.move == moves ? $0.place : nil }
+                    : swipeUnkept.flatMap { $0.report == report ? $0.place : nil }
+                pageBeingRead = (shown ?? locator, moves, swipesReported, report)
+            }
+            defer { if pageBeingRead?.report == report { pageBeingRead = nil } }
             if await captureAnchor() != nil, atRest, drags == dragsBefore { readAtRest = withItsWords(locator) }
             // Overtaken while reading (below): not the layout's either, so it neither puts back older words
             // nor marks the newer move's report as the layout's.

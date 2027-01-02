@@ -271,6 +271,33 @@ import Testing
         model.close()
     }
 
+    /// A page turned by hand has no words read beneath it as it falls. The iPad turned as that page's words are first
+    /// read: the restore puts back the page he turned to, never the one he turned from (anyhoo#1794).
+    @Test func aTurnWhoseFirstReadAReflowOvertakesIsThePagePutBack() async throws {
+        let (model, page, publication, app) = try await open()
+        let next = try #require(await ReaderSyncTests.locate(publication, 0.205))
+        page.currentLocation = next
+        page.asWordsAreRead = { [weak model, weak page] _ in
+            guard let model else { return }
+            page?.asWordsAreRead = nil
+            beginReflow(model)
+        }
+        model.userTurnedPage()
+        await model.turnLook?.value
+        let began = page.asWordsAreRead == nil
+        try #require(began, "no reflow began as the turned page's words were read")
+        model.takeTurnUnderReflow()
+        #expect(model.keeper.restoreMayMove(move: model.hisMoves), "the restore gave way to a turn made before the reflow")
+        #expect(model.keeper.anchor?.progression == next.locations.progression, "the restore puts back the page he turned from")
+        model.keeper.restoreDidComplete()
+        model.reflowDidFinish(visible: await page.visibleRange())
+        try await waitForSave(app, at: next)
+        for _ in 0..<200 where model.keeper.anchor?.text == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(model.keeper.anchor?.text != nil, "the words of the page put back were never taken")
+        #expect(savedPlace(app)?.locations.progression == next.locations.progression, "the place kept isn't the page he turned to")
+        model.close()
+    }
+
     /// The words read before a turn moved stand in only for a reflow under way: landed with none, the page's own read
     /// decides his anchor. Made his anchor at the landing, such words were lost turning upright (build 47's driver).
     @Test func wordsReadBeforeATurnMovedAreNeverHisAnchorOnceItLands() async throws {
