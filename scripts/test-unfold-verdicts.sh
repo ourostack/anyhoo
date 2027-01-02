@@ -189,7 +189,7 @@ expect streamlost "the app's failure is the cause" "$(says streamlost "::error::
 expect streamlost "not called the stream's" "$(says streamlost "log stream died")" 0
 
 # 14. A press DeviceHub can't make (.github/scripts/duo/devicehub.swift's exits: 1 no DeviceHub process, 2 no such
-# control, 3 not trusted for accessibility) is a broken DeviceHub: red, with the cause by name. Until now the press only
+# control, 3 not trusted for accessibility, 5 still connecting the display) is a broken DeviceHub: red, with the cause by name. Until now the press only
 # warned ("press Closed answered status 2") and the place went on to fail for something else, or for nothing named.
 press() {  # press NAME STATUS CONTROL: the press's answer classified for that place, output in out, code in code
   mkdir -p "$work/$1"
@@ -202,7 +202,8 @@ expect pressed "no fault file" "$([ -e "$work/pressed/press.fault" ] && echo yes
 press refused 4 Open
 expect refused "a press DeviceHub refused: a warning, as before" "$(cat "$work/refused/code")$(says refused "::warning::press Open answered status 4")" 01
 for case in "1 nohub Closed DeviceHub wasn't running" "2 nocontrol Closed DeviceHub has no \"Closed\" control" \
-            "3 untrusted Open this runner can't drive DeviceHub (not trusted for accessibility)"; do
+            "3 untrusted Open this runner can't drive DeviceHub (not trusted for accessibility)" \
+            "5 connecting Closed DeviceHub was still connecting the simulator's display, so it had no \"Closed\" control"; do
   set -- $case; status="$1" name="$2" control="$3"; shift 3; want="$*"
   press "$name" "$status" "$control"
   expect "$name" "status $status fails the press" "$(cat "$work/$name/code")" 1

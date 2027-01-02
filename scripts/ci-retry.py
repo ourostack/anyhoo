@@ -50,7 +50,8 @@ passed 9 tests with every log empty. So is a shard whose simulator lost its devi
 --check: simctl answered "Bad or unknown session" for it), whatever else failed beside it, since nothing the shard
 reported can be trusted then: main's run 47094027092 failed ipad-place-scroll-stalled that way, two tests red on a
 runner that crawled. So is a place whose DeviceHub lost a control the place had pressed before
-(`hub_lost`): main's run 47040260751 failed 0.31 that way after 5 of 6 unfolds. So is a shard whose app Apple's
+(`hub_lost`): main's run 47040260751 failed 0.31 that way after 5 of 6 unfolds. So is one whose DeviceHub was still
+connecting the simulator's display when the place pressed (`hub_lost` too): main's run 53275981578, 0.66. So is a shard whose app Apple's
 accessibility code crashed (`ax_crashed`, gatefold#695: scripts/ci-crashes.sh found it crashing on its own
 queue, with no app frame) when every other error is that crash's own trace, the lost app and XCTest's lost connection to
 it, or an exit code: main's run 47398537204 failed ipad-reviewer-reopen that way 417 s into a test whose reopens had
@@ -313,13 +314,16 @@ def log_lost(annotations):
 # A Real unfold place whose DeviceHub lost a control this place had pressed before (scripts/unfold-verdicts.sh `press`
 # keeps the controls each place pressed): DeviceHub's or the runner's doing, retried once. Main's run 47040260751 at
 # d03d8590 failed "Unfold at 0.31" (job 144040931322): Open answered 0 four times, then at the early unfold DeviceHub had
-# no "Open" control, 5 of 6 begun. A control never pressed before ("has no") stays red: our own tooling may be wrong.
-HUB_LOST = re.compile(r'^press [\w ]+: DeviceHub lost its "[\w ]+" control, which this place had pressed before')
+# no "Open" control, 5 of 6 begun. Or whose DeviceHub was still connecting the simulator's display, so it had no controls
+# yet: main's run 53275981578, 0.66 (job 164989042981), 0 of 5 begun over a minute after it opened. A control never
+# pressed before, with the display connected ("has no"), stays red: our own tooling may be wrong.
+HUB_LOST = re.compile(r'^press [\w ]+: DeviceHub (?:lost its "[\w ]+" control, which this place had pressed before'
+                      r'|was still connecting the simulator\'s display, so it had no "[\w ]+" control)')
 
 
 def hub_lost(annotations):
-    """`annotations` of one failed place. True when its errors are the lost control's press and verdict, and every other
-    is a step's exit code."""
+    """`annotations` of one failed place. True when its errors are the lost or not yet shown control's press and
+    verdict, and every other is a step's exit code."""
     errors = [a.get("message", "") for a in annotations if a.get("annotation_level") == "failure"]
     return (any(HUB_LOST.search(m) for m in errors)
             and all(HUB_LOST.search(m) or FAULTS.EXIT_CODE.search(m) for m in errors))
@@ -959,7 +963,7 @@ def main(mode):
                                    else "XCUITest lost its accessibility connection: the runner, not the app" if j.get("ax_lost")
                                    else "the simulator had shut down before any unfold" if j.get("shut_down")
                                    else "its app log stream died for good" if j.get("log_lost")
-                                   else "DeviceHub lost a control it had pressed" if j.get("hub_lost")
+                                   else "DeviceHub lost its controls or never got the display" if j.get("hub_lost")
                                    else "its app log stream gave nothing while its tests ran" if j.get("log_empty")
                                    else "its simulator lost its device" if j.get("sim_lost")
                                    else "Apple's accessibility code crashed the app" if j.get("ax_crashed")
@@ -1543,6 +1547,13 @@ def selftest():
     check(not hub_gone([exit1] + never), "a control never pressed before: not retried")
     check(not hub_gone([exit1] + lost_hub + [assertion]), "an assertion beside it: not retried")
     check(not hub_gone([exit1] + lost_hub + [err("press Open stalled twice")]), "another error beside it: not retried")
+    # Main's run 53275981578, 0.66 (job 164989042981): DeviceHub still said "Connecting display…" at the first press.
+    with tempfile.TemporaryDirectory() as d:
+        said = "".join(subprocess.run(["bash", verdicts, *args], capture_output=True, text=True).stdout
+                       for args in (["press", "5", "Closed", d], ["verdicts", d, "5", "0", "0", "0"]))
+        connecting = [err(line[len("::error::"):]) for line in said.splitlines() if line.startswith("::error::")]
+    check(len(connecting) == 2 and hub_gone([exit1] + connecting), f"0.66, its display still connecting: a runner fault: {connecting}")
+    check(not hub_gone([exit1] + connecting + [assertion]), "an assertion beside it: not retried")
     hl = lambda p, v: {**u(p, "failure"), "hub_lost": v}
     r = classify([hl("0.31", True), u("0.12", "success")], groups)
     check(r == ({"unfold": "bad"}, ["0.31"]), f"a place whose DeviceHub lost a control is planned for retry: {r}")
