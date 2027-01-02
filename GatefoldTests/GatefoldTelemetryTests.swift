@@ -973,8 +973,9 @@ struct GatefoldPlaceTelemetryTests {
         #expect(telemetry.sends(from: Date().addingTimeInterval(1)))
     }
 
-    /// A place can wait in the outbox until the phone is online again, and its report says how long and how many tries.
-    @Test func aPlaceTurnedWhileTheCountsWereOffIsNeverReported() throws {
+    /// A place can wait in the outbox until the phone is online again, and a download can run for minutes. Their reports say
+    /// how many tries they took.
+    @Test func whatBeganWhileTheCountsWereOffIsNeverReported() throws {
         let sent = Box()
         let defaults = try #require(UserDefaults(suiteName: "telemetry-outbox-\(UUID().uuidString)"))
         let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { sent.requests.append($0) })
@@ -982,7 +983,9 @@ struct GatefoldPlaceTelemetryTests {
         telemetry.capture(waited)
         #expect(sent.requests.count == 1, "somebody who never touched the switch reports it")
         telemetry.isOn = false
+        let download = DownloadReport(stage: .transfer, began: Date())
         telemetry.isOn = true
+        telemetry.capture(download)
         telemetry.capture(waited)
         telemetry.captureLater(waited)
         #expect(sent.requests.count == 1)

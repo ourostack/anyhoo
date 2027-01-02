@@ -45,11 +45,13 @@ public struct DownloadReport: Sendable, Equatable {
     /// Whether the bytes that arrived matched the listed size (nil when nothing arrived or none was listed).
     public var sizeMatched: Bool?
     public var reusedLocalCopy: Bool
+    /// When the download began, which is never sent: one that began while the counts were off isn't reported.
+    public var began: Date?
 
     public init(stage: Stage? = nil, httpStatus: Int? = nil, errorDomain: String? = nil, errorCode: Int? = nil,
                 errorKind: String? = nil, hadListedLink: Bool = false, refetched: Bool = false, attempts: Int = 0,
                 check: Check = .none, format: String = "other", isDRM: Bool = false, sizeMatched: Bool? = nil,
-                reusedLocalCopy: Bool = false) {
+                reusedLocalCopy: Bool = false, began: Date? = nil) {
         self.stage = stage
         self.httpStatus = httpStatus
         self.errorDomain = errorDomain
@@ -63,6 +65,7 @@ public struct DownloadReport: Sendable, Equatable {
         self.isDRM = isDRM
         self.sizeMatched = sizeMatched
         self.reusedLocalCopy = reusedLocalCopy
+        self.began = began
     }
 
     static let knownFormats: Set<String> = ["epub", "pdf", "fb2", "mobi", "azw3", "djvu", "txt", "rtf", "doc", "docx", "cbz", "cbr", "acsm"]

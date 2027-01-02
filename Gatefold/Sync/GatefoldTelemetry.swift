@@ -220,6 +220,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
     func sendDeferred() { posthog.sendKept() }
 
     func capture(_ report: DownloadReport) {
+        guard sends(from: report.began ?? Date()) else { return }
         capture("gatefold_download", properties: Self.properties(of: report))
     }
 
