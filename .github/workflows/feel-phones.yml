@@ -32,10 +32,11 @@ concurrency:
 
 jobs:
   # A TestFlight run's own head is main's tip as it started, not the commit it published: that one is in its record. A
-  # green run with no record published nothing (GitHub wouldn't cancel it), so nothing is walked.
+  # run with no record published nothing, so nothing is walked. A red run can have published: GitHub counts a phone it never
+  # gave a Mac against the run, although a fresh Mac then passed that phone.
   which:
     name: Which commit to walk
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

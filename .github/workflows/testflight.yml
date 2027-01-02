@@ -173,9 +173,34 @@ jobs:
         xcodebuild -downloadComponent MetalToolchain
         xcodegen generate
 
-  publish:
-    name: Publish to Gatefold Internal
+  # GitHub can end the job of a phone it never gave a Mac as "abandoned". Feel then passes that phone on a fresh Mac, but its
+  # result stays a failure and its own answer can be lost, so the build was dropped although it had passed. This asks in the
+  # words of apple-distribution-kit's own TestFlight workflow, and starts with always() because of that lost phone.
+  felt:
+    name: Did Ouro Feel pass in the end?
     needs: [gate, feel-first]
+    if: always() && needs.gate.outputs.publish == 'true' && needs.feel-first.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read }
+    outputs:
+      passed: ${{ steps.felt.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
+        with: { repository: ourostack/apple-distribution-kit, ref: e283c5145fb82ea6a11de62f7e9be98a97958d9a, persist-credentials: false }
+      - id: felt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAID: ${{ needs.feel-first.outputs.passed }}
+        run: node testflight/lane.mjs felt "${{ needs.gate.outputs.sha }}"
+
+  # Beside Ouro Feel, so a release waits for a Mac once. The build is then with Apple and with nobody else: only `publish`
+  # gives it to anyone, and the App Store takes only builds that were recorded after it. When Feel fails, the build stays
+  # with Apple unused, and its number is spent.
+  build:
+    name: Build it and send it to Apple
+    needs: gate
     if: needs.gate.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
     # `deployment: false`: the environment only guards the keys here. GitHub otherwise records a successful deployment, on
     # main's newest commit, for a run that published nothing or judged another commit (gatefold#1433). The true record is
@@ -183,27 +208,27 @@ jobs:
     environment: { name: internal-testflight, deployment: false }
     runs-on: xcode-27
     timeout-minutes: 90
-    # actions: read lets the publish script read this run's earlier attempts (a rerun's duplicate upload, gatefold#337).
     permissions:
       contents: read
-      actions: read
-      checks: read
       deployments: read
+    # Empty when there was nothing left to build.
     outputs:
-      build: ${{ steps.publish.outputs.build }}
-    # One publish at a time and never cancelled mid-upload. A newer green commit waiting behind a running
-    # publish replaces an older waiting one, so main's newest green commit is always the next published.
+      build: ${{ steps.send.outputs.build }}
+      version: ${{ steps.send.outputs.version }}
+    # One build at a time and never cancelled mid-upload. A newer green commit waiting behind a running
+    # build replaces an older waiting one, so main's newest green commit is always the next built.
     concurrency:
-      group: gatefold-testflight-internal
+      group: gatefold-testflight-build
       cancel-in-progress: false
-    env:
+    env: &why
       GATEFOLD_SHA: ${{ needs.gate.outputs.sha }}
       # wc -m counts characters only under a UTF-8 locale (What to Test's 4000 check in ci-publish-testflight.sh).
       LC_ALL: en_US.UTF-8
       # apple-distribution-kit acts in Ari's Apple team, so signing commands that others see as his carry who asked and what they said.
       KIT_WHY: "Ari asked for every app to ship as soon as it is ready (2026-12-19: \"no tap needed!!! go public when ready! for anything!\"): every green main push publishes an Anyhoo build to TestFlight."
     steps:
-      - uses: actions/checkout@v4
+      - &app
+        uses: actions/checkout@v4
         env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           ref: ${{ needs.gate.outputs.sha }}
@@ -211,8 +236,9 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      # It may have waited behind another publish; one at or after this commit may have gone out meanwhile.
-      - name: Still the newest green commit to publish
+      # It may have waited behind another release; one at or after this commit may have gone out meanwhile.
+      - &fresh
+        name: Still the newest green commit to publish
         env:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
@@ -242,38 +268,42 @@ jobs:
         if: env.GATEFOLD_FRESH == 'true'
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
 
-      - name: Check out pinned apple-distribution-kit
+      - &kit
+        name: Check out pinned apple-distribution-kit
         if: env.GATEFOLD_FRESH == 'true'
         uses: actions/checkout@v4
         env: { GIT_HTTP_LOW_SPEED_LIMIT: 1000, GIT_HTTP_LOW_SPEED_TIME: 30 }
         with:
           repository: ourostack/apple-distribution-kit
-          # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist.
-          ref: bbc9e83cae78eb16f6e34314de8a03944e7ee51b
+          # Moved with EXPECTED_DIST_SHA256 below, the hash of this commit's built dist, and with `felt`'s ref above.
+          ref: e283c5145fb82ea6a11de62f7e9be98a97958d9a
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - &node
+        uses: actions/setup-node@v4
         if: env.GATEFOLD_FRESH == 'true'
         with:
           node-version: 22.17.1
           cache: npm
           cache-dependency-path: .ci/apple-distribution-kit/package-lock.json
 
-      - name: Build pinned apple-distribution-kit
+      - &build-kit
+        name: Build pinned apple-distribution-kit
         if: env.GATEFOLD_FRESH == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_DIST_SHA256: c2d76ba1f677a3d29dbc6eca9fe35a9a001df12c0e7ce7d6b9e054bbf1decfee
+          EXPECTED_DIST_SHA256: 2f36475309971b7bb5c9774e489512b603e0a8db848dedb379416ce2fcb6f5a3
         run: |
           set -euo pipefail
           npm ci --loglevel=error
           npm run build
-          actual="$(find dist -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+          actual="$(find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
           [[ "$actual" == "$EXPECTED_DIST_SHA256" ]] || { echo "apple-distribution-kit dist checksum mismatch: $actual" >&2; exit 1; }
           echo "APPLE_DISTRIBUTION_KIT_BIN=$PWD/dist/cli.js" >> "$GITHUB_ENV"
 
-      - name: Write the App Store Connect key config
+      - &key
+        name: Write the App Store Connect key config
         if: env.GATEFOLD_FRESH == 'true'
         id: asc_credentials
         env:
@@ -333,6 +363,86 @@ jobs:
             echo "GATEFOLD_EXPORT_OPTIONS_PLIST=$RUNNER_TEMP/adk-signing/ExportOptions.plist"
           } >> "$GITHUB_ENV"
 
+      # A project with no package list of its own makes Xcode write the app's into Packages/GatefoldCloud's, which is in
+      # git (#1436).
+      - name: Give the generated project its own package list
+        if: env.GATEFOLD_FRESH == 'true'
+        run: |
+          xcodegen generate
+          own=Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "$own"
+          cp Packages/GatefoldCloud/Package.resolved "$own/"
+
+      # The kit sends only what is in a commit, so a changed file is refused here, before the archive (#1436).
+      - name: No file in git has changed
+        if: env.GATEFOLD_FRESH == 'true'
+        run: git diff --stat --exit-code HEAD
+
+      - name: Archive, sign and upload
+        if: env.GATEFOLD_FRESH == 'true'
+        id: send
+        env:
+          GATEFOLD_BUILD_NUMBER: ${{ inputs.build_number }}
+          GATEFOLD_ARTIFACT_DIR: ${{ runner.temp }}/ci-testflight
+        run: scripts/ci-publish-testflight.sh build
+
+      - name: Which files in git changed
+        if: failure() && steps.send.outcome == 'failure'
+        run: git --no-pager diff --stat HEAD
+
+      # Safety net: a normal run creates no certificate, so this logs "Nothing to revoke".
+      - name: Revoke API-created development certificates (safety net)
+        if: always() && steps.asc_credentials.outcome == 'success' && env.GATEFOLD_FRESH == 'true'
+        continue-on-error: true
+        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --why "$KIT_WHY" --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json"
+
+      - name: Delete signing keychain
+        if: always() && steps.signing_identity.outcome != 'skipped' && env.GATEFOLD_FRESH == 'true'
+        continue-on-error: true
+        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing delete-keychain --keychain "$RUNNER_TEMP/adk-signing/gatefold-ci.keychain-db"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GATEFOLD_FRESH == 'true'
+        with:
+          name: testflight-build-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ci-testflight/*.json
+            ${{ runner.temp }}/ci-testflight/*.log
+            ${{ runner.temp }}/ci-testflight/*.txt
+            ${{ runner.temp }}/ci-testflight/*.sha256
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    name: Publish to Gatefold Internal
+    needs: [gate, felt, build]
+    if: >-
+      !cancelled() && needs.felt.outputs.passed == 'true' && needs.build.result == 'success' && needs.build.outputs.build != '' &&
+      (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_HOLD != '1')
+    environment: { name: internal-testflight, deployment: false }
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # actions and checks: read, for what Ouro Feel said on this commit.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      deployments: read
+    outputs:
+      build: ${{ steps.publish.outputs.build }}
+    # One hand-out at a time; a newer one waiting replaces an older one, as above.
+    concurrency:
+      group: gatefold-testflight-internal
+      cancel-in-progress: false
+    env: *why
+    steps:
+      - *app
+      - *fresh
+      - *kit
+      - *node
+      - *build-kit
+      - *key
+
       - name: Write What's New
         if: env.GATEFOLD_FRESH == 'true'
         env:
@@ -351,46 +461,16 @@ jobs:
           cat "$notes"
           echo "GATEFOLD_WHATS_NEW_FILE=$notes" >> "$GITHUB_ENV"
 
-      # A project with no package list of its own makes Xcode write the app's into Packages/GatefoldCloud's, which is in
-      # git (#1436).
-      - name: Give the generated project its own package list
-        if: env.GATEFOLD_FRESH == 'true'
-        run: |
-          xcodegen generate
-          own=Gatefold.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-          mkdir -p "$own"
-          cp Packages/GatefoldCloud/Package.resolved "$own/"
-
-      # The kit sends only the commit Ouro Feel ran on, so a changed file is refused here, before the archive (#1436).
-      - name: No file in git has changed
-        if: env.GATEFOLD_FRESH == 'true'
-        run: git diff --stat --exit-code HEAD
-
-      - name: Archive, upload and publish to Gatefold Internal
+      - name: Wait for Apple, then publish to Gatefold Internal
         if: env.GATEFOLD_FRESH == 'true'
         id: publish
         env:
-          GATEFOLD_BUILD_NUMBER: ${{ inputs.build_number }}
-          GATEFOLD_GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
+          GATEFOLD_BUILD_NUMBER: ${{ needs.build.outputs.build }}
+          GATEFOLD_VERSION: ${{ needs.build.outputs.version }}
           GATEFOLD_TESTFLIGHT_TESTER: ${{ secrets.GATEFOLD_TESTFLIGHT_TESTER }}
           GATEFOLD_ARTIFACT_DIR: ${{ runner.temp }}/ci-testflight
-        run: scripts/ci-publish-testflight.sh
-
-      - name: Which files in git changed
-        if: failure() && steps.publish.outcome == 'failure'
-        run: git --no-pager diff --stat HEAD
-
-      # Safety net: a normal run creates no certificate, so this logs "Nothing to revoke".
-      - name: Revoke API-created development certificates (safety net)
-        if: always() && steps.asc_credentials.outcome == 'success' && env.GATEFOLD_FRESH == 'true'
-        continue-on-error: true
-        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --why "$KIT_WHY" --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json"
-
-      - name: Delete signing keychain
-        if: always() && steps.signing_identity.outcome != 'skipped' && env.GATEFOLD_FRESH == 'true'
-        continue-on-error: true
-        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing delete-keychain --keychain "$RUNNER_TEMP/adk-signing/gatefold-ci.keychain-db"
+        run: scripts/ci-publish-testflight.sh testers
 
       - name: Summarize
         if: always() && env.GATEFOLD_FRESH == 'true'
@@ -409,9 +489,7 @@ jobs:
           name: testflight-publish-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/ci-testflight/*.json
-            ${{ runner.temp }}/ci-testflight/*.log
             ${{ runner.temp }}/ci-testflight/*.txt
-            ${{ runner.temp }}/ci-testflight/*.sha256
           if-no-files-found: warn
           retention-days: 30
 
@@ -423,7 +501,8 @@ jobs:
   record:
     name: Record the published build testflight/build-N
     needs: [gate, publish]
-    if: needs.publish.result == 'success' && needs.publish.outputs.build != ''
+    # always(), or a first phone that never got a Mac would skip this although the build is out.
+    if: always() && needs.publish.result == 'success' && needs.publish.outputs.build != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -452,11 +531,11 @@ jobs:
   # job must not use always() (ourostack/.github tools/waiting/waiting.mjs).
   nothing:
     name: Nothing to publish (this run ends cancelled)
-    needs: [gate, held, feel-first, publish]
+    needs: [gate, held, felt, build, publish]
     if: >-
       !cancelled() && github.event_name == 'workflow_run' && needs.gate.result == 'success' &&
       (needs.gate.outputs.publish != 'true' || needs.held.result == 'success' ||
-      (needs.feel-first.result == 'success' && needs.publish.result == 'skipped') ||
+      (needs.felt.outputs.passed == 'true' && needs.build.result != 'failure' && needs.publish.result == 'skipped') ||
       (needs.publish.result == 'success' && needs.publish.outputs.build == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -466,13 +545,14 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ needs.gate.outputs.publish }}
-          PUBLISHED: ${{ needs.publish.result }}
+          # Another build that went out meanwhile left this run nothing to build, or nothing to publish.
+          OUT_ALREADY: ${{ needs.publish.result == 'success' || (needs.build.result == 'success' && needs.build.outputs.build == '') }}
           TITLE: ${{ needs.gate.outputs.title }}
           WHY: ${{ needs.gate.outputs.why }}
         run: |
           if [[ "$PUBLISH" != true ]]; then echo "::notice title=$TITLE::$WHY"
-          elif [[ "$PUBLISHED" == success ]]; then echo "::notice title=Already answered::This commit went out in another build while this run waited."
-          else echo "::notice title=No answer::This commit was ready, and it wasn't published: builds are on hold, or the publish job was skipped."; fi
+          elif [[ "$OUT_ALREADY" == true ]]; then echo "::notice title=Already answered::This commit went out in another build while this run waited."
+          else echo "::notice title=No answer::This commit was ready, and it wasn't published: builds are on hold, or a newer build took its place."; fi
           echo "Nothing was published, so this run ends cancelled. The first job's summary says why." >> "$GITHUB_STEP_SUMMARY"
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
             || { echo "::warning::GitHub would not cancel this run, so it shows green though nothing was published."; exit 0; }

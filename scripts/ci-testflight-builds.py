@@ -145,7 +145,10 @@ def jobs(text):
             out[job] += line
         else:
             job = None
-    return out
+    # A step written once (`- &name`) counts in every job that repeats it (`- *name`).
+    steps = dict(re.findall(r"^      - &([\w-]+)\n((?:(?:        .*)?\n)+)", text, re.M))
+    return {j: re.sub(r"^      - \*([\w-]+)$", lambda m: "      -\n" + steps.get(m.group(1), ""), b, flags=re.M)
+            for j, b in out.items()}
 
 
 def permissions(block):

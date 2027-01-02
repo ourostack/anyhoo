@@ -45,9 +45,10 @@ concurrency:
 jobs:
   plan:
     name: Is there anything new to show?
+    # A red run can have published a build too (see feel-phones.yml); `decide` looks for its record.
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+      (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # deployments: read finds the published builds (scripts/ci-testflight-builds.py tags).
