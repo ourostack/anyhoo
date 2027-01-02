@@ -1052,7 +1052,7 @@ import WebKit
         return last.map { CGFloat($0.at) * $0.length }
     }
 
-    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, scrollsBack, scrollsOn }
+    enum Held: CaseIterable { case rolls, asTheLayoutNudges, liftsAsTheLayoutMoves, liftsAndIsMeasuredAsTheLayoutMoves, scrollsBack, scrollsOn }
 
     /// He drags down the chapter, stops, and unfolds with his finger still on the glass. The page he had reached is his
     /// place: the unfold leaves the scroll view off it, and it is there once he lifts (#1690).
@@ -1107,7 +1107,9 @@ import WebKit
         if finger == .asTheLayoutNudges { layoutMoves(8) }
         try await Task.sleep(for: .milliseconds(200))
         host.fingerLiftsForTest()
-        if finger == .liftsAsTheLayoutMoves { layoutMoves(-scroll.bounds.height) }
+        if [.liftsAsTheLayoutMoves, .liftsAndIsMeasuredAsTheLayoutMoves].contains(finger) { layoutMoves(-scroll.bounds.height) }
+        // One of the looks already waiting its turn measures the page before the lift's own does (#1796).
+        if finger == .liftsAndIsMeasuredAsTheLayoutMoves { #expect(host.aLayoutBroughtThePage, "the layout's move isn't his") }
         // Back where he began, he has gone nowhere.
         let kept = finger == .scrollsBack ? words : his
         let holds = await Self.waitFor(20) { await Self.showsDown(kept, host) == true }
