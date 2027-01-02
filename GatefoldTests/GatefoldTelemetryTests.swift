@@ -948,7 +948,7 @@ struct GatefoldPlaceTelemetryTests {
             telemetry.capture("gatefold_open", properties: [:])
             telemetry.captureLater(late)
             telemetry.sendDeferred()
-            #expect(!telemetry.sendsDailyFigures())
+            #expect(!telemetry.sendsDailyFigures(from: Date()))
             #expect(defaults.data(forKey: GatefoldTelemetry.deferredKey) == nil)
         }
 
@@ -960,15 +960,32 @@ struct GatefoldPlaceTelemetryTests {
         #expect(sent.requests.count == 1)
     }
 
-    /// Apple's figures arrive a day late, so the first ones after the counts come back on are about hours when they were off.
-    @Test func applesDailyFiguresWaitTwoDaysAfterTheCountsComeBackOn() throws {
+    /// Apple can hand a day over long after it was measured, so the day's own start decides, not when it arrives.
+    @Test func applesFiguresFromBeforeTheCountsCameBackOnNeverGo() throws {
         let defaults = try #require(UserDefaults(suiteName: "telemetry-daily-\(UUID().uuidString)"))
         let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
-        #expect(telemetry.sendsDailyFigures(), "somebody who never touched the switch sends them from the first day")
+        let before = Date().addingTimeInterval(-3600)
+        #expect(telemetry.sendsDailyFigures(from: before), "somebody who never touched the switch sends them from the first day")
         telemetry.isOn = false
         telemetry.isOn = true
-        #expect(!telemetry.sendsDailyFigures(now: Date().addingTimeInterval(47 * 3600)))
-        #expect(telemetry.sendsDailyFigures(now: Date().addingTimeInterval(49 * 3600)))
+        #expect(!telemetry.sendsDailyFigures(from: before))
+        #expect(!telemetry.sendsDailyFigures(from: nil), "a day of unknown age may be one of those")
+        #expect(telemetry.sendsDailyFigures(from: Date().addingTimeInterval(1)))
+    }
+
+    /// An open book adds its counts up in memory and sends them as it closes, so it has to hear of both turns.
+    @Test func openBooksHearTheCountsGoOffAndComeBackOn() throws {
+        let defaults = try #require(UserDefaults(suiteName: "telemetry-heard-\(UUID().uuidString)"))
+        let telemetry = GatefoldTelemetry(configuration: Self.config, defaults: defaults, send: { _ in })
+        let heard = Box()
+        let observer = NotificationCenter.default.addObserver(forName: GatefoldTelemetry.switched, object: telemetry, queue: nil) { _ in heard.count += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        telemetry.isOn = false
+        #expect(heard.count == 1)
+        telemetry.isOn = false
+        #expect(heard.count == 1, "nothing changed")
+        telemetry.isOn = true
+        #expect(heard.count == 2)
     }
 }
 

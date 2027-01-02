@@ -79,15 +79,21 @@ final class GatefoldTelemetry: @unchecked Sendable {
             guard newValue != isOn else { return }
             defaults.set(newValue, forKey: Self.isOnKey)
             if newValue { defaults.set(Date(), forKey: Self.backOnKey) } else { sendDeferred() }
+            NotificationCenter.default.post(name: Self.switched, object: self)
         }
     }
 
-    /// Apple's figures cover the day before they arrive. For two days after the counts come back on, they can still hold
-    /// hours when they were off, so those go nowhere.
-    func sendsDailyFigures(now: Date = Date()) -> Bool {
+    /// The counts were turned off or back on. Whoever is still adding some up starts again from nothing, so what happened
+    /// while they were off can't go out once they're back on.
+    static let switched = Notification.Name("GatefoldTelemetrySwitched")
+
+    /// Whether figures Apple measured over a day that began at `began` may go. They arrive a day late, or much later when
+    /// Apple couldn't deliver them, so a day that began before the counts came back on can hold hours when they were off.
+    func sendsDailyFigures(from began: Date?) -> Bool {
         guard isOn else { return false }
         guard let backOn = defaults.object(forKey: Self.backOnKey) as? Date else { return true }
-        return now.timeIntervalSince(backOn) > 2 * 24 * 3600
+        guard let began else { return false }
+        return began >= backOn
     }
 
     init(configuration: Configuration? = GatefoldTelemetry.loadConfiguration(),
@@ -136,8 +142,8 @@ final class GatefoldTelemetry: @unchecked Sendable {
         guard configuration != nil else { return }
         DownloadReports.shared.sink = { [weak self] report in self?.capture(report) }
         PlaceReports.shared.sink = { [weak self] report in self?.capture(report) }
-        TurnHitchReports.shared.start { [weak self] hitches in
-            guard let self, sendsDailyFigures() else { return }
+        TurnHitchReports.shared.start { [weak self] hitches, began in
+            guard let self, sendsDailyFigures(from: began) else { return }
             capture(hitches)
         }
         speed.start()
@@ -146,7 +152,7 @@ final class GatefoldTelemetry: @unchecked Sendable {
 
     /// The day's opens and freezes as iOS measured them (MetricKit, about once a day), times in `msBucket`'s steps.
     private lazy var speed = AppSpeedReporter { [weak self] day in
-        guard let self, sendsDailyFigures() else { return }
+        guard let self, sendsDailyFigures(from: day.began) else { return }
         capture("gatefold_speed", properties: Self.speedProperties(day))
     }
 
