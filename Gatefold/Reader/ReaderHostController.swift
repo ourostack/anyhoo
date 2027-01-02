@@ -4355,10 +4355,11 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
     /// Words gone are put back in the page as it is laid out now (the restore's own jump to them); then the scroll view
     /// is brought to their spread and waited for (`bringScreen`).
     /// His hand on the page before his words are known to be on the screen ends the look (`lookEnd`), for the page is his to
-    /// move; nothing waits for him to let go here, under the cover. The model looks again once he has (#1690).
+    /// move; nothing waits for him to let go here, under the cover. The model looks again once he has (#1690). So it does
+    /// once a load that kept the screen from being read has ended (#1806).
     func wordsOnScreen(_ anchor: ReadingAnchor, stillWanted: @escaping @MainActor () -> Bool) async -> VisibleRange? {
         await lateLookStartsForTest?()
-        let mark = dragMarkForALook
+        let mark = dragMarkForALook, beganUnderALoad = isLoadingChapter
         let look = await lookForWords(anchor, since: mark, stillWanted: stillWanted)
         lookEnd = .judged
         guard stillWanted() else { return look.visible }
@@ -4368,6 +4369,7 @@ final class ReaderHostController: UIViewController, EPUBNavigatorDelegate, UIGes
             return look.visible.map(Self.screenNotKnown)
         }
         if look.visible == nil, !isFixedLayout, anchor.text?.isEmpty == false { lookEnd = .unanswered }
+        if look.visible?.screenUnknown == true, beganUnderALoad || isLoadingChapter { lookEnd = .chapterLoading }
         return look.visible
     }
 

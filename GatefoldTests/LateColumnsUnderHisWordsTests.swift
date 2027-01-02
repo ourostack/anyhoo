@@ -26,6 +26,7 @@ final class RelaidPage: ReaderPage {
         return false
     }
     var lookEnd = LateLookEnd.judged
+    var isLoadingChapter = false
     var canReadItsWords = true
     var isBetweenPages = false
     /// Runs as the page is asked for its first words.
@@ -282,6 +283,47 @@ final class RelaidPage: ReaderPage {
         page.hisHandHoldsThePage = false
         for _ in 0..<500 where page.putBacks.count == before { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.putBacks.dropFirst(before).first == true, "his words were not placed once he let go")
+        model.close()
+    }
+
+    enum UnderTheLoad: CaseIterable { case nothing, aTap, aPageOfHis }
+
+    /// A restore can end while the chapter is still loading, when no screen can be read. Once it has loaded his words are
+    /// looked for again, after a tap too, and the check says what was found. A page he went to meanwhile is left alone (#1806).
+    @Test(arguments: UnderTheLoad.allCases, [false, true])
+    func aRestoreThatEndsUnderALoadLooksForHisWordsOnceLoaded(_ meanwhile: UnderTheLoad, lateColumns: Bool) async throws {
+        let (model, page, his) = try await Self.openAtTheStart("under-a-load")
+        let shown = VisibleRange(href: his.href.string, start: 0.05, end: 0.08, text: Self.startWords)
+        var unknown = shown
+        unknown.screenUnknown = true
+        page.isLoadingChapter = true
+        page.lookEnd = .chapterLoading
+        page.lookReads = unknown
+        _ = await model.finishRestore(visible: unknown) { lateColumns }
+        try #require(model.anchorCheck.hasPrefix("anchor-unread"), "setup: the check says \(model.anchorCheck)")
+        let before = page.putBacks.count
+        // Past the time in which a report is the reflow's own.
+        try await Task.sleep(for: .milliseconds(1300))
+        #expect(page.putBacks.count == before, "his words were looked for while the chapter loaded")
+        if meanwhile == .aTap { model.noteInteraction() }
+        if meanwhile == .aPageOfHis {
+            model.userTurnedPage()
+            page.words = Self.hisWords
+            page.currentLocation = his
+            await model.locationDidChange(his)
+        }
+        page.isLoadingChapter = false
+        page.lookEnd = .judged
+        page.lookReads = shown
+        if meanwhile == .aPageOfHis {
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(page.putBacks.count == before, "the page he went to was moved")
+            #expect(model.keeper.anchor?.text == ReaderJS.normalize(Self.hisWords), "his place is \(model.keeper.anchor?.text ?? "none")")
+        } else {
+            for _ in 0..<500 where !model.anchorCheck.hasPrefix("anchor-visible") { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(model.anchorCheck.hasPrefix("anchor-visible"), "the check still says \(model.anchorCheck)")
+            #expect(page.putBacks.dropFirst(before).first == true, "his words were not placed as a restore places them")
+        }
         model.close()
     }
 
