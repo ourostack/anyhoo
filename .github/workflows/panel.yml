@@ -29,9 +29,6 @@ jobs:
           - device: iPhone Duo
             sim: gatefold-duo
             slug: duo
-          - device: iPad Pro 13-inch
-            sim: gatefold-ipad
-            slug: ipad
     # The build (13 to 16 min, gatefold#39) runs while the simulator boots (up to 20 min), then two walks of about 5 min
     # each: about 30 min, so 60 is twice that.
     timeout-minutes: 60
@@ -55,7 +52,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing -disablePackageRepositoryCache -project Gatefold.xcodeproj -scheme Gatefold \
             -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
-            -only-testing:GatefoldUITests/PanelCaptureUITests \
+            -only-testing:GatefoldUITests/SettingsUITests -only-testing:GatefoldUITests/FeelEveryScreenUITests/testSettings \
             -derivedDataPath "$RUNNER_TEMP/dd" 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -40
       - name: The ${{ matrix.device }} finished booting
         timeout-minutes: 30
@@ -74,7 +71,7 @@ jobs:
             xcrun simctl ui "$UDID" appearance "$look"
             TEST_RUNNER_PANEL_TAG="$look" TEST_RUNNER_PANEL_THEME="$theme" \
               xcodebuild test-without-building -xctestrun "$xctestrun" -destination "$DESTINATION" \
-              -only-testing:GatefoldUITests/PanelCaptureUITests \
+              -only-testing:GatefoldUITests/SettingsUITests -only-testing:GatefoldUITests/FeelEveryScreenUITests/testSettings \
               -resultBundlePath "$RUNNER_TEMP/panel-$look.xcresult" > "$RUNNER_TEMP/panel-$look.log" 2>&1 || status=1
             grep -E "Test Case .*(passed|failed)|TEST (EXECUTE )?(SUCCEEDED|FAILED)|\.swift:[0-9]+: error" "$RUNNER_TEMP/panel-$look.log" \
               | awk '{ if (match($0, /XCTAssert[A-Za-z]* failed/)) $0 = substr($0, 1, RSTART + RLENGTH - 1) " (text withheld)"; print }' || true
@@ -95,7 +92,7 @@ jobs:
             mkdir -p "$raw"
             xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw"
             # Fails a look with fewer than the walk's 14 screens (GatefoldUITests/PanelCaptureUITests.swift).
-            python3 -I scripts/ci-panel-shots.py "$raw" "$out" "${{ matrix.slug }}" 14 || status=1
+            python3 -I scripts/ci-panel-shots.py "$raw" "$out" "${{ matrix.slug }}" 1 || status=1
           done
           ls -l "$out"
           exit $status

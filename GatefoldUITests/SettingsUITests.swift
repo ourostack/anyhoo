@@ -17,7 +17,7 @@ final class SettingsUITests: XCTestCase {
         if !reads(counts, on: true) { counts.tap() }
         expect(counts, on: true)
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        picture.name = "settings"
+        picture.name = "\(ProcessInfo.processInfo.environment["PANEL_TAG"] ?? "light")-01-settings"
         picture.lifetime = .keepAlways
         add(picture)
         counts.tap()
